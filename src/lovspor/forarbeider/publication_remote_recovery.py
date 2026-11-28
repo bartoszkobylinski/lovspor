@@ -91,6 +91,11 @@ from lovspor.forarbeider.publication_remote import (
     github_reader,
     history,
 )
+from lovspor.forarbeider.publication_source import (
+    SourceAuthority,
+    sealed_binding,
+    source_authority,
+)
 from lovspor.forarbeider.release_ledger import plan_entry
 from lovspor.forarbeider.release_ledger_models import LedgerEntry, LedgerOperation, LedgerPlan
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
@@ -114,6 +119,12 @@ class RecoveryOutcome(NamedTuple):
     #: AR6b: the published commit's attestation, read from the remote; ``None`` when
     #: nothing verified was published.
     attestation: AttestationState | None = None
+    #: AR7b-2: whether the selected log still proves the published commit's quarantine
+    #: source (``verified``), contradicts it (``conflicting``, latch set) or cannot be
+    #: shown to (``unknown``); ``None`` when nothing is published. It never changes the
+    #: classification: a publication stays one.
+    source_authority: SourceAuthority | None = None
+    source_reasons: tuple[str, ...] = ()
 
 
 def _not_eligible(detail: str) -> ForarbeiderRefusedError:
@@ -446,7 +457,30 @@ def _recover(request: ExecutionRequest, environment: Simulation, reader: Reader)
 def _attested(
     request: ExecutionRequest, environment: Simulation, outcome: RecoveryOutcome, at: datetime
 ) -> RecoveryOutcome:
-    return outcome._replace(attestation=_attestation(request, environment, outcome, at))
+    attested = outcome._replace(attestation=_attestation(request, environment, outcome, at))
+    return _sourced(request, attested, at)
+
+
+def _sourced(request: ExecutionRequest, outcome: RecoveryOutcome, at: datetime) -> RecoveryOutcome:
+    """AR7b-2: the published commit's sealed source binding, judged by the selected log now.
+
+    Only the evidence whose digest the attempt's ``prepared_to_send`` record names
+    is read; a missing or altered copy is ``unknown``. ``conflicting`` sets the latch.
+    """
+    receipt = outcome.receipt
+    if receipt is None or not receipt.published:
+        return outcome
+    tid = request.inputs.transaction.transaction_id
+    digests = {
+        record.authorization_sha256
+        for record in publication_attempts.records(request.workspace, tid)
+        if record.attempt_id == receipt.attempt_id and record.state == "prepared_to_send"
+    }
+    digest = next(iter(digests)) if len(digests) == 1 else None
+    found, reasons = source_authority(request.source_log, sealed_binding(request.workspace, digest))
+    if found == "conflicting":
+        _halt(request, (f"quarantine_source_conflicting:{receipt.commit}",), at)
+    return outcome._replace(source_authority=found, source_reasons=reasons)
 
 
 def _attestation(

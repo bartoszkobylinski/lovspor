@@ -32,6 +32,11 @@ it **itself**, at the time it is given, immediately before a publication:
   re-verified now with its owner exceptions
   (:mod:`~lovspor.forarbeider.publication_quarantine`), never the caller's
   sealed assessment alone; no simulation may waive it;
+- ``ar7_quarantine_source`` (AR7b-2, simulation): that chain is the one the
+  engine-selected witness log includes at its pinned checkpoint, under the
+  request's trust root (:mod:`~lovspor.forarbeider.publication_source`); the
+  binding is sealed in the evidence; no simulation may waive it, and production
+  has no implementation;
 - ``remote_head``: ``main`` read now is the expected base;
 - ``path_identity``: the configured path is the transaction's, and on path A
   the transport's App identity is the pinned one;
@@ -96,6 +101,8 @@ from lovspor.forarbeider.publication_quarantine import (
     WitnessedSource,
     quarantine_reasons,
 )
+from lovspor.forarbeider.publication_source import SourceClaim, source_reasons
+from lovspor.forarbeider.publication_source_models import PublicationSourceBinding
 from lovspor.forarbeider.release_contract_models import (
     BudgetUsage,
     ControlEvidence,
@@ -111,6 +118,7 @@ from lovspor.forarbeider.release_plan_models import ReleasePlan
 from lovspor.forarbeider.release_provenance import authentic, issue_provenance
 from lovspor.forarbeider.release_quarantine_models import QuarantineEvidence
 from lovspor.forarbeider.version_release_models import PolicyReference, digest_of
+from lovspor.forarbeider.witness_checkpoint import Witnessing
 
 #: What stays unavailable until its slice exists; each a separate, named check.
 _PENDING: tuple[tuple[CheckName, str], ...] = (
@@ -157,6 +165,8 @@ class AuthorizationContext(NamedTuple):
     ledger: BudgetLedger | None = None
     #: AR5 integration: the anchored quarantine chain; in simulation the only quarantine.
     quarantine: WitnessedSource | None = None
+    #: AR7b-2: the witness log offered as the quarantine source; the engine's registry decides.
+    source_log: Witnessing | None = None
 
 
 class _Found(NamedTuple):
@@ -169,6 +179,7 @@ class _Found(NamedTuple):
     remote_head: str | None
     fingerprint: str | None
     manifest_signature: ManifestSignature
+    source: PublicationSourceBinding | None = None
 
 
 def _check(name: CheckName, reasons: list[str] | tuple[str, ...]) -> AuthorizationCheck:
@@ -441,9 +452,10 @@ def _checks(context: AuthorizationContext) -> tuple[list[AuthorizationCheck], _F
     anchors = _control_anchor(context, plan)
     ledger_anchor = _ledger_anchor(context)
     found = [policy, pending, publisher, limits_check, control_check, latch, anchors, budget_check]
-    found += [ledger_anchor, _quarantine_anchor(context, plan), manifest_check]
+    source_check, source = _quarantine_source(context, plan)
+    found += [ledger_anchor, _quarantine_anchor(context, plan), source_check, manifest_check]
     return [*_bindings(context, plan), *found, remote_check, *_execution(context)], _Found(
-        plan, limits, control, ledger, head, fingerprint, manifest
+        plan, limits, control, ledger, head, fingerprint, manifest, source
     )
 
 
@@ -499,6 +511,37 @@ def _quarantine_anchor(
     return _check("ar5_quarantine_anchor", found)
 
 
+def _source_claim(context: AuthorizationContext, plan: ReleasePlan | None) -> SourceClaim:
+    transaction = context.inputs.transaction
+    return SourceClaim(
+        repository=context.inputs.settings.repository,
+        trust_root_sha256=context.root.sha256,
+        bound=(
+            context.inputs.quarantine.quarantine_sha256,
+            None if plan is None else plan.basis.quarantine_sha256,
+        ),
+        transaction_id=transaction.transaction_id,
+        plan_id=transaction.content.plan_id,
+        policy=None if plan is None else plan.basis.policy,
+    )
+
+
+def _quarantine_source(
+    context: AuthorizationContext, plan: ReleasePlan | None
+) -> tuple[AuthorizationCheck, PublicationSourceBinding | None]:
+    """AR7b-2: the quarantine chain is the engine-selected log's, at its pinned checkpoint."""
+    if context.mode == "production":
+        return _unavailable(
+            "ar7_quarantine_source", "quarantine_source_production_ar7_pending"
+        ), None
+    anchoring = context.anchoring
+    authority = None if anchoring is None else attempts_witness(anchoring, context.ledger)
+    claim = _source_claim(context, plan)
+    held = (context.quarantine, authority)
+    binding, reasons = source_reasons(context.source_log, held, claim, context.now)
+    return _check("ar7_quarantine_source", reasons), binding
+
+
 def _bindings(context: AuthorizationContext, plan: ReleasePlan | None) -> list[AuthorizationCheck]:
     return [
         _proposal(context),
@@ -550,6 +593,7 @@ def _verified(context: AuthorizationContext, found: _Found) -> dict[str, object]
         "control_state": found.control.state,
         "control_head_sha256": found.control.head_sha256,
         "quarantine_sha256": context.inputs.quarantine.quarantine_sha256,
+        "quarantine_source": found.source,
         "limits_sha256": found.limits.limits_sha256,
         "budget_state": found.ledger.release_state,
         "budget_reserved": found.ledger.release_reserved,

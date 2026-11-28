@@ -134,6 +134,7 @@ def test_a_simulated_authorization_passes_every_check_it_can_make(rig_a: Rig) ->
         "ar5_ledger_anchor",
         "ar5_quarantine_anchor",
         "ar6_release_manifest_signature",
+        "ar7_quarantine_source",
     }
     assert set(AR5_TO_AR7_CHECKS) - anchored <= unavailable
     assert not anchored & unavailable  # AR5b, AR5c, AR5 quarantine: verified against the witness
@@ -185,6 +186,7 @@ def _authorized(rig: Rig, github: SimulatedGitHub, at: datetime, attempt: str | 
         rig.workspace,
         rig.ledger,
         rig.quarantine,
+        rig.source_log,
     )
     evidence = authorize(context)
     assert evidence.decision == "simulation_only", evidence.denied_by

@@ -90,9 +90,11 @@ from lovspor.forarbeider.publication_quarantine import (
     quarantine_reasons,
 )
 from lovspor.forarbeider.publication_sandbox import DisposableRemote, SimulatedGitHub
+from lovspor.forarbeider.publication_source import require_same, seal_evidence
 from lovspor.forarbeider.release_control import ControlRequest, verify_control
 from lovspor.forarbeider.release_provenance import authentic
 from lovspor.forarbeider.version_models import canonical_text
+from lovspor.forarbeider.witness_checkpoint import Witnessing
 from lovspor.forarbeider.workspace_writer_models import WriterEvent
 
 Status = Literal[
@@ -111,6 +113,9 @@ class ExecutionRequest(NamedTuple):
     ledger: BudgetLedger | None = None
     #: AR5 integration: the anchored quarantine chain; without one, a simulation is denied.
     quarantine: WitnessedSource | None = None
+    #: AR7b-2: the witness log offered as the quarantine source; only the engine's registry
+    #: makes it authoritative. Without a selected one, a simulation is denied.
+    source_log: Witnessing | None = None
 
 
 class Simulation(NamedTuple):
@@ -398,6 +403,7 @@ def _context(
         request.workspace,
         request.ledger,
         request.quarantine,
+        request.source_log,
     )
 
 
@@ -499,6 +505,7 @@ def _publish(
     claim = workspace_writer.claim(request, step.attempt_id, now)
     try:
         _prepared(evidence, request, environment, (step, claim, now))
+        same_source(request, evidence, environment.clock())
     except ForarbeiderRefusedError:
         workspace_writer.release(request, claim, environment.clock())
         raise
@@ -517,6 +524,7 @@ def _prepared(
     """Record ``prepared_to_send``, then prove the attempt, the latch and the writer claim hold."""
     step, claim, now = held
     digest = evidence_digest(evidence)
+    seal_evidence(request.workspace, digest, canonical_text(evidence).encode())
     before = {"authorization_sha256": digest, "commit": evidence.local_commit, "recorded_at": now}
     _record(request, step, "prepared_to_send", before)
     if not _attempts_anchored(request):
@@ -608,6 +616,15 @@ def _same_quarantine(
     found = quarantine_reasons((request.quarantine, authority), claim, now)
     if found:
         raise _not_eligible(f"authorization_stale:quarantine:{','.join(found)}")
+    same_source(request, evidence, now)  # AR7b-2: and still the selected log's source
+
+
+def same_source(request: ExecutionRequest, evidence: AuthorizationEvidence, now: datetime) -> None:
+    """AR7b-2: bound again now, the source is exactly the one the evidence sealed."""
+    authority = publication_anchors.attempts_authority_of(request)
+    held = (request.source_log, request.quarantine, authority)
+    scope = (request.inputs.settings.repository, request.root.sha256)
+    require_same(held, evidence, scope, now)
 
 
 def _anchor_reasons(request: ExecutionRequest, policy_id: str | None) -> tuple[str, ...]:

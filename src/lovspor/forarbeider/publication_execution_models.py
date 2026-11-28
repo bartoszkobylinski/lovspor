@@ -43,6 +43,7 @@ from pydantic import Field, model_validator
 
 from lovspor.forarbeider.policy_authorization_models import Instant
 from lovspor.forarbeider.publication_models import CommitId, ProposedFile
+from lovspor.forarbeider.publication_source_models import PublicationSourceBinding
 from lovspor.forarbeider.release_contract_models import BudgetUsage
 from lovspor.forarbeider.release_provenance import Provenance
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
@@ -73,16 +74,18 @@ CheckName = Literal[
     "ar5_quarantine_anchor",
     "ar6_release_manifest_signature",
     "ar7_repository_settings",
+    "ar7_quarantine_source",
 ]
-#: The checks AR5-AR7 make. The AR5 anchors are implemented for simulation and
-#: are no longer waivable; in production they stay unavailable until AR7. The
-#: AR6a manifest signature is verified in both modes and never waived.
+#: The checks AR5-AR7 make. The AR5 anchors and the AR7b-2 quarantine source are
+#: implemented for simulation and are not waivable; in production they stay
+#: unavailable. The AR6a manifest signature is verified in both modes and never waived.
 AR5_TO_AR7_CHECKS: Final[tuple[CheckName, ...]] = (
     "ar5_control_anchor",
     "ar5_ledger_anchor",
     "ar5_quarantine_anchor",
     "ar6_release_manifest_signature",
     "ar7_repository_settings",
+    "ar7_quarantine_source",
 )
 #: Checks a simulation may waive, each listed; anything else unavailable denies.
 WAIVABLE_IN_SIMULATION: Final[frozenset[str]] = frozenset(
@@ -92,6 +95,7 @@ WAIVABLE_IN_SIMULATION: Final[frozenset[str]] = frozenset(
         "ar5_ledger_anchor",
         "ar5_quarantine_anchor",
         "ar6_release_manifest_signature",
+        "ar7_quarantine_source",
     }
 )
 CheckStatus = Literal["passed", "failed", "unavailable"]
@@ -169,6 +173,8 @@ class AuthorizationEvidence(Frozen):
     #: AR6a: the detached manifest signature the evidence was issued on; ``None`` for none.
     release_manifest_signature_sha256: Digest | None = None
     quarantine_sha256: Digest | None
+    #: AR7b-2: the quarantine source bound to the engine-selected log; ``None`` for none.
+    quarantine_source: PublicationSourceBinding | None = None
     limits_sha256: Digest | None
     budget_state: str
     budget_reserved: BudgetUsage | None
@@ -184,6 +190,8 @@ class AuthorizationEvidence(Frozen):
     def _decided_by_the_checks(self) -> Self:
         if (self.decision, self.denied_by, self.waived) != decide(self.checks, self.mode):
             raise ValueError("the decision follows from the checks and the mode alone")
+        if self.decision == "simulation_only" and self.quarantine_source is None:
+            raise ValueError("a permitted simulation names its bound quarantine source (AR7b-2)")
         return self
 
 
