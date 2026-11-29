@@ -343,3 +343,23 @@ def test_a_member_naming_another_act_stays_for_the_identity_check(tmp_path: Path
     assert [m.name for m in found] == ["lti/2012/nl-20120127-009.xml"]
     with pytest.raises(ParseError, match="identity mismatch"):
         parse_law_publication(found[0])
+
+
+def test_a_readable_header_without_a_legacy_id_stays_a_candidate(tmp_path: Path) -> None:
+    """Fail closed: a header that names no document is not evidence of another kind."""
+    nameless = (
+        b'<html lang="no"><head><title>T</title></head><body>'
+        b'<header class="documentHeader"><dl><dd class="dokid">LTI/x</dd></dl></header>'
+        b"<main>x</main></body></html>"
+    )
+    archive, act = _collision(tmp_path)
+    with tarfile.open(archive, "r:bz2") as tar:
+        members = {m.name: tar.extractfile(m).read() for m in tar}  # type: ignore[union-attr]
+    members["lti/2008/sf-20080111-0002.xml"] = nameless
+    archive = _archive(tmp_path / "c.tar.bz2", members)
+    found = read_lovtidend_members(archive, ["LOV-2008-01-11-2"])["LOV-2008-01-11-2"]
+    assert [m.name for m in found] == [
+        "lti/2008/nl-20080111-002.xml",
+        "lti/2008/sf-20080111-0002.xml",
+    ]
+    assert found[0].body == act
