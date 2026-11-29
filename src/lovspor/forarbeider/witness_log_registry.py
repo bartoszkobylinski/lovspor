@@ -63,7 +63,12 @@ from lovspor.forarbeider.witness_checkpoint import (
     approved_bootstrap,
     current,
 )
-from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, LogBootstrap, log_id_of
+from lovspor.forarbeider.witness_checkpoint_models import (
+    Checkpoint,
+    LogBootstrap,
+    LogBootstrapV2,
+    log_id_of,
+)
 
 REGISTRY_FILE: Final = "witness-logs"
 #: SHA-256 over the domain and the shipped ``trust/witness-logs`` bytes. A
@@ -172,7 +177,7 @@ class SelectionVerdict(NamedTuple):
     pinned_consistent: bool
     checkpoint: CheckpointVerdict | None = None
     #: The owner-approved bootstrap, once its signature verified.
-    bootstrap: LogBootstrap | None = None
+    bootstrap: LogBootstrap | LogBootstrapV2 | None = None
 
 
 class SelectedCheckpoint(NamedTuple):
@@ -186,6 +191,10 @@ class SelectedCheckpoint(NamedTuple):
     purpose: str
     #: The verified history, genesis first, ending at ``checkpoint``.
     history: tuple[Checkpoint, ...]
+    #: The selected bootstrap's version and, for a v2 quarantine source log, the
+    #: ledger its owner approved (AR7b-3); ``None`` for every other log.
+    bootstrap_version: str
+    quarantine_ledger_id: str | None
 
 
 class _Choice(NamedTuple):
@@ -195,7 +204,9 @@ class _Choice(NamedTuple):
     registry_sha256: str | None = None
 
 
-def _choice(witnessing: Witnessing, bootstrap: LogBootstrap, log_id: str) -> _Choice:
+def _choice(
+    witnessing: Witnessing, bootstrap: LogBootstrap | LogBootstrapV2, log_id: str
+) -> _Choice:
     """Whether the engine's reviewed registry selects exactly this log."""
     try:
         registry = load_log_registry()
@@ -273,6 +284,24 @@ def require_selected(witnessing: Witnessing) -> SelectedCheckpoint:
         raise ForarbeiderRefusedError(
             RefusalReason.RELEASE_NOT_ELIGIBLE, f"log_selection_{verdict.status}"
         )
+    return _selected_of(bootstrap, (log_id, registry, checkpoint), history)
+
+
+def _selected_of(
+    bootstrap: LogBootstrap | LogBootstrapV2,
+    pinned: tuple[str, str, Checkpoint],
+    history: tuple[Checkpoint, ...],
+) -> SelectedCheckpoint:
+    """The selected log, with what its bootstrap's own version approves (AR7b-3)."""
+    log_id, registry, checkpoint = pinned
+    ledger = bootstrap.quarantine_ledger_id if isinstance(bootstrap, LogBootstrapV2) else None
     return SelectedCheckpoint(
-        log_id, registry, checkpoint, bootstrap.repository, bootstrap.purpose, history
+        log_id,
+        registry,
+        checkpoint,
+        bootstrap.repository,
+        bootstrap.purpose,
+        history,
+        bootstrap.bootstrap_version,
+        ledger,
     )

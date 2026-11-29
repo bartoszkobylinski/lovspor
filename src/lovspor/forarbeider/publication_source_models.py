@@ -2,7 +2,9 @@
 
 - :class:`SourceEntry` is one entry of the engine-selected witness log for a
   repository and the purpose :data:`SOURCE_PURPOSE`. Entry 0 opens the log for
-  one quarantine chain (repository and ledger id). Entry ``k`` names the
+  one quarantine chain (repository and ledger id): the one the log's
+  owner-signed v2 bootstrap names (AR7b-3, #1056), never one a witness picks.
+  Entry ``k`` names the
   SHA-256 of the chain's ``k``-th succession record, exactly as stored. The
   log's ``entry_sha256`` is the digest of the entry's canonical bytes.
 - :class:`PublicationSourceBinding` is what an authorization and the final
@@ -25,10 +27,14 @@ from pydantic import Field, model_validator
 
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank, canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
-from lovspor.forarbeider.witness_checkpoint_models import chained_root, genesis_root
+from lovspor.forarbeider.witness_checkpoint_models import (
+    QUARANTINE_PURPOSE,
+    chained_root,
+    genesis_root,
+)
 
 #: The purpose the engine's registry selects a repository's quarantine source log for.
-SOURCE_PURPOSE: Final = "publication_quarantine"
+SOURCE_PURPOSE: Final = QUARANTINE_PURPOSE
 BINDING_VERSION: Final = "publication-source-binding/1"
 
 

@@ -7,6 +7,14 @@
   authority that pins it), never by a signing key, a namespace or a directory.
   The genesis checkpoint follows from the log id, so approving the bootstrap
   approves the genesis.
+- :class:`LogBootstrapV2` (AR7b-3, #1056) adds what v1 left to the witness:
+  for the purpose :data:`QUARANTINE_PURPOSE` it names, under the owner's
+  signature, the one quarantine ledger the log speaks for. It is mandatory
+  there and absent for any other purpose. A v2 bootstrap is another record
+  with another version, so its bytes, and its log id, are never a v1 log's:
+  nothing is reinterpreted or migrated. :func:`parse_bootstrap` reads either
+  version by its ``bootstrap_version``, and only canonical bytes of that
+  version are accepted.
 - :class:`Checkpoint` is one state of the log: its sequence (the number of
   entries, the tree size), the chained root over every entry, the entry it
   added and the digest of its predecessor. The witness signs it in the
@@ -20,11 +28,14 @@ only one. Freshness and uniqueness come from the authority's pin
 from hashlib import sha256
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints, TypeAdapter, model_validator
 
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank, canonical_text
 
 BOOTSTRAP_VERSION: Final = "witness-log-bootstrap/1"
+BOOTSTRAP_V2_VERSION: Final = "witness-log-bootstrap/2"
+#: The purpose whose logs speak for one quarantine ledger (AR7b-2's source log).
+QUARANTINE_PURPOSE: Final = "publication_quarantine"
 CHECKPOINT_VERSION: Final = "witness-checkpoint/1"
 #: The one file of an authority commit: the pinned signed checkpoint.
 PIN_FILE: Final = "checkpoint.json"
@@ -82,6 +93,47 @@ class LogBootstrap(Frozen):
         return self
 
 
+class LogBootstrapV2(Frozen):
+    """The owner-approved identity of one witness log, and the ledger it speaks for (#1056).
+
+    ``quarantine_ledger_id`` is the one quarantine chain a
+    :data:`QUARANTINE_PURPOSE` log includes. The owner signs it; no witness
+    entry, caller or signature chooses it.
+    """
+
+    schema_version: Literal[2] = 2
+    record_type: Literal["forarbeider_witness_log_bootstrap"] = "forarbeider_witness_log_bootstrap"
+    bootstrap_version: Literal["witness-log-bootstrap/2"] = BOOTSTRAP_V2_VERSION
+    repository: NonBlank
+    purpose: Slug
+    quarantine_ledger_id: NonBlank | None
+    nonce: Digest
+    witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
+    authority: AuthorityLocator
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if len(set(self.witness_keys)) != len(self.witness_keys):
+            raise ValueError("each witness key is listed once")
+        if (self.purpose == QUARANTINE_PURPOSE) != (self.quarantine_ledger_id is not None):
+            raise ValueError("a quarantine source log, and only one, names its ledger")
+        return self
+
+
+#: Either version of an owner-approved bootstrap.
+AnyBootstrap = Annotated[LogBootstrap | LogBootstrapV2, Field(discriminator="bootstrap_version")]
+_BOOTSTRAPS: Final[TypeAdapter[LogBootstrap | LogBootstrapV2]] = TypeAdapter(AnyBootstrap)
+
+
+def parse_bootstrap(raw: bytes) -> LogBootstrap | LogBootstrapV2:
+    """The bootstrap in ``raw``, of the version it names.
+
+    Raises:
+        pydantic.ValidationError: not a bootstrap of either version.
+    """
+    return _BOOTSTRAPS.validate_json(raw)
+
+
 class Checkpoint(Frozen):
     """One state of a witness log."""
 
@@ -113,11 +165,11 @@ class SignedCheckpoint(Frozen):
     signature: NonBlank
 
 
-def bootstrap_bytes(bootstrap: LogBootstrap) -> bytes:
+def bootstrap_bytes(bootstrap: LogBootstrap | LogBootstrapV2) -> bytes:
     return canonical_text(bootstrap).encode()
 
 
-def log_id_of(bootstrap: LogBootstrap) -> str:
+def log_id_of(bootstrap: LogBootstrap | LogBootstrapV2) -> str:
     return sha256(bootstrap_bytes(bootstrap)).hexdigest()
 
 

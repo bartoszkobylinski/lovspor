@@ -14,7 +14,9 @@ A. **Log identity.** The owner approves one log by signing a
    log namespace. The log id is the digest of those bytes, so it names what the
    owner approved, never a key, a namespace or a directory. The bootstrap also
    names the witness keys and **the authority**, so a caller cannot choose
-   where the pin is read.
+   where the pin is read. A v2 bootstrap (AR7b-3) also names the quarantine
+   ledger a source log speaks for; either version is verified the same way,
+   by the version its canonical bytes name.
 B. **History consistency.** Every checkpoint names its sequence, the chained
    root over every entry and its predecessor's digest, and is signed in the
    checkpoint namespace by a witness key the bootstrap lists and the trust
@@ -101,6 +103,7 @@ from lovspor.forarbeider.witness_checkpoint_models import (
     PIN_FILE,
     Checkpoint,
     LogBootstrap,
+    LogBootstrapV2,
     SignedCheckpoint,
     Standing,
     Status,
@@ -108,6 +111,7 @@ from lovspor.forarbeider.witness_checkpoint_models import (
     checkpoint_digest,
     genesis,
     log_id_of,
+    parse_bootstrap,
     successor,
 )
 
@@ -236,7 +240,7 @@ def _sync(folder: Path) -> None:
 
 
 class _Log(NamedTuple):
-    bootstrap: LogBootstrap
+    bootstrap: LogBootstrap | LogBootstrapV2
     log_id: str
     root: TrustRoot
     at: datetime
@@ -244,7 +248,7 @@ class _Log(NamedTuple):
 
 def _bootstrap(log: TrustedLog, at: datetime) -> _Log | str:
     try:
-        parsed = LogBootstrap.model_validate_json(log.bootstrap)
+        parsed = parse_bootstrap(log.bootstrap)
     except ValidationError:
         return "bootstrap_malformed"
     if canonical_text(parsed).encode() != log.bootstrap:
@@ -256,7 +260,7 @@ def _bootstrap(log: TrustedLog, at: datetime) -> _Log | str:
     return _Log(parsed, log_id_of(parsed), log.root, at)
 
 
-def approved_bootstrap(log: TrustedLog, at: datetime) -> LogBootstrap | str:
+def approved_bootstrap(log: TrustedLog, at: datetime) -> LogBootstrap | LogBootstrapV2 | str:
     """The bootstrap in ``log`` when it is canonical and owner-signed; else why not.
 
     Owner approval only: it never says the log is pinned, current or selected.

@@ -1315,7 +1315,7 @@ Limitations:
 |---|---|---|---|---|---|
 | Quarantine membership | AR5d-4 chain on the ledger's witness, owner exceptions re-verified now | `plan_witnessed`; `authorize` (`ar5_quarantine_anchor`); `_still_current` | refuse or deny; `successor_required` | `test_forarbeider_quarantine_integration` | fixed here |
 | Planning and batch preparation | the anchored quarantine head | `plan_witnessed`, `prepare_witnessed` | `successor_required`; refuse, nothing staged | `test_forarbeider_quarantine_integration` | fixed here |
-| Quarantine source identity | the engine-selected AR7a log for the repository and `publication_quarantine` (AR7b-2) | `plan_selected`, `prepare_selected`; `authorize` (`ar7_quarantine_source`); `same_source` in `_still_current` and again after `prepared_to_send`, then the send under the selected log's store lock and `unproven_at_send` after it | deny; `authorization_stale:quarantine_source:<why>`; a move during the send latches (`quarantine_source_unproven_at_send:<why>`); recovery `unknown` or `conflicting` (latch) | `test_forarbeider_quarantine_source`, `test_forarbeider_publication_source`, `test_forarbeider_source_send_race` | **fixed in simulation by AR7b-2 (see its status below); the raw AR5 `plan_witnessed`/`prepare_witnessed` still trust their caller and are no publication authority** |
+| Quarantine source identity | the engine-selected AR7a log for the repository and `publication_quarantine` (AR7b-2), and the quarantine ledger its owner-signed v2 bootstrap names (AR7b-3) | `plan_selected`, `prepare_selected`; `authorize` (`ar7_quarantine_source`); `same_source` in `_still_current` and again after `prepared_to_send`, then the send under the selected log's store lock and `unproven_at_send` after it | deny; `authorization_stale:quarantine_source:<why>`; a move during the send latches (`quarantine_source_unproven_at_send:<why>`); recovery `unknown` or `conflicting` (latch) | `test_forarbeider_quarantine_source`, `test_forarbeider_publication_source`, `test_forarbeider_source_send_race`, `test_forarbeider_ledger_identity` | **fixed in simulation by AR7b-2 and AR7b-3 (see its status below); the raw AR5 `plan_witnessed`/`prepare_witnessed` still trust their caller and are no publication authority** |
 | Anchor trust root | the request's trust root | `authorize` (`trust_root`); `_still_current` | deny; `authorization_stale:trust_root` | same | fixed here |
 | Plan, policy approvals, limits | owner signatures, trust root | `authorize` | deny | `test_forarbeider_publication_execute` | existing |
 | STOP/RESUME, latch | owner records anchored on the ledger's witness; latch anchored, a clearing only on an anchored owner RESUME | `authorize`, `_still_current`, `settle` | deny; latch; clearing `pending_anchor` | `test_forarbeider_publication_stop_resume`, `_stale_authorization`, `_forged_control_records` | #1027 and #1029 fixed here |
@@ -1608,11 +1608,46 @@ Remaining gaps, classified:
 - **Recovery.** The send keeps the exact evidence under its digest (`<workspace>/source-evidence/<digest>.json`, created once). `recover` reads only the evidence the attempt's `prepared_to_send` record names and reports `source_authority`: `verified` when the selected log's current history holds the bound checkpoint and that checkpoint logs the bound head; `conflicting` when it contradicts it (sets the latch); `unknown` when the evidence, the log or its selection cannot be shown. The classification never changes: a publication stays a publication. Receipts, settlement and the latch are otherwise unchanged.
 - **Rotation.** A new log follows AR7b-1's procedure, then `log_source` logs the chain into it. The old log is `log_selection_log_not_selected` for new publications and for `log_source`. A publication bound to the old log recovers as `unknown` (`source_log_not_selected_now`), still published.
 - **Remaining gaps.**
-  - The quarantine ledger id is fixed by the log's opening entry (#1056), written with the witness key the owner approved for the log, not by an owner signature. Whoever holds that key before the first `log_source` chooses the chain. Closing it needs the owner to approve the chain id: a bootstrap v2 field or a registry column.
+  - ~~The quarantine ledger id is fixed by the log's opening entry (#1056), written with the witness key the owner approved for the log, not by an owner signature.~~ Closed in simulation by AR7b-3 (below): the owner-signed bootstrap v2 names the ledger.
   - The registry is only as reviewed as the engine's merge process (AR7b-1), and the shipped trust root is empty (D6/D11).
   - A witness-key holder can still advance the source log outside `log_source` (#1057). That denies every later publication and never admits another chain. If it happens during a send, the send stands and the latch is set (the race above).
   - Recovery's `verified` covers only commits sealed by this gate; older evidence is `unknown`.
   - #1040, #1046, ledger v2, AR8, ADR-0028 and `sync.yml` are untouched.
+
+**AR7b-3 status: the owner approves the quarantine ledger a source log speaks for (#1056).** Which chain the selected source log includes is fixed by the owner-signed bootstrap, not by the witness-signed opening entry. Simulation only. The shipped registry and trust root stay empty; no flag is enabled; no other family is migrated.
+
+- **Red at `a3d5c002`** (main after #1055), paths A and B, genuine owner and witness `ssh-keygen` signatures and real Git authorities. Two genuine chains live under one repository and `publication_quarantine`: Q1 (the publication's own) and Q2 (another ledger id, same witness and root). On a freshly selected log with only its genesis pinned, the witness key holder:
+  - ran the engine's own `log_source` with Q2 first: it logged Q2's opening;
+  - or signed Q2's opening entry and moved the pin itself, with no engine writer.
+  In both cases, the gate then bound publications to Q2: the remote received a publication from Q2. 4 failed (`red-main-a3d5c002.log`).
+- **Owner authority.** `LogBootstrapV2` (`witness-log-bootstrap/2`, `schema_version` 2) is v1 plus `quarantine_ledger_id`. It is signed by the owner in the same log namespace, which the trust root grants to the owner role only, and it is kept in canonical bytes. For `publication_quarantine` the ledger id is mandatory; for every other purpose it is absent. `parse_bootstrap` reads either version by its `bootstrap_version` discriminator, and `extra="forbid"` plus the canonical-bytes check refuse a v1 record with a ledger added, v2 content under the v1 label and an unknown version.
+- **Identity contract.** `require_selected` returns the selected bootstrap's version and its `quarantine_ledger_id`. `owner_ledger` requires a v2 bootstrap (`source_log_bootstrap_not_v2`) and the offered chain's ledger id to equal the one it names (`quarantine_ledger_not_the_bootstraps`). Only then are the entries recomputed, under the bootstrap's ledger id. One gate (`_logged_chain`) serves plan, prepare, authorize, the `_still_current` check, the final pre-send check and the post-send proof, and `log_source` checks the same identity before it takes a lock or writes. A valid chain under any other ledger id is refused, however consistent its signatures, checkpoint, root and pin are. Neither a caller, a witness entry nor a witness signature can override the bootstrap.
+- **Migration contract.** A v2 bootstrap is another record, so its `log_id` is never a v1 log's (`test_v1_and_v2_are_never_one_record`). Nothing is reinterpreted, migrated or accepted twice. Rotation is owner-approved and ordered:
+  1. the owner signs the v2 bootstrap;
+  2. the witness bootstraps its pin (genesis);
+  3. one reviewed engine change maps the repository and purpose to the new `log_id` and pins the registry digest;
+  4. `log_source` logs the chain into it.
+  Until step 3, the v2 log is `log_selection_log_not_selected`. A v1 log stays verifiable by AR7a and selectable by AR7b-1, but `log_source`, every publication gate and recovery refuse it (`source_log_bootstrap_not_v2`). From step 3 on, the old log is `log_not_selected`. The production registry and trust root remain empty.
+- **Recovery.** A published commit stays published after a rotation. `source_authority` is `verified` only under a selected v2 log whose bootstrap names the bound ledger, whose history holds the bound checkpoint and whose checkpoint logs the bound head. A binding naming another ledger is `conflicting` (`source_ledger_not_the_bootstraps`). A v1 selection is `unknown` (`source_log_bootstrap_not_v2`), never `verified`.
+- **Preserved.** The source checkpoint store lock through the send, the post-send `unproven_at_send` latch, exactly-once, Q1/Q2 inclusion and binding equality: the race tests run on v2 logs unchanged.
+- **Tests.** `test_forarbeider_ledger_identity` (A/B). It covers:
+  - a valid owner-approved ledger;
+  - the wrong ledger with valid signatures;
+  - a swapped opening entry;
+  - a bootstrap whose ledger was altered, or which the witness signed;
+  - a quarantine bootstrap without a ledger;
+  - v1 offered to the v2 gate;
+  - a v2 log signed but not registered;
+  - v1-to-v2 rotation;
+  - the selected v2 log after a restart (a spawned interpreter);
+  - recovery: verified, conflicting, and unknown under v1;
+  - concurrent writers for Q1 and Q2;
+  - a crashed opening retried.
+  A same-ledger-id fork with as many records still exercises the root-only guard.
+- **Remaining gaps.**
+  - The witness key holder can still advance the selected log with junk (#1057). That denies every later publication and never admits another chain.
+  - The owner's approval of the ledger is only as good as the owner key and the reviewed registry (D6/D11).
+  - #1040, #1046, #1057, ledger v2, AR8, ADR-0028 and `sync.yml` are untouched.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

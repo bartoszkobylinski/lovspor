@@ -18,7 +18,11 @@ from lovspor.forarbeider import policy_trust, witness_checkpoint, witness_log_re
 from lovspor.forarbeider.policy_trust import LOG_NAMESPACE
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint import TrustedLog
-from lovspor.forarbeider.witness_checkpoint_models import AuthorityLocator, LogBootstrap, log_id_of
+from lovspor.forarbeider.witness_checkpoint_models import (
+    AuthorityLocator,
+    log_id_of,
+    parse_bootstrap,
+)
 from tests.unit.forarbeider_authorization_support import sign
 from tests.unit.forarbeider_checkpoint_support import REF, World, make_authority
 
@@ -52,7 +56,7 @@ def install(build: Build) -> None:
 
 
 def log_id(log: TrustedLog) -> str:
-    return log_id_of(LogBootstrap.model_validate_json(log.bootstrap))
+    return log_id_of(parse_bootstrap(log.bootstrap))
 
 
 def another_log(world: World, name: str, **update: Any) -> TrustedLog:
