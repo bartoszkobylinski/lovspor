@@ -1649,6 +1649,90 @@ Remaining gaps, classified:
   - The owner's approval of the ledger is only as good as the owner key and the reviewed registry (D6/D11).
   - #1040, #1046, #1057, ledger v2, AR8, ADR-0028 and `sync.yml` are untouched.
 
+**AR7c-1 status: an independent, fail-closed GitHub protection verifier (#1046).** A read-only verifier judges recorded GitHub REST responses against the reviewed §9.7 configuration. Its verdict cannot be `verified` today, because GitHub does not show bypass lists to a reader that cannot write. Simulation only: no ruleset is changed, no credential exists, no flag is enabled, and the authorization check `ar7_repository_settings` stays `unavailable`.
+
+- **Red at `d6b4c84d`.** Main has no verifier. `ar7_repository_settings` is a constant `unavailable` (`repository_settings_unverified_ar7_pending`), and `PublicationSettings.source` is `unverified_ar7_pending`. The new tests fail at collection (`ModuleNotFoundError: lovspor.forarbeider.github_protection`).
+- **What must be protected, and how.**
+
+  | Ref | Operation | Requirement |
+  |---|---|---|
+  | `refs/heads/main` | force-push | `main_no_force_push` |
+  | `refs/heads/main` | deletion | `main_no_deletion` |
+  | `refs/heads/main` | history rewrite | `main_linear_history`, plus no force-push |
+  | `refs/heads/main` | unsigned commits | `main_signed_commits` |
+  | `refs/heads/main` | update by anyone but the reviewed writers | `main_writers_restricted` |
+  | `refs/tags/forarbeider-attestation-<commit>` | move or replace | `tag_no_update` |
+  | `refs/tags/forarbeider-attestation-<commit>` | delete | `tag_no_deletion` |
+  | `refs/tags/forarbeider-attestation-<commit>` | create, by the publisher | `tag_runner_can_create` |
+
+  `releases/<digest>.sig` is a file in `main`'s tree, so `main`'s history rules protect it. The AR7a witness authority refs stay local, and nothing here replaces them.
+- **Effective rules model** (`github_protection_rules`):
+  - Only an `active` ruleset counts; `evaluate` and `disabled` count for nothing.
+  - The ruleset's target must be the ref's kind. A branch rule never protects a tag.
+  - The ruleset must come from this repository, or from its organization with a provable repository condition.
+  - Its `ref_name` conditions must provably cover every target ref.
+  - An operation is forbidden when one such ruleset carries the rule with no bypass actor at all. GitHub aggregates rulesets, so a looser ruleset beside it does not weaken it.
+  - Whether a bypass in one ruleset escapes another is undocumented. Every actor listed on any `update` ruleset of `main` is therefore assumed able to write, and that set must lie within the reviewed writers. The runner App must have mode `always` on all of them.
+  - For `main`, a ruleset counts only when `GET /rules/branches/main`, which reports active rules only, reports its rule too. A disagreement leaves `main` `unknown`.
+- **Patterns** (`github_protection_refs`). GitHub matches with `fnmatch` and `FNM_PATHNAME`. Coverage is accepted only for these forms; any other glob is unproven:
+  - `~ALL`, branches only;
+  - `~DEFAULT_BRANCH`, with an observed default branch `main`;
+  - the exact ref;
+  - a literal prefix of `refs/tags/forarbeider-attestation-` and one final `*` (which does not cross `/`) or `**`.
+
+  An exclude is harmless only when it provably reaches none of the protected refs.
+- **Evidence and verdict.**
+  - The reader (`github_protection_reader`) issues only GET requests on paths built from the expectation, and records each response raw. The reader App's token grant is recorded without the token.
+  - The verifier parses the bodies itself. Paths it did not ask for are ignored, and there is no field through which a caller supplies a verdict. `require_verified` recomputes the verdict from an observation.
+  - Each requirement is `pass`, `fail` or `unknown`. The verdict is `unsafe` on any fail and `verified` only when everything passed with nothing missing or contradictory. Anything else is `incomplete`. The verdict model refuses a status that does not follow from its requirements.
+  - These things deny:
+    - missing responses, non-`200` responses and missing fields;
+    - a full first page (`per_page=100`);
+    - a ruleset whose list entry and detail differ;
+    - an effective rule without its `ruleset_id`, or from an unlisted ruleset;
+    - an unreadable ruleset;
+    - inaccessible organization rulesets;
+    - a stale observation (over 120 s), or a ruleset updated after it.
+- **Identity and credentials.**
+  - The repository must match by numeric id, full name, owner type, default branch and archive state.
+  - The runner installation must match by id, App id and slug, with exactly `contents: write, metadata: read`, on exactly this one repository, not suspended.
+  - On path A there must be no write deploy key, and no `DeployKey` bypass actor. A `DeployKey` actor's `actor_id` is `null`, meaning every deploy key.
+  - The reader must be the reviewed reader App, never the runner. Every permission in its token grant must be `read`.
+- **Recheck boundary and TOCTOU.**
+  - A verdict holds for one observation: `valid_until` is at most 120 s after it, and `configuration_sha256` names what was judged.
+  - `recheck` refuses `verified` when the configuration changed or the new observation is not newer. A check made before a ruleset change therefore never vouches for a publication after it.
+  - The boundary is one recheck immediately before the publication mutation and one after it. Those are the AR4 authorize and post-send points; they are not wired in this PR.
+  - Open risks:
+    - the window between the last recheck and the push;
+    - any GitHub administrator, who can change rules or bypass lists at any moment. No claim is made against one.
+- **The missing guarantee (architectural decision required).**
+  - GitHub returns `bypass_actors` only to a caller with write access to the ruleset ("Get a repository ruleset"). Changing rulesets needs Administration: write.
+  - A reader that cannot change configuration therefore cannot prove who may bypass R-integrity or the tag rules. `independent_bypass_evidence` is `unknown` in every observation, and a bypass list in a read-only reader's observation is not trusted either.
+  - The best possible verdict, the §9.7 configuration as the owner sees it, passes every other requirement and is `incomplete`. No flag lifts this.
+
+  Options for the owner:
+  - **(a)** An owner-held, write-capable read job in a separate environment, never on the runner, publishing an owner-signed observation that the engine verifies by signature. It weakens "the inspecting credential cannot change configuration" to "it is held only by the owner, who can change configuration anyway".
+  - **(b)** The runner App's own `current_user_can_bypass` (`never`) on every protecting ruleset. It proves that the runner cannot bypass. It does not prove that nobody else can, and it comes from the runner's own credential.
+  - **(c)** Keep production denied until GitHub exposes bypass lists to read-only callers.
+- **Also beyond any GitHub read** (listed on every verdict):
+  - that GitHub enforces what its API reports;
+  - that an `Integration` actor id is the App id (§9.7 [A, verify]);
+  - that a tag `update` rule blocks moving a tag, which needs a disposable-repository probe;
+  - collaborators and visibility, which are not in this slice;
+  - path B's machine identity, which is `unknown`.
+- **Tests:** `test_forarbeider_github_protection.py`, on fixtures in GitHub's REST shapes (`forarbeider_github_protection_support.py`). There is no constant pass: each case mutates one field of the §9.7 configuration.
+- **Sabotage:** 21 of 21 mutants killed, covering:
+  - bypass and union semantics;
+  - enforcement, target and source;
+  - effective rules;
+  - patterns and excludes;
+  - staleness and recheck;
+  - list against detail;
+  - pagination;
+  - reader permissions, repository id and runner permissions;
+  - deploy keys and tag creation.
+- **Production blockers unchanged:** `ar7_repository_settings` stays `unavailable`; AR5 production witnesses, #1040, #1057, AR8, ADR-0028 and `sync.yml` are untouched.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).
