@@ -73,6 +73,14 @@ RequirementName = Literal[
     "tag_no_deletion",
     "tag_runner_can_create",
     "deploy_keys",
+    # AR7c-2: the signed observation's own requirements.
+    "evidence_signature",
+    "evidence_canonical",
+    "evidence_scope",
+    "observer_privilege",
+    "evidence_window",
+    "evidence_anchor",
+    "send_recheck",
 ]
 REQUIREMENTS: Final[tuple[RequirementName, ...]] = (
     "observation_complete",

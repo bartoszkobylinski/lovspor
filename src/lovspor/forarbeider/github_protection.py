@@ -248,6 +248,16 @@ def _judges(now: datetime) -> tuple[Judge, ...]:
     )
 
 
+#: The requirements only a read-only reader's own observation is judged by.
+READER_ONLY: Final = frozenset({"reader_read_only", "independent_bypass_evidence"})
+
+
+def rule_requirements(facts: Facts, now: datetime) -> tuple[Requirement, ...]:
+    """Every AR7c-1 requirement but the reader's own two, for evidence another party read."""
+    judged = (judge(facts) for judge in _judges(now))
+    return tuple(requirement for requirement in judged if requirement.name not in READER_ONLY)
+
+
 def verify(
     observation: Observation, expectation: ProtectionExpectation, now: datetime
 ) -> ProtectionVerdict:
