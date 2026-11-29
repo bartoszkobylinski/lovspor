@@ -107,6 +107,7 @@ def test_the_header_of_another_act_is_refused() -> None:
         ("Innst. O. nr. 30 (2002-2003)", False),
         ("Innst. S. nr. 30 (2001-2002)", False),
         ("Besl. O. nr. 30 (2001-2002)", False),
+        ("Tillegg til Innst. O. nr. 30 (2001-2002)", False),
     ],
 )
 def test_a_hint_names_the_innst_o_exactly(henvisning: str, hit: bool) -> None:
@@ -142,6 +143,7 @@ def test_the_typed_odelsting_vedtak_is_read() -> None:
         (URL.replace("beso-200102-045", "beso-200102-046"), False),
         (URL.replace("/2001-2002/", "/2002-2003/"), False),
         (URL.replace("Odelstinget", "Lagtinget"), False),
+        (URL.replace("beso-200102-045", "beso-200203-045"), False),
         ("//www.stortinget.no/no/elsewhere/beso-200102-045/", False),
     ],
 )

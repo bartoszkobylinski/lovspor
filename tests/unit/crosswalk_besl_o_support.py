@@ -12,6 +12,11 @@ from tests.unit.crosswalk_support import API, EKSPORT, NS, document, saker, tar_
 D = "\u2013"
 LINK = "//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Odelstinget"
 ACTS = {
+    "LOV-2001-12-21-112": (
+        "lti/2001/nl-20011221-112.xml",
+        f"Ot.prp.nr.1 (2001{D}2002), Innst.O.nr.3 (2001{D}2002), "
+        f"Besl.O.nr.15 (2001{D}2002) og Besl.O.nr.28 (2001{D}2002).",
+    ),
     "LOV-2002-06-07-18": (
         "lti/2002/nl-20020607-018.xml",
         f"Ot.prp.nr.35 (2001{D}2002), Innst.O.nr.30 (2001{D}2002) og Besl.O.nr.45 (2001{D}2002).",
@@ -39,6 +44,7 @@ ACTS = {
 }
 LAWS = sorted(ACTS)
 EXPECTED = {
+    "LOV-2001-12-21-112": ("ambiguous", "multiple_candidates", None),
     "LOV-2002-06-07-18": ("attested", None, 23063),
     "LOV-2005-12-09-107": ("ambiguous", "multiple_candidates", None),
     "LOV-2003-05-23-34": ("unresolved", "case_not_found", None),

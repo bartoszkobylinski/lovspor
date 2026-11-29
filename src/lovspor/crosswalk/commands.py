@@ -192,6 +192,23 @@ def build_command(
         raise typer.Exit(code=1) from error
 
 
+@crosswalk_app.command("build-research")
+def build_research_command(
+    cache: _ReadCache,
+    output: Annotated[Path, typer.Option("--output", help="New JSONL file; never overwritten.")],
+    producer_commit: Annotated[
+        str | None, typer.Option("--producer-commit", help="Defaults to this checkout's HEAD.")
+    ] = None,
+) -> None:
+    """Research only (E18): also Besl. O. chains, schema 2.0.0-research; a --besl-o capture."""
+    try:
+        options = BuildOptions(producer_commit=producer_commit or engine_commit(), besl_o=True)
+        typer.echo(build_impl(cache, output, options))
+    except LovsporError as error:
+        typer.echo(f"refused: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+
 MAX_APPROVAL_BYTES = 64 * 1024
 
 
