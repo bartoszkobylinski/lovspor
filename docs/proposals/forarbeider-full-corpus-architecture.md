@@ -1763,7 +1763,12 @@ Remaining gaps, classified:
 
     A crash before step 4 leaves the evidence unanchored, and unanchored evidence never verifies.
 - **Trust model and verifier** (`github_observation.verify_signed`). Every requirement must pass:
-  - `evidence_signature`: a key the engine-pinned root lists for the observation namespace, valid and not revoked when the reading ended;
+  - `evidence_signature`: a key the engine-pinned root lists for the observation namespace, valid and not revoked when the reading ended, **and bound to the expected observer App**. Three things are kept apart:
+    - the observer **role**, which any observation key has;
+    - the approved observer **identity**, the reviewed App in the expectation;
+    - the authorized signing **key**, one whose principal in the engine-pinned trust root is `observer-app-<that App id>`, or `observer-app-<id>.<label>` for another key of the same App (rotation; the root refuses a principal listed twice).
+
+    The binding is read only from the pinned root, never from the evidence, a runtime lookup or the witness store. A key bound to another App, or to none (`observer-app-<id>x`, `test-observer`), signs nothing for this observer. Before the review fix any observation key verified for any observer. The fixed case is evidence declaring observer B, signed with observer A's genuine key and anchored correctly: at `98fe7c94` it was `verified`, also from a fresh interpreter (`red-identity.log`);
   - `evidence_canonical`;
   - `evidence_scope`: the repository id and name, the reviewed observer App (never the runner), the refs, and ruleset identities equal to those in the raw responses;
   - `observer_privilege`: the scope is exactly the minimum, the recorded grant agrees, and every bypass list was shown and understood. An unknown actor type, or an actor without an id, refuses;
@@ -1783,6 +1788,7 @@ Remaining gaps, classified:
   - No selected log gives `unknown`, so the verdict is `incomplete`, which is production today. A timestamp or nonce alone is never taken for ordering.
 - **Recheck boundary and TOCTOU.**
   - Just before the publication mutation, the runner's own read-only observation must show the same rulesets and effective rules as the evidence, bypass lists aside (a read-only reader is not shown them). `rules_sha256` compares them, and a change since the capture denies.
+  - **The send observation has no provenance.** `Judging.send` is an `Observation` the caller hands in. Nothing proves GitHub produced it or when, so a caller can substitute any consistent read-only observation, an earlier copy included, and `send_recheck` passes. It protects an honest engine from rules changed after the capture, not against a dishonest caller. Every verdict lists `send_recheck_observation_has_no_provenance_until_authorization_integration`. The authorization integration must make this read itself, inside authorization, through the engine's own read-only GET transport and credential, and bind the attempt to it. It must never take the read from a caller.
   - What stays open:
     - the window between that recheck and the push;
     - a bypass-only edit, which a read-only reader cannot see unless `updated_at` moves;
@@ -1818,6 +1824,31 @@ Remaining gaps, classified:
   - rules changed between capture and send, a missing or stale send read;
   - rotation, revocation, an unpinned root;
   - no supplied verdict.
+- **Review fix: observer identity binding.** `test_forarbeider_github_observer_identity.py` covers:
+  - the correct observer and key;
+  - B signed by A;
+  - two approved observers, each with its own key;
+  - the expected identity against the declared one;
+  - a rotated key;
+  - unbound and lookalike principals;
+  - a revoked or expired bound key;
+  - the bound key under another namespace;
+  - another installation of the right App;
+  - a fresh interpreter with the genuine anchor;
+  - the send provenance gap.
+
+  Sabotage killed 9 of 9 mutants:
+  - binding unchecked;
+  - bound to the declared App instead of the expected one;
+  - an unbound key accepted;
+  - the key comparison removed;
+  - any principal binding;
+  - no rotation suffix;
+  - an unanchored binding;
+  - the provenance gap unnamed;
+  - the send digest ignored.
+
+  "Verification skipped when the key entry exists" was also killed. The earlier AR7c-2 mutants were rerun: 16 killed, and the other two now apply to code that no longer exists.
 - **Sabotage:** 17 of 18 mutants killed. They covered:
   - the signature, an unpinned root, canonical bytes;
   - scope (repository id, ruleset identities), privilege (scope, grant, hidden bypass);
@@ -1834,6 +1865,8 @@ Remaining gaps, classified:
   - The AR7b-1 import boundary test now also admits the observer anchor.
 - **Remaining gaps:**
   - the observer's deployment, App and keys, which are owner acts;
+  - the owner adopting the `observer-app-<id>` principal binding (D6/D11). The shipped root has no observer key;
+  - a provenance-bound send read inside authorization;
   - wiring into AR4 authorization, after independent review: `ar7_repository_settings` stays `unavailable`;
   - the disposable-repository probe of tag `update` semantics;
   - the `Integration` id being the App id;

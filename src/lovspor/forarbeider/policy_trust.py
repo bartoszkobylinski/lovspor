@@ -25,7 +25,8 @@ crosswalk approval uses (``ssh-keygen -Y``, #792, #840):
   countersigns control-plane anchors and witness-log checkpoints), or, since
   AR7c-2, the protection observer's key (``lovspor-forarbeider-protection-observation``:
   the owner-operated job, off the runner, that signs GitHub protection
-  evidence), and carries
+  evidence; its principal, ``observer-app-<app id>[.<label>]``, binds the key to
+  one observer App), and carries
   a UTC validity window. A key holding both roles, a wildcard principal, an
   entry without a window, any other option or a key listed twice refuses the
   whole root;

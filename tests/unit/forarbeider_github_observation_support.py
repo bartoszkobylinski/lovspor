@@ -72,31 +72,54 @@ OBSERVER_REF = "refs/heads/witness/github-protection"
 GRANT_SCOPE = {"administration": "write", "metadata": "read"}
 
 
-def observer_config() -> dict[str, Any]:
+def observer_config(app: AppIdentity = OBSERVER) -> dict[str, Any]:
     """AR7c-1's §9.7 configuration, read by the observer's write-scoped token."""
     config = safe_config()
     config["grant"]["permissions"] = dict(GRANT_SCOPE)
     config["reader_app"] = {
-        "id": OBSERVER.app_id,
-        "slug": OBSERVER.slug,
+        "id": app.app_id,
+        "slug": app.slug,
         "name": "lovspor protection observer",
     }
     return config
 
 
-def observation_expectation() -> ObservationExpectation:
-    return ObservationExpectation(protection=expectation(), observer=OBSERVER)
+def observation_expectation(app: AppIdentity = OBSERVER) -> ObservationExpectation:
+    return ObservationExpectation(protection=expectation(reader_app_id=app.app_id), observer=app)
+
+
+#: A second observer App the owner also approved, with its own key (observer A).
+OTHER_OBSERVER = AppIdentity(
+    app_id=READER_APP_ID + 50, slug="lovspor-protection-observer-2", installation_id=77_000_202
+)
+
+
+def principal_of(app: AppIdentity) -> str:
+    """The trust-root principal that binds an observer key to one observer App."""
+    return f"observer-app-{app.app_id}"
 
 
 @dataclass
 class ObserverRig:
-    """The observer's keys, its selected log, and the engine build that selects it."""
+    """The observer's keys, its selected log, and the engine build that selects it.
+
+    Keys, all genuine and all in one trust root:
+
+    - ``observer``: observer B's key, principal ``observer-app-<B>``;
+    - ``rotated``: B's next key, principal ``observer-app-<B>.rotated``;
+    - ``other``: observer A's key, principal ``observer-app-<A>``;
+    - ``unbound``: an observation key whose principal names no App;
+    - ``lookalike``: principal ``observer-app-<B>x``, which names no App either.
+    """
 
     tmp: Path
     owner: Key
     observer: Key
     witness: Key
     rotated: Key
+    other: Key
+    unbound: Key
+    lookalike: Key
     root: TrustRoot
     anchor: Witnessing
     build: Build
@@ -104,7 +127,7 @@ class ObserverRig:
 
     @property
     def signer(self) -> KeySigner:
-        return KeySigner("test-observer", self.observer)
+        return KeySigner(principal_of(OBSERVER), self.observer)
 
     @property
     def witness_signer(self) -> KeySigner:
@@ -115,36 +138,58 @@ class ObserverRig:
         return self.anchor._replace(store=CheckpointStore(self.anchor.store.location), at=moment)
 
 
-def _lines(owner: Key, observer: Key, witness: Key, rotated: Key) -> list[str]:
+def _lines(keys: dict[str, Key], windows: dict[str, tuple[str, str]]) -> list[str]:
+    def line(principal: str, name: str, namespaces: str) -> str:
+        return signer_line(principal, keys[name], namespaces, windows.get(name))
+
     return [
-        signer_line("test-owner", owner, f"{POLICY_NAMESPACE},{LOG_NAMESPACE}"),
-        signer_line("test-observer", observer, OBSERVATION_NAMESPACE),
-        signer_line("test-observer-witness", witness, f"{ANCHOR_NAMESPACE},{CHECKPOINT_NAMESPACE}"),
-        signer_line("test-observer-2", rotated, OBSERVATION_NAMESPACE),
+        line("test-owner", "owner", f"{POLICY_NAMESPACE},{LOG_NAMESPACE}"),
+        line(principal_of(OBSERVER), "observer", OBSERVATION_NAMESPACE),
+        line("test-observer-witness", "witness", f"{ANCHOR_NAMESPACE},{CHECKPOINT_NAMESPACE}"),
+        line(f"{principal_of(OBSERVER)}.rotated", "observer2", OBSERVATION_NAMESPACE),
+        line(principal_of(OTHER_OBSERVER), "other", OBSERVATION_NAMESPACE),
+        line("test-observer-unbound", "unbound", OBSERVATION_NAMESPACE),
+        line(f"{principal_of(OBSERVER)}x", "lookalike", OBSERVATION_NAMESPACE),
     ]
 
 
-def make_observer(tmp: Path, revoked: tuple[Key, ...] = (), repository: str = REPO) -> ObserverRig:
-    keys = tmp / "keys"
-    owner, observer, witness, rotated = (
-        new_key(keys, n) for n in ("owner", "observer", "witness", "observer2")
-    )
-    root = trust_root(tmp / "root", _lines(owner, observer, witness, rotated), revoked)
+def make_observer(
+    tmp: Path,
+    revoked: tuple[str, ...] = (),
+    repository: str = REPO,
+    windows: dict[str, tuple[str, str]] | None = None,
+) -> ObserverRig:
+    names = ("owner", "observer", "witness", "observer2", "other", "unbound", "lookalike")
+    keys = {name: new_key(tmp / "keys", name) for name in names}
+    lines = _lines(keys, windows or {})
+    root = trust_root(tmp / "root", lines, tuple(keys[name] for name in revoked))
     bare = make_authority(tmp / "authority" / "observer.git")
     approved = LogBootstrap(
         repository=repository,
         purpose=ANCHOR_PURPOSE,
         nonce=sha256(f"observer:{tmp}".encode()).hexdigest(),
-        witness_keys=(key_fingerprint(witness),),
+        witness_keys=(key_fingerprint(keys["witness"]),),
         authority=AuthorityLocator(remote=str(bare), ref=OBSERVER_REF),
     )
     raw = canonical_text(approved).encode()
-    log = TrustedLog(raw, ssh_sign(owner, raw, LOG_NAMESPACE), root)
+    log = TrustedLog(raw, ssh_sign(keys["owner"], raw, LOG_NAMESPACE), root)
     (tmp / "store").mkdir(mode=0o700)
     anchor = Witnessing(log, CheckpointStore(tmp / "store"), OBSERVED)
     line = (repository, ANCHOR_PURPOSE, log_id_of(approved))
     build = write_build(tmp / "engine", registry_bytes(line), root.sha256)
-    rig = ObserverRig(tmp, owner, observer, witness, rotated, root, anchor, build, revoked)
+    rig = ObserverRig(
+        tmp,
+        keys["owner"],
+        keys["observer"],
+        keys["witness"],
+        keys["observer2"],
+        keys["other"],
+        keys["unbound"],
+        keys["lookalike"],
+        root,
+        anchor,
+        build,
+    )
     assert witness_checkpoint.bootstrap(anchor, rig.witness_signer).status == "bootstrapped"
     return rig
 
@@ -155,9 +200,10 @@ def observe_once(
     end: datetime = OBSERVED,
     signer: KeySigner | None = None,
     sequence: int | None = None,
+    app: AppIdentity = OBSERVER,
 ) -> tuple[ProtectionEvidence, SignedEvidence]:
-    """One observer pass up to signing; not yet announced."""
-    config = config or observer_config()
+    """One observer pass up to signing, as observer ``app``; not yet announced."""
+    config = config or observer_config(app)
     table = responses(config)
 
     def get(path: str) -> tuple[int, Any]:
@@ -167,7 +213,7 @@ def observe_once(
         sequence or next_sequence(rig.at(end)),
         sha256(f"{end}:{sequence}".encode()).hexdigest(),
     )
-    evidence = capture(observation_expectation(), (get, config["grant"]), Clock(end), numbering)
+    evidence = capture(observation_expectation(app), (get, config["grant"]), Clock(end), numbering)
     return evidence, sign(evidence, signer or rig.signer)
 
 

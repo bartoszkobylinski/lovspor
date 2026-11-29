@@ -94,6 +94,7 @@ SIGNED_BEYOND: Final[tuple[str, ...]] = (
     "the_signature_proves_what_the_observer_reported_not_what_github_enforced",
     "github_administrator_can_change_rules_and_bypass_after_the_observation",
     "rules_changed_between_the_send_recheck_and_the_push",
+    "send_recheck_observation_has_no_provenance_until_authorization_integration",
     "the_observer_clock_dates_the_evidence_only_the_anchor_orders_it",
     "integration_actor_id_is_the_app_id_assumed_per_section_9_7",
     "tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe",

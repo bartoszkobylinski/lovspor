@@ -587,7 +587,9 @@ def test_a_send_read_older_than_the_capture_does_not_count(rig: ObserverRig) -> 
 def test_a_rotated_observer_key_signs_the_next_evidence(rig: ObserverRig) -> None:
     publish_once(rig)
     evidence, signed = publish_once(
-        rig, end=OBSERVED + timedelta(seconds=60), signer=KeySigner("test-observer-2", rig.rotated)
+        rig,
+        end=OBSERVED + timedelta(seconds=60),
+        signer=KeySigner("observer-app-rotated", rig.rotated),
     )
 
     assert verify_signed(judging(rig, signed, evidence)).status == "verified"

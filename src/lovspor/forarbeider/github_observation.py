@@ -8,7 +8,18 @@ verdict is ``verified`` only when every requirement passes.
 
 - ``evidence_signature``: a key the engine-pinned trust root lists for
   :data:`~lovspor.forarbeider.policy_trust.OBSERVATION_NAMESPACE` signed exactly
-  these bytes, valid and not revoked at the time the reading ended;
+  these bytes, valid and not revoked at the time the reading ended, **and** the
+  key is bound to the expected observer App. Three things stay distinct here:
+
+  - the observer *role*, which any observation key has;
+  - the approved observer *identity*, the reviewed App in the expectation;
+  - the authorized signing *key*, a key whose reviewed trust-root principal
+    is ``observer-app-<that App's id>``, optionally with a ``.<label>`` suffix
+    for rotation.
+
+  The binding comes from the engine-pinned trust root, never from the
+  evidence, a runtime lookup or the witness store. A key whose principal names
+  another App, or no App, signs nothing for this observer;
 - ``evidence_canonical``: the bytes are the record's canonical form;
 - ``evidence_scope``: the reviewed repository (id and name), the reviewed
   observer App (never the runner), the reviewed refs, and ruleset identities
@@ -38,6 +49,17 @@ made just before the publication mutation, must show the same rulesets and
 effective rules, bypass lists aside, which a read-only reader is not shown.
 A change since the capture denies.
 
+**The send observation has no provenance.** ``Judging.send`` is an
+:class:`~lovspor.forarbeider.github_protection_models.Observation` the caller
+hands in. Nothing proves that GitHub produced it, or when: a caller can supply
+any consistent read-only observation, such as a copy of an earlier read, and
+``send_recheck`` passes. It guards an honest engine against rules that
+changed after the capture, not a dishonest caller, and every verdict names
+that gap. Future authorization integration must read it itself, inside
+authorization, through the engine's own read-only GET transport and
+credential, never from a caller, and bind the attempt to that read. Until
+then ``ar7_repository_settings`` stays ``unavailable``.
+
 What stays open, and is named on every verdict:
 
 - a change between that recheck and the push;
@@ -48,9 +70,10 @@ Nothing here accepts a verdict from a caller. :func:`require_signed_verified`
 recomputes the verdict from the signed bytes.
 """
 
+import re
 from datetime import datetime, timedelta
 from hashlib import sha256
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pydantic import ValidationError
 
@@ -91,6 +114,11 @@ from lovspor.forarbeider.witness_checkpoint import Witnessing
 from lovspor.forarbeider.witness_checkpoint_models import Checkpoint
 from lovspor.forarbeider.witness_log_registry import require_selected
 
+#: The reviewed binding of an observation key to one observer App: the key's
+#: principal in the engine-pinned trust root, ``observer-app-<app id>``, or with a
+#: ``.<label>`` suffix for another key of the same App (rotation).
+OBSERVER_PRINCIPAL: Final = re.compile(r"^observer-app-([1-9][0-9]{0,18})(?:\.[a-z0-9-]{1,32})?$")
+
 
 class SignedEvidence(NamedTuple):
     """The evidence's exact bytes and the observer's detached signature over them."""
@@ -120,13 +148,27 @@ def _not(name: RequirementName, status: str, *reasons: str) -> Requirement:
     return Requirement(name=name, status=status, reasons=reasons)  # type: ignore[arg-type]
 
 
+def bound_app(principal: str) -> int | None:
+    """The observer App a trust-root principal binds its key to; ``None`` for no App."""
+    match = OBSERVER_PRINCIPAL.fullmatch(principal)
+    return int(match.group(1)) if match else None
+
+
 def signature(judging: Judging, evidence: ProtectionEvidence) -> Requirement:
+    """A key the pinned root lists for observations, bound by its principal to the expected App."""
     name: RequirementName = "evidence_signature"
     if judging.root.origin != "engine_pinned":
         return _not(name, "unknown", "trust root not engine-pinned")
     signed = SignedBytes(judging.signed.data, judging.signed.signature)
     check = check_signature(judging.root, signed, OBSERVATION_NAMESPACE, evidence.ended_at)
-    return _pass(name) if check.verified else _not(name, "fail", check.reason)
+    if not check.verified or check.entry is None:
+        return _not(name, "fail", check.reason)
+    bound, expected = bound_app(check.entry.principal), judging.expectation.observer.app_id
+    if bound is None:
+        return _not(name, "fail", "signing key is bound to no observer App")
+    if bound != expected:
+        return _not(name, "fail", f"signing key bound to observer-app-{bound}, not {expected}")
+    return _pass(name)
 
 
 def canonical(judging: Judging, evidence: ProtectionEvidence) -> Requirement:
