@@ -333,3 +333,13 @@ def test_a_member_whose_header_cannot_be_read_stays_a_candidate(tmp_path: Path) 
         m.name for m in read_lovtidend_members(archive, ["LOV-2008-01-11-2"])["LOV-2008-01-11-2"]
     ]
     assert names == ["lti/2008/nl-20080111-002.xml", "lti/2008/sf-20080111-0002.xml"]
+
+
+def test_a_member_naming_another_act_stays_for_the_identity_check(tmp_path: Path) -> None:
+    """Not a regulation: the mismatch must stay visible (study-52 reports it)."""
+    other = _document("LOV-2012-01-27-8", "Lovvedtak 1 (2011\u20132012).")
+    archive = _archive(tmp_path / "a.tar.bz2", {"lti/2012/nl-20120127-009.xml": other})
+    found = read_lovtidend_members(archive, ["LOV-2012-01-27-9"])["LOV-2012-01-27-9"]
+    assert [m.name for m in found] == ["lti/2012/nl-20120127-009.xml"]
+    with pytest.raises(ParseError, match="identity mismatch"):
+        parse_law_publication(found[0])

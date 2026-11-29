@@ -87,18 +87,20 @@ def _read_member(tar: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     return handle.read()
 
 
-def _declares_another_document(law_id: str, body: bytes) -> bool:
-    """A readable header naming another document (#1059); an unreadable one stays a candidate.
+def _declares_another_kind(body: bytes) -> bool:
+    """A readable header naming a document that is not an act (#1059).
 
     The member prefix does not say which kind a document is: `sf-20080111-0002` is
-    FOR-2008-01-11-2, while some acts are published as `sf-` members.
+    FOR-2008-01-11-2, while some acts are published as `sf-` members. Only another
+    kind is dropped: a member naming another LOV id stays, so the identity check
+    still reports the mismatch, and an unreadable header stays a candidate.
     """
     try:
         root = etree.fromstring(body, parser=safe_parser())
     except etree.XMLSyntaxError:
         return False
     declared = _header_value(root, "legacyID")
-    return bool(declared) and declared != law_id
+    return bool(declared) and not declared.startswith("LOV-")
 
 
 def read_lovtidend_member(archive: Path, law_id: str) -> LovtidendMember | None:
@@ -139,7 +141,7 @@ def read_lovtidend_members(
         law_id: tuple(
             LovtidendMember(law_id, name, body, sha256(body).hexdigest())
             for name, body in found[law_id]
-            if not _declares_another_document(law_id, body)
+            if not _declares_another_kind(body)
         )
         for law_id in patterns
     }
