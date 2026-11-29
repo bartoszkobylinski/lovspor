@@ -23,6 +23,7 @@ from lovspor.crosswalk.contract import (
     require_release_schema,
 )
 from lovspor.crosswalk.errors import CrosswalkError
+from tests.unit.cli_output import said
 from tests.unit.crosswalk_besl_o_support import EXPECTED, LAWS, mock_besl_o_scenario
 from tests.unit.crosswalk_support import COMMIT, PRODUCER, FakeClock
 
@@ -135,4 +136,5 @@ def test_the_default_build_command_has_no_research_switch() -> None:
     result = CliRunner().invoke(
         app, ["ops", "crosswalk", "build", "--help"], env={"COLUMNS": "200"}
     )
-    assert result.exit_code == 0 and "--besl-o" not in result.output
+    assert result.exit_code == 0 and said("--producer-commit", result.output)
+    assert not said("--besl-o", result.output)
