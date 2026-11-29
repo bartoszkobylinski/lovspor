@@ -1733,6 +1733,146 @@ Remaining gaps, classified:
   - deploy keys and tag creation.
 - **Production blockers unchanged:** `ar7_repository_settings` stays `unavailable`; AR5 production witnesses, #1040, #1057, AR8, ADR-0028 and `sync.yml` are untouched.
 
+**AR7c-2 status: owner-signed GitHub protection evidence closes AR7c-1's bypass gap, in simulation (#1046).** An observer the owner operates, apart from the publishing runner, reads complete rulesets, bypass lists included. It signs what it read in a namespace of its own and anchors each evidence in its own engine-selected witness log. A verifier then judges the signed bytes with AR7c-1's rules. Simulation only: the shipped trust root and log registry stay empty, so production has no observer key and no anchor and is never `verified`. No ruleset is changed, `ar7_repository_settings` stays `unavailable`, and no flag is enabled.
+
+- **Red at `a0d9fd7a`.**
+  - The trust root refuses an observer entry ("an entry must hold exactly one role").
+  - AR7c-1 judges the §9.7 configuration as the owner reads it `incomplete`, with only `independent_bypass_evidence` unknown.
+  - The AR7c-2 tests fail at collection.
+- **The missing evidence, and why an observer.** GitHub returns `bypass_actors` only to a caller with write access to the ruleset. The publishing runner must never hold such a credential, and AR7c-1's reader is read-only by contract. So the evidence has to come from somewhere else. Its trust boundary is the observer's signing key and its anchor log, not the runner.
+- **Observer contract** (`github_observer`, `github_observation_models`).
+  - **Credential:** a GitHub App installation token with exactly `administration: write, metadata: read` on the publication repository: the minimum that shows bypass lists. It is used for GET only, through AR7c-1's reader. It is another App than the runner's, which keeps exactly `contents: write, metadata: read`.
+  - **Keys:**
+    - a signing key with the trust-root role `protection_observer`, alone in namespace `lovspor-forarbeider-protection-observation`. An entry that adds any other namespace is refused, so it is never the owner's policy key, the bot's or a witness's;
+    - a witness key named in its log's owner-signed bootstrap.
+  - **Evidence** (`github-protection-evidence/1`):
+    - `repository` and `repository_id`;
+    - `checked_refs`;
+    - `rulesets` (id, name, target, source, include and exclude patterns, `updated_at`);
+    - the raw `observation` (every REST response, bypass lists included);
+    - `started_at` and `ended_at`, at most 120 s apart;
+    - `observer` (App id, slug, installation id) and `credential_scope`;
+    - `nonce`, `sequence`.
+
+    Its digest is the SHA-256 of the canonical bytes. A token-shaped key (`token`, `access_token`, `authorization`, `private_key`, …) or value (`ghs_`, `ghp_`, `github_pat_`, a PEM private key) refuses the record.
+  - **One pass:**
+    1. read;
+    2. build the evidence with sequence = the pinned sequence + 1;
+    3. sign;
+    4. `advance` its log with the evidence digest (AR7a compare-and-swap).
+
+    A crash before step 4 leaves the evidence unanchored, and unanchored evidence never verifies.
+- **Trust model and verifier** (`github_observation.verify_signed`). Every requirement must pass:
+  - `evidence_signature`: a key the engine-pinned root lists for the observation namespace, valid and not revoked when the reading ended, **and bound to the expected observer App**. Three things are kept apart:
+    - the observer **role**, which any observation key has;
+    - the approved observer **identity**, the reviewed App in the expectation;
+    - the authorized signing **key**, one whose principal in the engine-pinned trust root is `observer-app-<that App id>`, or `observer-app-<id>.<label>` for another key of the same App (rotation; the root refuses a principal listed twice).
+
+    The binding is read only from the pinned root, never from the evidence, a runtime lookup or the witness store. A key bound to another App, or to none (`observer-app-<id>x`, `test-observer`), signs nothing for this observer. Before the review fix any observation key verified for any observer. The fixed case is evidence declaring observer B, signed with observer A's genuine key and anchored correctly: at `98fe7c94` it was `verified`, also from a fresh interpreter (`red-identity.log`);
+  - `evidence_canonical`;
+  - `evidence_scope`: the repository id and name, the reviewed observer App (never the runner), the refs, and ruleset identities equal to those in the raw responses;
+  - `observer_privilege`: the scope is exactly the minimum, the recorded grant agrees, and every bypass list was shown and understood. An unknown actor type, or an actor without an id, refuses;
+  - `evidence_window`: 120 s;
+  - `evidence_anchor`;
+  - AR7c-1's rule requirements on the signed raw responses;
+  - `send_recheck`.
+
+  No input carries a result: `Judging` holds the signed bytes, the root, the expectation, the anchor, the send observation and the time, and `require_signed_verified` recomputes the verdict. **A signature proves what the observer reported, not what GitHub enforced.**
+- **The durable anchor.**
+  - The engine registry selects the observer's log for (repository, `github_protection`) (AR7b-1). Its pin lives in an authority outside the runner (AR7a).
+  - The pinned checkpoint must carry the evidence's sequence with its digest as entry:
+    - an older sequence is superseded, which is replay or rollback;
+    - the same sequence with another digest is equivocation;
+    - a later sequence is not anchored yet.
+  - A store rolled back after a restart makes AR7a refuse the log.
+  - No selected log gives `unknown`, so the verdict is `incomplete`, which is production today. A timestamp or nonce alone is never taken for ordering.
+- **Recheck boundary and TOCTOU.**
+  - Just before the publication mutation, the runner's own read-only observation must show the same rulesets and effective rules as the evidence, bypass lists aside (a read-only reader is not shown them). `rules_sha256` compares them, and a change since the capture denies.
+  - **The send observation has no provenance.** `Judging.send` is an `Observation` the caller hands in. Nothing proves GitHub produced it or when, so a caller can substitute any consistent read-only observation, an earlier copy included, and `send_recheck` passes. It protects an honest engine from rules changed after the capture, not against a dishonest caller. Every verdict lists `send_recheck_observation_has_no_provenance_until_authorization_integration`. The authorization integration must make this read itself, inside authorization, through the engine's own read-only GET transport and credential, and bind the attempt to it. It must never take the read from a caller.
+  - What stays open:
+    - the window between that recheck and the push;
+    - a bypass-only edit, which a read-only reader cannot see unless `updated_at` moves;
+    - any GitHub administrator at any time.
+
+    No claim is made against an administrator.
+- **Operational boundary (owner acts, none performed here).**
+  - **Isolation:** the observer runs on owner-controlled infrastructure. It never shares the runner's host, user, filesystem, environment, CI secrets or GitHub App. Its token and keys never reach the runner. The runner receives only the signed evidence bytes and the signature.
+  - **Privilege:** the observer App is installed on the publication repository only, with Administration: write and Metadata: read. It is configured for GET-only use, a contract the reader enforces in code. It is not a bypass actor anywhere: AR7c-1 refuses any `Integration` bypass beyond the runner on R-writers.
+  - **Rotation:** add the new observer key to the trust root with a validity window (one owner-merged change, with the root digest), switch the observer, then revoke the old key. Evidence keeps verifying only under a key valid at its `ended_at`, and is anchored by sequence regardless of key.
+  - **Revocation and compromise:**
+    - revoke the key in `revoked-keys`; every evidence signed with it stops verifying;
+    - uninstall or rotate the observer App;
+    - rotate the observer log's witness key, or select a new log by the AR7b-1 rotation, if the anchor key is suspect;
+    - treat every publication since the compromise as unverified until AR8 re-audits.
+
+    A compromised observer can sign false evidence. The defences are the owner's monitoring and AR8, not this verifier.
+- **Tests:** `test_forarbeider_github_observation.py`: real `ssh-keygen` signatures, a bare Git authority, GitHub-shaped bodies. The cases:
+  - valid evidence verifies, also in a spawned interpreter;
+  - a forged observer;
+  - a wrong key role or namespace;
+  - a bypass list changed after signing, or re-signed;
+  - non-canonical or malformed bytes;
+  - another repository, either in the evidence or in the raw responses;
+  - ruleset identities that disagree with the raw responses;
+  - another observer App;
+  - an observer that is the runner;
+  - replay, rollback after restart, equivocation, unannounced evidence, no anchor, an unselected or foreign anchor;
+  - expiry, a missing page, an unreadable detail;
+  - an under- or over-privileged observer, a contradicting grant;
+  - unknown bypass identities;
+  - token scrubbing;
+  - rules changed between capture and send, a missing or stale send read;
+  - rotation, revocation, an unpinned root;
+  - no supplied verdict.
+- **Review fix: observer identity binding.** `test_forarbeider_github_observer_identity.py` covers:
+  - the correct observer and key;
+  - B signed by A;
+  - two approved observers, each with its own key;
+  - the expected identity against the declared one;
+  - a rotated key;
+  - unbound and lookalike principals;
+  - a revoked or expired bound key;
+  - the bound key under another namespace;
+  - another installation of the right App;
+  - a fresh interpreter with the genuine anchor;
+  - the send provenance gap.
+
+  Sabotage killed 9 of 9 mutants:
+  - binding unchecked;
+  - bound to the declared App instead of the expected one;
+  - an unbound key accepted;
+  - the key comparison removed;
+  - any principal binding;
+  - no rotation suffix;
+  - an unanchored binding;
+  - the provenance gap unnamed;
+  - the send digest ignored.
+
+  "Verification skipped when the key entry exists" was also killed. The earlier AR7c-2 mutants were rerun: 16 killed, and the other two now apply to code that no longer exists.
+- **Sabotage:** 17 of 18 mutants killed. They covered:
+  - the signature, an unpinned root, canonical bytes;
+  - scope (repository id, ruleset identities), privilege (scope, grant, hidden bypass);
+  - the window;
+  - the anchor (none, sequence only, superseded, foreign repository);
+  - the send recheck (digest, freshness);
+  - secret scrubbing;
+  - an observer namespace folded into the owner role.
+
+  The survivor, "the observer may be the runner", was an unreachable duplicate. The reader-is-observer check and AR7c-1's reader-is-not-runner check already enforce the invariant, so the duplicate was removed. AR7c-1's 21 mutants were rerun on the changed rules and all are still killed.
+- **Changes outside the new modules:**
+  - `policy_trust` gains the `protection_observer` role. The shipped files are unchanged, and so is their digest.
+  - AR7c-1 exposes `rule_requirements` and `rules_sha256`, and an unread ruleset list now leaves the rule requirements `unknown` instead of `fail`.
+  - The AR7b-1 import boundary test now also admits the observer anchor.
+- **Remaining gaps:**
+  - the observer's deployment, App and keys, which are owner acts;
+  - the owner adopting the `observer-app-<id>` principal binding (D6/D11). The shipped root has no observer key;
+  - a provenance-bound send read inside authorization;
+  - wiring into AR4 authorization, after independent review: `ar7_repository_settings` stays `unavailable`;
+  - the disposable-repository probe of tag `update` semantics;
+  - the `Integration` id being the App id;
+  - collaborators and visibility;
+  - path B identity.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).

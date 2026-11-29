@@ -112,7 +112,7 @@ def forbidden(facts: Facts, name: RequirementName, rule_type: str, target: Targe
         proving = [i for i in proving if _effective(facts, i, rule_type)]
     if proving:
         return _pass(name, tuple(proving))
-    if any(bypass_of(r) is None for r in candidates) or facts.unreadable or candidates:
+    if any(bypass_of(r) is None for r in candidates) or facts.gaps or candidates:
         return _unknown_or_bypassed(facts, name, candidates, target)
     return _not(name, "fail", f"no active {rule_type} rule covers {target.prefix}")
 
@@ -121,12 +121,12 @@ def _unknown_or_bypassed(
     facts: Facts, name: RequirementName, candidates: list[dict[str, Any]], target: Target
 ) -> Requirement:
     bypassed = [r for r in candidates if bypass_of(r)]
-    if bypassed and not facts.unreadable and all(bypass_of(r) is not None for r in candidates):
+    if bypassed and not facts.gaps and all(bypass_of(r) is not None for r in candidates):
         actors = sorted(
             {f"{a.actor_type}:{a.actor_id}" for r in bypassed for a, _ in bypass_of(r) or ()}
         )
         return _not(name, "fail", *(f"bypass actor {actor}" for actor in actors))
-    reasons = [f"ruleset {i} not readable" for i in facts.unreadable]
+    reasons = list(facts.gaps)
     reasons += [
         f"ruleset {r['id']}: bypass actors not shown" for r in candidates if bypass_of(r) is None
     ]
@@ -168,7 +168,7 @@ def writers_restricted(facts: Facts) -> Requirement:
     candidates = [r for r in facts.rulesets if applies(facts, r, target) and _rule(r, "update")]
     updating = [r for r in candidates if _effective(facts, r["id"], "update")]
     if not updating:
-        if facts.unreadable or candidates:
+        if facts.gaps or candidates:
             return _not(name, "unknown", "no update ruleset is both readable and effective")
         return _not(name, "fail", "updates to main are not restricted")
     if any(bypass_of(r) is None for r in updating):
@@ -192,6 +192,8 @@ def tag_creation(facts: Facts) -> Requirement:
     name: RequirementName = "tag_runner_can_create"
     blocking = [r for r in facts.rulesets if r.get("target") == "tag" and _rule(r, "creation")]
     blocking = [r for r in blocking if r.get("enforcement") == "active"]
+    if facts.gaps:
+        return _not(name, "unknown", *facts.gaps)
     if any(bypass_of(r) is None for r in blocking):
         return _not(name, "unknown", "bypass actors of a creation ruleset not shown")
     if blocking and not publishers(facts) <= (_always_everywhere(blocking) or frozenset()):

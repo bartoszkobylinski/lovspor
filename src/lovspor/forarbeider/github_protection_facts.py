@@ -84,6 +84,13 @@ class Facts:
     reader_grant: dict[str, Any] | None = None
     missing: list[str] = field(default_factory=list)
     contradictions: list[str] = field(default_factory=list)
+    listed: bool = False
+
+    @property
+    def gaps(self) -> list[str]:
+        """Why the set of rulesets may be incomplete: no list, or details that could not be read."""
+        unlisted = [] if self.listed else ["ruleset list not read"]
+        return unlisted + [f"ruleset {i} not readable" for i in self.unreadable]
 
     def body(self, path: str, kind: type) -> Any:
         """The JSON body read at ``path``, when it is a ``200`` of ``kind``; else missing."""
@@ -124,6 +131,7 @@ def _page(facts: Facts, path: str) -> list[dict[str, Any]] | None:
 
 def _read_rulesets(facts: Facts) -> None:
     listed = _page(facts, rulesets_path(facts.expectation))
+    facts.listed = listed is not None
     for entry in listed or []:
         ruleset_id = entry.get("id") if isinstance(entry, dict) else None
         if not isinstance(ruleset_id, int):
@@ -189,12 +197,16 @@ def summary(ruleset: dict[str, Any]) -> RulesetSummary:
     )
 
 
-def _strip(value: Any) -> Any:
+def _strip(value: Any, drop: frozenset[str] = VOLATILE) -> Any:
     if isinstance(value, dict):
-        return {k: _strip(v) for k, v in sorted(value.items()) if k not in VOLATILE}
+        return {k: _strip(v, drop) for k, v in sorted(value.items()) if k not in drop}
     if isinstance(value, list):
-        return [_strip(item) for item in value]
+        return [_strip(item, drop) for item in value]
     return value
+
+
+#: What a reader without write access is not shown, besides the volatile fields.
+BYPASS_FIELDS: Final = VOLATILE | {"bypass_actors"}
 
 
 def configuration_sha256(facts: Facts) -> str:
@@ -221,3 +233,18 @@ def instant(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def rules_sha256(facts: Facts) -> str:
+    """The digest of the rulesets and effective rules as any reader is shown them.
+
+    Bypass lists and volatile fields are left out, so an owner-signed
+    observation and a later read-only one of an unchanged configuration agree.
+    """
+    normalized = {
+        "rulesets": sorted(facts.rulesets, key=lambda ruleset: ruleset["id"]),
+        "unreadable": sorted(facts.unreadable),
+        "effective": facts.effective,
+    }
+    text = json.dumps(_strip(normalized, BYPASS_FIELDS), sort_keys=True, separators=(",", ":"))
+    return sha256(text.encode()).hexdigest()
