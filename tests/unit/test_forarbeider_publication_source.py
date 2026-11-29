@@ -24,6 +24,7 @@ from lovspor.forarbeider import (
     publication_source,
     witness_checkpoint,
 )
+from lovspor.forarbeider.control_plane_anchor import AnchorAuthority
 from lovspor.forarbeider.control_plane_witness import OfflineAnchorWitness
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.publication_authorize import (
@@ -60,7 +61,12 @@ from lovspor.forarbeider.quarantine_succession_models import document_sha256
 from lovspor.forarbeider.release_quarantine import EMPTY_LEDGER, merge
 from lovspor.forarbeider.release_quarantine_run import ExceptionMaterial
 from lovspor.forarbeider.witness_checkpoint import CheckpointStore, Witnessing
-from lovspor.forarbeider.witness_checkpoint_models import LogBootstrap, log_id_of
+from lovspor.forarbeider.witness_checkpoint_models import (
+    LogBootstrap,
+    LogBootstrapV2,
+    log_id_of,
+    parse_bootstrap,
+)
 from lovspor.forarbeider.witness_log_registry import require_selected
 from tests.unit.forarbeider_execution_support import (
     NOW,
@@ -126,8 +132,8 @@ def another_log(chosen: Rig, name: str, **fields: str) -> Witnessing:
     return found
 
 
-def _bootstrap(witnessing: Witnessing) -> LogBootstrap:
-    return LogBootstrap.model_validate_json(witnessing.log.bootstrap)
+def _bootstrap(witnessing: Witnessing) -> LogBootstrap | LogBootstrapV2:
+    return parse_bootstrap(witnessing.log.bootstrap)
 
 
 def authorized(chosen: Rig, environment: Any) -> Any:
@@ -200,8 +206,9 @@ def test_the_inclusion_proof_is_the_root_over_every_record_in_order(rig: Rig) ->
 
 
 def test_q2_under_another_ledger_id_never_sends(rig: Rig) -> None:
+    """AR7b-3: the selected bootstrap names Q1's ledger; Q2's id is refused before any root."""
     guarded(rig)
-    denied(rig, "quarantine_source_not_the_logs", quarantine=foreign_of(rig))
+    denied(rig, "quarantine_ledger_not_the_bootstraps", quarantine=foreign_of(rig))
 
 
 def test_a_caller_switched_witness_fork_never_sends(rig: Rig) -> None:
@@ -638,9 +645,21 @@ def test_bind_source_names_the_check_time_free_binding(rig: Rig) -> None:
 
 
 def test_a_substitute_with_as_many_records_never_sends(rig: Rig) -> None:
-    """Q2 holds one record too, so only the root (not the count) tells it from Q1."""
+    """A fork under Q1's own ledger id holds one other record: only the root tells it from Q1.
+
+    The witness store and the chain are copied before X; the fork appends
+    another finding and is anchored on the copied witness, so AR5 verifies it
+    and its ledger id is the one the owner approved.
+    """
+    assert rig.quarantine is not None
+    fork = rig.tmp / "same-id-fork"
+    shutil.copytree(rig.tmp / "witness", fork / "witness")
+    shutil.copytree(rig.quarantine.store.root, fork / "quarantine")
     guarded(rig)
-    substitute = foreign_of(rig)
+    switched = OfflineAnchorWitness(fork / "witness", KeySigner(WITNESS, rig.witness_key))
+    substitute = WitnessedSource(
+        QuarantineStore(fork / "quarantine", rig.quarantine.store.ledger_id), (policy_bytes(),)
+    )
     finding = batch_finding(rig).model_copy(update={"code": "parse_failed"})
     wanted = SuccessionRequest(
         repository=rig.inputs.settings.repository,
@@ -650,9 +669,15 @@ def test_a_substitute_with_as_many_records_never_sends(rig: Rig) -> None:
         policy=None,
         at=NOW,
     )
-    assert append_successor(substitute.store, wanted, authority_of(rig)).status == "appended"
+    on_fork = AnchorAuthority(switched, rig.root, NOW)
+    assert append_successor(substitute.store, wanted, on_fork).status == "appended"
 
-    denied(rig, "quarantine_source_not_the_logs", quarantine=substitute)
+    denied(
+        rig,
+        "quarantine_source_not_the_logs",
+        anchoring=rig.anchoring(witness=switched),
+        quarantine=substitute,
+    )
 
 
 def test_a_log_the_registry_selects_for_another_purpose_never_sends(rig: Rig) -> None:

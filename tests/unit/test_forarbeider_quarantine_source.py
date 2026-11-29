@@ -177,7 +177,7 @@ def test_a_foreign_chain_that_quarantines_nothing_never_sends(publisher: Rig) ->
 
     assert outcome.status == "denied"
     assert reasons_of(outcome, "ar5_quarantine_anchor") == ()  # AR5 verifies Q2 completely
-    assert reasons_of(outcome, "ar7_quarantine_source") == ("quarantine_source_not_the_logs",)
+    assert reasons_of(outcome, "ar7_quarantine_source") == ("quarantine_ledger_not_the_bootstraps",)
     assert remote_unchanged(publisher, github)
 
 
@@ -220,7 +220,7 @@ def test_a_batch_is_never_prepared_from_a_foreign_chain(sender: Rig) -> None:
             preparation_of(sender), witnessing, sender.source_log, (sender.source, work)
         )
 
-    assert raised.value.detail == "quarantine_source:quarantine_source_not_the_logs"
+    assert raised.value.detail == "quarantine_source:quarantine_ledger_not_the_bootstraps"
     assert list(work.iterdir()) == []
 
 
@@ -240,7 +240,7 @@ def test_the_raw_ar5_preparation_still_trusts_its_caller(sender: Rig) -> None:
 
     assert prepared.status == "halted"  # past the AR5 quarantine claim; no rows to prepare
     assert outcome.status == "denied"
-    assert reasons_of(outcome, "ar7_quarantine_source") == ("quarantine_source_not_the_logs",)
+    assert reasons_of(outcome, "ar7_quarantine_source") == ("quarantine_ledger_not_the_bootstraps",)
     assert remote_unchanged(sender, github)
 
 
@@ -256,7 +256,8 @@ def selected_planning(chain: ChainRig) -> tuple[Any, Any]:
     ]
     root = make_root(chain.tmp / "selected-root", lines, ())
     authority = chain.authority(root=root)
-    source_log = make_source_log(chain.tmp, root, (chain.keys.owner, chain.witness_key), REPOSITORY)
+    keys = (chain.keys.owner, chain.witness_key)
+    source_log = make_source_log(chain.tmp, root, keys, REPOSITORY, ledger_id=chain.store.ledger_id)
     return authority, source_log
 
 
@@ -275,7 +276,7 @@ def test_a_foreign_chain_never_plans_what_the_publications_chain_quarantines(
         plan_selected(request_of(store), substitute, held, source_log)
 
     assert own.status == "planned"
-    assert raised.value.detail == "quarantine_source:quarantine_source_not_the_logs"
+    assert raised.value.detail == "quarantine_source:quarantine_ledger_not_the_bootstraps"
 
 
 # --- why a binding of identifiers alone would be a sham guard (#1037) ----------------------------

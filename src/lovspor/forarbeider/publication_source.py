@@ -13,14 +13,22 @@ owner-approved log, whose AR7a checkpoint is the one its independent authority
 pins. Nothing the request names (a witness, a directory, a chain, a pin) is
 authority. The selected log must be judged under the request's own trust root.
 
-**Inclusion.** The log's entry 0 opens it for one chain (repository and ledger
+**Ledger identity (AR7b-3, #1056).** Which chain the selected log speaks for
+is the owner's: its v2 bootstrap, signed by the owner, names one
+``quarantine_ledger_id`` (:func:`owner_ledger`). A v1 log names none and is
+``source_log_bootstrap_not_v2``; a chain under any other id is
+``quarantine_ledger_not_the_bootstraps``, before any root is compared. The
+witness-signed opening entry no longer chooses it: the entries are recomputed
+under the bootstrap's ledger id.
+
+**Inclusion.** The log's entry 0 opens it for that chain (repository and ledger
 id); entry ``k`` is the digest of the chain's ``k``-th stored succession record
 (:func:`~lovspor.forarbeider.publication_source_models.source_entries`). The
 chain is the selected source only when the pinned checkpoint's root is the
 root over exactly those entries and its sequence counts exactly them. So:
 
-- a chain under another ledger id, or on another store with other records, is
-  ``quarantine_source_not_the_logs``;
+- a chain on another store with other records, or a log opened for another
+  ledger, is ``quarantine_source_not_the_logs``;
 - a chain or witness rolled back behind the log is ``quarantine_source_behind_log``;
 - a record the log does not hold yet is ``quarantine_source_unlogged``: the
   writer logs it (:func:`log_source`) before anything publishes from it;
@@ -113,7 +121,12 @@ from lovspor.forarbeider.quarantine_succession_models import succession_bytes
 from lovspor.forarbeider.release_quarantine_run import QuarantineRequest
 from lovspor.forarbeider.version_release_models import PolicyReference, digest_of
 from lovspor.forarbeider.witness_checkpoint import Witnessing
-from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, checkpoint_digest
+from lovspor.forarbeider.witness_checkpoint_models import (
+    BOOTSTRAP_V2_VERSION,
+    Checkpoint,
+    LogBootstrapV2,
+    checkpoint_digest,
+)
 from lovspor.forarbeider.witness_log_registry import SelectedCheckpoint, require_selected, select
 
 if TYPE_CHECKING:
@@ -162,6 +175,26 @@ def _selected(source_log: Witnessing, repository: str) -> SelectedCheckpoint:
     return selected
 
 
+def owner_ledger(identity: tuple[str, str | None], ledger_id: str) -> str:
+    """The ledger the selected log's owner-signed bootstrap names, when ``ledger_id`` is it.
+
+    ``identity`` is the bootstrap's version and its ``quarantine_ledger_id``.
+    Only a v2 bootstrap names a ledger (#1056): a v1 log, whose ledger only a
+    witness-signed opening entry fixes, never satisfies this gate, and a chain
+    under any other id is refused however consistent its own signatures, its
+    checkpoint and its root are.
+
+    Raises:
+        ForarbeiderRefusedError: ``release_not_eligible: quarantine_source:<why>``.
+    """
+    version, approved = identity
+    if version != BOOTSTRAP_V2_VERSION:
+        raise _refused("source_log_bootstrap_not_v2")
+    if approved is None or ledger_id != approved:
+        raise _refused("quarantine_ledger_not_the_bootstraps")
+    return approved
+
+
 def _inclusion(selected: SelectedCheckpoint, entries: tuple[str, ...]) -> None:
     """The pinned checkpoint logs exactly ``entries``, from genesis: nothing more, nothing else."""
     pinned, history = selected.checkpoint, selected.history
@@ -194,6 +227,8 @@ def _logged_chain(
     selected = _selected(source_log, repository)
     if source_log.log.root.sha256 != trust_root_sha256:
         raise _refused("source_trust_root_not_the_requests")
+    identity = (selected.bootstrap_version, selected.quarantine_ledger_id)
+    ledger_id = owner_ledger(identity, source.store.ledger_id)
     try:
         records = publication_ledger.entries(_chain(source.store))
     except ForarbeiderRefusedError as error:
@@ -202,7 +237,7 @@ def _logged_chain(
     moved = head is not None and records[-1:] != (succession_bytes(head),)
     if len(records) != verified.sequence or moved:
         raise _refused("quarantine_source_moved")
-    _inclusion(selected, source_entries(repository, source.store.ledger_id, records))
+    _inclusion(selected, source_entries(repository, ledger_id, records))
     return _Logged(selected, records)
 
 
@@ -443,22 +478,30 @@ def log_source(
             ``corpus_locked: ledger`` while a send or another writer holds the chain.
     """
     repository, authority = held
-    verdict = select(source_log)
-    if not verdict.authoritative or verdict.bootstrap is None:
-        raise _refused(f"log_selection_{verdict.status}")
-    if verdict.bootstrap.purpose != SOURCE_PURPOSE:
-        raise _refused("source_log_purpose_not_quarantine")
-    if verdict.bootstrap.repository != repository:
-        raise _refused("source_log_not_the_repositorys")
     store = source.store
+    ledger_id = _writable(source_log, repository, store.ledger_id)
     with publication_ledger.ledger_lock(_chain(store)):
         try:
             read_quarantine(store, repository, authority, policies_of(*source.policies))
             records = publication_ledger.entries(_chain(store))
         except ForarbeiderRefusedError as error:
             raise _refused(error.detail) from error
-        entries = source_entries(repository, store.ledger_id, records)
+        entries = source_entries(repository, ledger_id, records)
         return _logged(source_log, signer, entries)
+
+
+def _writable(source_log: Witnessing, repository: str, ledger_id: str) -> str:
+    """The selected log's owner-approved ledger, before the writer touches anything."""
+    verdict = select(source_log)
+    bootstrap = verdict.bootstrap
+    if not verdict.authoritative or bootstrap is None:
+        raise _refused(f"log_selection_{verdict.status}")
+    if bootstrap.purpose != SOURCE_PURPOSE:
+        raise _refused("source_log_purpose_not_quarantine")
+    if bootstrap.repository != repository:
+        raise _refused("source_log_not_the_repositorys")
+    approved = bootstrap.quarantine_ledger_id if isinstance(bootstrap, LogBootstrapV2) else None
+    return owner_ledger((bootstrap.bootstrap_version, approved), ledger_id)
 
 
 def _logged(source_log: Witnessing, signer: Signer, entries: tuple[str, ...]) -> LoggedSource:
@@ -542,7 +585,23 @@ def source_authority(
         return "unknown", (error.detail.removeprefix("quarantine_source:"),)
     if selected.log_id != binding.log_id:
         return "unknown", ("source_log_not_selected_now",)
-    return _logged_at(selected.history, binding)
+    owners = _owners_standing(selected, binding)
+    return owners if owners is not None else _logged_at(selected.history, binding)
+
+
+def _owners_standing(
+    selected: SelectedCheckpoint, binding: PublicationSourceBinding
+) -> tuple[SourceAuthority, tuple[str, ...]] | None:
+    """Whether the selected log's v2 bootstrap names the bound ledger; ``None`` when it does.
+
+    A v1 log names no ledger: what it once logged is ``unknown`` under this gate,
+    never ``verified``.
+    """
+    if selected.bootstrap_version != BOOTSTRAP_V2_VERSION:
+        return "unknown", ("source_log_bootstrap_not_v2",)
+    if binding.quarantine_ledger_id != selected.quarantine_ledger_id:
+        return "conflicting", ("source_ledger_not_the_bootstraps",)
+    return None
 
 
 def _logged_at(

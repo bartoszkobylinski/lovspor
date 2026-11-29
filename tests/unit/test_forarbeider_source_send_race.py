@@ -27,7 +27,7 @@ from lovspor.forarbeider.publication_execute import execute
 from lovspor.forarbeider.publication_remote_recovery import recover
 from lovspor.forarbeider.publication_source import source_authority
 from lovspor.forarbeider.witness_checkpoint import Witnessing
-from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, LogBootstrap, successor
+from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, parse_bootstrap, successor
 from tests.unit.forarbeider_execution_support import WITNESS, KeySigner, Rig, make_rig
 from tests.unit.test_forarbeider_quarantine_integration import environment_of
 
@@ -63,7 +63,7 @@ def _pinned(chosen: Rig) -> Checkpoint | None:
 
 
 def _authority(chosen: Rig) -> Path:
-    bootstrap = LogBootstrap.model_validate_json(_log(chosen).log.bootstrap)
+    bootstrap = parse_bootstrap(_log(chosen).log.bootstrap)
     return Path(bootstrap.authority.remote)
 
 
