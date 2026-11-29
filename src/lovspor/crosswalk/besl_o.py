@@ -128,6 +128,10 @@ _CHAIN = {
     "ambiguous": ("ambiguous", "typed in saker {sak_ids}"),
     "contradicted": ("contradicted", "a case's typed Besl. O. and its link disagree"),
     "incomplete": ("unresolved", "discovery incomplete: {reason}"),
+    "unreadable": (
+        "unresolved",
+        "discovery incomplete: candidate saker not read or not parsed: {failed}",
+    ),
     "not_found": ("unresolved", "discovery not_found"),
     "no_hint": ("unresolved", "discovery no_hint: no Innst. O. of the act names a case"),
 }
@@ -137,14 +141,32 @@ def besl_o_chain(found: Entry) -> Entry:
     """The chain verdict of a Besl. O. discovery; only one confirmation attests."""
     if found["outcome"] == "discovered":
         return {"status": "attested", "reason": None, "sak_id": found["sak_ids"][0]}
-    status, text = _CHAIN[found["outcome"]]
-    detail = text.format(sak_ids=found.get("sak_ids"), reason=found.get("reason"))
+    outcome = found["outcome"]
+    if outcome == "incomplete" and found.get("reason") is None:
+        outcome = "unreadable"
+    status, text = _CHAIN[outcome]
+    detail = text.format(
+        sak_ids=found.get("sak_ids"), reason=found.get("reason"), failed=found.get("failed")
+    )
     return {"status": status, "reason": detail}
+
+
+_SEVERAL = {"status": "ambiguous", "kind": "several", "reason": "header cites several Besl. O."}
+
+
+def _several_besl_o(law: Entry) -> bool:
+    """P4: a header citing several Besl. O. and no Lovvedtak is ambiguous, never a choice."""
+    header = law.get("header", {})
+    edge = law["law_decision"]
+    return edge.get("kind") == "besl_o" and len(header.get("besl_o", [])) > 1
 
 
 def attach_besl_o(cache: Path, manifest: Manifest, laws: list[Entry]) -> None:
     """Give each single-Besl. O. act its decision edge, discovery and chain, in place."""
     for law in laws:
+        if _several_besl_o(law):
+            law["law_decision"] = _SEVERAL
+            continue
         found = besl_o_discovery(cache, manifest, law)
         if found is None:
             continue
