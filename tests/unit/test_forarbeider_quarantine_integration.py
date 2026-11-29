@@ -787,6 +787,7 @@ def _authorized(chosen: Rig, github: SimulatedGitHub) -> Any:
         chosen.workspace,
         chosen.ledger,
         chosen.quarantine,
+        chosen.source_log,
     )
     evidence = authorize(context)
     assert evidence.decision == "simulation_only", evidence.denied_by

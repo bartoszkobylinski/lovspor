@@ -171,6 +171,8 @@ class SelectionVerdict(NamedTuple):
     authoritative: bool
     pinned_consistent: bool
     checkpoint: CheckpointVerdict | None = None
+    #: The owner-approved bootstrap, once its signature verified.
+    bootstrap: LogBootstrap | None = None
 
 
 class SelectedCheckpoint(NamedTuple):
@@ -179,6 +181,11 @@ class SelectedCheckpoint(NamedTuple):
     log_id: str
     registry_sha256: str
     checkpoint: Checkpoint
+    #: The repository and purpose the registry selected this log for.
+    repository: str
+    purpose: str
+    #: The verified history, genesis first, ending at ``checkpoint``.
+    history: tuple[Checkpoint, ...]
 
 
 class _Choice(NamedTuple):
@@ -228,6 +235,7 @@ def select(witnessing: Witnessing) -> SelectionVerdict:
         owner_approved=True,
         authoritative=choice.status == "selected",
         pinned_consistent=False,
+        bootstrap=bootstrap,
     )
     return found if choice.status != "selected" else _currentness(witnessing, found)
 
@@ -251,9 +259,20 @@ def require_selected(witnessing: Witnessing) -> SelectedCheckpoint:
     verdict = select(witnessing)
     checkpoint = None if verdict.checkpoint is None else verdict.checkpoint.pinned
     complete = verdict.owner_approved and verdict.authoritative and verdict.pinned_consistent
-    log_id, registry = verdict.log_id, verdict.registry_sha256
-    if not complete or checkpoint is None or log_id is None or registry is None:
+    log_id, registry, bootstrap = verdict.log_id, verdict.registry_sha256, verdict.bootstrap
+    history = () if verdict.checkpoint is None else verdict.checkpoint.chain
+    if (
+        not complete
+        or checkpoint is None
+        or log_id is None
+        or registry is None
+        or bootstrap is None
+        or not history
+        or history[-1] != checkpoint
+    ):
         raise ForarbeiderRefusedError(
             RefusalReason.RELEASE_NOT_ELIGIBLE, f"log_selection_{verdict.status}"
         )
-    return SelectedCheckpoint(log_id, registry, checkpoint)
+    return SelectedCheckpoint(
+        log_id, registry, checkpoint, bootstrap.repository, bootstrap.purpose, history
+    )

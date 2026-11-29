@@ -162,6 +162,7 @@ def test_a_restart_rebuilds_every_input_and_still_verifies(rig: Rig) -> None:
         anchoring=rig.anchoring(root=root),
         ledger=rig.ledger,
         quarantine=rig.quarantine,
+        source_log=rig.source_log,
     )
 
     outcome = execute(request, Adapters(rig).at(NOW))

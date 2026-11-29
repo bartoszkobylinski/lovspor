@@ -28,9 +28,11 @@ from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
+    CHECKPOINT_NAMESPACE,
     CONTROL_NAMESPACE,
     INVENTORY_NAMESPACE,
     LIMITS_NAMESPACE,
+    LOG_NAMESPACE,
     POLICY_NAMESPACE,
     QUARANTINE_NAMESPACE,
     TrustRoot,
@@ -51,9 +53,9 @@ from lovspor.forarbeider.publication_prepare import PreparationRequest
 from lovspor.forarbeider.publication_quarantine import (
     WitnessedSource,
     Witnessing,
-    prepare_witnessed,
 )
 from lovspor.forarbeider.publication_sandbox import DisposableRemote, create_disposable_remote
+from lovspor.forarbeider.publication_source import prepare_selected
 from lovspor.forarbeider.quarantine_succession import QuarantineStore, initialize_quarantine
 from lovspor.forarbeider.release_contract_models import BudgetUsage, LimitsEvidence
 from lovspor.forarbeider.release_ledger import entry_bytes, plan_entry
@@ -62,6 +64,7 @@ from lovspor.forarbeider.release_limits import LimitsMaterial, LimitsRequest, ve
 from lovspor.forarbeider.release_plan import build_plan
 from lovspor.forarbeider.release_provenance import issue_provenance
 from lovspor.forarbeider.release_quarantine import EMPTY_LEDGER, quarantine_set
+from lovspor.forarbeider.witness_checkpoint import Witnessing as LogWitnessing
 from lovspor.forarbeider.workspace_identity import establish
 from lovspor.forarbeider.workspace_writer_models import LEASE
 from tests.unit.forarbeider_authorization_support import (
@@ -100,6 +103,7 @@ OWNER_KEYS = ",".join(
         CONTROL_NAMESPACE,
         INVENTORY_NAMESPACE,
         QUARANTINE_NAMESPACE,
+        LOG_NAMESPACE,
     ]
 )
 APP = AppIdentity(app_id=424242, slug="lovspor-forarbeider-synthetic", installation_id=777)
@@ -139,6 +143,8 @@ class Rig:
     ledger: BudgetLedger
     #: AR5 integration: the anchored quarantine chain the publication reads.
     quarantine: WitnessedSource | None = None
+    #: AR7b-2: the engine-selected witness log that includes the quarantine chain.
+    source_log: LogWitnessing | None = None
 
     def anchoring(self, **changes: Any) -> AnchorAuthority:
         fields: dict[str, Any] = {
@@ -162,8 +168,20 @@ class Rig:
             "anchoring": self.anchoring(),
             "ledger": self.ledger,
             "quarantine": self.quarantine,
+            "source_log": self.source_log,
         }
         return ExecutionRequest(**(fields | changes))
+
+    def log_source(self, **changes: Any) -> Any:
+        """AR7b-2: log the chain's records the selected source log lacks (the writer's step)."""
+        from tests.unit.forarbeider_source_support import logged  # noqa: PLC0415
+
+        assert self.source_log is not None and self.quarantine is not None
+        authority = AnchorAuthority(self.ledger.witness or self.witness, self.root, NOW)
+        fields: dict[str, Any] = {"witnessing": self.source_log, "source": self.quarantine}
+        fields |= changes
+        held = (self.inputs.settings.repository, authority)
+        return logged(fields["witnessing"], self.witness_key, fields["source"], held)
 
     def remote_files(self) -> dict[str, str]:
         listing = git(self.bare, "ls-tree", "-r", "main")
@@ -180,7 +198,7 @@ def _root(
     lines = [
         signer_line(OWNER, owner, OWNER_KEYS),
         signer_line(BOT, bot, BOT_NAMESPACES),
-        signer_line(WITNESS, witness, ANCHOR_NAMESPACE),
+        signer_line(WITNESS, witness, f"{ANCHOR_NAMESPACE},{CHECKPOINT_NAMESPACE}"),
     ]
     return trust_root(tmp, lines, revoked)
 
@@ -287,7 +305,8 @@ def make_rig(
         else OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
     )
     witnessing = chain_of(tmp, share, witness, root)
-    prepared = prepare_witnessed(
+    source_log = source_log_of(tmp, share, (owner, witness_key), witnessing)
+    prepared = prepare_selected(
         PreparationRequest(
             plan=sealed,
             quarantine=quarantine,
@@ -298,8 +317,8 @@ def make_rig(
             base_commit=base,
         ),
         witnessing,
-        source,
-        work,
+        source_log,
+        (source, work),
     )
     assert prepared.status == "prepared", prepared
     transaction = prepared.transaction
@@ -342,6 +361,7 @@ def make_rig(
         if share is None
         else BudgetLedger(share.ledger.root, share.ledger.ledger_id, share.witness),
         witnessing.source,
+        source_log,
     )
     anchor_rig(rig, seed=share is None, control_anchoring=share is None)
     return rig
@@ -364,6 +384,21 @@ def chain_of(
         assert share.quarantine is not None
         chain, on = share.quarantine, share.witness
     return Witnessing(chain, AnchorAuthority(on, root, NOW), REPOSITORY_OF_RIG, NOW)
+
+
+def source_log_of(
+    tmp: Path, share: "Rig | None", keys: tuple[Key, Key], witnessing: Witnessing
+) -> LogWitnessing:
+    """AR7b-2: the engine-selected log the rig's chain is logged in; a shared rig shares it."""
+    if share is not None:
+        assert share.source_log is not None
+        return share.source_log
+    from tests.unit.forarbeider_source_support import logged, make_source_log  # noqa: PLC0415
+
+    found = make_source_log(tmp, witnessing.authority.root, keys, REPOSITORY_OF_RIG)
+    held = (REPOSITORY_OF_RIG, witnessing.authority)
+    assert logged(found, keys[1], witnessing.source, held).status == "logged"
+    return found
 
 
 QUARANTINE_ID = "synthetic-quarantine"

@@ -146,6 +146,8 @@ class CheckpointVerdict(NamedTuple):
     pinned: Checkpoint | None
     head: Checkpoint | None
     pin_commit: str | None = None
+    #: The store's whole chain, genesis first; for ``verified`` it ends at the pin.
+    chain: tuple[Checkpoint, ...] = ()
 
 
 class AdvanceOutcome(NamedTuple):
@@ -459,7 +461,8 @@ def current(witnessing: Witnessing) -> CheckpointVerdict:
     if known is not None and (len(chain) <= known.sequence or chain[known.sequence] != known):
         reasons = ("known_checkpoint_not_in_history",)
         return _verdict("diverged", log, pinned)._replace(reasons=reasons, head=head)
-    return _verdict(_compare(chain, pinned.checkpoint), log, pinned)._replace(head=head)
+    found = _verdict(_compare(chain, pinned.checkpoint), log, pinned)
+    return found._replace(head=head, chain=tuple(chain))
 
 
 def require_current(witnessing: Witnessing) -> Checkpoint:

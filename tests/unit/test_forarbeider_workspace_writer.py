@@ -39,7 +39,7 @@ from lovspor.forarbeider.publication_execute import (
 from lovspor.forarbeider.publication_ledger import BudgetLedger
 from lovspor.forarbeider.publication_quarantine import WitnessedSource
 from lovspor.forarbeider.publication_sandbox import SimulatedCrash, SimulatedGitHub
-from lovspor.forarbeider.quarantine_succession import QuarantineStore, initialize_quarantine
+from lovspor.forarbeider.quarantine_succession import QuarantineStore
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
 from lovspor.forarbeider.workspace_writer_models import LEASE, SEND_MARGIN
 from tests.unit.forarbeider_execution_support import (
@@ -99,11 +99,14 @@ def other(rig: Rig, tmp_path: Path) -> Rig:
     """Another transaction (and its own workspace and identity) on ``rig``'s keys and witness."""
     found = make_rig(tmp_path / "b", "A", share=rig, one_witness=True)
     assert found.transaction.transaction_id != rig.transaction.transaction_id
-    # Its own quarantine chain, as it has its own ledger here: these tests nest one
-    # workspace's send inside another's, which one shared chain serializes (AR5).
-    store = QuarantineStore(tmp_path / "b" / "own-quarantine", "synthetic-quarantine-own")
-    repository = found.inputs.settings.repository
-    assert initialize_quarantine(store, repository, found.anchoring()).status == "verified"
+    # Its own copy of the publication's one quarantine chain (AR7b-2 selects one per
+    # repository): byte-identical evidence, logged in the selected source log, on
+    # another machine's disk. These tests nest one workspace's send inside
+    # another's, which one shared chain directory serializes (AR5).
+    assert rig.quarantine is not None
+    held = rig.quarantine.store
+    shutil.copytree(held.root, tmp_path / "b" / "own-quarantine")
+    store = QuarantineStore(tmp_path / "b" / "own-quarantine", held.ledger_id)
     return replace(found, quarantine=WitnessedSource(store, (policy_bytes(),)))
 
 

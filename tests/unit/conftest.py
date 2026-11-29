@@ -8,7 +8,28 @@ from collections.abc import Iterator
 
 import pytest
 
+from lovspor.forarbeider import policy_trust, witness_log_registry
+
 NARROW_CONSOLE_COLUMNS = "20"
+
+
+@pytest.fixture(autouse=True)
+def engine_build_restored() -> Iterator[None]:
+    """Every test starts and ends on the shipped engine build (AR7b, #1052, #1037).
+
+    A test that simulates a reviewed engine build sets the registry directory,
+    its pinned digest and the trust root's pinned digest; whatever it set is
+    put back afterwards, so no build leaks into the next test.
+    """
+    held = (
+        witness_log_registry._DIRECTORY,
+        witness_log_registry.ENGINE_LOG_REGISTRY_SHA256,
+        policy_trust.ENGINE_TRUST_ROOT_SHA256,
+    )
+    yield
+    witness_log_registry._DIRECTORY = held[0]  # type: ignore[misc]
+    witness_log_registry.ENGINE_LOG_REGISTRY_SHA256 = held[1]
+    policy_trust.ENGINE_TRUST_ROOT_SHA256 = held[2]
 
 
 @pytest.fixture(autouse=True)
