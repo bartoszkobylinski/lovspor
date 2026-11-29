@@ -87,20 +87,26 @@ def _read_member(tar: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     return handle.read()
 
 
+def _declares_another_document(law_id: str, body: bytes) -> bool:
+    """A readable header naming another document (#1059); an unreadable one stays a candidate.
+
+    The member prefix does not say which kind a document is: `sf-20080111-0002` is
+    FOR-2008-01-11-2, while some acts are published as `sf-` members.
+    """
+    try:
+        root = etree.fromstring(body, parser=safe_parser())
+    except etree.XMLSyntaxError:
+        return False
+    declared = _header_value(root, "legacyID")
+    return bool(declared) and declared != law_id
+
+
 def read_lovtidend_member(archive: Path, law_id: str) -> LovtidendMember | None:
     """Stream one act from the archive; nothing is extracted to disk."""
-    pattern = _member_pattern(law_id)
-    try:
-        with tarfile.open(archive, "r:bz2") as tar:
-            found = [m for m in tar if m.isfile() and pattern.fullmatch(m.name)]
-            if len(found) > 1:
-                raise ExtractionError(f"Several Lovtidend members claim {law_id}")
-            if not found:
-                return None
-            body = _read_member(tar, found[0])
-    except tarfile.TarError as exc:
-        raise ExtractionError(f"Unreadable Lovtidend archive: {archive.name}") from exc
-    return LovtidendMember(law_id, found[0].name, body, sha256(body).hexdigest())
+    found = read_lovtidend_members(archive, [law_id])[law_id]
+    if len(found) > 1:
+        raise ExtractionError(f"Several Lovtidend members claim {law_id}")
+    return found[0] if found else None
 
 
 def _claimants(member: tarfile.TarInfo, patterns: dict[str, re.Pattern[str]]) -> list[str]:
@@ -133,6 +139,7 @@ def read_lovtidend_members(
         law_id: tuple(
             LovtidendMember(law_id, name, body, sha256(body).hexdigest())
             for name, body in found[law_id]
+            if not _declares_another_document(law_id, body)
         )
         for law_id in patterns
     }

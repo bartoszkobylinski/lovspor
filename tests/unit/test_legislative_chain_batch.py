@@ -258,3 +258,78 @@ def test_batch_opens_archive_once_and_reads_only_requested_members(tmp_path: Pat
         second: (b"second",),
     }
     assert list(tmp_path.iterdir()) == [archive]
+
+
+# -- #1059: the prefix does not say which kind of document a member is ----------
+# In the real avd. I archives (2026-11-29) 5 `sf-` members are acts (legacyID
+# LOV-) and 1 `nl-` member is a regulation (FOR-); `sf-20080111-0002` is
+# FOR-2008-01-11-2, the same date and number as the act LOV-2008-01-11-2.
+
+
+def _regulation(for_id: str) -> bytes:
+    slug = for_id.removeprefix("FOR-")
+    return (
+        '<html lang="no"><head><title>F</title></head><body>'
+        '<header class="documentHeader"><dl>'
+        f'<dd class="legacyID">{for_id}</dd><dd class="dokid">LTI/forskrift/{slug}</dd>'
+        f'<dd class="miscInformation">Hjemmel: lov.</dd><dd class="refid">forskrift/{slug}</dd>'
+        "</dl></header><main>Forskrift.</main></body></html>"
+    ).encode()
+
+
+def _collision(tmp_path: Path) -> tuple[Path, bytes]:
+    act = _document(
+        "LOV-2008-01-11-2", "Ot.prp.nr.1 (2007\u20132008), Besl.O.nr.9 (2007\u20132008)."
+    )
+    archive = _archive(
+        tmp_path / "a.tar.bz2",
+        {
+            "lti/2008/nl-20080111-002.xml": act,
+            "lti/2008/sf-20080111-0002.xml": _regulation("FOR-2008-01-11-2"),
+        },
+    )
+    return archive, act
+
+
+def test_a_regulation_of_the_same_date_and_number_is_not_the_act(tmp_path: Path) -> None:
+    archive, act = _collision(tmp_path)
+    found = read_lovtidend_members(archive, ["LOV-2008-01-11-2"])
+    assert found["LOV-2008-01-11-2"] == (
+        LovtidendMember(
+            "LOV-2008-01-11-2", "lti/2008/nl-20080111-002.xml", act, sha256(act).hexdigest()
+        ),
+    )
+
+
+def test_the_single_reader_also_skips_the_regulation(tmp_path: Path) -> None:
+    archive, _ = _collision(tmp_path)
+    member = read_lovtidend_member(archive, "LOV-2008-01-11-2")
+    assert member is not None and member.name == "lti/2008/nl-20080111-002.xml"
+
+
+def test_an_act_published_as_a_sf_member_is_still_found(tmp_path: Path) -> None:
+    act = _document("LOV-2014-04-04-634", "Lovvedtak 1 (2013\u20132014).")
+    archive = _archive(tmp_path / "a.tar.bz2", {"lti/2014/sf-20140404-0634.xml": act})
+    found = read_lovtidend_members(archive, ["LOV-2014-04-04-634"])
+    assert [m.name for m in found["LOV-2014-04-04-634"]] == ["lti/2014/sf-20140404-0634.xml"]
+
+
+def test_a_regulation_under_a_nl_name_is_not_an_act(tmp_path: Path) -> None:
+    archive = _archive(
+        tmp_path / "a.tar.bz2", {"lti/2022/nl-20221021-085.xml": _regulation("FOR-2022-10-21-85")}
+    )
+    assert read_lovtidend_members(archive, ["LOV-2022-10-21-85"])["LOV-2022-10-21-85"] == ()
+    assert read_lovtidend_member(archive, "LOV-2022-10-21-85") is None
+
+
+def test_a_member_whose_header_cannot_be_read_stays_a_candidate(tmp_path: Path) -> None:
+    """Fail closed: only a readable header naming another document removes a member."""
+    archive, _ = _collision(tmp_path)
+    with tarfile.open(archive, "r:bz2") as tar:
+        members = {m.name: tar.extractfile(m).read() for m in tar}  # type: ignore[union-attr]
+    members["lti/2008/sf-20080111-0002.xml"] = b"not a document"
+    archive = _archive(tmp_path / "b.tar.bz2", members)
+    names = [
+        m.name for m in read_lovtidend_members(archive, ["LOV-2008-01-11-2"])["LOV-2008-01-11-2"]
+    ]
+    assert names == ["lti/2008/nl-20080111-002.xml", "lti/2008/sf-20080111-0002.xml"]
