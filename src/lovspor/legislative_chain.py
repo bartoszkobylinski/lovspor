@@ -28,6 +28,11 @@ _BESL_O = re.compile(
     r"\bBesl\.\s*O\.\s*nr\.?\s*(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I
 )
 ODELSTING_PARSER_VERSION = "besl-o-header-1"
+# E18: the Innst. O. a Besl. O. act's header names; read only as a discovery hint.
+_INNST_O = re.compile(
+    r"\bInnst\.\s*O\.\s*nr\.?\s*(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I
+)
+INNST_O_PARSER_VERSION = "innst-o-header-1"
 _WORST_FIRST: tuple[Status, ...] = ("contradicted", "ambiguous", "unresolved", "attested")
 
 
@@ -162,6 +167,11 @@ def parse_law_publication(member: LovtidendMember) -> LawPublication:
 def cited_odelsting_decisions(member: LovtidendMember) -> tuple[LawDecision, ...]:
     """`Besl. O.` citations of the header, read for reporting; no chain resolves them."""
     return _cited_decisions(_checked_misc_information(member), _BESL_O)
+
+
+def cited_innst_o(member: LovtidendMember) -> tuple[LawDecision, ...]:
+    """`Innst. O.` references of the header, each with its own session: hints, never links."""
+    return _cited_decisions(_checked_misc_information(member), _INNST_O)
 
 
 def _checked_misc_information(member: LovtidendMember) -> str:
