@@ -35,7 +35,7 @@ from lovspor.crosswalk.check import (
     fully_reproduced,
     require_passed,
 )
-from lovspor.crosswalk.contract import SCHEMA_VERSION
+from lovspor.crosswalk.contract import SCHEMA_VERSION, require_release_schema
 from lovspor.crosswalk.errors import CrosswalkError
 
 MANIFEST_VERSION = 1
@@ -240,6 +240,7 @@ def build_manifest(
     """The manifest of one checked file; refuses a file that does not pass `check`."""
     report = check(data, cache=cache)
     require_passed(report)
+    require_release_schema(report.records)
     _require_verified_candidates(report, cache)
     _refuse_historical_candidates(report)
     approval = _approval_block(data, report, cache, proof)
