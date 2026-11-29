@@ -44,7 +44,7 @@ proposal exists, and a clone without a ``prepared`` proposal is denied.
 """
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -58,6 +58,7 @@ from lovspor.forarbeider import (
     publication_path_b,
     publication_receipts,
     publication_sandbox,
+    publication_source,
     publication_stage,
     workspace_writer,
 )
@@ -90,7 +91,7 @@ from lovspor.forarbeider.publication_quarantine import (
     quarantine_reasons,
 )
 from lovspor.forarbeider.publication_sandbox import DisposableRemote, SimulatedGitHub
-from lovspor.forarbeider.publication_source import require_same, seal_evidence
+from lovspor.forarbeider.publication_source import log_held, same_source, unproven_at_send
 from lovspor.forarbeider.release_control import ControlRequest, verify_control
 from lovspor.forarbeider.release_provenance import authentic
 from lovspor.forarbeider.version_models import canonical_text
@@ -413,8 +414,9 @@ def _ledger_held(request: ExecutionRequest) -> Iterator[None]:
 
     Then the quarantine chain's lock (AR5 integration): no successor is
     anchored between the final check and the send. Order: workspace, budget
-    ledger, quarantine chain, witness (a leaf); a successor's writer takes only
-    the last two.
+    ledger, quarantine chain, the source log's store from the final check to
+    the end of the send (AR7b-2), witness (a leaf); a successor's writer takes
+    only the chain and the witness.
     """
     budget = (
         nullcontext() if request.ledger is None else publication_ledger.ledger_lock(request.ledger)
@@ -505,14 +507,32 @@ def _publish(
     claim = workspace_writer.claim(request, step.attempt_id, now)
     try:
         _prepared(evidence, request, environment, (step, claim, now))
-        same_source(request, evidence, environment.clock())
     except ForarbeiderRefusedError:
         workspace_writer.release(request, claim, environment.clock())
         raise
-    sent = _send(request, environment, (evidence, signature))
+    sent = _sent_held(request, environment, (evidence, signature, claim))
     outcome = _after(request, environment, evidence, sent)
     workspace_writer.release(request, claim, environment.clock())
     return outcome
+
+
+def _sent_held(
+    request: ExecutionRequest,
+    environment: Simulation,
+    held: tuple[AuthorizationEvidence, bytes, WriterEvent],
+) -> tuple[publication_path_a.Sent | publication_path_b.Sent, tuple[str, ...]]:
+    """AR7b-2: the final check, the send, and the source proved again, the log held still."""
+    evidence, signature, claim = held
+    with ExitStack() as still:
+        try:
+            still.enter_context(log_held(request.source_log))
+            same_source(request, evidence, environment.clock())
+        except ForarbeiderRefusedError:
+            workspace_writer.release(request, claim, environment.clock())
+            raise
+        sent = _send(request, environment, (evidence, signature))
+        unproven = unproven_at_send(lambda: same_source(request, evidence, environment.clock()))
+    return sent, unproven
 
 
 def _prepared(
@@ -524,7 +544,7 @@ def _prepared(
     """Record ``prepared_to_send``, then prove the attempt, the latch and the writer claim hold."""
     step, claim, now = held
     digest = evidence_digest(evidence)
-    seal_evidence(request.workspace, digest, canonical_text(evidence).encode())
+    publication_source.seal_evidence(request.workspace, digest, canonical_text(evidence).encode())
     before = {"authorization_sha256": digest, "commit": evidence.local_commit, "recorded_at": now}
     _record(request, step, "prepared_to_send", before)
     if not _attempts_anchored(request):
@@ -619,14 +639,6 @@ def _same_quarantine(
     same_source(request, evidence, now)  # AR7b-2: and still the selected log's source
 
 
-def same_source(request: ExecutionRequest, evidence: AuthorizationEvidence, now: datetime) -> None:
-    """AR7b-2: bound again now, the source is exactly the one the evidence sealed."""
-    authority = publication_anchors.attempts_authority_of(request)
-    held = (request.source_log, request.quarantine, authority)
-    scope = (request.inputs.settings.repository, request.root.sha256)
-    require_same(held, evidence, scope, now)
-
-
 def _anchor_reasons(request: ExecutionRequest, policy_id: str | None) -> tuple[str, ...]:
     """Why the anchored families or the ledger are not verified now; empty when they are."""
     authority = publication_anchors.authority_of(request)
@@ -648,17 +660,19 @@ def _after(
     request: ExecutionRequest,
     environment: Simulation,
     evidence: AuthorizationEvidence,
-    sent: publication_path_a.Sent | publication_path_b.Sent,
+    held: tuple[publication_path_a.Sent | publication_path_b.Sent, tuple[str, ...]],
 ) -> ExecutionOutcome:
-    """Record what the send proved; an unknown outcome sets the stop latch."""
+    """Record what the send proved; an unknown outcome or an unproven source sets the latch."""
+    sent, unproven = held
     tid = evidence.transaction_id
     digest = evidence_digest(evidence)
     step = _Step(*publication_attempts.head(request.workspace, tid), evidence.attempt_id)
     at = environment.clock()
     extra = {"commit": sent.commit, "reasons": sent.reasons, "authorization_sha256": digest}
     record = _record(request, step, sent.status, {**extra, "recorded_at": at})
-    if sent.status == "outcome_unknown":
-        _set_latch(request, ("outcome_unknown",), at)
+    latch = (("outcome_unknown",) if sent.status == "outcome_unknown" else ()) + unproven
+    if latch:
+        _set_latch(request, latch, at)
     return ExecutionOutcome(sent.status, sent.commit, evidence, digest, record)
 
 

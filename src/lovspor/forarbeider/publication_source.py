@@ -47,19 +47,40 @@ the log or its selection cannot be read. A runner's claim never makes it
 ``verified``.
 
 **Lock ordering.** :func:`log_source` takes the chain's lock, then the
-checkpoint store's (a leaf). The send holds the chain's lock from the final
-check on, so no source record is logged in between.
+checkpoint store's (a leaf). The send holds the chain's lock, and from the
+final check to the end of the send also the selected log's store lock
+(:func:`log_held`): no engine writer logs a record or advances the pin in
+between.
+
+**What the send can and cannot promise.** Authorization promises that the
+sealed binding is the selected log's *current* checkpoint, not merely one
+that is still in its history. The final check proves it at one instant, and
+the store lock keeps every engine writer from moving the pin until the remote
+has answered. A witness key holder that writes the store or moves the
+authority's ref itself can still move it in that window: the authority is
+another repository than the publication's remote, and neither adapter has a
+send that the remote accepts only while the authority pins one commit. That
+missing conditional send is the atomicity this gate does not have. Such a
+move is detected after the send (:func:`unproven_at_send`): the publication
+stands, as it was made, and the stop latch is set.
 """
 
 import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from pydantic import ValidationError
 
-from lovspor.forarbeider import publication_attempts, publication_ledger, witness_checkpoint
+from lovspor.forarbeider import (
+    publication_anchors,
+    publication_attempts,
+    publication_ledger,
+    witness_checkpoint,
+)
 from lovspor.forarbeider.control_plane_anchor import AnchorAuthority
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_execution_models import AuthorizationEvidence
@@ -94,6 +115,9 @@ from lovspor.forarbeider.version_release_models import PolicyReference, digest_o
 from lovspor.forarbeider.witness_checkpoint import Witnessing
 from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, checkpoint_digest
 from lovspor.forarbeider.witness_log_registry import SelectedCheckpoint, require_selected, select
+
+if TYPE_CHECKING:
+    from lovspor.forarbeider.publication_execute import ExecutionRequest
 
 SourceAuthority = Literal["verified", "unknown", "conflicting"]
 #: Where the send keeps the evidence it was authorized by, by digest, for recovery.
@@ -296,9 +320,52 @@ def require_same(
         raise _stale("binding_changed")
 
 
+def same_source(
+    request: "ExecutionRequest", evidence: AuthorizationEvidence, now: datetime
+) -> None:
+    """:func:`require_same` for one execution: its source, bound again now, is the sealed one."""
+    authority = publication_anchors.attempts_authority_of(request)
+    held = (request.source_log, request.quarantine, authority)
+    scope = (request.inputs.settings.repository, request.root.sha256)
+    require_same(held, evidence, scope, now)
+
+
 def _stale(detail: str) -> ForarbeiderRefusedError:
     reason = RefusalReason.RELEASE_NOT_ELIGIBLE
     return ForarbeiderRefusedError(reason, f"authorization_stale:quarantine_source:{detail}")
+
+
+@contextmanager
+def log_held(source_log: Witnessing | None) -> Iterator[None]:
+    """Hold the selected log's checkpoint store lock: no engine writer advances the log.
+
+    :func:`~lovspor.forarbeider.witness_checkpoint.advance`,
+    :func:`~lovspor.forarbeider.witness_checkpoint.bootstrap` and
+    :func:`log_source` all take it, so from the final check to the end of the
+    send the pin they could move stays the bound one. A key holder that writes
+    the store or moves the authority's ref itself takes no lock; nothing here
+    can stop it, and :func:`unproven_at_send` detects it after the send.
+
+    Raises:
+        ForarbeiderRefusedError: ``release_not_eligible: store_unavailable``.
+    """
+    with nullcontext() if source_log is None else source_log.store.locked():
+        yield
+
+
+def unproven_at_send(final_check: Callable[[], None]) -> tuple[str, ...]:
+    """After the send: why ``final_check`` (:func:`require_same`, bound again) now refuses.
+
+    Empty when it still holds. Otherwise the source changed, or became
+    unreadable, while the send ran: the remote result stands, and the caller
+    sets the stop latch with these reasons.
+    """
+    try:
+        final_check()
+    except ForarbeiderRefusedError as error:
+        why = error.detail.removeprefix("authorization_stale:quarantine_source:")
+        return (f"quarantine_source_unproven_at_send:{why}",)
+    return ()
 
 
 # --- planning and preparation -------------------------------------------------------------------
