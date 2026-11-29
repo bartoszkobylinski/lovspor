@@ -15,6 +15,7 @@ from lovspor.cli import app
 from lovspor.crosswalk import capture as cap
 from lovspor.crosswalk.cache import load_manifest
 from lovspor.crosswalk.commands import besl_o_capture_impl
+from tests.unit.cli_output import said
 from tests.unit.crosswalk_besl_o_support import LAWS, mock_besl_o_scenario
 from tests.unit.crosswalk_support import COMMIT, FakeClock
 
@@ -78,4 +79,4 @@ def test_the_capture_command_offers_the_opt_in() -> None:
     result = CliRunner().invoke(
         app, ["ops", "crosswalk", "capture", "--help"], env={"COLUMNS": "200"}
     )
-    assert result.exit_code == 0 and "--besl-o" in result.output
+    assert result.exit_code == 0 and said("--besl-o", result.output)
