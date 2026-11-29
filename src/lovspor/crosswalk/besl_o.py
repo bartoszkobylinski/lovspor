@@ -1,0 +1,121 @@
+"""Besl. O. evidence over a capture, research only (E18, rulings P2-P5).
+
+Which acts have a single Besl. O. decision in their own Lovtidend header, which
+saker listings may hint at its case (the decision session and the one before),
+which cases those hints propose through the header's exact Innst. O. reference,
+and what each candidate's own export says. Nothing here fetches, chooses or
+promotes: the outcome of `stortinget_besl_o.discover_besl_o` is recorded as is.
+"""
+
+from dataclasses import asdict
+from pathlib import Path
+
+from lovspor.crosswalk.cache import Entry, Manifest, case_snapshot, latest, parsed_listing, parses
+from lovspor.stortinget_besl_o import (
+    BESL_O_CASE_PARSER_VERSION,
+    BESL_O_DISCOVERY_PARSER_VERSION,
+    discover_besl_o,
+    innst_o_candidates,
+    typed_besl_o,
+)
+from lovspor.stortinget_case_source import CaseSnapshot, LawDecision
+from lovspor.stortinget_discovery import SakHint, previous_session
+
+_LISTING_FIELDS = ("kind", "key", "source_url", "sha256", "retrieved_at", "http_status", "error")
+
+
+def besl_o_decision(law: Entry) -> LawDecision | None:
+    """The act's one Besl. O. decision, read from its header; None for anything else."""
+    header = law.get("header", {})
+    if law["law_decision"].get("kind") != "besl_o" or len(header.get("besl_o", [])) != 1:
+        return None
+    return LawDecision(**header["besl_o"][0])
+
+
+def _sessions(decision: LawDecision) -> tuple[str, str]:
+    return decision.session_id, previous_session(decision.session_id)
+
+
+def besl_o_listing_keys(laws: list[Entry]) -> list[tuple[str, str]]:
+    found = (besl_o_decision(law) for law in laws)
+    return sorted({("saker", s) for d in found if d is not None for s in _sessions(d)})
+
+
+def _hints(cache: Path, manifest: Manifest, decision: LawDecision) -> list[SakHint] | None:
+    parsed = [parsed_listing(cache, manifest, "saker", s) for s in _sessions(decision)]
+    if any(found is None for found in parsed):
+        return None
+    return [hint for found in parsed for hint in found]
+
+
+def _innst(law: Entry) -> list[LawDecision]:
+    return [LawDecision(**i) for i in law.get("header", {}).get("innst_o", [])]
+
+
+def law_candidates(cache: Path, manifest: Manifest, law: Entry) -> tuple[int, ...] | None:
+    """Cases the act's Innst. O. references propose; None when a listing was not read."""
+    decision = besl_o_decision(law)
+    hints = _hints(cache, manifest, decision) if decision else None
+    if hints is None:
+        return None
+    return tuple(sorted({s for i in _innst(law) for s in innst_o_candidates(hints, i)}))
+
+
+def besl_o_candidates(cache: Path, manifest: Manifest, laws: list[Entry]) -> list[int]:
+    found = (law_candidates(cache, manifest, law) for law in laws if besl_o_decision(law))
+    return sorted({sak for candidates in found if candidates for sak in candidates})
+
+
+def _listings(manifest: Manifest, decision: LawDecision) -> list[Entry]:
+    used = (latest(manifest, "discovery", "saker", s) for s in _sessions(decision))
+    return [{f: record.get(f) for f in _LISTING_FIELDS} for record in used if record is not None]
+
+
+def _case_summary(snapshot: CaseSnapshot) -> Entry:
+    return {
+        "sak_id": snapshot.sak_id,
+        "typed_besl_o": [asdict(r) for r in typed_besl_o(snapshot)],
+        "source_url": snapshot.source_url,
+        "sha256": snapshot.source_sha256,
+        "retrieved_at": snapshot.observed_at.isoformat(),
+        "parser_version": BESL_O_CASE_PARSER_VERSION,
+    }
+
+
+def _base(manifest: Manifest, law: Entry, decision: LawDecision) -> Entry:
+    return {
+        "decision": asdict(decision),
+        "innst_o": [asdict(i) for i in _innst(law)],
+        "listings": _listings(manifest, decision),
+        "parser_version": BESL_O_DISCOVERY_PARSER_VERSION,
+    }
+
+
+def _outcome(
+    cache: Path, manifest: Manifest, decision: LawDecision, candidates: tuple[int, ...]
+) -> Entry:
+    pairs = [case_snapshot(cache, manifest, "discovery", s) for s in candidates]
+    cases = [snap for snap, _ in pairs if snap is not None and parses(snap)]
+    failed = [s for s in candidates if s not in {c.sak_id for c in cases}]
+    found = discover_besl_o(decision, cases, failed)
+    return {
+        "outcome": found.outcome,
+        "reason": None,
+        "sak_ids": list(found.sak_ids),
+        "candidates": list(found.candidates),
+        "failed": list(found.failed),
+        "cases": [_case_summary(c) for c in cases if c.sak_id in found.sak_ids],
+    }
+
+
+def besl_o_discovery(cache: Path, manifest: Manifest, law: Entry) -> Entry | None:
+    """The act's Besl. O. discovery, or None when its header holds no single Besl. O."""
+    decision = besl_o_decision(law)
+    if decision is None:
+        return None
+    base = _base(manifest, law, decision)
+    candidates = law_candidates(cache, manifest, law)
+    if candidates is None:
+        unread = "a saker listing was not read or did not parse"
+        return {**base, "outcome": "incomplete", "reason": unread}
+    return {**base, **_outcome(cache, manifest, decision, candidates)}

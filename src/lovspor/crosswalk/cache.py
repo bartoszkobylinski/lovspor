@@ -23,6 +23,7 @@ from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
     ODELSTING_PARSER_VERSION,
     LovtidendMember,
+    cited_innst_o,
     cited_odelsting_decisions,
     parse_law_publication,
     read_lovtidend_members,
@@ -215,9 +216,16 @@ def law_header(member: LovtidendMember) -> Entry:
     try:
         lovvedtak = parse_law_publication(member).lovvedtak
         besl_o = cited_odelsting_decisions(member)
+        innst_o = cited_innst_o(member) if besl_o and not lovvedtak else ()
     except LovsporError as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
-    return {"lovvedtak": [asdict(d) for d in lovvedtak], "besl_o": [asdict(d) for d in besl_o]}
+    header: Entry = {
+        "lovvedtak": [asdict(d) for d in lovvedtak],
+        "besl_o": [asdict(d) for d in besl_o],
+    }
+    if innst_o:
+        header["innst_o"] = [asdict(d) for d in innst_o]
+    return header
 
 
 def law_edge(header: Entry) -> Entry:
