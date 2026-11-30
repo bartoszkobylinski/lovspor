@@ -9,7 +9,7 @@ publishes, tags, pushes, or writes into ``lovverk``.
 import os
 import subprocess
 from pathlib import Path
-from typing import Annotated, BinaryIO
+from typing import Annotated, Any, BinaryIO
 
 import typer
 from pydantic import ValidationError
@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from lovspor.crosswalk import approval as approvals
 from lovspor.crosswalk.approval import CandidateProof, SignedApproval
 from lovspor.crosswalk.build import BuildOptions, build
-from lovspor.crosswalk.capture import REAL_SOURCES, Sources, capture
+from lovspor.crosswalk.capture import REAL_SOURCES, Sources, capture, capture_with_besl_o
 from lovspor.crosswalk.check import check, require_reproduced
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
 from lovspor.crosswalk.manifest import build_manifest, render_manifest
@@ -71,7 +71,17 @@ def read_law_ids(path: Path) -> list[str]:
 def capture_impl(
     cache: Path, laws: Path, lovverk_commit: str, sources: Sources = REAL_SOURCES
 ) -> str:
-    manifest = capture(cache, read_law_ids(laws), lovverk_commit, sources)
+    return _captured(capture(cache, read_law_ids(laws), lovverk_commit, sources))
+
+
+def besl_o_capture_impl(
+    cache: Path, laws: Path, lovverk_commit: str, sources: Sources = REAL_SOURCES
+) -> str:
+    """Research (E18): the capture plus the Besl. O. hint listings and hinted cases."""
+    return _captured(capture_with_besl_o(cache, read_law_ids(laws), lovverk_commit, sources))
+
+
+def _captured(manifest: dict[str, Any]) -> str:
     failed = sum(entry["error"] is not None for entry in manifest["stortinget"])
     archives = len(manifest["lovdata"])
     responses = len(manifest["stortinget"])
@@ -95,10 +105,14 @@ def capture_command(
     lovverk_commit: Annotated[
         str, typer.Option("--lovverk-commit", help="Lovverk commit the law ids were read from.")
     ],
+    besl_o: Annotated[
+        bool, typer.Option("--besl-o", help="Research only: also the Besl. O. hint sources.")
+    ] = False,
 ) -> None:
     """Network: Lovdata publicData and data.stortinget.no eksport/* into a write-once cache."""
     try:
-        typer.echo(capture_impl(cache, laws, lovverk_commit))
+        impl = besl_o_capture_impl if besl_o else capture_impl
+        typer.echo(impl(cache, laws, lovverk_commit))
     except LovsporError as error:
         typer.echo(f"refused: {error}", err=True)
         raise typer.Exit(code=1) from error
