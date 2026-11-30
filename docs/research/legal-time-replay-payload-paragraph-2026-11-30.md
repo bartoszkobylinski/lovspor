@@ -42,9 +42,19 @@ unchanged:
 
 1. the instruction classifies `replace_punktum` or `insert_punktum`;
 2. both nodes carry the same, non-empty `data-change-part` (same `change` article);
-3. no sentence of the paragraph could itself instruct: none classifies to a supported
-   kind, none is an intro, none matches `lyde`, `opphev…`, `blir`, `vert`, `endres/endrast`,
-   `tilføy…`, or ends in a colon.
+3. nothing in the paragraph could itself instruct. The veto runs on the whole text and on
+   every sentence of it (so a mis-split cannot hide a shape), and rejects on any of:
+   - the instruction grammar's own patterns, read anywhere: every `_RULES` pattern,
+     `_STRUCTURE`, `_SUBSTITUTE`, `_SUBSTITUTE_IN`, `_UNBOUND_INTRO`, `_MULTI_REPEAL`, and
+     `_REPEAL` (`oppheves`, `strykes`, `utgår`, `blir/vert sletta`, …);
+   - `classify` giving a supported kind, `is_intro`, `attribution.opens_block`,
+     `_unbound_intro`;
+   - a second net of instruction words: `lyde/lyder`, `opphev…`, `blir`, `vert`,
+     `endres/endrast/endra`, `tilføy…`, `utgår`, `strykes`, `settes inn`, `innsettes`,
+     `tas inn`, or a trailing colon.
+
+   Fail-closed: an ordinary payload sentence with one of these words (e.g. "blir") is
+   not absorbed, and keeps the replay-9 reading.
 
 Only one paragraph is absorbed. It is carried as one ledd text, as an inline payload
 already is. Ledd and section instructions are untouched (a ledd payload in a
@@ -52,11 +62,18 @@ already is. Ledd and section instructions are untouched (a ledd payload in a
 
 ## Method
 
-`audit.py` (scratchpad, not committed): index the archive, take every law member whose
-header `changesToDocuments` names one of the eight phase-4B acts or the four pilot acts
-(`_amender_names`, as `collect` does), and run `interpret` on each with the parser at
-`48a2337c` and with the fixed parser. Compare every operation by id on kind, act,
-address, instruction, ledd texts, new provision key and title.
+`scripts/legal_time_parse_diff.py`, in two processes so the versions never mix:
+
+    PYTHONPATH=<git archive 48a2337c src>/src uv run python scripts/legal_time_parse_diff.py \
+        dump data/cache/legaltime/lovtidend-avd1-2001-2025.tar.bz2 CACHE before.json
+    uv run python scripts/legal_time_parse_diff.py \
+        dump data/cache/legaltime/lovtidend-avd1-2001-2025.tar.bz2 CACHE after.json
+    uv run python scripts/legal_time_parse_diff.py diff before.json after.json
+
+`dump` takes every law member whose header `changesToDocuments` names one of the eight
+phase-4B acts or the four pilot acts (the selection `archive.collect` makes for amenders)
+and records every operation's kind, act, address, instruction, ledd texts, new provision
+key and title. `diff` lists every operation id whose record changed, appeared or vanished.
 
 Members per act: arbeidsmiljøloven 75, barnevernsloven 16, friskolelova 48,
 merverdiavgiftsloven 53, naturmangfoldloven 22, straffeloven 76, tvisteloven 48,
@@ -72,7 +89,9 @@ språklova 2. 392 distinct members, 10,396 operations before.
 | `lov/2024-06-25-53#11:XI:13.0` | `replace_punktum` §17-3 ledd 2 punktum 2, 0 ledd | same, 1 ledd (the `Tilsynsansvaret …` sentence) | payload absorbed |
 | `lov/2024-06-25-53#11:XI:14.0` | `unsupported`, no address | — (no operation) | it was XI:13.0's payload |
 
-No other operation in the 392 members changed. All four are barnevernsloven; the other
+No other operation in the 392 members changed. The table is the output of the committed
+script with the grammar-derived veto (the first version, with a hand-written word list
+only, gave the same four). All four are barnevernsloven; the other
 eleven acts have zero changes.
 
 Replay of barnevernsloven from the same archive (`collect`, `events_for`, `state_at`),

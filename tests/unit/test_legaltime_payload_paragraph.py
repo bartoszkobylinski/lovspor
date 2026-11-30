@@ -8,6 +8,8 @@ used to start a new instruction, so the sentence became the unknown-target opera
 ``#11:XI:12.0`` and ``#11:XI:14.0`` and the instructions before them carried no payload.
 """
 
+import pytest
+
 from lovspor.legaltime.document import parse_document
 from lovspor.legaltime.instructions import interpret
 
@@ -72,8 +74,7 @@ def test_a_following_instruction_is_never_absorbed() -> None:
 def test_a_shift_or_an_amending_sentence_is_never_absorbed() -> None:
     shift = "Nåværende tredje og fjerde punktum blir fjerde og femte punktum."
     ops = _ops(_change("§17-3", "§ 17-3 andre ledd nytt tredje punktum skal lyde:", shift))
-    assert ops[0][3] == []
-    assert len(ops) == 2
+    assert [(op[1], op[3]) for op in ops] == [("insert_punktum", []), ("renumber", [])]
     colon = "Følgende skal gjelde:"
     ops = _ops(_change("§17-3", "§ 17-3 andre ledd andre punktum skal lyde:", colon))
     assert ops[0][3] == []
@@ -95,3 +96,41 @@ def test_only_the_first_paragraph_is_absorbed() -> None:
 def test_a_ledd_instruction_keeps_its_current_reading() -> None:
     ops = _ops(_change("§17-3/ledd/2", "§ 17-3 andre ledd skal lyde:", _S17))
     assert [(op[1], op[3]) for op in ops] == [("replace_ledd", []), ("unsupported", [])]
+
+
+@pytest.mark.parametrize(
+    "follower",
+    [
+        "I § 17-3 vert ordet «kommunen» endra til «staten».",
+        "Ordet «kommunen» i § 17-3 endres til «staten» der det står.",
+        "Tredje ledd endrast tilsvarande.",
+        "I § 17-3 tilføyes et nytt ledd.",
+        "Annet ledd utgår.",
+        "Tredje punktum strykes.",
+        "§§ 14 og 15 utgår.",
+        "Teksten lyder nå annerledes.",
+        "Et nytt ledd settes inn etter annet ledd.",
+        "Et nytt punktum tas inn i tredje ledd.",
+        "I lov 18. juni 2021 nr. 97 om barnevern vert det gjort følgjande endringar:",
+        "Følgjande endringar gjerast i § 17-4:",
+    ],
+)
+def test_a_paragraph_that_may_instruct_is_never_absorbed(follower: str) -> None:
+    ops = _ops(_change("§17-3", "§ 17-3 andre ledd andre punktum skal lyde:", follower))
+    assert ops[0][1:] == ("replace_punktum", "§17-3", [])
+    assert all(op[3] == [] for op in ops)
+
+
+def test_a_cue_split_across_sentences_still_vetoes_the_paragraph() -> None:
+    mis_split = "Det skal ses bort fra nr. 3. Annet ledd skal lyde: Ny tekst."
+    ops = _ops(_change("§17-3", "§ 17-3 andre ledd andre punktum skal lyde:", mis_split))
+    assert ops[0][3] == []
+
+
+def test_without_a_change_article_nothing_is_absorbed() -> None:
+    body = _member(
+        '<article class="defaultP">§ 17-3 andre ledd andre punktum skal lyde:</article>'
+        f'<article class="defaultP">{_S17}</article>'
+    )
+    ops = interpret(parse_document(body, "x")).operations
+    assert [(op.kind, len(op.ledd)) for op in ops] == [("replace_punktum", 0), ("unsupported", 0)]

@@ -6,38 +6,62 @@ to start a new instruction, so the sentence became an operation of no target and
 instruction carried no payload.
 
 The paragraph right after the instruction is its payload only when the instruction is a
-punktum replacement or insertion, both sit in the same ``change`` article, and no sentence
-of the paragraph could itself instruct. Anything else keeps starting a new instruction, so
-a real instruction is never swallowed as a payload.
+punktum replacement or insertion, both sit in the same ``change`` article, and nothing in
+the paragraph could itself instruct. The veto is the instruction grammar's own shapes,
+read anywhere in the whole text and in every sentence of it, plus a net of instruction
+words. Anything else keeps starting a new instruction, so a real instruction is never
+swallowed as a payload: absorbing one would hide an operation.
 """
 
 import re
-from collections.abc import Callable
+from functools import cache
 
-from lovspor.legaltime.attribution import is_intro
+from lovspor.legaltime import attribution
 from lovspor.legaltime.document import Ledd, Node
 from lovspor.legaltime.text import split_sentences
 
 PUNKTUM_KINDS = frozenset({"replace_punktum", "insert_punktum"})
-_INSTRUCTION_CUE = re.compile(
-    r"\blyde\b|\bopphev|\bblir\b|\bvert\b|\bendr(?:es|ast)\b|\btilføy|:\s*$", re.I
+_INSTRUCTION_CUE = re.compile(  # a second net under the grammar: words that instruct
+    r"\blyder?\b|\bopphev|\bblir\b|\bvert\b|\bendr(?:es|ast|a)\b|\btilføy|\butgår\b"
+    r"|\bstrykes\b|\bsettes\s+inn\b|\binnsettes\b|\btas\s+inn\b|:\s*$",
+    re.I,
 )
 
 
-Classify = Callable[[str], tuple[str, object]]
+@cache
+def _shapes() -> tuple[re.Pattern[str], ...]:
+    """Every pattern the instruction grammar reads an instruction or an intro by."""
+    from lovspor.legaltime import instructions as g  # noqa: PLC0415 — it builds on this module
+
+    rules = tuple(pattern for _, pattern in g._RULES)
+    fixed = (g._STRUCTURE, g._SUBSTITUTE, g._SUBSTITUTE_IN, g._UNBOUND_INTRO, g._MULTI_REPEAL)
+    return (*fixed, re.compile(rf"\b{g._REPEAL}", re.I), *rules)
 
 
-def absorbs(opener: Node, node: Node, classify: Classify) -> bool:
+def _instructs(text: str) -> bool:
+    """True when ``text`` could be an instruction or an intro by any shape the reader knows."""
+    from lovspor.legaltime import instructions as g  # noqa: PLC0415 — it builds on this module
+
+    return (
+        any(pattern.search(text) for pattern in _shapes())
+        or _INSTRUCTION_CUE.search(text) is not None
+        or g.classify(text)[0] != "unsupported"
+        or attribution.is_intro(text)
+        or attribution.opens_block(text)
+        or g._unbound_intro(text)
+    )
+
+
+def absorbs(opener: Node, node: Node) -> bool:
     """True when ``node`` is the payload of the punktum instruction ``opener``."""
+    from lovspor.legaltime import instructions as g  # noqa: PLC0415 — it builds on this module
+
     if node.kind != "paragraph" or not node.change_part or node.change_part != opener.change_part:
         return False
-    if classify(opener.text)[0] not in PUNKTUM_KINDS:
+    if g.classify(opener.text)[0] not in PUNKTUM_KINDS:
         return False
     sentences = split_sentences(node.text)
-    return bool(sentences) and not any(
-        _INSTRUCTION_CUE.search(s) or classify(s)[0] != "unsupported" or is_intro(s)
-        for s in sentences
-    )
+    return bool(sentences) and not any(_instructs(s) for s in (node.text, *sentences))
 
 
 def as_payload(node: Node) -> Node:

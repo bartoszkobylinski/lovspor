@@ -294,7 +294,7 @@ def _unbound_intro(text: str) -> bool:
 def _next_instruction(nodes: list[Node], start: int) -> int:
     """Where an instruction's payload ends: the next instruction, intro or article (#856)."""
     host = nodes[start - 1].host_section
-    if start < len(nodes) and payload_paragraph.absorbs(nodes[start - 1], nodes[start], classify):
+    if start < len(nodes) and payload_paragraph.absorbs(nodes[start - 1], nodes[start]):
         start += 1  # a punktum's replacement sentence printed as a bare ``defaultP``
     for index in range(start, len(nodes)):
         node = nodes[index]
