@@ -67,9 +67,22 @@ def besl_o_candidates(cache: Path, manifest: Manifest, laws: list[Entry]) -> lis
     return sorted({sak for candidates in found if candidates for sak in candidates})
 
 
-def _listings(manifest: Manifest, decision: LawDecision) -> list[Entry]:
-    used = (latest(manifest, "discovery", "saker", s) for s in _sessions(decision))
-    return [{f: record.get(f) for f in _LISTING_FIELDS} for record in used if record is not None]
+def _proposed(cache: Path, manifest: Manifest, law: Entry, session: str) -> list[int] | None:
+    """The cases this one listing proposes for the header's Innst. O.; None if it did not parse."""
+    hints = parsed_listing(cache, manifest, "saker", session)
+    if hints is None:
+        return None
+    return sorted({s for i in _innst(law) for s in innst_o_candidates(hints, i)})
+
+
+def _listings(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) -> list[Entry]:
+    found = []
+    for session in _sessions(decision):
+        record = latest(manifest, "discovery", "saker", session)
+        if record is not None:
+            fields = {f: record.get(f) for f in _LISTING_FIELDS}
+            found.append({**fields, "proposed_sak_ids": _proposed(cache, manifest, law, session)})
+    return found
 
 
 def _case_summary(snapshot: CaseSnapshot) -> Entry:
@@ -83,11 +96,11 @@ def _case_summary(snapshot: CaseSnapshot) -> Entry:
     }
 
 
-def _base(manifest: Manifest, law: Entry, decision: LawDecision) -> Entry:
+def _base(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) -> Entry:
     return {
         "decision": asdict(decision),
         "innst_o": [asdict(i) for i in _innst(law)],
-        "listings": _listings(manifest, decision),
+        "listings": _listings(cache, manifest, law, decision),
         "parser_version": BESL_O_DISCOVERY_PARSER_VERSION,
     }
 
@@ -114,7 +127,7 @@ def besl_o_discovery(cache: Path, manifest: Manifest, law: Entry) -> Entry | Non
     decision = besl_o_decision(law)
     if decision is None:
         return None
-    base = _base(manifest, law, decision)
+    base = _base(cache, manifest, law, decision)
     candidates = law_candidates(cache, manifest, law)
     if candidates is None:
         unread = "a saker listing was not read or did not parse"
