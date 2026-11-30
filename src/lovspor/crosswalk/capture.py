@@ -22,6 +22,7 @@ from pathlib import Path
 
 import httpx
 
+from lovspor.crosswalk.besl_o import besl_o_candidates, besl_o_listing_keys
 from lovspor.crosswalk.cache import (
     MANIFEST,
     Entry,
@@ -49,6 +50,7 @@ ATTEMPTS = 3
 _TOO_MANY = 429
 _NEW_DIRECTORY = {"parents": True, "exist_ok": True}
 _SERVER_ERROR = 500
+BESL_O = "besl_o"
 
 
 class Pacer:
@@ -257,14 +259,24 @@ def _new_manifest(cache: Path, law_ids: list[str], lovverk_commit: str) -> Manif
     return {"started_at": _now(), "scope": scope, "lovdata": [], "stortinget": []}
 
 
+def _besl_o(manifest: Manifest) -> bool:
+    return BESL_O in manifest["scope"].get("decision_kinds", ())
+
+
 def capture_stortinget(client: httpx.Client, cache: Path, manifest: Manifest, pacer: Pacer) -> None:
     """Listings of every cited decision's sessions, then every case a hint proposes."""
     laws = law_records(cache, manifest["lovdata"], manifest["scope"]["law_ids"])
     decisions = cited_decisions(laws)
-    for key in listing_keys(decisions):
+    keys = listing_keys(decisions)
+    if _besl_o(manifest):
+        keys = sorted(set(keys) | set(besl_o_listing_keys(laws)))
+    for key in keys:
         manifest["stortinget"].append(capture_listing(client, cache, pacer, key))
         write_manifest(cache, manifest)
-    for sak_id in discovery_candidates(cache, manifest, decisions):
+    saks = discovery_candidates(cache, manifest, decisions)
+    if _besl_o(manifest):
+        saks = sorted(set(saks) | set(besl_o_candidates(cache, manifest, laws)))
+    for sak_id in saks:
         manifest["stortinget"].append(capture_sak(client, cache, pacer, ("discovery", sak_id)))
         write_manifest(cache, manifest)
 
@@ -274,6 +286,19 @@ def capture(
 ) -> Manifest:
     """One complete capture into a new cache directory."""
     manifest = _new_manifest(cache, checked_scope(law_ids, lovverk_commit), lovverk_commit)
+    return _run(cache, manifest, sources)
+
+
+def capture_with_besl_o(
+    cache: Path, law_ids: Iterable[str], lovverk_commit: str, sources: Sources = REAL_SOURCES
+) -> Manifest:
+    """Research (E18): also the Besl. O. hint listings and the cases their Innst. O. names."""
+    manifest = _new_manifest(cache, checked_scope(law_ids, lovverk_commit), lovverk_commit)
+    manifest["scope"]["decision_kinds"] = ["lovvedtak", BESL_O]
+    return _run(cache, manifest, sources)
+
+
+def _run(cache: Path, manifest: Manifest, sources: Sources) -> Manifest:
     pacer = sources.pacer or Pacer(cache / "progress.log")
     with sources.lovdata or LovdataClient() as lovdata:
         manifest["lovdata"] = capture_lovdata(lovdata, cache)
