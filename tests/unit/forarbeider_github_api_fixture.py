@@ -95,6 +95,12 @@ def _certificate(
         .not_valid_before(start)
         .not_valid_after(start + timedelta(days=30))
         .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+        # Python 3.13+ verifies with VERIFY_X509_STRICT, which wants both key identifiers.
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()),
+            critical=False,
+        )
     )
     if ca:
         builder = builder.add_extension(
@@ -122,7 +128,11 @@ def _certificate(
 
 @dataclass
 class Pki:
-    """A test authority, server certificates, and the reader App's key pair, on disk."""
+    """A test authority, server certificates, and the reader App's key pair, on disk.
+
+    The certificates carry what a real chain does (key identifiers, usages),
+    so the transport's default strict verification needs no relaxing.
+    """
 
     directory: Path
     ca_file: Path
