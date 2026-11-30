@@ -19,9 +19,10 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
+from lovspor.legaltime.scopes import short_title
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-9"  # #918: a renamed host's list is never dated "straks"
+REPLAY_VERSION = "legaltime-replay-10"  # #861 grammar: an act-named multi-act list dates its act
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -67,9 +68,11 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
 
 
 def decisions_for(evidence: Evidence) -> Decisions:
+    name = short_title(evidence.baseline.header.title)
     return Decisions(
         documents=evidence.decisions, chapter_of=chapter_map(evidence),
         host_acts=evidence.hosts, host_decisions=evidence.host_decisions,
+        short_titles={evidence.act: name} if name else {},
     )  # fmt: skip
 
 

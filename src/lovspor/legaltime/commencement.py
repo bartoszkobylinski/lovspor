@@ -31,6 +31,7 @@ from lovspor.legaltime.scopes import (
     _part_labels,
     _partial_scopes,
     _scopes_for,
+    bind_names,
 )
 from lovspor.legaltime.text import (
     act_refid,
@@ -148,6 +149,7 @@ class Decisions(Frozen):
     chapter_of: dict[str, str] = Field(default_factory=dict)  # section key → chapter of the act
     host_acts: tuple[Document, ...] = ()  # #893: nested-amendment hosts' enacting announcements
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, kept apart
+    short_titles: dict[str, str] = Field(default_factory=dict)  # #861: act → its own short title
 
 
 DecisionsLike = tuple[Document, ...] | Decisions
@@ -591,6 +593,10 @@ class _Decision:
             return "full decision without a readable date"
         return None
 
+    def bind(self, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> None:
+        if self.scopes:
+            self.scopes = bind_names(self.scopes, operations, short_titles)
+
     def answer(self, op: Operation) -> tuple[date | None, str] | str:
         """(date, quote) for the operation; (None, title) when not reached; a reason on conflict."""
         if self.scopes is None:
@@ -651,6 +657,7 @@ def resolve_timings(
     """Every operation's timing from the law, its clause, and the decisions citing it."""
     timings = clause_timings(law, clauses, operations)
     for read in _citing(law, decisions):
+        read.bind(operations, _decisions(decisions).short_titles)
         _apply_decision(read, operations, timings, law.header.refid)
     return timings
 

@@ -108,6 +108,18 @@ _LISTED_ITEM = re.compile(
     rf"(?:Endringsloven|Endringslova|Loven|Lova)\s+del\s+(?P<part>{_ROMAN})(?P<rest>.*?)\.?$",
     re.I,
 )
+_ACT_NAMED_LIST = re.compile(
+    r"^(?:Loven|Lova|Endringsloven|Endringslova)\s+(?P<items>del\s+.+?),\s+trer\s+i\s+kraft\s+"
+    r"(?P<when>.+?)\.?$",
+    re.I,
+)  # #861: ``Loven del I, endringene i straffeprosessloven § 84, …, del III, endringene i …``
+_NAMED_ITEM = re.compile(
+    rf"del\s+(?P<part>{_ROMAN}),\s+(?:endringene|endringane)\s+i\s+"
+    rf"(?P<name>[a-zæøå-]+?(?:loven|lova))\s+(?P<secs>{_SEC}(?:\s*,\s*{_SEC})*(?:\s+og\s+{_SEC})?)",
+    re.I,
+)
+_ITEM_SEPARATOR = re.compile(r",\s+(?:og\s+)?", re.I)
+_SHORT_TITLE = re.compile(r"\((?P<name>[a-zæøå-]+)\)\.?\s*$", re.I)
 _EXCEPTIONS = re.compile(r"^med\s+unntak\s+av\s+(?P<units>.+)$", re.I)
 _UNIT_START = re.compile(
     r"^(?:ny\s+|nytt\s+|nye\s+)?(?:§|kapit(?:te)?l\b|overskriften\s+til\s+kapit)"
@@ -141,6 +153,7 @@ class Scope(Frozen):
     units: tuple[Unit, ...] = ()  # narrowed to these units of the act
     excluded: tuple[Unit, ...] = ()  # these units are not reached by this scope
     act: str | None = None  # the act an item cites inline before its units; must be the target's
+    act_name: str | None = None  # #861: the act an item names by short title; bound to ``act``
     when: date
     quote: str  # the sentence the scope and date were read from
 
@@ -177,6 +190,8 @@ class Scope(Frozen):
             return "disjoint"
         if self.act is not None and operation.act != self.act:
             return "unknown"  # the item names another act's units: not placeable against this one
+        if self.act_name is not None and (self.act is None or operation.address.section is None):
+            return "unknown"  # a name never bound to one act, or an operation without a section
         if self.units:
             return _narrowed(self.units, operation, chapter_of)
         found = {relation(unit, operation, chapter_of) for unit in self.excluded}
@@ -344,9 +359,76 @@ def _act_scopes(sentence: str, own: date | None) -> list[Scope] | None:
     return None
 
 
+def _named_items(items: str) -> list[re.Match[str]] | None:
+    """Each ``del R, endringene i <name> § …`` item of a list; None unless they are all there is."""
+    found: list[re.Match[str]] = []
+    position = 0
+    while position < len(items):
+        if found:
+            separator = _ITEM_SEPARATOR.match(items, position)
+            if separator is None:
+                return None
+            position = separator.end()
+        item = _NAMED_ITEM.match(items, position)
+        if item is None:
+            return None
+        found.append(item)
+        position = item.end()
+    return found
+
+
+def _act_named_list(sentence: str, own: date | None) -> list[Scope] | None:
+    """#861: one scope per item, each a part narrowed to the sections of the act it names."""
+    match = _ACT_NAMED_LIST.match(sentence)
+    if match is None:
+        return None
+    items = _named_items(match.group("items"))
+    if items is None:
+        return None  # not a list of act-named items: the other readers below may know it
+    when = _when(match.group("when"), own)
+    if when is None:
+        return []
+    return [
+        Scope(
+            part=item.group("part").upper(),
+            units=tuple(Unit(section=section_key_of(s)) for s in re.findall(_SEC, item["secs"])),
+            act_name=item.group("name").lower(),
+            when=when,
+            quote=sentence,
+        )
+        for item in items
+    ]
+
+
+def short_title(title: str) -> str | None:
+    """The short title an act's own title declares: ``Lov om straff (straffeloven)``."""
+    match = _SHORT_TITLE.search(title)
+    return match.group("name").lower() if match else None
+
+
+def bind_names(
+    scopes: list[Scope], operations: tuple[Operation, ...], short_titles: dict[str, str]
+) -> list[Scope]:
+    """#861: an item naming an act binds to it only when its part amends that act alone.
+
+    The act is the one every operation of the named part is attributed to, and its own title
+    must declare the name the item uses. Anything else leaves the item unbound, and an unbound
+    item cannot be placed against any operation of its part.
+    """
+    return [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
+
+
+def _bound(scope: Scope, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> Scope:
+    acts = {op.act for op in operations if op.part.upper() == scope.part}
+    act = next(iter(acts)) if len(acts) == 1 else None
+    if act is None or short_titles.get(act) != scope.act_name:
+        return scope
+    return scope.model_copy(update={"act": act})
+
+
 def _scopes_of(sentence: str, own: date | None) -> list[Scope] | None:
     """Every scope one sentence of a partial decision states; None when outside the grammar."""
-    for reader in (_listed_item, _act_scopes):
+    for reader in (_listed_item, _act_scopes, _act_named_list):
         found = reader(sentence, own)
         if found is not None:
             return found or None  # [] is a sentence of the shape whose units or date failed
