@@ -205,6 +205,15 @@ def _evidence(role: str, record: Entry, upstream: str, identity: Entry) -> Entry
     }
 
 
+def _hint_identity(listing: Entry, innst_o: list[Entry]) -> Entry:
+    """What the parser read from this listing: the cases it proposed for the header's Innst. O."""
+    return {
+        "session_id": listing["key"],
+        "innst_o": innst_o,
+        "proposed_sak_ids": listing["proposed_sak_ids"],
+    }
+
+
 def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
     """The hint listings read and the one confirming case, only for an attested case edge."""
     if found is None or not case_attested:
@@ -214,7 +223,7 @@ def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
             "decision_hint",
             {**x, "parser_version": found["parser_version"]},
             f"saker/{x['key']}",
-            {"session_id": x["key"], "innst_o": found["innst_o"]},
+            _hint_identity(x, found["innst_o"]),
         )
         for x in found["listings"]
         if x["error"] is None
