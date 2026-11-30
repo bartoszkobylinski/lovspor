@@ -26,6 +26,7 @@ import pytest
 from lovspor.forarbeider import (
     github_reader_config,
     github_recheck,
+    github_runner_identity,
     github_transport,
     policy_trust,
     witness_log_registry,
@@ -39,6 +40,7 @@ from lovspor.forarbeider.github_observation_models import (
 )
 from lovspor.forarbeider.github_reader_config import ReaderConfig
 from lovspor.forarbeider.github_recheck import recheck, require_rechecked
+from lovspor.forarbeider.github_runner_identity import SignedRunnerReport
 from lovspor.forarbeider.version_models import canonical_text
 from tests.unit.forarbeider_execution_support import KeySigner
 from tests.unit.forarbeider_github_api_fixture import (
@@ -69,6 +71,7 @@ from tests.unit.forarbeider_github_protection_support import (
     rulesets_path,
     safe_config,
 )
+from tests.unit.forarbeider_github_runner_support import approval, report_of, signed_report
 from tests.unit.forarbeider_log_selection_support import install
 
 
@@ -105,14 +108,23 @@ class World:
         patch(github_reader_config, "ENGINE_READER_CONFIG_SHA256", digest)
         patch(github_transport, "_CA_FILE", str(self.pki.ca_file))
         patch(github_recheck, "_CLOCK", self.clock)
+        approved = canonical_text(approval()).encode()
+        (self.rig.tmp / "root" / github_runner_identity.APPROVAL_FILE).write_bytes(approved)
+        patch(github_runner_identity, "_DIRECTORY", self.rig.tmp / "root")
+        patch(github_runner_identity, "ENGINE_RUNNER_APPROVAL_SHA256", sha256(approved).hexdigest())
 
     def serve(self, cert: str) -> None:
         server = Server(self.api, self.config.send_expectation, cert)
         self.servers.append(server)
         self.monkeypatch.setattr(github_transport, "_ADDRESS", server.address)
 
+    def runner_report(self) -> SignedRunnerReport:
+        """The runner's signed report of itself, read just now."""
+        report = report_of(end=self.clock.now)
+        return signed_report(self.rig.runner_keys["runner"], report)
+
     def recheck(self, signed: SignedEvidence) -> SignedProtectionVerdict:
-        return recheck(signed, self.rig.at(self.clock.now))
+        return recheck(signed, self.rig.at(self.clock.now), self.runner_report())
 
 
 @pytest.fixture
@@ -148,7 +160,8 @@ def test_an_unchanged_configuration_read_by_the_engine_verifies(world: World) ->
     assert ("POST", f"/app/installations/{RECHECK_READER.installation_id}/access_tokens") in (
         world.api.requests
     )
-    assert require_rechecked(signed, world.rig.at(world.clock.now)).sequence == evidence.sequence
+    gate = require_rechecked(signed, world.rig.at(world.clock.now), world.runner_report())
+    assert gate.sequence == evidence.sequence
 
 
 def test_a_concealed_ruleset_change_is_seen_by_the_engine_read(world: World) -> None:
@@ -166,8 +179,11 @@ def test_a_concealed_ruleset_change_is_seen_by_the_engine_read(world: World) -> 
 
 
 def test_no_caller_can_supply_an_observation_clock_token_app_or_endpoint() -> None:
-    assert list(inspect.signature(recheck).parameters) == ["signed", "anchor"]
-    assert list(inspect.signature(require_rechecked).parameters) == ["signed", "anchor"]
+    # The runner's report is a signed publication input like the evidence: judged, never
+    # believed. The owner's approval of the runner installation is not a parameter.
+    inputs = ["signed", "anchor", "runner_report"]
+    assert list(inspect.signature(recheck).parameters) == inputs
+    assert list(inspect.signature(require_rechecked).parameters) == inputs
     assert "send" not in Judging._fields
     with pytest.raises(TypeError):
         Judging(send=None)  # type: ignore[call-arg]
@@ -459,8 +475,10 @@ def _in_child(state: bytes) -> tuple[str, tuple[str, ...]]:
     github_transport._ADDRESS = world["address"]
     github_transport._CA_FILE = world["ca"]
     github_recheck._CLOCK = world["clock"]
+    github_runner_identity._DIRECTORY = world["root"]  # type: ignore[misc]
+    github_runner_identity.ENGINE_RUNNER_APPROVAL_SHA256 = world["approval_pin"]
     signed = SignedEvidence(world["data"], world["signature"])
-    verdict = recheck(signed, world["anchor"])
+    verdict = recheck(signed, world["anchor"], world["runner_report"])
     return verdict.status, send_of(verdict)[1]
 
 
@@ -477,6 +495,8 @@ def test_a_fresh_interpreter_reads_again_and_refuses_a_concealed_change(world: W
         "data": signed.data,
         "signature": signed.signature,
         "anchor": world.rig.at(world.clock.now),
+        "approval_pin": github_runner_identity.ENGINE_RUNNER_APPROVAL_SHA256,
+        "runner_report": world.runner_report(),
     }
     with multiprocessing.get_context("spawn").Pool(1) as pool:
         unchanged = pool.apply(_in_child, (pickle.dumps(state),))

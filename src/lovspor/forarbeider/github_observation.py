@@ -71,6 +71,7 @@ publication gate: the gate is
 :func:`~lovspor.forarbeider.github_recheck.require_rechecked`.
 """
 
+import json
 import re
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -82,6 +83,7 @@ from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.github_observation_models import (
     ANCHOR_PURPOSE,
     OBSERVER_SCOPE,
+    RETIRED_EVIDENCE_VERSIONS,
     SIGNED_REQUIREMENTS,
     ObservationExpectation,
     ProtectionEvidence,
@@ -105,6 +107,7 @@ from lovspor.forarbeider.github_protection_models import (
     verdict_status,
 )
 from lovspor.forarbeider.github_protection_rules import main_ref, tags
+from lovspor.forarbeider.github_runner_identity import RunnerRead, runner_identity
 from lovspor.forarbeider.policy_trust import (
     OBSERVATION_NAMESPACE,
     SignedBytes,
@@ -312,7 +315,33 @@ def _against_capture(facts: Facts, later: Facts) -> Requirement:
     return _pass(name)
 
 
+def _retired(data: bytes) -> str | None:
+    """The retired evidence version ``data`` declares, when it declares one."""
+    try:
+        declared = json.loads(data).get("evidence_version")
+    except (ValueError, AttributeError):
+        return None
+    return declared if declared in RETIRED_EVIDENCE_VERSIONS else None
+
+
+def _with_runner(
+    judging: Judging, facts: Facts, runner: RunnerRead | None
+) -> tuple[Requirement, ...]:
+    """AR7c-1's rules, with ``runner_identity`` judged from the runner read, never the evidence."""
+    protection = judging.expectation.protection
+    found = runner_identity(protection, judging.root, runner, judging.now)
+    return tuple(
+        found if r.name == "runner_identity" else r for r in rule_requirements(facts, judging.now)
+    )
+
+
 def _parsed(data: bytes) -> ProtectionEvidence | str:
+    retired = _retired(data)
+    if retired is not None:
+        return (
+            f"evidence version {retired} is retired (#1071): it held runner pages "
+            "an installation token cannot read"
+        )
     try:
         return ProtectionEvidence.model_validate_json(data)
     except ValidationError as error:
@@ -324,13 +353,21 @@ def verify_signed(judging: Judging) -> SignedProtectionVerdict:
     return _judge(judging, None)
 
 
-def _judge(judging: Judging, send: SendRead | None) -> SignedProtectionVerdict:
-    """The verdict with the engine's own send read; only ``github_recheck`` supplies ``send``."""
+def _judge(
+    judging: Judging, send: SendRead | None, runner: RunnerRead | None = None
+) -> SignedProtectionVerdict:
+    """The verdict with the engine's own reads; only ``github_recheck`` supplies them.
+
+    ``runner`` holds the runner's signed report and the engine's own approval
+    of the runner installation (AR7c-4A); ``runner_identity`` is judged from
+    them, never from the observer's evidence.
+    """
     evidence = _parsed(judging.signed.data)
     if isinstance(evidence, str):
-        return _unparsed(judging, evidence)
+        retired = evidence.startswith("evidence version ")
+        return _unparsed(judging, evidence, "unknown" if retired else "fail")
     facts = facts_of(evidence.observation, judging.expectation.protection)
-    rules = rule_requirements(facts, judging.now)
+    rules = _with_runner(judging, facts, runner)
     found = (
         signature(judging, evidence),
         canonical(judging, evidence),
@@ -364,9 +401,9 @@ def _verdict(
     )
 
 
-def _unparsed(judging: Judging, reason: str) -> SignedProtectionVerdict:
+def _unparsed(judging: Judging, reason: str, canonical: str = "fail") -> SignedProtectionVerdict:
     found = tuple(
-        _not(name, "fail" if name == "evidence_canonical" else "unknown", reason)
+        _not(name, canonical if name == "evidence_canonical" else "unknown", reason)
         for name in SIGNED_REQUIREMENTS
     )
     return SignedProtectionVerdict(
@@ -381,7 +418,7 @@ def _unparsed(judging: Judging, reason: str) -> SignedProtectionVerdict:
         requirements=found,
         missing=(),
         contradictions=(),
-        status="unsafe",
+        status=verdict_status(found, (), ()),
     )
 
 

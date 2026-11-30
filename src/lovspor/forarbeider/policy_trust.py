@@ -81,7 +81,10 @@ OWNER_NAMESPACES = frozenset(
         LOG_NAMESPACE,
     }
 )
-BOT_NAMESPACES = frozenset({RELEASE_NAMESPACE, PUBLICATION_NAMESPACE})
+#: AR7c-4A: the path-A runner signs what its own App credentials read about its
+#: installation. Its key's principal binds it to the runner App (``runner-app-<id>``).
+RUNNER_IDENTITY_NAMESPACE = "lovspor-forarbeider-runner-identity"
+BOT_NAMESPACES = frozenset({RELEASE_NAMESPACE, PUBLICATION_NAMESPACE, RUNNER_IDENTITY_NAMESPACE})
 WITNESS_NAMESPACES = frozenset({ANCHOR_NAMESPACE, CHECKPOINT_NAMESPACE})
 OBSERVER_NAMESPACES = frozenset({OBSERVATION_NAMESPACE})
 TRUST_DIRECTORY = Path(__file__).with_name("trust")

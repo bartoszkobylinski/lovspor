@@ -28,8 +28,6 @@ from lovspor.forarbeider.github_protection_facts import (
     READER_APP,
     READER_GRANT,
     effective_path,
-    installation_path,
-    installation_repos_path,
     keys_path,
     org_rulesets_path,
     repo_path,
@@ -55,9 +53,6 @@ def _paths(expectation: ProtectionExpectation) -> list[str]:
         keys_path(expectation),
         READER_APP,
     ]
-    if expectation.runner is not None:
-        paths.append(installation_path(expectation))
-        paths.append(installation_repos_path(expectation.runner.installation_id))
     if expectation.owner_type == "Organization":
         paths.append(org_rulesets_path(expectation))
     return paths

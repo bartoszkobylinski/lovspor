@@ -71,6 +71,11 @@ from lovspor.forarbeider.github_reader_config import (
     engine_directory,
     load_reader_config,
 )
+from lovspor.forarbeider.github_runner_identity import (
+    RunnerRead,
+    SignedRunnerReport,
+    load_runner_approval,
+)
 from lovspor.forarbeider.github_transport import (
     GitHubReader,
     TransportRefused,
@@ -101,8 +106,27 @@ def read_send(config: ReaderConfig) -> SendRead:
     return SendRead(observation, expectation)
 
 
-def recheck(signed: SignedEvidence, anchor: Witnessing | None) -> SignedProtectionVerdict:
+def runner_read(report: SignedRunnerReport | None) -> RunnerRead:
+    """The runner's signed report beside the engine's own approval, or why there is none."""
+    try:
+        approval = load_runner_approval()
+    except ForarbeiderRefusedError as error:
+        return RunnerRead(report, None, error.detail)
+    return RunnerRead(report, approval)
+
+
+def recheck(
+    signed: SignedEvidence,
+    anchor: Witnessing | None,
+    runner_report: SignedRunnerReport | None = None,
+) -> SignedProtectionVerdict:
     """The verdict on ``signed`` with a send observation the engine read itself, just now.
+
+    ``runner_report`` is the path-A runner's signed report of its own
+    installation (AR7c-4A). Like the evidence, it is an untrusted publication
+    input that is judged, never believed: its key must be bound to the pinned
+    runner App, and it must agree with the owner's approval, which only the
+    engine loads.
 
     Raises:
         ForarbeiderRefusedError: ``reader_unconfigured`` and the other refusals of
@@ -113,17 +137,22 @@ def recheck(signed: SignedEvidence, anchor: Witnessing | None) -> SignedProtecti
     send = read_send(config)
     now = _CLOCK()
     at_now = None if anchor is None else anchor._replace(at=now)
-    return _judge(Judging(signed, root, config.expectation, at_now, now), send)
+    judging = Judging(signed, root, config.expectation, at_now, now)
+    return _judge(judging, send, runner_read(runner_report))
 
 
-def require_rechecked(signed: SignedEvidence, anchor: Witnessing | None) -> SignedProtectionVerdict:
+def require_rechecked(
+    signed: SignedEvidence,
+    anchor: Witnessing | None,
+    runner_report: SignedRunnerReport | None = None,
+) -> SignedProtectionVerdict:
     """The publication-facing gate: ``verified`` on the engine's own read, or refused.
 
     Raises:
         ForarbeiderRefusedError: ``release_not_eligible: github_signed_protection_<status>``,
             or a reader configuration refusal.
     """
-    verdict = recheck(signed, anchor)
+    verdict = recheck(signed, anchor, runner_report)
     if verdict.status != "verified":
         raise ForarbeiderRefusedError(
             RefusalReason.RELEASE_NOT_ELIGIBLE, f"github_signed_protection_{verdict.status}"

@@ -73,7 +73,6 @@ from lovspor.forarbeider.github_protection_models import (
     verdict_status,
 )
 from lovspor.forarbeider.github_protection_rules import (
-    RUNNER_PERMISSIONS,
     Judge,
     effective_rules_agree,
     forbidden,
@@ -82,7 +81,6 @@ from lovspor.forarbeider.github_protection_rules import (
     tags,
     writers_restricted,
 )
-from lovspor.forarbeider.publication_execution_models import AppIdentity
 
 BYPASS_DOCS: Final = "docs.github.com/en/rest/repos/rules#get-a-repository-ruleset"
 
@@ -174,37 +172,25 @@ def independent_bypass(facts: Facts) -> Requirement:
 
 
 def runner(facts: Facts) -> Requirement:
+    """Never decided by a protection observation: its reader cannot see the runner (#1071).
+
+    A reader's installation token reads no other App's installation. The
+    signed verdict takes ``runner_identity`` from
+    :func:`~lovspor.forarbeider.github_runner_identity.runner_identity`.
+    """
     name: RequirementName = "runner_identity"
-    pinned = facts.expectation.runner
-    if pinned is None:
-        return _not(name, "unknown", "path B machine identity is not verified by AR7c-1")
-    found, repos = facts.installation, facts.installation_repos
-    if found is None or repos is None:
-        return _not(name, "unknown", "runner installation or its repositories not read")
-    listed = [r.get("id") for r in repos.get("repositories") or [] if isinstance(r, dict)]
-    observed = {
-        "id": found.get("id"),
-        "app_id": found.get("app_id"),
-        "app_slug": found.get("app_slug"),
-        "permissions": found.get("permissions"),
-        "repository_selection": found.get("repository_selection"),
-        "suspended_at": found.get("suspended_at"),
-        "repositories": (repos.get("total_count"), listed),
-    }
-    reasons = _mismatches(observed, _pinned_installation(facts, pinned))
-    return _not(name, "fail", *reasons) if reasons else _pass(name)
-
-
-def _pinned_installation(facts: Facts, pinned: AppIdentity) -> dict[str, object]:
-    return {
-        "id": pinned.installation_id,
-        "app_id": pinned.app_id,
-        "app_slug": pinned.slug,
-        "permissions": RUNNER_PERMISSIONS,
-        "repository_selection": "selected",
-        "suspended_at": None,
-        "repositories": (1, [facts.expectation.repository_id]),
-    }
+    if facts.expectation.runner is None:
+        return _not(
+            name,
+            "unknown",
+            "path B: the publishing principal is not a GitHub App; no GitHub authority names it",
+        )
+    return _not(
+        name,
+        "unknown",
+        "the runner installation is not readable with the reader's installation token (#1071); "
+        "it is judged from the runner's signed report and the owner's approval",
+    )
 
 
 def deploy_keys(facts: Facts) -> Requirement:

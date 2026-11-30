@@ -10,6 +10,10 @@ trusts a summary, only response bodies, and records:
   response from another repository, a rule from an unknown ruleset.
 
 A response the verifier did not ask for is ignored. It is never evidence.
+
+No page here identifies the runner's installation: the reader's installation
+token cannot read one (#1071). The runner's identity is judged by
+:mod:`~lovspor.forarbeider.github_runner_identity`.
 """
 
 import json
@@ -51,14 +55,6 @@ def keys_path(expectation: ProtectionExpectation) -> str:
     return f"{repo_path(expectation)}/keys?per_page={PAGE}"
 
 
-def installation_path(expectation: ProtectionExpectation) -> str:
-    return f"{repo_path(expectation)}/installation"
-
-
-def installation_repos_path(installation_id: int) -> str:
-    return f"/user/installations/{installation_id}/repositories?per_page={PAGE}"
-
-
 def org_rulesets_path(expectation: ProtectionExpectation) -> str:
     return f"/orgs/{expectation.repository.split('/')[0]}/rulesets?per_page={PAGE}"
 
@@ -78,8 +74,6 @@ class Facts:
     unreadable: list[int] = field(default_factory=list)
     effective: list[dict[str, Any]] | None = None
     keys: list[dict[str, Any]] | None = None
-    installation: dict[str, Any] | None = None
-    installation_repos: dict[str, Any] | None = None
     reader_app: dict[str, Any] | None = None
     reader_grant: dict[str, Any] | None = None
     missing: list[str] = field(default_factory=list)
@@ -110,10 +104,6 @@ def facts_of(observation: Observation, expectation: ProtectionExpectation) -> Fa
     facts.keys = _page(facts, keys_path(expectation))
     facts.reader_app = facts.body(READER_APP, dict)
     facts.reader_grant = facts.body(READER_GRANT, dict)
-    if expectation.runner is not None:
-        facts.installation = facts.body(installation_path(expectation), dict)
-        repos = installation_repos_path(expectation.runner.installation_id)
-        facts.installation_repos = facts.body(repos, dict)
     if expectation.owner_type == "Organization":
         _page(facts, org_rulesets_path(expectation))
     _check_effective(facts)
@@ -217,8 +207,6 @@ def configuration_sha256(facts: Facts) -> str:
         "unreadable": sorted(facts.unreadable),
         "effective": facts.effective,
         "keys": facts.keys,
-        "installation": facts.installation,
-        "installation_repos": facts.installation_repos,
     }
     text = json.dumps(_strip(normalized), sort_keys=True, separators=(",", ":"))
     return sha256(text.encode()).hexdigest()

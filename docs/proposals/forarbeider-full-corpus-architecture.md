@@ -1695,7 +1695,7 @@ Remaining gaps, classified:
     - a stale observation (over 120 s), or a ruleset updated after it.
 - **Identity and credentials.**
   - The repository must match by numeric id, full name, owner type, default branch and archive state.
-  - The runner installation must match by id, App id and slug, with exactly `contents: write, metadata: read`, on exactly this one repository, not suspended.
+  - The runner installation must match by id, App id and slug, with exactly `contents: write, metadata: read`, on exactly this one repository, not suspended. Since AR7c-4A (#1071) an observation never decides this; see the AR7c-4A status below.
   - On path A there must be no write deploy key, and no `DeployKey` bypass actor. A `DeployKey` actor's `actor_id` is `null`, meaning every deploy key.
   - The reader must be the reviewed reader App, never the runner. Every permission in its token grant must be `read`.
 - **Recheck boundary and TOCTOU.**
@@ -1913,7 +1913,7 @@ Remaining gaps, classified:
   - during authorization (step 5);
   - again immediately before the mutation (A6 `createCommitOnBranch`, B9 `git push`). A read holds for at most `OBSERVATION_FRESH_SECONDS` (120 s), and an earlier verdict is never reused;
   - after the mutation (A7, B10), for audit and recovery only. A failed recheck there never relabels the publication unpublished (§9.3a).
-- **Paths A and B** read the same rulesets and need the same recheck. The reader is neither the observer nor the runner (`ReaderConfig` refuses either). On path A the runner's identity still rests on the observer's evidence, and that evidence cannot be complete against real GitHub until #1071 is decided.
+- **Paths A and B** read the same rulesets and need the same recheck. The reader is neither the observer nor the runner (`ReaderConfig` refuses either). On path A the runner's identity rested on the observer's evidence, which cannot be complete against real GitHub (#1071); AR7c-4A replaces that source.
 - **Remaining risks:**
   - no recheck is atomic with the push: a ruleset changed between the last read and the mutation is not seen;
   - a change to bypass lists alone is invisible to a read-only reader (a test shows it verifies), and it stays named on every verdict;
@@ -1938,6 +1938,75 @@ Remaining gaps, classified:
 
   The 59 AR7c-2 rule tests call the private judge with a fixture read.
 - **Sabotage:** 25 of 25 mutants killed, across the send recheck (refused or missing read, rules, keys, reader, repository, freshness, incompleteness), the transport (redirect, next page, `Date` and duplicate `Date`, request id, grant, `/app`, installation, hostname, any certificate, key mode, JWT issuer, down-scoping), the configuration pin, reader separation, the runner-free expectation and the engine-time anchor. The first run left three survivors, and three new tests kill them.
+
+**AR7c-4A status: the path-A runner's identity, from authorities that can establish it (#1071).** AR7c-1 read the runner's installation through two pages that the observer's installation token cannot read. Against real GitHub, `runner_identity` was therefore never established, and AR7c-1's fixtures hid that by serving both pages to any caller. Simulation only: no approval and no runner key ship, so `runner_identity` stays `unknown` and the verdict stays `incomplete`. `ar7_repository_settings` stays `unavailable`.
+
+- **Endpoint contracts** (GitHub REST docs, fetched 2026-11-30, API version 2026-03-10):
+
+  | Endpoint | Token | Identifies |
+  |---|---|---|
+  | `GET /repos/{o}/{r}/installation` | JWT only | the installation of the App whose JWT it is. The page title says "for the authenticated app"; that the caller's own installation is returned is an inference |
+  | `GET /user/installations/{id}/repositories` | GitHub App user access token only | the repositories the user can reach within that installation |
+  | `GET /app`, `GET /app/installations/{id}` | JWT only | the App; one installation's App, permissions, selection, account and suspension |
+  | `GET /installation/repositories` | installation token only | the installation's repositories. Without `repository_ids` a token covers "all repositories that the installation was granted access to" |
+  | `GET /apps/{slug}` | any; another App's private App is not readable | a public App, or one in the same organization |
+  | `GET /orgs/{org}/installations` | organization `Administration: read` | every installation in an organization, but not its repositories. There is no personal-account equivalent |
+
+  No REST endpoint lets a different App or a personal token list the Apps installed on a personal account or one of its repositories. So no independent observer can read the runner's installation.
+- **Red at `6e9500d2`** (main's own `src`, over AR7c-3's TLS fixture, which verifies real RS256 JWTs; log kept locally):
+  - AR7c-1's fixture-served pages give `runner_identity` `pass`;
+  - the same read with an installation token gets `401` on the JWT-only page and `403` on the user-token page, so `runner_identity` is `unknown`;
+  - the JWT-only page read with the reader's JWT returns the reader's own installation. The code then judges it as the runner's: `fail` against the wrong principal.
+- **Authority per field:**
+
+  | Field | Authority |
+  |---|---|
+  | runner App id and slug | B and C |
+  | installation id | B and C |
+  | repository scope | B and C |
+  | permissions | B and C |
+  | not suspended | B |
+  | repository numeric id | A and C |
+  | path-A publishing identity | A (the `Integration` bypass actor) and C |
+
+  The authorities:
+  - **A** is what the observer reads with its own token.
+  - **B** is the runner's report: what its own JWT and a metadata-only installation token read. It is signed in `lovspor-forarbeider-runner-identity` by a key the trust root binds to the runner App (`runner-app-<id>`).
+  - **C** is the owner's approval of the installation. It ships as `trust/runner-installation`, pinned by digest and valid for at most 90 days. It can only name exactly `contents: write, metadata: read` on exactly the one repository.
+  - **D** is what none of them proves. Within C's validity, a change to the installation is an owner act and is not seen. The runner report rests on TLS, not on a GitHub signature. Whether a suspended installation can still mint tokens is undocumented. The completeness of the repository list is assumed.
+- **Rule:**
+  - `runner_identity` passes only when B is signed, bound, fresh, read after C, read with exactly the documented token types, and agrees with C and the pin.
+  - A runner that reports trouble is believed (`fail`). A runner that reports the pinned scope is not believed alone (`unknown`).
+  - Path B stays `unknown`: its publisher is not a GitHub App.
+  - The observer's evidence never supplies a runner field.
+- **Versioning:** the evidence is now `github-protection-evidence/2`, and the observer no longer reads the runner pages. Version 1 is refused by name, as `incomplete`, never reinterpreted.
+- **Interface:** `recheck(signed, anchor, runner_report)`. The runner report is a signed publication input, like the evidence. The approval is loaded only by the engine.
+- **Tests:** 38 new cases, covering:
+  - the observer's installation taken for the runner's, and an observer key signing a runner report;
+  - an installation token on a JWT-only endpoint, a JWT on the installation-token endpoint, and a user-token endpoint;
+  - a substituted runner App, keys bound to another App or to none, a report naming another runner or repository, and a tampered report;
+  - another or a replaced installation, suspension, a widened scope, widened permissions, a widened App registration or report grant, and another account;
+  - a self-report without approval, a missing report, a stale or over-long approval, and a report older than the approval or its window;
+  - path B;
+  - the approval pin, the retired evidence version, and the limits named on every verdict.
+
+  The AR7c-2 and AR7c-3 positive cases now carry a signed runner report and a pinned approval.
+- **Sabotage:** 29 of 29 mutants killed, across:
+  - each B field and the token plan;
+  - the user-endpoint refusal;
+  - signature, namespace and key binding;
+  - freshness;
+  - the approval's presence, currency, runner, pin, scope and length;
+  - path B;
+  - AR7c-1 deciding the runner;
+  - the judge ignoring the runner read;
+  - the retired version;
+  - the recheck dropping the report.
+- **Blockers before production:**
+  - the owner creates the runner's identity key and its `runner-app-<id>` trust-root entry;
+  - the owner reviews the installation and ships `trust/runner-installation` with its pin;
+  - the runner learns to produce the report;
+  - the behaviour of the two undocumented points is checked on a disposable repository.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

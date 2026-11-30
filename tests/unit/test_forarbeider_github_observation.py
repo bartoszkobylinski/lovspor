@@ -510,9 +510,7 @@ def test_an_unknown_bypass_identity_is_refused(rig: ObserverRig, actor: dict[str
 
 def test_evidence_never_holds_a_token() -> None:
     config = observer_config()
-    config["installation"]["access_token"] = "_".join(
-        ("ghs", "x" * 36)
-    )  # synthetic, built at run time
+    config["repo"]["access_token"] = "_".join(("ghs", "x" * 36))  # synthetic, built at run time
     table = responses(config)
 
     with pytest.raises(ValueError, match="never holds a secret"):
