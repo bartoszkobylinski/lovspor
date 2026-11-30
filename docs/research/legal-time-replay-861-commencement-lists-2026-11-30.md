@@ -57,7 +57,10 @@ The other classes each need something the record does not give. B needs ledd- an
 
 The binding rule is strict. An item dates an operation only when **all** of these hold:
 
-1. The sentence is wholly a list of `del R, endringene i <name> § …` items, comma-separated, then `, trer i kraft <date or straks>`. Any token the list grammar does not know leaves the sentence to the other readers, and so to `outside the grammar`.
+1. The sentence is exactly `Loven|Lova|Endringsloven|Endringslova` + one or more `del R, endringene i <name> § …` items separated by `, ` or `, og ` + `, trer i kraft ` + **exactly one** date (`1. januar 2021`, optionally after `fra`/`frå`) or `straks` + an optional final full stop.
+   - When the items do not parse, the sentence goes to the other readers (and, if none of them knows it, ends as `outside the grammar`).
+   - When the items parse but anything else is there, the whole sentence, and so the whole decision, is refused. That covers any reservation word (`med unntak`, `unntatt`, `likevel`, `bortsett`, …), a second date (`… 1. mars 2021 og 1. juli 2021`), and any tail after the date.
+   - This tightening came from the independent review of `07de73fd`. That commit read the date with an unanchored tail, so a trailing exception or a second date was silently ignored. On the pinned archive the fix changed no operation, because neither matched sentence has a tail (§4).
 2. The item names bare sections (no ledd, punktum or bokstav).
 3. Every operation the amending law holds in part R is attributed to one and the same act.
 4. That act's own title declares the item's name as its short title (`Lov om straff (straffeloven).` → `straffeloven`). The short title is read from the replayed act's enacting member, never from Lovdata notes or the amending law's "Endringer i følgende lover" list.
@@ -108,7 +111,7 @@ Straffeloven, `lov/2020-12-04-135` part III (intro "I lov 20. mai 2005 nr. 28 om
 
 The four S1 operations are exactly the four sections the part III item lists. The three still unresolved are `unsupported` instructions with no parsed section, so no scope can place them (binding rule 5). They are never applied in any case.
 
-Straffeloven: unresolved 103 → **77**, dated 497 → **523**, pending 6 → 6. **26 operations newly dated, all straffeloven** (4 by the act-named item, 22 by the remainder that the readable item makes reachable). The 22 remainder dates rest on "Loven for øvrig", which names the amending law, not straffeloven. That is the remainder shape D6 already authorises and the grammar already reads elsewhere. It is flagged here because it is the one place where the dating sentence is not itself the one naming the act.
+Straffeloven: unresolved 103 → **77**, dated 497 → **523**, pending 6 → 6. **26 operations newly dated, all straffeloven** (4 by the act-named item, 22 by the remainder that the readable item makes reachable). **Flagged for the owner: 22 of the 26 new dates come from the D6 remainder, not from the act-named item.** They rest on S2, "Loven for øvrig trer i kraft 1. januar 2021.", which names the amending law and not straffeloven. Reading that remainder is the shape ADR-0020 D6 already authorises ("or as a remainder"), and the grammar already reads it in other decisions; it becomes reachable here only because S1 is now readable. Only 4 of the 26 dates come from a sentence that names straffeloven itself (S1). If the owner reads "a date may be attached only when the sentence names the affected act" strictly, the 22 should stay `unresolved`. That would be a further rule, not implemented here.
 
 ## 4. Unchanged elsewhere: the eight acts
 

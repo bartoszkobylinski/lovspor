@@ -119,6 +119,9 @@ _NAMED_ITEM = re.compile(
     re.I,
 )
 _ITEM_SEPARATOR = re.compile(r",\s+(?:og\s+)?", re.I)
+_ONE_WHEN = re.compile(
+    r"straks|(?:fra\s+|frå\s+)?\d{1,2}\.\s*[a-zæøå]+\s+\d{4}", re.I
+)  # exactly one date or ``straks``, nothing after it
 _SHORT_TITLE = re.compile(r"\((?P<name>[a-zæøå-]+)\)\.?\s*$", re.I)
 _EXCEPTIONS = re.compile(r"^med\s+unntak\s+av\s+(?P<units>.+)$", re.I)
 _UNIT_START = re.compile(
@@ -385,7 +388,7 @@ def _act_named_list(sentence: str, own: date | None) -> list[Scope] | None:
     items = _named_items(match.group("items"))
     if items is None:
         return None  # not a list of act-named items: the other readers below may know it
-    when = _when(match.group("when"), own)
+    when = _only_date(sentence, match.group("when"), own)
     if when is None:
         return []
     return [
@@ -398,6 +401,13 @@ def _act_named_list(sentence: str, own: date | None) -> list[Scope] | None:
         )
         for item in items
     ]
+
+
+def _only_date(sentence: str, stated: str, own: date | None) -> date | None:
+    """The one date or ``straks`` a list states; None on an exception, a second date or a tail."""
+    if _RESERVATION.search(sentence) or _ONE_WHEN.fullmatch(stated) is None:
+        return None
+    return _when(stated, own)
 
 
 def short_title(title: str) -> str | None:

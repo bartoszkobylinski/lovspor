@@ -1,7 +1,8 @@
 """#861 item 3: a multi-act commencement list that names the act dates that act's operations.
 
-The decision sentences are verbatim from FOR-2020-12-04-2592 (pinned archive member
-``lti/2020/sf-20201204-2592.xml``, sha256 ``b80b94cf…``), the partial commencement of
+``LIST`` and ``REST`` are verbatim and complete from FOR-2020-12-04-2592 (pinned archive member
+``lti/2020/sf-20201204-2592.xml``, sha256 ``b80b94cf…``; their sha256 digests are the replay's
+proof digests, asserted below), the partial commencement of
 lov 4. desember 2020 nr. 135; the instructions and intros are verbatim from that law
 (``lti/2020/nl-20201204-135.xml``, sha256 ``4514eddc…``). The markup around them is synthetic.
 
@@ -31,6 +32,7 @@ LIST = (
     "§ 337, og del IV, endringene i politiregisterloven § 12, trer i kraft straks."
 )
 REST = "Loven for øvrig trer i kraft 1. januar 2021."
+NAMED = "Loven del III, endringene i straffeloven § 27 og § 67"  # synthetic, for refusals
 TITLE = (
     "Delt ikraftsetting av lov 4. desember 2020 nr. 135 om endringer i straffeloven mv. "
     "(avvergingsplikt, utenomrettslig tvangsekteskap, diskrimineringsvern, skyting mot "
@@ -147,10 +149,27 @@ def test_an_operation_without_a_section_is_not_placed_by_a_named_item() -> None:
         LIST.replace(", del II,", " del II,"),  # items not separated
         LIST.replace("§ 337, og del IV", "§ 337 første ledd, og del IV"),  # a ledd is not a section
         "Loven del III, endringene i straffeloven § 27 trer i kraft straks.",  # no comma, verb
+        # review of 07de73fd: a tail after the date is never dropped
+        f"{NAMED}, trer i kraft 1. mars 2021, med unntak av § 27 annet ledd.",
+        f"{NAMED}, trer i kraft 1. mars 2021, unntatt § 27 annet ledd.",
+        f"{NAMED}, trer i kraft 1. mars 2021 og 1. juli 2021.",
+        f"{NAMED}, trer i kraft straks og 1. juli 2021.",
+        f"{NAMED}, trer i kraft 1. mars 2021 for saker som kommer inn etter dette.",
+        f"{NAMED}, trer likevel i kraft 1. mars 2021.",
     ],
 )
 def test_lists_outside_the_shape_are_refused(sentence: str) -> None:
     assert _scopes_of(sentence, date(2020, 12, 4)) is None
+
+
+def test_the_list_sentence_is_the_pinned_member_s_own() -> None:
+    """LIST is the member's full sentence, not an expansion: its digest is the proof's."""
+    assert sha256(LIST.encode()).hexdigest() == (
+        "dbf8796280542dee2ea0847f7f8c073efff6eae0664546444ee2a71437e3a291"
+    )
+    assert sha256(REST.encode()).hexdigest() == (
+        "dc660b0b44b2565b8431998589e081dcf5840895ca04f52548ab1837237f73b9"
+    )
 
 
 def test_a_single_item_list_reads() -> None:
