@@ -1,0 +1,121 @@
+# AR7c-4B live GitHub probes (#1077, #1071, #1046)
+
+Live evidence of GitHub behaviour that AR7c assumes, gathered on **disposable
+resources only**. Lovspor's own repositories are refused by name before any
+request (`scripts/probes/ar7c4b_github_probe.py`, `NEVER`).
+
+## Environment
+
+- **Account:** `bartoszkobylinski` (personal account).
+- **Credential:** the owner's `gh` token, scopes `repo`, `read:org`, `gist`
+  and `project`. It is held by `gh` and never read, printed or recorded by
+  the probe.
+- **Disposable repositories**, each private, not a fork, and with the
+  description `DISPOSABLE AR7c-4B probe (#1077, #1046); safe to delete`:
+  - `bartoszkobylinski/lovspor-ar7c4b-probe-20261130`, created by the ruleset
+    probe;
+  - `bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b`, created for #1077.
+- **API version:** `2022-11-28` was requested; GitHub's
+  `X-GitHub-Api-Version-Selected` confirms it.
+- **Sanitizing:** the first capture still held one short-lived token, the
+  `?token=` of a private repository's raw `download_url`. Gitleaks found it
+  before any commit. The sanitizer now redacts it, and the recorded file was
+  passed through the fixed sanitizer once more. That pass changed only token
+  values.
+- **Runs:** 2026-11-30, 15:46:34Z and 15:48:11Z. `rulesets-live.json` holds
+  the second run. The first run gave the same verdicts; it predates the two
+  admin verdicts that were added for the second run.
+
+Before any mutation, the probe requires the exact opt-in
+`LOVSPOR_LIVE_GITHUB_PROBE=i-understand-this-mutates-a-disposable-github-repository`,
+an allowlisted name, and GitHub's own view of the repository showing it
+private, not a fork and with the marker. Live probes never run in CI. The
+offline tests in `tests/unit/test_ar7c4b_probes.py` cover only the guards,
+the sanitizer, the classification and the cleanup.
+
+## Results
+
+| Assumption | Result | Evidence |
+|---|---|---|
+| A tag `update` rule blocks moving a matching tag through the REST API | **LIVE VERIFIED** | `PATCH git/refs/tags/forarbeider-attestation-<sha>` → `422` "Repository rule violations found / Cannot update this protected ref", also for a tag created before the ruleset; the control tag moved (`200`) |
+| …and through `git push --force` | **LIVE VERIFIED** | `[remote rejected] (push declined due to repository rule violations)`, `GH013`; the control tag moved |
+| A tag `deletion` rule blocks deleting a matching tag | **LIVE VERIFIED** | API `422` "Cannot delete this tag"; `git push :<tag>` `GH013`; the control tag was deleted (`204`) |
+| A tag creation stays allowed under `update` and `deletion` rules | **LIVE VERIFIED** | `POST git/refs` for a new matching tag → `201` |
+| A `non_fast_forward` rule blocks force-pushing `main` and a matching branch | **LIVE VERIFIED** | API `422` "Cannot force-push to this branch" for `main` and `probe-protected-*`; `git push --force` to `main` `GH013`; the control branch was forced (`200`) |
+| A `deletion` rule blocks deleting a matching branch | **LIVE VERIFIED** | API `422` "Cannot delete this branch"; the control branch was deleted (`204`) |
+| An admin reader is shown `bypass_actors` | **LIVE VERIFIED** | `GET rulesets/<id>` as the owner returns `bypass_actors: []` |
+| An admin not listed as a bypass actor is bound by the ruleset | **LIVE VERIFIED** | `current_user_can_bypass: "never"`, and every protected change by the owner was refused by a rule |
+| `GET /installation/repositories` lists every repository of the installation, and `total_count` is the installation's scope | **NOT RUN** | needs a test GitHub App (see below) |
+| A single page can hide repositories, and says so with `Link: rel="next"` | **NOT RUN** | needs a test GitHub App |
+| A token restricted with `repository_ids` lists only those | **NOT RUN** | needs a test GitHub App |
+| A suspended installation cannot mint, its earlier token stops working, and the App JWT still reads `suspended_at` | **NOT RUN** | needs a test GitHub App |
+
+How a rule refusal is told apart from an authentication or permission
+refusal (`rule_violation`):
+- through the API: a `422` whose message names repository rules;
+- through `git push`: a rejection naming rule violations or `GH013`.
+
+A `401`, a `403`, a `404`, or a `422` for another reason is never counted.
+Each protected attempt was paired with an unprotected control ref, changed in
+the same way by the same credential, and every control succeeded.
+
+What this does **not** show:
+- that GitHub enforces the same rules at another time, or on another
+  repository or plan;
+- anything about bypass actors other than "none".
+
+The verdicts keep naming `github_enforces_what_its_api_reports`, now beside
+`tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`.
+
+## #1077: not run, and how to run it
+
+The two installation probes need a test GitHub App. Creating one and
+installing it are owner acts in GitHub's web UI; no token the probe holds can
+do either.
+
+1. Create a GitHub App: Settings → Developer settings → GitHub Apps → New.
+   - Name: `lovspor-ar7c4b-probe-<suffix>`, matching `ALLOWED_APP`.
+   - Webhook: inactive.
+   - Repository permissions: Metadata, read-only. Nothing else.
+   - Where it can be installed: only on this account.
+2. Generate a private key, store it outside every repository, then run
+   `chmod 600 <key.pem>`.
+3. Install the App with "Only select repositories". Select
+   `lovspor-ar7c4b-probe-20261130` and `lovspor-ar7c4b-probe-20261130-b`.
+   Note the installation id from the installation's settings URL.
+4. Run, from the repository root:
+
+   ```bash
+   export LOVSPOR_LIVE_GITHUB_PROBE=i-understand-this-mutates-a-disposable-github-repository
+   .venv/bin/python -m scripts.probes.ar7c4b_github_probe installation-scope \
+     --app-id <APP_ID> --key-file <key.pem> --installation-id <INSTALLATION_ID> \
+     --expect bartoszkobylinski/lovspor-ar7c4b-probe-20261130 bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b \
+     --out docs/evidence/ar7c4b/installation-scope-live.json
+   .venv/bin/python -m scripts.probes.ar7c4b_github_probe suspension \
+     --app-id <APP_ID> --key-file <key.pem> --installation-id <INSTALLATION_ID> \
+     --out docs/evidence/ar7c4b/suspension-live.json
+   ```
+
+   `suspension` refuses before suspending unless:
+   - the App's slug is allowlisted;
+   - the installation is on `bartoszkobylinski`, with selected repositories;
+   - every listed repository is allowlisted.
+
+   It unsuspends in a `finally` block, then checks that it can mint again.
+
+## Cleanup and recovery
+
+- **Rulesets:** the probe deleted both of its rulesets (`204`), and
+  `gh api repos/<repo>/rulesets` returns `[]`.
+- **Repositories:** the probe's token cannot delete them. The owner runs:
+
+  ```bash
+  gh auth refresh -h github.com -s delete_repo
+  gh repo delete bartoszkobylinski/lovspor-ar7c4b-probe-20261130 --yes
+  gh repo delete bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b --yes
+  ```
+
+- **A test installation left suspended:** send
+  `DELETE /app/installations/<id>/suspended` with the App's JWT, or unsuspend
+  it in the App's installation settings.
+- **The test App:** delete it in Developer settings after the probes.
