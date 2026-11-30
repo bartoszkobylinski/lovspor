@@ -38,3 +38,26 @@ def case_identity(sak_id: int, sak_sesjon: str, lovvedtak: Decisions) -> dict[st
 def publication_identity(session_id: str, ids: Iterable[str]) -> dict[str, Any]:
     """`lovvedtak-discovery-2`: the session and the sorted ids of its Lovvedtak list."""
     return {"session_id": session_id, "lovvedtak": sorted(ids)}
+
+
+def besl_o_hint_identity(session_id: str, proposals: Decisions) -> dict[str, Any]:
+    """`besl-o-discovery-3`: the listing's session and its proposal per Innst. O.
+
+    One item per distinct Innst. O. in (session, number) order, each with the sorted,
+    distinct cases the listing proposes for it, so the same cases proposed for another
+    Innst. O. give another identity and the order of items or of the header does not.
+    """
+    merged: dict[tuple[str, int], set[int]] = {}
+    for item in proposals:
+        innst = item["innst_o"]
+        merged.setdefault((innst["session_id"], innst["number"]), set()).update(item["sak_ids"])
+    found = [
+        {"innst_o": {"session_id": session, "number": number}, "sak_ids": sorted(sak_ids)}
+        for (session, number), sak_ids in sorted(merged.items())
+    ]
+    return {"session_id": session_id, "proposals": found}
+
+
+def besl_o_case_identity(sak_id: int, typed_besl_o: Decisions) -> dict[str, Any]:
+    """`sak-besl-o-1`: the case and its direct, typed Odelsting decisions."""
+    return {"sak_id": sak_id, "typed_besl_o": typed_besl_o}
