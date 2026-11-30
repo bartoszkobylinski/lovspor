@@ -21,18 +21,28 @@ from urllib.parse import parse_qs, urlsplit
 from jsonschema import Draft202012Validator, FormatChecker
 
 from lovspor.crosswalk.canonical import Record, record_key
-from lovspor.crosswalk.errors import CrosswalkContractError
+from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
 from lovspor.legislative_chain import member_names_law
+from lovspor.stortinget_discovery import previous_session
 
 SCHEMA_VERSION = "1.0.0-rc"
 SCHEMA_RESOURCE = "legislative-crosswalk-1.0.0-rc.schema.json"
+# E18, P1: attested Besl. O. chains break two promises of 1.0.0-rc (a besl_o
+# decision is never attested; an attested case rests on the Lovvedtak list), so
+# they get a separate major version that is research only and never released.
+RESEARCH_SCHEMA_VERSION = "2.0.0-research"
+SCHEMA_RESOURCES = {
+    SCHEMA_VERSION: SCHEMA_RESOURCE,
+    RESEARCH_SCHEMA_VERSION: "legislative-crosswalk-2.0.0-research.schema.json",
+}
 ARCHIVE_URL = "https://api.lovdata.no/v1/publicData/get/{}"
 _MEMBER_ID = re.compile(r"(?P<archive>[^!]+)!(?P<member>[^!]+)")
 
 
 @cache
-def schema() -> dict[str, Any]:
-    text = files("lovspor.crosswalk").joinpath(SCHEMA_RESOURCE).read_text(encoding="utf-8")
+def schema(version: str = SCHEMA_VERSION) -> dict[str, Any]:
+    resource = SCHEMA_RESOURCES[version]
+    text = files("lovspor.crosswalk").joinpath(resource).read_text(encoding="utf-8")
     loaded: dict[str, Any] = json.loads(text)
     return loaded
 
@@ -59,13 +69,19 @@ def _day(value: object) -> bool:
 
 
 @cache
-def _validator() -> Draft202012Validator:
-    Draft202012Validator.check_schema(schema())
-    return Draft202012Validator(schema(), format_checker=_FORMATS)
+def _validator(version: str = SCHEMA_VERSION) -> Draft202012Validator:
+    Draft202012Validator.check_schema(schema(version))
+    return Draft202012Validator(schema(version), format_checker=_FORMATS)
+
+
+def _schema_version(record: object) -> str:
+    """The schema a record names; any other value is judged, and refused, by 1.0.0-rc."""
+    named = record.get("schema_version") if isinstance(record, dict) else None
+    return named if named in SCHEMA_RESOURCES else SCHEMA_VERSION
 
 
 def schema_problems(record: object) -> list[str]:
-    errors = _validator().iter_errors(record)
+    errors = _validator(_schema_version(record)).iter_errors(record)
     found = {
         f"/{'/'.join(str(p) for p in error.absolute_path)}: {error.message}" for error in errors
     }
@@ -124,6 +140,25 @@ def _publication_named(record: Record) -> list[str]:
             or item["upstream_id"] != f"publikasjoner/{session}"
         ):
             problems.append(f"decision_publication {item['upstream_id']} is not session {session}")
+    return problems
+
+
+def _hint_named(record: Record) -> list[str]:
+    """A decision hint is the saker listing of the decision session or the one before."""
+    decision, problems = record["decision"], []
+    sessions = (
+        {decision["session_id"], previous_session(decision["session_id"])} if decision else set()
+    )
+    for item in _by_role(record, "decision_hint"):
+        named = item["upstream_id"].removeprefix("saker/")
+        if (
+            named not in sessions
+            or item["upstream_id"] != f"saker/{named}"
+            or _query(item["source_url"]) != {"sesjonid": [named]}
+        ):
+            problems.append(
+                f"decision_hint {item['upstream_id']} is not a saker listing of the decision"
+            )
     return problems
 
 
@@ -193,6 +228,7 @@ _INVARIANTS = (
     _sanction_links,
     _case_named,
     _publication_named,
+    _hint_named,
     _archives_pinned,
     _law_member,
     _one_parser_per_role,
@@ -233,6 +269,18 @@ def validate_records(records: list[Record]) -> None:
         f"{_label(record)}: {problem}" for record in records for problem in record_problems(record)
     ]
     if not problems:
-        problems = history_problems(records)
+        problems = _mixed_versions(records) + history_problems(records)
     if problems:
         raise CrosswalkContractError(problems)
+
+
+def _mixed_versions(records: list[Record]) -> list[str]:
+    versions = sorted({str(record.get("schema_version")) for record in records})
+    return [f"records mix schema versions {versions}"] if len(versions) > 1 else []
+
+
+def require_release_schema(records: list[Record]) -> None:
+    """Release tooling reads 1.0.0-rc only: a research schema is never a candidate."""
+    others = sorted({str(r.get("schema_version")) for r in records} - {SCHEMA_VERSION})
+    if others:
+        raise CrosswalkError(f"schema {others} is research only and never a release candidate")
