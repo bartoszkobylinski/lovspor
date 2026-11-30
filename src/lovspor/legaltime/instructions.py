@@ -10,7 +10,7 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, payload_list
+from lovspor.legaltime import attribution, payload_list, payload_paragraph
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.text import (
@@ -294,6 +294,8 @@ def _unbound_intro(text: str) -> bool:
 def _next_instruction(nodes: list[Node], start: int) -> int:
     """Where an instruction's payload ends: the next instruction, intro or article (#856)."""
     host = nodes[start - 1].host_section
+    if start < len(nodes) and payload_paragraph.absorbs(nodes[start - 1], nodes[start], classify):
+        start += 1  # a punktum's replacement sentence printed as a bare ``defaultP``
     for index in range(start, len(nodes)):
         node = nodes[index]
         closes = _unbound_intro(node.text) or attribution.opens_block(node.text)
@@ -472,6 +474,7 @@ class _Reader:
         act = self.act if addressed is None else attribution.identified(addressed, changes)  # #872
         context = (act, label, change_part, host)
         text, quote = (text, None) if isinstance(text, str) else text
+        payload = tuple(payload_paragraph.as_payload(n) for n in payload)
         text, payload = _inline_payload(text, payload)
         sentences = _pieces(text)
         for offset, (tag_offset, sentence, announced) in enumerate(sentences):
