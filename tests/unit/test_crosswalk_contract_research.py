@@ -16,6 +16,7 @@ import pytest
 from lovspor.crosswalk import contract
 from lovspor.crosswalk.contract import record_problems, schema_problems, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
+from lovspor.stortinget_besl_o import BESL_O_CASE_PARSER_VERSION, BESL_O_DISCOVERY_PARSER_VERSION
 from tests.unit.crosswalk_support import ARCHIVE, ARCHIVE_URL, attested, besl_o, evidence
 
 RC_SCHEMA_SHA256 = "6462e99921f0a2cd8002933c6531dba4c89f44703ea64ac892dec72957e95509"
@@ -45,8 +46,8 @@ def besl_o_attested() -> dict[str, Any]:
     record["evidence"] = [
         evidence("law_identity", ARCHIVE_URL, f"{ARCHIVE}!{MEMBER}", "lovtidend-identity-1"),
         evidence("law_decision_pair", ARCHIVE_URL, f"{ARCHIVE}!{MEMBER}", "besl-o-header-1"),
-        evidence("decision_hint", HINT_URL, "saker/2008-2009", "besl-o-discovery-1"),
-        evidence("decision_case", CASE_URL, "sak/41000", "sak-besl-o-1"),
+        evidence("decision_hint", HINT_URL, "saker/2008-2009", BESL_O_DISCOVERY_PARSER_VERSION),
+        evidence("decision_case", CASE_URL, "sak/41000", BESL_O_CASE_PARSER_VERSION),
     ]
     return record
 

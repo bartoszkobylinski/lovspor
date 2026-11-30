@@ -206,3 +206,40 @@ version"): once any `1.0.0-rc` file leaves the private workspace, or once
 Politik #185 merges, a further enum change needs a version bump. #185 has
 merged, so the `1.0.0-rc` enum is frozen from 2026-11-09; this freezes the
 contract and publishes nothing.
+
+## Parsed identities
+
+Every raw-captured evidence item carries `body_sha256` (which bytes were read)
+and `parsed_identity_sha256` (what the named parser extracted from them):
+SHA-256 of the canonical JSON (sorted keys, no whitespace, UTF-8) of the fields
+below (proposal item g). The fields are fixed per parser version, and a change to
+them is a new parser version; identities under different parser versions are
+never compared. `lovspor.crosswalk.identity` builds each one, and
+`tests/unit/test_crosswalk_identity_docs.py` checks this table against it.
+
+<!-- parsed-identities:start -->
+| parser version | evidence role | identity fields |
+|---|---|---|
+| `lovtidend-identity-1` | `law_identity`, `law_decision_pair` | `law_id`, `lovvedtak` |
+| `besl-o-header-1` | `law_decision_pair` | `law_id`, `besl_o` |
+| `sak-xml-2` | `decision_case` | `sak_id`, `sak_sesjon`, `lovvedtak` |
+| `lovvedtak-discovery-2` | `decision_publication` | `session_id`, `lovvedtak` |
+| `besl-o-discovery-3` | `decision_hint` | `session_id`, `proposals` |
+| `sak-besl-o-1` | `decision_case` | `sak_id`, `typed_besl_o` |
+<!-- parsed-identities:end -->
+
+The last two exist only in a `2.0.0-research` file. For `besl-o-discovery-3`,
+`session_id` is the session of the saker listing, and `proposals` has one item
+per distinct Innst. O. of the act's header, in (session, number) order:
+`{"innst_o": {"session_id", "number"}, "sak_ids"}`. `sak_ids` holds the sorted,
+distinct cases whose `henvisning` in that listing names exactly that Innst. O.
+The same cases proposed for another Innst. O. give another identity. Reordering
+or repeating the listing's items, or the header's references, does not. A listing
+that does not parse has no proposals and gives no `decision_hint`.
+
+Earlier versions are superseded:
+
+- `besl-o-discovery-1` hashed only the request key, so two different listings
+  got one identity (#1069).
+- `besl-o-discovery-2` hashed the union of the proposed cases, so a header with
+  several Innst. O. lost which one proposed which case (#1074).
