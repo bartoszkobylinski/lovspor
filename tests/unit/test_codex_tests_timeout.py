@@ -323,7 +323,7 @@ def test_a_pipeline_error_is_labelled_for_a_human_and_a_failing_test_for_a_fix()
     run = step["run"]
     fix = run.index('--add-label "needs-implementation-fix"')
     human = run.index('--add-label "needs-human:pipeline"')
-    assert run.index('if [ "$PIPELINE_ERROR" = "false" ]; then') < fix < run.index("else") < human
+    assert run.index('[ "$PIPELINE_ERROR" = "false" ]; then') < fix < run.index("else") < human
 
 
 def test_the_job_limit_is_a_backstop_above_both_suite_budgets() -> None:
@@ -496,7 +496,7 @@ def test_a_verdict_that_never_completed_is_labelled_for_a_human() -> None:
     only an explicit `false` may blame the implementation."""
     run = _step("codex-tests", "Escalate — Codex test exposed an implementation defect")["run"]
 
-    assert 'if [ "$PIPELINE_ERROR" = "false" ]; then' in run
+    assert '[ "$PIPELINE_ERROR" = "false" ]; then' in run
     assert run.index('= "false" ]; then') < run.index("needs-implementation-fix")
     assert run.index("needs-implementation-fix") < run.index("needs-human:pipeline")
     assert '[ -s "$RUNNER_TEMP/escalation.md" ] ||' in run
@@ -571,3 +571,56 @@ def test_a_cancelled_round_reports_itself_before_the_job_ends() -> None:
     assert '--add-label "needs-human:pipeline"' in step["run"]
     assert "codex-tests PIPELINE ERROR" in step["run"]
     assert "scripts/ci/pr_sticky_comment.sh pipeline" in step["run"]
+
+
+def test_only_a_blocking_verdict_without_a_pipeline_error_blames_the_head() -> None:
+    """Round 2 of the review: `pipeline_error=false` is written before the
+    advisory formatting and recheck, so a failure there must not read as an
+    implementation defect. Blame needs both: the verdict blocked, and it found
+    no pipeline error."""
+    step = _step("codex-tests", "Escalate — Codex test exposed an implementation defect")
+    verdict = _step("codex-tests", "Convergence verdict")["run"]
+    recheck = verdict[verdict.index('if [ "$advisory" -gt 0 ]; then') :]
+
+    assert step["env"]["BLOCKS"] == "${{ steps.verdict.outputs.blocks }}"
+    assert 'if [ "$BLOCKS" = "true" ] && [ "$PIPELINE_ERROR" = "false" ]; then' in step["run"]
+    # the formatter runs inside the region whose failure is a recheck error
+    assert recheck.index("set +e") < recheck.index("uv run ruff format tests/")
+    assert recheck.index("uv run ruff format tests/") < recheck.index("recheck=$?")
+
+
+def _recheck_block() -> str:
+    run = _step("codex-tests", "Convergence verdict")["run"]
+    start = run.index('if [ "$advisory" -gt 0 ]; then')
+    end = run.index('if [ "$recheck" -ne 0 ]; then')
+    return run[start:end] + "fi\n"
+
+
+@pytest.mark.parametrize(
+    ("uv_body", "stage", "status"),
+    [
+        ("exit 0", "the recheck of the full unit suite", "0"),
+        ('[ "$2" = "ruff" ] && exit 2; exit 0', "formatting the marked tests", "2"),
+        ('[ "$2" = "ruff" ] && exit 0; exit 1', "the recheck of the full unit suite", "1"),
+    ],
+    ids=["green", "format-fails", "recheck-fails"],
+)
+def test_the_recheck_names_the_stage_and_status_that_failed(
+    tmp_path: Path, uv_body: str, stage: str, status: str
+) -> None:
+    """Run the recheck block as GitHub would: the status it keeps is the failing
+    stage's own, never the exit of a shell test."""
+    env = _fake_uv(tmp_path, uv_body)
+    env |= {"CODEX_SUITE_BUDGET_SECONDS": "20", "RUNNER_TEMP": str(tmp_path)}
+    script = "advisory=1\n" + _recheck_block() + 'echo "$recheck_stage|$recheck"\n'
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert done.stdout.strip().splitlines()[-1] == f"{stage}|{status}"

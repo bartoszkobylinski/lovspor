@@ -599,6 +599,7 @@ def test_codex_test_failure_escalates_on_the_current_pr() -> None:
         "PIPELINE_ERROR": (
             "${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}"
         ),
+        "BLOCKS": "${{ steps.verdict.outputs.blocks }}",
     }
     assert (
         'gh pr edit "${{ github.event.pull_request.number }}" '

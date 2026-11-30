@@ -684,30 +684,36 @@ jobs:
           # The same full suite, under the same budget: a recheck that fails or
           # runs out is no verdict on the round, so it is a pipeline error (#854).
           if [ "$advisory" -gt 0 ]; then
-            uv run ruff format tests/
             set +e
-            if [ -x scripts/ci/codex_suite.sh ]; then
-              scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
-                tests/unit/ -q -n auto
-            else
-              timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
-                uv run pytest tests/unit/ -q -n auto
-            fi
+            recheck_stage="formatting the marked tests"
+            uv run ruff format tests/
             recheck=$?
+            if [ "$recheck" -eq 0 ]; then
+              recheck_stage="the recheck of the full unit suite"
+              if [ -x scripts/ci/codex_suite.sh ]; then
+                scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
+                  tests/unit/ -q -n auto
+              else
+                timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+                  uv run pytest tests/unit/ -q -n auto
+              fi
+              recheck=$?
+            fi
             set -e
             if [ "$recheck" -ne 0 ]; then
               echo "recheck_error=true" >> "$GITHUB_OUTPUT"
-              case "$recheck" in
-                124) why="it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget" ;;
-                137) why="it was killed, after its budget or out of memory" ;;
-                1) why="a test failed after the proposals were marked xfail" ;;
+              case "$recheck_stage:$recheck" in
+                formatting*) why="ruff could not format them" ;;
+                *:124) why="it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget" ;;
+                *:137) why="it was killed, after its budget or out of memory" ;;
+                *:1) why="a test failed after the proposals were marked xfail" ;;
                 *) why="pytest did not reach a verdict" ;;
               esac
               {
                 echo "codex-tests PIPELINE ERROR — no test verdict (#854)."
                 echo ""
-                echo "The advisory proposals below were marked \`xfail(strict=True)\`, and the recheck"
-                echo "of the full unit suite exited $recheck: $why. Nothing was pushed."
+                echo "The advisory proposals below were marked \`xfail(strict=True)\`, and $recheck_stage"
+                echo "exited $recheck: $why. Nothing was pushed."
                 echo ""
                 python3 -c 'import json,sys; [print(f"- `{n}`") for n in json.load(open(sys.argv[1]))["advisory"]]' "$RUNNER_TEMP/verdict.json"
                 echo ""
@@ -744,12 +750,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A run that ended without a test verdict (a budget, a crash, no
           # report, a failed recheck) is the pipeline's, never the
-          # implementation's (#854). Only an explicit "false" — the verdict
-          # completed and found no pipeline error — blames the head; a verdict
-          # step that died before writing it reads as the pipeline's.
+          # implementation's (#854). Only a verdict that blocked AND found no
+          # pipeline error blames the head; a verdict step that died before
+          # writing either, or failed after a green verdict, is the pipeline's.
           PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}
+          BLOCKS: ${{ steps.verdict.outputs.blocks }}
         run: |
-          if [ "$PIPELINE_ERROR" = "false" ]; then
+          if [ "$BLOCKS" = "true" ] && [ "$PIPELINE_ERROR" = "false" ]; then
             gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
           else
             gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
