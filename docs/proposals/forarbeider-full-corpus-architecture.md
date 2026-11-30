@@ -1777,7 +1777,7 @@ Remaining gaps, classified:
   - AR7c-1's rule requirements on the signed raw responses;
   - `send_recheck`.
 
-  No input carries a result: `Judging` holds the signed bytes, the root, the expectation, the anchor, the send observation and the time, and `require_signed_verified` recomputes the verdict. **A signature proves what the observer reported, not what GitHub enforced.**
+  No input carries a result: `Judging` holds the signed bytes, the root, the expectation, the anchor and the time. Since AR7c-3, the gate is `github_recheck.require_rechecked`, which recomputes the verdict. **A signature proves what the observer reported, not what GitHub enforced.**
 - **The durable anchor.**
   - The engine registry selects the observer's log for (repository, `github_protection`) (AR7b-1). Its pin lives in an authority outside the runner (AR7a).
   - The pinned checkpoint must carry the evidence's sequence with its digest as entry:
@@ -1788,7 +1788,7 @@ Remaining gaps, classified:
   - No selected log gives `unknown`, so the verdict is `incomplete`, which is production today. A timestamp or nonce alone is never taken for ordering.
 - **Recheck boundary and TOCTOU.**
   - Just before the publication mutation, the runner's own read-only observation must show the same rulesets and effective rules as the evidence, bypass lists aside (a read-only reader is not shown them). `rules_sha256` compares them, and a change since the capture denies.
-  - **The send observation has no provenance.** `Judging.send` is an `Observation` the caller hands in. Nothing proves GitHub produced it or when, so a caller can substitute any consistent read-only observation, an earlier copy included, and `send_recheck` passes. It protects an honest engine from rules changed after the capture, not against a dishonest caller. Every verdict lists `send_recheck_observation_has_no_provenance_until_authorization_integration`. The authorization integration must make this read itself, inside authorization, through the engine's own read-only GET transport and credential, and bind the attempt to it. It must never take the read from a caller.
+  - **The send observation had no provenance (closed by AR7c-3).** `Judging.send` was an `Observation` the caller handed in, so a caller could substitute an earlier copy and `send_recheck` passed. AR7c-3 removes the field: only the engine's own read reaches `send_recheck`.
   - What stays open:
     - the window between that recheck and the push;
     - a bypass-only edit, which a read-only reader cannot see unless `updated_at` moves;
@@ -1866,12 +1866,78 @@ Remaining gaps, classified:
 - **Remaining gaps:**
   - the observer's deployment, App and keys, which are owner acts;
   - the owner adopting the `observer-app-<id>` principal binding (D6/D11). The shipped root has no observer key;
-  - a provenance-bound send read inside authorization;
+  - a provenance-bound send read inside authorization (AR7c-3 provides the read; wiring stays open);
   - wiring into AR4 authorization, after independent review: `ar7_repository_settings` stays `unavailable`;
   - the disposable-repository probe of tag `update` semantics;
   - the `Integration` id being the App id;
   - collaborators and visibility;
   - path B identity.
+
+
+**AR7c-3 status: the send recheck is read by the engine itself (#1046).** AR7c-2's `send_recheck` judged an observation the caller supplied. The engine now makes that read itself, through its own configured read-only GitHub App over verified TLS. A caller passes only the signed evidence and the observer's witness log. Simulation only: no reader configuration ships, so every trusted recheck is refused `reader_unconfigured`. Nothing calls it from authorization, and `ar7_repository_settings` stays `unavailable`.
+
+- **Red at `a516a34a`** (main's own `src`, log kept locally):
+  - owner-signed evidence, a real selected witness anchor;
+  - GitHub then drops the tag ruleset's `deletion` rule;
+  - the caller supplies a fresh-looking copy of the old read-only view as `Judging.send`;
+  - `verify_signed` returns `verified`, and so does `require_signed_verified`. An honest read gives `incomplete`.
+- **The operation:** `github_recheck.recheck(signed, anchor)`, and the gate `require_rechecked`. Neither takes an observation, verdict, clock, token, App identity, host or endpoint. The engine:
+  1. loads `trust/github-reader`, pinned by `ENGINE_READER_CONFIG_SHA256`, beside the trust root, in the pattern of the log registry;
+  2. reads the reader App's PEM key from the configured absolute path, refusing a file anyone else can read;
+  3. mints a token at `POST /app/installations/<id>/access_tokens` with an RS256 JWT, asking for `administration: read, metadata: read` on the one repository id, and refuses any other grant;
+  4. checks `GET /app` (the configured App) and `GET /repos/<repo>/installation` (the configured installation), both with the JWT;
+  5. reads AR7c-1's pages without the runner's, which an installation token cannot read (#1071);
+  6. judges the evidence with AR7c-2's requirements, with that read as the send observation.
+- **What the send recheck now checks:**
+  - the reviewed repository and the reviewed reader App;
+  - a read-only grant;
+  - the same rulesets, effective rules and deploy keys (id and write access) as the evidence, bypass lists aside;
+  - the read was made after the evidence and is fresh.
+
+  A refusal anywhere leaves it `unknown`. `verify_signed` alone judges the evidence and never passes `send_recheck`.
+- **Authenticity:**
+  - **Server:** TLS 1.2+ to `api.github.com:443`, with certificate and hostname verification against the system store.
+  - **Client:** the App key. GitHub issues the token only to that App's installation.
+  - **Refused:**
+    - another host or an untrusted certificate;
+    - a redirect, which is never followed;
+    - a non-JSON or oversized body;
+    - no `X-GitHub-Request-Id`;
+    - a `Link: rel="next"`;
+    - not exactly one `Date`, or a `Date` more than 60 s from the engine clock (a replayed or cached response).
+  - **The limit:** GitHub does not sign REST responses. Provenance is the TLS session, at the moment of the read, and it is not provable to a third party afterwards.
+  - **What the tests show:** they talk TLS to a local fixture that holds an `api.github.com` certificate from a test authority and verifies the JWT. That proves the engine's protocol and boundary. No test has reached the real `api.github.com`. Whether `/repos/<repo>/installation` returns the calling App's own installation is read from GitHub's docs, which do not say it outright.
+- **Trusted wiring vs. inputs.** The engine clock (`github_recheck._CLOCK`), the transport's `_ADDRESS` and `_CA_FILE`, and the engine pins are module-level code and configuration. Tests replace them with `monkeypatch`, as for the trust root and the registry. They are never publication inputs. All are absent or `None` in the shipped engine, and a test asserts it.
+- **A deliberate exception to "forarbeider stay offline" (#738).** `github_transport.py` is the one module in the package that reaches the network, and only through `socket`, `ssl` and `http.client`. Only `github_recheck.py` imports it. `test_forarbeider_boundary.py` pins both facts, and it now also forbids `http` and `ssl` everywhere else. The exception is a reviewer's decision, not an assumption.
+- **Final-check contract (not wired here):**
+  - during authorization (step 5);
+  - again immediately before the mutation (A6 `createCommitOnBranch`, B9 `git push`). A read holds for at most `OBSERVATION_FRESH_SECONDS` (120 s), and an earlier verdict is never reused;
+  - after the mutation (A7, B10), for audit and recovery only. A failed recheck there never relabels the publication unpublished (§9.3a).
+- **Paths A and B** read the same rulesets and need the same recheck. The reader is neither the observer nor the runner (`ReaderConfig` refuses either). On path A the runner's identity still rests on the observer's evidence, and that evidence cannot be complete against real GitHub until #1071 is decided.
+- **Remaining risks:**
+  - no recheck is atomic with the push: a ruleset changed between the last read and the mutation is not seen;
+  - a change to bypass lists alone is invisible to a read-only reader (a test shows it verifies), and it stays named on every verdict;
+  - a GitHub administrator, at any time;
+  - a compromised engine host holds the reader key.
+- **Tests** (`test_forarbeider_github_trusted_recheck.py`, 38 cases):
+  - an unchanged configuration verifies, through the gate too;
+  - the RED's concealed change is refused;
+  - no parameter accepts an observation;
+  - the evidence alone is never `verified`;
+  - another host, an untrusted authority, the system store only;
+  - no network, a redirect, an unread page, a stale or future `Date`, two `Date` headers, no request id;
+  - another App, an App that changes after the identity check, wider grants (4), a token down-scoped below the installation, an unknown installation, another installation;
+  - a key the App does not hold, a world-readable key;
+  - another repository, a detail altered against its list entry, a new write deploy key;
+  - a bypass-only change (verified, named), an old read that does not stay valid;
+  - unconfigured, unpinned, shipped state absent;
+  - reader is neither observer nor runner;
+  - a substituted observer key is still `unsafe`;
+  - the anchor is judged at the engine's time, not the caller's;
+  - a fresh interpreter reads again and refuses a concealed change.
+
+  The 59 AR7c-2 rule tests call the private judge with a fixture read.
+- **Sabotage:** 25 of 25 mutants killed, across the send recheck (refused or missing read, rules, keys, reader, repository, freshness, incompleteness), the transport (redirect, next page, `Date` and duplicate `Date`, request id, grant, `/app`, installation, hostname, any certificate, key mode, JWT issuer, down-scoping), the configuration pin, reader separation, the runner-free expectation and the engine-time anchor. The first run left three survivors, and three new tests kill them.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

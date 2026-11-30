@@ -21,11 +21,17 @@ from pathlib import Path
 from typing import Any
 
 from lovspor.forarbeider import witness_checkpoint
-from lovspor.forarbeider.github_observation import Judging, SignedEvidence
+from lovspor.forarbeider.github_observation import (
+    Judging,
+    SendRead,
+    SignedEvidence,
+    _judge,
+)
 from lovspor.forarbeider.github_observation_models import (
     ANCHOR_PURPOSE,
     ObservationExpectation,
     ProtectionEvidence,
+    SignedProtectionVerdict,
 )
 from lovspor.forarbeider.github_observer import announce, capture, next_sequence, sign
 from lovspor.forarbeider.github_protection_models import Observation
@@ -245,7 +251,25 @@ def judging(
         "root": rig.root,
         "expectation": observation_expectation(),
         "anchor": rig.at(now),
-        "send": send_read(end=evidence.ended_at + timedelta(seconds=20)),
         "now": now,
     }
     return Judging(**(fields | changes))
+
+
+def judged(
+    rig: ObserverRig,
+    signed: SignedEvidence,
+    evidence: ProtectionEvidence,
+    send: Observation | None | str = "default",
+    **changes: Any,
+) -> SignedProtectionVerdict:
+    """AR7c-2's requirements with a send read made here, as the engine's recheck would pass it.
+
+    Rule-level tests only. The read is a fixture observation handed straight
+    to the private judge; only ``github_recheck`` supplies one in the engine,
+    and ``test_forarbeider_github_trusted_recheck`` tests that path.
+    """
+    if send == "default":
+        send = send_read(end=evidence.ended_at + timedelta(seconds=20))
+    read = None if send is None else SendRead(send, expectation(), "")  # type: ignore[arg-type]
+    return _judge(judging(rig, signed, evidence, **changes), read)

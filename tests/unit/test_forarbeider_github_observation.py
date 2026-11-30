@@ -26,7 +26,6 @@ from lovspor.forarbeider.github_observation import (
     Judging,
     SignedEvidence,
     evidence_bytes,
-    require_signed_verified,
     verify_signed,
 )
 from lovspor.forarbeider.github_observation_models import (
@@ -47,6 +46,7 @@ from tests.unit.forarbeider_execution_support import KeySigner
 from tests.unit.forarbeider_github_observation_support import (
     OBSERVER,
     ObserverRig,
+    judged,
     judging,
     make_observer,
     observation_expectation,
@@ -108,14 +108,14 @@ def test_anchored_owner_signed_evidence_of_the_safe_configuration_verifies(
 ) -> None:
     evidence, signed = publish_once(rig)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert not_passing(verdict) == {}
     assert verdict.status == "verified"
     assert verdict.sequence == evidence.sequence == 1
     assert tuple(r.name for r in verdict.requirements) == SIGNED_REQUIREMENTS
     assert {r.ruleset_id for r in verdict.rulesets} == {INTEGRITY, TAGS, INTEGRITY + 1}
-    assert require_signed_verified(judging(rig, signed, evidence)) == verdict
+    assert verify_signed(judging(rig, signed, evidence)).status == "incomplete"
 
 
 def test_the_same_configuration_read_only_is_still_incomplete_under_ar7c1(rig: ObserverRig) -> None:
@@ -130,7 +130,7 @@ def _judge_in_child(build: Build, data: bytes, signature: bytes, rig_tmp: str) -
     install(build)
     rig = _reload(Path(rig_tmp))
     evidence = ProtectionEvidence.model_validate_json(data)
-    return verify_signed(judging(rig, SignedEvidence(data, signature), evidence)).status
+    return judged(rig, SignedEvidence(data, signature), evidence).status
 
 
 def _reload(tmp: Path) -> ObserverRig:
@@ -156,7 +156,7 @@ def test_a_key_outside_the_trust_root_is_a_forged_observer(rig: ObserverRig) -> 
     stranger = new_key(rig.tmp / "stranger", "stranger")
     evidence, signed = publish_once(rig, signer=KeySigner("test-observer", stranger))
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "evidence_signature") == ("fail", ("signer_not_in_trust_root",))
     assert verdict.status == "unsafe"
@@ -177,7 +177,7 @@ def test_only_an_observer_key_in_the_observation_namespace_signs_evidence(
     data = evidence_bytes(evidence)
     signed = SignedEvidence(data, ssh_sign(getattr(rig, key), data, namespace))
 
-    assert status(verify_signed(judging(rig, signed, evidence)), "evidence_signature") == (
+    assert status(judged(rig, signed, evidence), "evidence_signature") == (
         "fail",
         (reason,),
     )
@@ -192,7 +192,7 @@ def test_a_bypass_list_changed_after_signing_breaks_the_signature(rig: ObserverR
         1,
     )
 
-    verdict = verify_signed(judging(rig, SignedEvidence(altered, signed.signature), evidence))
+    verdict = judged(rig, SignedEvidence(altered, signed.signature), evidence)
 
     assert altered != signed.data
     assert status(verdict, "evidence_signature")[0] == "fail"
@@ -208,7 +208,7 @@ def test_resigned_altered_evidence_is_not_the_anchored_one(rig: ObserverRig) -> 
     ]
     forged, forged_signed = observe_once(rig, config=loose, sequence=evidence.sequence)
 
-    verdict = verify_signed(judging(rig, forged_signed, forged))
+    verdict = judged(rig, forged_signed, forged)
 
     assert status(verdict, "evidence_anchor") == (
         "fail",
@@ -222,7 +222,7 @@ def test_non_canonical_bytes_are_refused_even_when_signed(rig: ObserverRig) -> N
     data = evidence.model_dump_json().encode()
     signed = SignedEvidence(data, ssh_sign(rig.observer, data, OBSERVATION_NAMESPACE))
 
-    assert status(verify_signed(judging(rig, signed, evidence)), "evidence_canonical")[0] == "fail"
+    assert status(judged(rig, signed, evidence), "evidence_canonical")[0] == "fail"
 
 
 def test_malformed_evidence_is_unsafe_and_judges_nothing_as_passed(rig: ObserverRig) -> None:
@@ -231,7 +231,7 @@ def test_malformed_evidence_is_unsafe_and_judges_nothing_as_passed(rig: Observer
         b'{"status": "verified"}', ssh_sign(rig.observer, b"x", OBSERVATION_NAMESPACE)
     )
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert verdict.status == "unsafe"
     assert "pass" not in {r.status for r in verdict.requirements}
@@ -249,7 +249,7 @@ def test_evidence_about_another_repository_is_refused(
     data = evidence_bytes(other)
     signed = SignedEvidence(data, ssh_sign(rig.observer, data, OBSERVATION_NAMESPACE))
 
-    verdict = verify_signed(judging(rig, signed, other))
+    verdict = judged(rig, signed, other)
 
     assert status(verdict, "evidence_scope") == ("fail", (f"{field} is not the reviewed one",))
     assert verdict.status == "unsafe"
@@ -260,7 +260,7 @@ def test_raw_responses_from_another_repository_fail_identity(rig: ObserverRig) -
     config["repo"]["id"] = REPO_ID + 7
     evidence, signed = publish_once(rig, config=config)
 
-    assert status(verify_signed(judging(rig, signed, evidence)), "repository_identity")[0] == "fail"
+    assert status(judged(rig, signed, evidence), "repository_identity")[0] == "fail"
 
 
 def test_ruleset_identities_that_disagree_with_the_raw_responses_are_refused(
@@ -275,7 +275,7 @@ def test_ruleset_identities_that_disagree_with_the_raw_responses_are_refused(
     data = evidence_bytes(other)
     signed = SignedEvidence(data, ssh_sign(rig.observer, data, OBSERVATION_NAMESPACE))
 
-    assert status(verify_signed(judging(rig, signed, other)), "evidence_scope") == (
+    assert status(judged(rig, signed, other), "evidence_scope") == (
         "fail",
         ("rulesets is not the reviewed one",),
     )
@@ -290,12 +290,7 @@ def test_an_observer_app_other_than_the_reviewed_one_is_refused(rig: ObserverRig
         ),
     )
 
-    assert (
-        status(verify_signed(judging(rig, signed, evidence, expectation=other)), "evidence_scope")[
-            0
-        ]
-        == "fail"
-    )
+    assert status(judged(rig, signed, evidence, expectation=other), "evidence_scope")[0] == "fail"
 
 
 def test_the_observer_can_never_be_the_runner() -> None:
@@ -313,7 +308,7 @@ def test_a_replayed_older_snapshot_is_superseded(rig: ObserverRig) -> None:
     first, first_signed = publish_once(rig)
     second, _ = publish_once(rig, end=OBSERVED + timedelta(seconds=60))
 
-    verdict = verify_signed(judging(rig, first_signed, first))
+    verdict = judged(rig, first_signed, first)
 
     assert (first.sequence, second.sequence) == (1, 2)
     assert status(verdict, "evidence_anchor") == (
@@ -333,7 +328,7 @@ def test_a_rolled_back_store_after_restart_never_verifies_the_old_evidence(
     shutil.rmtree(rig.anchor.store.location)
     shutil.copytree(saved, rig.anchor.store.location)
 
-    verdict = verify_signed(judging(rig, first_signed, first))
+    verdict = judged(rig, first_signed, first)
 
     assert status(verdict, "evidence_anchor")[0] == "unknown"
     assert "anchor not current" in status(verdict, "evidence_anchor")[1][0]
@@ -346,7 +341,7 @@ def test_two_evidences_under_one_sequence_are_equivocation(rig: ObserverRig) -> 
         rig, end=OBSERVED + timedelta(seconds=5), sequence=announced.sequence
     )
 
-    verdict = verify_signed(judging(rig, rival_signed, rival))
+    verdict = judged(rig, rival_signed, rival)
 
     assert status(verdict, "evidence_anchor") == (
         "fail",
@@ -357,7 +352,7 @@ def test_two_evidences_under_one_sequence_are_equivocation(rig: ObserverRig) -> 
 def test_signed_but_never_announced_evidence_is_not_anchored(rig: ObserverRig) -> None:
     evidence, signed = observe_once(rig)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "evidence_anchor") == (
         "unknown",
@@ -369,7 +364,7 @@ def test_signed_but_never_announced_evidence_is_not_anchored(rig: ObserverRig) -
 def test_without_a_selected_observer_log_there_is_no_anchor(rig: ObserverRig) -> None:
     evidence, signed = publish_once(rig)
 
-    verdict = verify_signed(judging(rig, signed, evidence, anchor=None))
+    verdict = judged(rig, signed, evidence, anchor=None)
 
     assert status(verdict, "evidence_anchor") == (
         "unknown",
@@ -384,7 +379,7 @@ def test_an_anchor_the_engine_does_not_select_is_not_an_anchor(
     evidence, signed = publish_once(rig)
     engine(Build(rig.tmp / "nowhere", "0" * 64, rig.root.sha256))
 
-    assert status(verify_signed(judging(rig, signed, evidence)), "evidence_anchor")[0] == "unknown"
+    assert status(judged(rig, signed, evidence), "evidence_anchor")[0] == "unknown"
 
 
 def test_an_observer_log_for_another_repository_is_not_this_anchor(
@@ -394,7 +389,7 @@ def test_an_observer_log_for_another_repository_is_not_this_anchor(
     engine(other.build)
     evidence, signed = publish_once(other)
 
-    assert status(verify_signed(judging(other, signed, evidence)), "evidence_anchor") == (
+    assert status(judged(other, signed, evidence), "evidence_anchor") == (
         "fail",
         ("the anchor log is not this repository's observer log",),
     )
@@ -407,7 +402,7 @@ def test_expired_evidence_is_refused(rig: ObserverRig) -> None:
     evidence, signed = publish_once(rig)
     late = evidence.ended_at + timedelta(seconds=121)
 
-    verdict = verify_signed(judging(rig, signed, evidence, now=late, anchor=rig.at(late)))
+    verdict = judged(rig, signed, evidence, now=late, anchor=rig.at(late))
 
     assert status(verdict, "evidence_window")[0] == "fail"
     assert verdict.status == "unsafe"
@@ -421,7 +416,7 @@ def test_a_missing_ruleset_page_is_never_verified(rig: ObserverRig) -> None:
     ]
     evidence, signed = publish_once(rig, config=config)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "observation_complete")[0] == "unknown"
     assert verdict.status == "incomplete"
@@ -432,7 +427,7 @@ def test_an_unreadable_ruleset_detail_is_never_verified(rig: ObserverRig) -> Non
     config["status"][ruleset_path(expectation(), TAGS)] = 404
     evidence, signed = publish_once(rig, config=config)
 
-    assert verify_signed(judging(rig, signed, evidence)).status != "verified"
+    assert judged(rig, signed, evidence).status != "verified"
 
 
 @pytest.mark.parametrize(
@@ -453,7 +448,7 @@ def test_an_observer_with_the_wrong_privileges_is_refused(
             r.pop("bypass_actors")
     evidence, signed = publish_once(rig, config=config)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "observer_privilege")[0] == "fail"
     assert reason in status(verdict, "observer_privilege")[1][0]
@@ -490,7 +485,7 @@ def test_a_stated_scope_the_recorded_grant_contradicts_is_refused(rig: ObserverR
 
     assert (
         "the recorded grant does not match the stated scope"
-        in status(verify_signed(judging(rig, signed, lying)), "observer_privilege")[1]
+        in status(judged(rig, signed, lying), "observer_privilege")[1]
     )
 
 
@@ -507,7 +502,7 @@ def test_an_unknown_bypass_identity_is_refused(rig: ObserverRig, actor: dict[str
     ruleset(config, TAGS)["bypass_actors"] = [actor]
     evidence, signed = publish_once(rig, config=config)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "observer_privilege")[0] == "fail"
     assert status(verdict, "tag_no_update")[0] == "unknown"
@@ -546,18 +541,13 @@ def test_rules_changed_between_capture_and_send_are_refused(rig: ObserverRig) ->
     ruleset(changed, TAGS)["enforcement"] = "disabled"
     ruleset(changed, TAGS)["updated_at"] = (evidence.ended_at + timedelta(seconds=10)).isoformat()
 
-    verdict = verify_signed(
-        judging(
-            rig,
-            signed,
-            evidence,
-            send=send_read(changed, evidence.ended_at + timedelta(seconds=20)),
-        )
+    verdict = judged(
+        rig, signed, evidence, send=send_read(changed, evidence.ended_at + timedelta(seconds=20))
     )
 
     assert status(verdict, "send_recheck") == (
         "unknown",
-        ("rules changed between capture and send",),
+        ("rules or deploy keys changed since the capture",),
     )
     assert verdict.status == "incomplete"
 
@@ -565,20 +555,14 @@ def test_rules_changed_between_capture_and_send_are_refused(rig: ObserverRig) ->
 def test_no_send_recheck_is_never_verified(rig: ObserverRig) -> None:
     evidence, signed = publish_once(rig)
 
-    assert (
-        status(verify_signed(judging(rig, signed, evidence, send=None)), "send_recheck")[0]
-        == "unknown"
-    )
+    assert status(judged(rig, signed, evidence, send=None), "send_recheck")[0] == "unknown"
 
 
 def test_a_send_read_older_than_the_capture_does_not_count(rig: ObserverRig) -> None:
     evidence, signed = publish_once(rig)
     early = send_read(end=evidence.started_at - timedelta(seconds=5))
 
-    assert (
-        status(verify_signed(judging(rig, signed, evidence, send=early)), "send_recheck")[0]
-        == "unknown"
-    )
+    assert status(judged(rig, signed, evidence, send=early), "send_recheck")[0] == "unknown"
 
 
 # --- rotation and revocation ---------------------------------------------------------------------
@@ -592,7 +576,7 @@ def test_a_rotated_observer_key_signs_the_next_evidence(rig: ObserverRig) -> Non
         signer=KeySigner("observer-app-rotated", rig.rotated),
     )
 
-    assert verify_signed(judging(rig, signed, evidence)).status == "verified"
+    assert judged(rig, signed, evidence).status == "verified"
 
 
 def test_a_revoked_observer_key_signs_nothing(rig: ObserverRig, engine: Any) -> None:
@@ -604,7 +588,7 @@ def test_a_revoked_observer_key_signs_nothing(rig: ObserverRig, engine: Any) -> 
     engine(Build(rig.build.directory, rig.build.registry_sha256, revoked.sha256))
     evidence, signed = publish_once(rig)
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert status(verdict, "evidence_signature") == ("fail", ("signer_key_revoked",))
     assert verdict.status == "unsafe"
@@ -616,7 +600,7 @@ def test_an_unpinned_trust_root_is_not_an_anchor_for_signatures(
     evidence, signed = publish_once(rig)
     engine(Build(rig.build.directory, rig.build.registry_sha256, "0" * 64))
 
-    assert status(verify_signed(judging(rig, signed, evidence)), "evidence_signature") == (
+    assert status(judged(rig, signed, evidence), "evidence_signature") == (
         "unknown",
         ("trust root not engine-pinned",),
     )
@@ -633,12 +617,10 @@ def test_a_signed_verdict_claiming_more_than_its_requirements_cannot_be_built(
 
     with pytest.raises(ValueError, match="follows from the requirements"):
         SignedProtectionVerdict.model_validate({**honest.model_dump(), "status": "verified"})
-    with pytest.raises(ForarbeiderRefusedError, match="github_signed_protection_incomplete"):
-        require_signed_verified(judging(rig, signed, evidence))
 
 
 def test_judging_carries_no_result_field() -> None:
-    assert set(Judging._fields) == {"signed", "root", "expectation", "anchor", "send", "now"}
+    assert set(Judging._fields) == {"signed", "root", "expectation", "anchor", "now"}
     assert "verdict" not in canonical_text(observation_expectation())
 
 

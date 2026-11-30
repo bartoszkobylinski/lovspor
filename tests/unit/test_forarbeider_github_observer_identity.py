@@ -22,11 +22,9 @@ from typing import Any
 import pytest
 
 from lovspor.forarbeider import policy_trust, witness_log_registry
-from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.github_observation import (
     SignedEvidence,
     evidence_bytes,
-    require_signed_verified,
     verify_signed,
 )
 from lovspor.forarbeider.github_observation_models import SIGNED_BEYOND, ProtectionEvidence
@@ -37,12 +35,12 @@ from tests.unit.forarbeider_github_observation_support import (
     OBSERVER,
     OTHER_OBSERVER,
     ObserverRig,
+    judged,
     judging,
     make_observer,
     observation_expectation,
     observe_once,
     publish_once,
-    send_read,
 )
 from tests.unit.forarbeider_github_protection_support import OBSERVED
 from tests.unit.forarbeider_log_selection_support import Build, install
@@ -82,14 +80,14 @@ def signed_by(rig: ObserverRig, key: str) -> KeySigner:
 def test_correct_observer_with_its_own_key_verifies(rig: ObserverRig) -> None:
     evidence, signed = publish_once(rig)
 
-    assert verify_signed(judging(rig, signed, evidence)).status == "verified"
+    assert judged(rig, signed, evidence).status == "verified"
 
 
 def test_observer_b_signed_with_observer_a_key_is_refused(rig: ObserverRig) -> None:
     """B's evidence, B's App, B's anchor slot, but A's genuine observation key."""
     evidence, signed = publish_once(rig, signer=signed_by(rig, "other"))
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert evidence.observer == OBSERVER
     assert signature_of(verdict) == (
@@ -97,8 +95,6 @@ def test_observer_b_signed_with_observer_a_key_is_refused(rig: ObserverRig) -> N
         (f"signing key bound to observer-app-{OTHER_OBSERVER.app_id}, not {OBSERVER.app_id}",),
     )
     assert verdict.status == "unsafe"
-    with pytest.raises(ForarbeiderRefusedError, match="github_signed_protection_unsafe"):
-        require_signed_verified(judging(rig, signed, evidence))
 
 
 def test_two_approved_observers_each_sign_only_their_own_evidence(rig: ObserverRig) -> None:
@@ -109,8 +105,8 @@ def test_two_approved_observers_each_sign_only_their_own_evidence(rig: ObserverR
     )
 
     assert own.observer == stolen.observer == OTHER_OBSERVER
-    own_verdict = verify_signed(judging(rig, own_signed, own, expectation=other, anchor=None))
-    stolen_verdict = verify_signed(judging(rig, stolen_signed, stolen, expectation=other))
+    own_verdict = judged(rig, own_signed, own, expectation=other, anchor=None)
+    stolen_verdict = judged(rig, stolen_signed, stolen, expectation=other)
     assert signature_of(own_verdict) == ("pass", ())
     assert signature_of(stolen_verdict)[0] == "fail"
     assert stolen_verdict.status == "unsafe"
@@ -120,7 +116,7 @@ def test_the_binding_is_to_the_expected_observer_not_the_declared_one(rig: Obser
     """A's own evidence, A's own key, judged for observer B: the signature is not B's."""
     evidence, signed = observe_once(rig, app=OTHER_OBSERVER, signer=signed_by(rig, "other"))
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert signature_of(verdict) == (
         "fail",
@@ -134,14 +130,14 @@ def test_a_rotated_key_of_the_same_observer_verifies(rig: ObserverRig) -> None:
         rig, end=OBSERVED + timedelta(seconds=60), signer=signed_by(rig, "rotated")
     )
 
-    assert verify_signed(judging(rig, signed, evidence)).status == "verified"
+    assert judged(rig, signed, evidence).status == "verified"
 
 
 @pytest.mark.parametrize("key", ["unbound", "lookalike"])
 def test_a_key_whose_principal_names_no_observer_app_is_refused(rig: ObserverRig, key: str) -> None:
     evidence, signed = publish_once(rig, signer=signed_by(rig, key))
 
-    verdict = verify_signed(judging(rig, signed, evidence))
+    verdict = judged(rig, signed, evidence)
 
     assert signature_of(verdict) == ("fail", ("signing key is bound to no observer App",))
     assert verdict.status == "unsafe"
@@ -161,7 +157,7 @@ def test_a_revoked_or_expired_bound_key_signs_nothing(
     engine(built.build)
     evidence, signed = publish_once(built)
 
-    assert signature_of(verify_signed(judging(built, signed, evidence))) == ("fail", (reason,))
+    assert signature_of(judged(built, signed, evidence)) == ("fail", (reason,))
 
 
 def test_the_bound_key_under_another_namespace_is_refused(rig: ObserverRig) -> None:
@@ -169,7 +165,7 @@ def test_the_bound_key_under_another_namespace_is_refused(rig: ObserverRig) -> N
     data = evidence_bytes(evidence)
     signed = SignedEvidence(data, ssh_sign(rig.observer, data, LOG_NAMESPACE))
 
-    assert signature_of(verify_signed(judging(rig, signed, evidence))) == (
+    assert signature_of(judged(rig, signed, evidence)) == (
         "fail",
         ("signature_namespace_mismatch",),
     )
@@ -184,7 +180,7 @@ def test_the_right_app_with_another_installation_is_refused(rig: ObserverRig) ->
         data, ssh_sign(rig.observer, data, "lovspor-forarbeider-protection-observation")
     )
 
-    verdict = verify_signed(judging(rig, signed, other))
+    verdict = judged(rig, signed, other)
 
     assert signature_of(verdict) == ("pass", ())
     assert next(r for r in verdict.requirements if r.name == "evidence_scope").status == "fail"
@@ -198,7 +194,7 @@ def _judge_in_child(build: Build, data: bytes, signature: bytes, tmp: str) -> st
     install(build)
     rig = pickle.loads((Path(tmp) / "rig.pickle").read_bytes())  # noqa: S301 - the test's own file
     evidence = ProtectionEvidence.model_validate_json(data)
-    return verify_signed(judging(rig, SignedEvidence(data, signature), evidence)).status
+    return judged(rig, SignedEvidence(data, signature), evidence).status
 
 
 def test_a_fresh_interpreter_with_the_genuine_anchor_still_refuses_the_substitution(
@@ -223,15 +219,12 @@ def test_a_fresh_interpreter_with_the_genuine_anchor_still_refuses_the_substitut
 # --- send recheck provenance ---------------------------------------------------------------------
 
 
-def test_a_send_observation_has_no_provenance_and_says_so(rig: ObserverRig) -> None:
-    """A caller can hand in any consistent read-only observation; the verdict names that gap."""
+def test_no_public_judge_takes_a_send_observation_from_a_caller(rig: ObserverRig) -> None:
+    """AR7c-3: only the engine's own recheck supplies the send read (see the trusted tests)."""
     evidence, signed = publish_once(rig)
-    fabricated = send_read(end=evidence.ended_at + timedelta(seconds=25))
 
-    verdict = verify_signed(judging(rig, signed, evidence, send=fabricated))
+    verdict = verify_signed(judging(rig, signed, evidence))
 
-    assert next(r for r in verdict.requirements if r.name == "send_recheck").status == "pass"
-    assert "send_recheck_observation_has_no_provenance_until_authorization_integration" in (
-        SIGNED_BEYOND
-    )
-    assert verdict.beyond_github_api == SIGNED_BEYOND
+    assert next(r for r in verdict.requirements if r.name == "send_recheck").status == "unknown"
+    assert verdict.status == "incomplete"
+    assert not any("has_no_provenance" in entry for entry in SIGNED_BEYOND)

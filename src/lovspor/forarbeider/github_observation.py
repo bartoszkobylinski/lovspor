@@ -44,21 +44,21 @@ as the entry:
 signed raw responses. A missing or unparseable bypass list, or an
 unknown actor type, is ``unknown``.
 
-**Send recheck** (``send_recheck``). The runner's own read-only observation,
-made just before the publication mutation, must show the same rulesets and
-effective rules, bypass lists aside, which a read-only reader is not shown.
-A change since the capture denies.
+**Send recheck** (``send_recheck``). A read-only observation, made just
+before the publication mutation, must show the reviewed repository, and the
+same rulesets, effective rules and deploy keys as the signed evidence, bypass lists aside,
+which a read-only reader is not shown. It must be made by the engine's own
+reviewed reader App, with a read-only grant, after the evidence and within
+the freshness window. A change since the capture denies.
 
-**The send observation has no provenance.** ``Judging.send`` is an
-:class:`~lovspor.forarbeider.github_protection_models.Observation` the caller
-hands in. Nothing proves that GitHub produced it, or when: a caller can supply
-any consistent read-only observation, such as a copy of an earlier read, and
-``send_recheck`` passes. It guards an honest engine against rules that
-changed after the capture, not a dishonest caller, and every verdict names
-that gap. Future authorization integration must read it itself, inside
-authorization, through the engine's own read-only GET transport and
-credential, never from a caller, and bind the attempt to that read. Until
-then ``ar7_repository_settings`` stays ``unavailable``.
+**Only the engine reads it.** :class:`Judging` carries no send observation,
+and :func:`verify_signed` judges the evidence alone, so its ``send_recheck``
+is ``unknown`` and its verdict is never ``verified``. The one place that
+supplies a send observation is
+:func:`~lovspor.forarbeider.github_recheck.recheck` (AR7c-3), which reads it
+itself through the engine-configured transport and passes it to
+:func:`_judge`. No caller hands in an observation, a clock, a token, an App
+identity or an endpoint there.
 
 What stays open, and is named on every verdict:
 
@@ -66,8 +66,9 @@ What stays open, and is named on every verdict:
 - a GitHub administrator, at any time;
 - whether GitHub enforced what it reported.
 
-Nothing here accepts a verdict from a caller. :func:`require_signed_verified`
-recomputes the verdict from the signed bytes.
+Nothing here accepts a verdict from a caller, and nothing here is a
+publication gate: the gate is
+:func:`~lovspor.forarbeider.github_recheck.require_rechecked`.
 """
 
 import re
@@ -77,7 +78,7 @@ from typing import Final, NamedTuple
 
 from pydantic import ValidationError
 
-from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.github_observation_models import (
     ANCHOR_PURPOSE,
     OBSERVER_SCOPE,
@@ -87,7 +88,7 @@ from lovspor.forarbeider.github_observation_models import (
     RulesetIdentity,
     SignedProtectionVerdict,
 )
-from lovspor.forarbeider.github_protection import rule_requirements
+from lovspor.forarbeider.github_protection import identity, reader, rule_requirements
 from lovspor.forarbeider.github_protection_facts import (
     Facts,
     bypass_of,
@@ -98,6 +99,7 @@ from lovspor.forarbeider.github_protection_facts import (
 from lovspor.forarbeider.github_protection_models import (
     OBSERVATION_FRESH_SECONDS,
     Observation,
+    ProtectionExpectation,
     Requirement,
     RequirementName,
     verdict_status,
@@ -135,9 +137,21 @@ class Judging(NamedTuple):
     expectation: ObservationExpectation
     #: The engine-selected observer log; ``None`` where none exists (production today).
     anchor: Witnessing | None
-    #: The runner's read-only observation just before the send; ``None`` when not made.
-    send: Observation | None
     now: datetime
+
+
+class SendRead(NamedTuple):
+    """What the engine's own recheck read, or why it read nothing.
+
+    Only :func:`~lovspor.forarbeider.github_recheck.recheck` builds one.
+    """
+
+    #: The read-only observation, or ``None`` when the read was refused.
+    observation: Observation | None
+    #: The reviewed reader's expectation: the protection one with the reader App.
+    expectation: ProtectionExpectation
+    #: Why nothing was read; empty when ``observation`` is set.
+    refused: str = ""
 
 
 def _pass(name: RequirementName, rulesets: tuple[int, ...] = ()) -> Requirement:
@@ -266,20 +280,35 @@ def _against_pin(pinned: Checkpoint, evidence: ProtectionEvidence, digest: str) 
     return _not(name, "unknown", f"not anchored yet: the anchor is at sequence {pinned.sequence}")
 
 
-def send_recheck(judging: Judging, facts: Facts) -> Requirement:
-    """Just before the send, a read-only reader sees the same rules as the observer did."""
+def _keys(facts: Facts) -> list[tuple[object, object]]:
+    """The deploy keys by id and write access; ``last_used`` and the like move on their own."""
+    return sorted((str(k.get("id")), str(k.get("read_only"))) for k in facts.keys or ())
+
+
+def send_recheck(judging: Judging, facts: Facts, send: SendRead | None) -> Requirement:
+    """Just before the send, the engine's read-only reader sees what the observer saw."""
     name: RequirementName = "send_recheck"
-    send = judging.send
     if send is None:
-        return _not(name, "unknown", "no read-only observation just before the send")
-    observed, limit = send.observed_at, timedelta(seconds=OBSERVATION_FRESH_SECONDS)
+        return _not(name, "unknown", "no send observation read by the engine's recheck")
+    if send.observation is None:
+        return _not(name, "unknown", f"the engine's read was refused: {send.refused}")
+    observed, limit = send.observation.observed_at, timedelta(seconds=OBSERVATION_FRESH_SECONDS)
     if not facts.observation.observed_at <= observed <= judging.now <= observed + limit:
         return _not(name, "unknown", "the send observation is not fresh, or predates the capture")
-    later = facts_of(send, judging.expectation.protection)
+    return _against_capture(facts, facts_of(send.observation, send.expectation))
+
+
+def _against_capture(facts: Facts, later: Facts) -> Requirement:
+    """The reviewed repository and reader, read-only, and nothing visible changed."""
+    name: RequirementName = "send_recheck"
     if later.missing or later.contradictions:
         return _not(name, "unknown", "the send observation is incomplete")
-    if rules_sha256(later) != rules_sha256(facts):
-        return _not(name, "unknown", "rules changed between capture and send")
+    who = (identity(later), reader(later))
+    failed = [reason for found in who if found.status != "pass" for reason in found.reasons]
+    if failed:
+        return _not(name, "fail", *failed)
+    if (rules_sha256(later), _keys(later)) != (rules_sha256(facts), _keys(facts)):
+        return _not(name, "unknown", "rules or deploy keys changed since the capture")
     return _pass(name)
 
 
@@ -291,7 +320,12 @@ def _parsed(data: bytes) -> ProtectionEvidence | str:
 
 
 def verify_signed(judging: Judging) -> SignedProtectionVerdict:
-    """The verdict on one signed evidence, judged at ``judging.now``."""
+    """The verdict on the evidence alone: never ``verified``, the engine's send read is missing."""
+    return _judge(judging, None)
+
+
+def _judge(judging: Judging, send: SendRead | None) -> SignedProtectionVerdict:
+    """The verdict with the engine's own send read; only ``github_recheck`` supplies ``send``."""
     evidence = _parsed(judging.signed.data)
     if isinstance(evidence, str):
         return _unparsed(judging, evidence)
@@ -305,7 +339,7 @@ def verify_signed(judging: Judging) -> SignedProtectionVerdict:
         window(judging, evidence),
         anchored(judging, evidence),
         *rules,
-        send_recheck(judging, facts),
+        send_recheck(judging, facts, send),
     )
     return _verdict(judging, evidence, facts, found)
 
@@ -349,20 +383,6 @@ def _unparsed(judging: Judging, reason: str) -> SignedProtectionVerdict:
         contradictions=(),
         status="unsafe",
     )
-
-
-def require_signed_verified(judging: Judging) -> SignedProtectionVerdict:
-    """The gate: it judges the signed bytes itself, never a supplied verdict.
-
-    Raises:
-        ForarbeiderRefusedError: ``release_not_eligible: github_signed_protection_<status>``.
-    """
-    verdict = verify_signed(judging)
-    if verdict.status != "verified":
-        raise ForarbeiderRefusedError(
-            RefusalReason.RELEASE_NOT_ELIGIBLE, f"github_signed_protection_{verdict.status}"
-        )
-    return verdict
 
 
 def evidence_bytes(evidence: ProtectionEvidence) -> bytes:
