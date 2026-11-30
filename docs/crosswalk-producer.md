@@ -235,7 +235,11 @@ per distinct Innst. O. of the act's header, in (session, number) order:
 distinct cases whose `henvisning` in that listing names exactly that Innst. O.
 The same cases proposed for another Innst. O. give another identity. Reordering
 or repeating the listing's items, or the header's references, does not. A listing
-that does not parse has no proposals and gives no `decision_hint`.
+that does not parse has no proposals and gives no `decision_hint`. Which
+Innst. O. are asked about comes from the act's header (`innst-o-header-1`), so
+this identity rests on two inputs: the listing's bytes, pinned by the item's
+`body_sha256`, and the Lovtidend member, pinned by the record's `law_identity`
+evidence.
 
 Earlier versions are superseded:
 

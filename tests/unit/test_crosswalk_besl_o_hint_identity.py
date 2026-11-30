@@ -238,3 +238,15 @@ def test_the_same_union_under_another_mapping_is_another_identity() -> None:
         identity_sha256(besl_o_hint_identity("2001-2002", p)) for p in (straight, swapped, shared)
     }
     assert len(found) == 3
+
+
+def test_the_same_innst_o_number_in_another_session_is_another_proposal() -> None:
+    earlier = {"session_id": "2000-2001", "number": 30}
+    found = besl_o_hint_identity(
+        "2001-2002",
+        [{"innst_o": INNST_30, "sak_ids": [1]}, {"innst_o": earlier, "sak_ids": [2]}],
+    )
+    assert found["proposals"] == [
+        {"innst_o": earlier, "sak_ids": [2]},
+        {"innst_o": INNST_30, "sak_ids": [1]},
+    ]
