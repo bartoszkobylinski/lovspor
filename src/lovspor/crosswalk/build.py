@@ -16,6 +16,7 @@ import copy
 from dataclasses import dataclass
 from pathlib import Path
 
+from lovspor.crosswalk.besl_o import attach_besl_o
 from lovspor.crosswalk.cache import (
     Entry,
     Manifest,
@@ -31,7 +32,7 @@ from lovspor.crosswalk.canonical import (
     serialize_records,
 )
 from lovspor.crosswalk.capture import checked_scope
-from lovspor.crosswalk.contract import validate_records
+from lovspor.crosswalk.contract import RESEARCH_SCHEMA_VERSION, SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.discovery import attach_discovery, discovery_record
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.records import Context, Record, build_record, decision_key
@@ -49,6 +50,7 @@ class BuildOptions:
     lovverk_commit: str | None = None
     law_ids: tuple[str, ...] | None = None
     previous: bytes | None = None
+    besl_o: bool = False
 
 
 def _agree(given: object, recorded: object, name: str) -> None:
@@ -113,14 +115,23 @@ def derive_records(cache: Path, manifest: Manifest, options: BuildOptions) -> li
     decisions = cited_decisions(laws)
     found = [discovery_record(cache, manifest, decision) for decision in decisions]
     attach_discovery(laws, found)
+    if options.besl_o:
+        _require_besl_o_sources(manifest)
+        attach_besl_o(cache, manifest, laws)
     ctx = Context(
         pins=archive_pins(manifest),
         commits=(lovverk_commit, options.producer_commit),
         sanctioned=_sanctioned(laws),
         discoveries={decision_key(d["decision"]): d for d in found},
         publications=_publications(cache, manifest, decisions),
+        schema_version=RESEARCH_SCHEMA_VERSION if options.besl_o else SCHEMA_VERSION,
     )
     return [build_record(law, ctx) for law in laws]
+
+
+def _require_besl_o_sources(manifest: Manifest) -> None:
+    if "besl_o" not in (manifest.get("scope") or {}).get("decision_kinds", ()):
+        raise CrosswalkError("this capture holds no Besl. O. sources: recapture it with --besl-o")
 
 
 def substance(record: Record) -> str:

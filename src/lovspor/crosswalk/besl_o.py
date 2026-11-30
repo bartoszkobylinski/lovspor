@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lovspor.crosswalk.cache import Entry, Manifest, case_snapshot, latest, parsed_listing, parses
+from lovspor.crosswalk.identity import identity_sha256
 from lovspor.stortinget_besl_o import (
     BESL_O_CASE_PARSER_VERSION,
     BESL_O_DISCOVERY_PARSER_VERSION,
@@ -132,3 +133,101 @@ def besl_o_discovery(cache: Path, manifest: Manifest, law: Entry) -> Entry | Non
         unread = "a saker listing was not read or did not parse"
         return {**base, "outcome": "incomplete", "reason": unread}
     return {**base, **_outcome(cache, manifest, decision, candidates)}
+
+
+# --- the research build (E18, P5, P7): edges, chain and evidence -------------------
+
+_CHAIN = {
+    "ambiguous": ("ambiguous", "typed in saker {sak_ids}"),
+    "contradicted": ("contradicted", "a case's typed Besl. O. and its link disagree"),
+    "incomplete": ("unresolved", "discovery incomplete: {reason}"),
+    "unreadable": (
+        "unresolved",
+        "discovery incomplete: candidate saker not read or not parsed: {failed}",
+    ),
+    "not_found": ("unresolved", "discovery not_found"),
+    "no_hint": ("unresolved", "discovery no_hint: no Innst. O. of the act names a case"),
+}
+
+
+def besl_o_chain(found: Entry) -> Entry:
+    """The chain verdict of a Besl. O. discovery; only one confirmation attests."""
+    if found["outcome"] == "discovered":
+        return {"status": "attested", "reason": None, "sak_id": found["sak_ids"][0]}
+    outcome = found["outcome"]
+    if outcome == "incomplete" and found.get("reason") is None:
+        outcome = "unreadable"
+    status, text = _CHAIN[outcome]
+    detail = text.format(
+        sak_ids=found.get("sak_ids"), reason=found.get("reason"), failed=found.get("failed")
+    )
+    return {"status": status, "reason": detail}
+
+
+_SEVERAL = {"status": "ambiguous", "kind": "several", "reason": "header cites several Besl. O."}
+
+
+def _several_besl_o(law: Entry) -> bool:
+    """P4: a header citing several Besl. O. and no Lovvedtak is ambiguous, never a choice."""
+    header = law.get("header", {})
+    edge = law["law_decision"]
+    return edge.get("kind") == "besl_o" and len(header.get("besl_o", [])) > 1
+
+
+def attach_besl_o(cache: Path, manifest: Manifest, laws: list[Entry]) -> None:
+    """Give each single-Besl. O. act its decision edge, discovery and chain, in place."""
+    for law in laws:
+        if _several_besl_o(law):
+            law["law_decision"] = _SEVERAL
+            continue
+        found = besl_o_discovery(cache, manifest, law)
+        if found is None:
+            continue
+        decision = {"kind": "besl_o", **found["decision"]}
+        law["law_decision"] = {"status": "attested", "kind": "besl_o", "decision": decision}
+        law["besl_o_discovery"] = found
+        law["discovery"] = {
+            k: found.get(k) for k in ("outcome", "reason", "sak_ids", "candidates", "failed")
+        }
+        law["chain"] = {**besl_o_chain(found), "other_case_decisions": []}
+
+
+def _evidence(role: str, record: Entry, upstream: str, identity: Entry) -> Entry:
+    return {
+        "role": role,
+        "source_url": record["source_url"],
+        "capture_level": "raw_body_captured",
+        "upstream_id": upstream,
+        "body_sha256": record["sha256"],
+        "parsed_identity_sha256": identity_sha256(identity),
+        "retrieved_at": record["retrieved_at"],
+        "parser_version": record["parser_version"],
+    }
+
+
+def _hint_identity(listing: Entry, innst_o: list[Entry]) -> Entry:
+    """What the parser read from this listing: the cases it proposed for the header's Innst. O."""
+    return {
+        "session_id": listing["key"],
+        "innst_o": innst_o,
+        "proposed_sak_ids": listing["proposed_sak_ids"],
+    }
+
+
+def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
+    """The hint listings read and the one confirming case, only for an attested case edge."""
+    if found is None or not case_attested:
+        return []
+    hints = [
+        _evidence(
+            "decision_hint",
+            {**x, "parser_version": found["parser_version"]},
+            f"saker/{x['key']}",
+            _hint_identity(x, found["innst_o"]),
+        )
+        for x in found["listings"]
+        if x["error"] is None
+    ]
+    case = found["cases"][0]
+    identity = {"sak_id": case["sak_id"], "typed_besl_o": case["typed_besl_o"]}
+    return [*hints, _evidence("decision_case", case, f"sak/{case['sak_id']}", identity)]
