@@ -118,6 +118,18 @@ def _unfinished_step(job: dict[str, Any]) -> str:
     return ""
 
 
+def _cancelled_step(job: dict[str, Any]) -> str:
+    """Name the step GitHub stopped when the job hit its own time limit (#854).
+
+    The caller only asks about a run that was not itself cancelled, so a
+    cancelled lane job there is a lane that ran out of `timeout-minutes`.
+    """
+    for step in job.get("steps") or []:
+        if step.get("conclusion") == "cancelled" or step.get("status") != "completed":
+            return str(step.get("name") or "(unnamed step)")
+    return NO_STEP
+
+
 def _failed_step(job: dict[str, Any]) -> str:
     """Name the first step that concluded `failure`, or "" when none did."""
     for step in job.get("steps") or []:
@@ -178,6 +190,8 @@ def classify(jobs: list[dict[str, Any]], lanes: list[str], log: str = "") -> Ver
     by_name = {str(job.get("name")): job for job in jobs}
     for lane in lanes:
         job = by_name.get(lane)
+        if job is not None and job.get("conclusion") == "cancelled":
+            return Verdict("timeout", job=lane, step=_cancelled_step(job))
         if job is None or job.get("conclusion") != "failure":
             continue
         step = _unfinished_step(job)

@@ -533,13 +533,22 @@ jobs:
     # author is `failure`, never `skipped`, and still reaches the escalation.
     if: ${{ !cancelled() && needs.codex-author.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A backstop, not the verdict's clock (#854): each suite run below has its
+    # own budget and ends in an explicit pipeline error. Two full runs (the
+    # advisory recheck is the second) plus 15 minutes for set-up, the verdict
+    # and the push fit under it, so the budget always fires first. A job GitHub
+    # cancels at this limit runs none of its own escalation steps.
+    timeout-minutes: 95
     permissions:
       contents: read
       pull-requests: write
       issues: write
     env:
       UV_PYTHON: "3.12"
+      # Measured (#854): fast-ci's xdist `Unit tests`, same suite and runner
+      # class, took 573-1387 s over 52 green runs to 2026-11-30. Serially the
+      # suite reached 33 % of 24 640 tests in 30 minutes (run 46506444383).
+      CODEX_SUITE_BUDGET_SECONDS: "2400"
       # The authoring lane's HEAD. Every scope check, diff and squash below is
       # anchored to it, and it was recorded on another machine.
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
@@ -610,11 +619,23 @@ jobs:
         if: needs.codex-author.outputs.skip != 'true'
         # Never fails on its own: a red suite here is evidence, not a verdict.
         # The convergence step below decides whether the failures block (#248).
+        # -n auto as in fast-ci, which runs the same suite parallel-safe; serially
+        # it no longer fits any job limit (#854). The script stops the run at its
+        # budget with status 124, which the verdict reads as a pipeline error.
+        # Guarded for one release cycle (#381): this job checks out the PR head,
+        # and a head that predates the script runs the same bounded command inline.
         run: |
           set +e
-          uv run pytest tests/unit/ --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
-            | tee "$RUNNER_TEMP/codex-pytest.log"
-          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          if [ -x scripts/ci/codex_suite.sh ]; then
+            scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-pytest.log" \
+              tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
+          else
+            timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+              uv run pytest tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
+              | tee "$RUNNER_TEMP/codex-pytest.log"
+            (exit "${PIPESTATUS[0]}")
+          fi
+          echo "status=$?" >> "$GITHUB_OUTPUT"
 
       # Issue #248: the author has no notion of diminishing returns, so this
       # step supplies one. A pre-existing test broken by the PR always blocks.
@@ -649,17 +670,43 @@ jobs:
             --apply
           blocks=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["blocks"]).lower())' "$RUNNER_TEMP/verdict.json")
           advisory=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["advisory"]))' "$RUNNER_TEMP/verdict.json")
+          perror=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["pipeline_error"] is not None).lower())' "$RUNNER_TEMP/verdict.json")
           echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
           echo "advisory=$advisory" >> "$GITHUB_OUTPUT"
+          echo "pipeline_error=$perror" >> "$GITHUB_OUTPUT"
           if [ "$blocks" = "true" ]; then
             echo "codex-tests BLOCKED — see the verdict" >&2
             exit 1
           fi
           # Advisory tests were just marked xfail in place; prove the tree is green
           # before it is committed, and normalize the one line the marker added.
+          # The same full suite, under the same budget: a recheck that fails or
+          # runs out is no verdict on the round, so it is a pipeline error (#854).
           if [ "$advisory" -gt 0 ]; then
             uv run ruff format tests/
-            uv run pytest tests/unit/ -q
+            set +e
+            if [ -x scripts/ci/codex_suite.sh ]; then
+              scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
+                tests/unit/ -q -n auto
+            else
+              timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+                uv run pytest tests/unit/ -q -n auto
+            fi
+            recheck=$?
+            set -e
+            if [ "$recheck" -ne 0 ]; then
+              echo "pipeline_error=true" >> "$GITHUB_OUTPUT"
+              {
+                echo "codex-tests PIPELINE ERROR — no test verdict (#854)."
+                echo ""
+                echo "The advisory proposals were marked \`xfail(strict=True)\`, and the recheck of the"
+                echo "full unit suite exited $recheck (124 or 137: it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget)."
+                echo "Nothing was pushed."
+                echo ""
+                echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              } > "$RUNNER_TEMP/escalation.md"
+              exit 1
+            fi
           fi
 
       # Contract (docs/agentic-ci.md, Failure escalation): a Codex test failing
@@ -685,8 +732,15 @@ jobs:
         if: failure() && steps.verdict.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A run that ended without a test verdict (a budget, a crash, no
+          # report) is the pipeline's, never the implementation's (#854).
+          PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}
         run: |
-          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          if [ "$PIPELINE_ERROR" = "true" ]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          else
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          fi
           # The verdict already wrote the escalation body, carrying the round
           # number and the exact phrase the round counter reads. Append the
           # evidence pointer — append, never overwrite.
@@ -832,7 +886,11 @@ jobs:
     # cancelled by the next push is not a blocked PR. `!cancelled()` still runs
     # after a failed dependency, without claiming a cancelled one. A skipped
     # lane (fork PRs) is not a failure either, and `== 'failure'` excludes it.
-    if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-author.result == 'failure') }}
+    # #854: a job stopped at its own `timeout-minutes` ends `cancelled`, not
+    # `failure`, and none of its escalation steps run. The run itself is not
+    # cancelled then, so `!cancelled()` still tells it apart from a concurrency
+    # cancellation.
+    if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-tests.result == 'cancelled' || needs.codex-author.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       # Job logs (#270): the refusal of a credential is only in the failed
@@ -921,7 +979,17 @@ jobs:
             fi
           done
           gh pr edit "$PR" --add-label "needs-human:pipeline"
-          if [ "${{ steps.classify.outputs.kind }}" = "infrastructure" ]; then
+          if [ "${{ steps.classify.outputs.kind }}" = "timeout" ]; then
+            {
+              echo "codex-tests PIPELINE ERROR — no test verdict: the job hit its time limit (#854)."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` was cancelled at its \`timeout-minutes\` in step"
+              echo "\`${{ steps.classify.outputs.step }}\`, before its own verdict and escalation. Nothing here"
+              echo "is evidence about the implementation, and nothing was pushed."
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "infrastructure" ]; then
             {
               echo "codex-tests BLOCKED by an INFRASTRUCTURE failure — the machine, not the diff."
               echo ""

@@ -566,6 +566,25 @@ box free — the agent session was never the expensive half.
 Hosted minutes are free on this public repository, so the verdict lanes cost nothing and
 run on 4 cores / 16 GB.
 
+**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the unit suite
+as fast-ci does, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
+wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
+33 % of 24 640 tests in the old 30-minute job limit (PR #1062, run 46506444383). Under
+xdist, fast-ci's `Unit tests` took 573–1387 s over 52 green runs (to 2026-11-30). The
+junit report the verdict reads is the same under xdist: same testcases, same outcomes,
+same failures parsed.
+
+When the budget runs out, `timeout(1)` stops pytest and its workers as one process group.
+The step reports status 124, and the verdict calls it a **PIPELINE ERROR**: no test
+verdict, labelled `needs-human:pipeline`, never a pass. So is any status other than 0 or
+1, a missing junit report, and an advisory recheck that fails or runs out. The advisory
+recheck is the same full suite under the same budget.
+
+The job limit (95 min) is only a backstop above two budgets plus 15 minutes. A job GitHub
+cancels at that limit runs none of its own escalation steps, so `codex-tests-report` also
+fires on a `cancelled` `codex-tests`. `classify_lane_failure.py` then names it a timeout
+at the step GitHub stopped.
+
 ## Convergence: when does `codex-tests` stop? (issue #248)
 
 The author treats "I can write a failing test" as "the implementation is wrong". On a

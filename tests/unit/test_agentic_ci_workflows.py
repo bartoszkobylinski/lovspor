@@ -492,19 +492,27 @@ def test_remediation_fallback_hands_claude_the_same_prompt_as_codex() -> None:
 
 
 def test_codex_test_failure_is_not_hidden_by_tee() -> None:
-    """The pytest step records its own exit status through the tee (PIPESTATUS)
-    and hands it to the verdict as junit; it no longer fails the job itself,
-    because a red suite is evidence and the convergence verdict is the judge
-    (issue #248)."""
+    """The pytest step records pytest's own exit status through the tee
+    (PIPESTATUS, in scripts/ci/codex_suite.sh or the inline fallback for an
+    older head) and hands it to the verdict with the junit; it never fails the
+    job itself, because a red suite is evidence and the convergence verdict is
+    the judge (issue #248). The run is bounded since #854."""
     steps = _steps("pr-pipeline.yml", "codex-tests")
     pytest_step = _named_step(steps, "Run tests on Codex additions")
+    run = pytest_step["run"]
+    script = (_WORKFLOWS.parents[1] / "scripts" / "ci" / "codex_suite.sh").read_text(
+        encoding="utf-8"
+    )
 
     assert pytest_step["id"] == "codex-pytest"
-    lines = pytest_step["run"].splitlines()
+    lines = run.splitlines()
     assert lines[0] == "set +e"
-    assert '--junitxml="$RUNNER_TEMP/codex-junit.xml"' in lines[1]
-    assert '| tee "$RUNNER_TEMP/codex-pytest.log"' in lines[2]
-    assert lines[3] == 'echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"'
+    assert lines[-1] == 'echo "status=$?" >> "$GITHUB_OUTPUT"'
+    assert run.count('--junitxml="$RUNNER_TEMP/codex-junit.xml"') == 2
+    assert '| tee "$RUNNER_TEMP/codex-pytest.log"' in run
+    assert '(exit "${PIPESTATUS[0]}")' in run
+    assert '| tee "$log"' in script
+    assert "status=${PIPESTATUS[0]}" in script
     assert not any(line.startswith("exit") for line in lines)
 
 
@@ -585,7 +593,10 @@ def test_codex_test_failure_escalates_on_the_current_pr() -> None:
         "issues": "write",
     }
     assert escalation["if"] == "failure() && steps.verdict.outcome == 'failure'"
-    assert escalation["env"] == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert escalation["env"] == {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "PIPELINE_ERROR": "${{ steps.verdict.outputs.pipeline_error }}",
+    }
     assert (
         'gh pr edit "${{ github.event.pull_request.number }}" '
         '--add-label "needs-implementation-fix"' in command
@@ -1134,6 +1145,7 @@ class TestAJobThatDiesWithItsRunnerStillReports:
         survives a failed dependency without claiming a cancelled one."""
         assert self._job()["if"] == (
             "${{ !cancelled() && (needs.codex-tests.result == 'failure'"
+            " || needs.codex-tests.result == 'cancelled'"
             " || needs.codex-author.result == 'failure') }}"
         )
 
@@ -1294,7 +1306,7 @@ def test_convergence_verdict_cannot_ignore_a_nonzero_pytest_status() -> None:
     pytest_step = _named_step(steps, "Run tests on Codex additions")
     verdict = _named_step(steps, "Convergence verdict")
 
-    assert 'echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"' in pytest_step["run"]
+    assert 'echo "status=$?" >> "$GITHUB_OUTPUT"' in pytest_step["run"]
     assert any(
         "steps.codex-pytest.outputs.status" in value for value in verdict["env"].values()
     ) or ("steps.codex-pytest.outputs.status" in verdict["run"])

@@ -373,6 +373,7 @@ def classify(
     repo: Path,
     pytest_status: int = 0,
     before_sha: str | None = None,
+    junit_read: bool = True,
 ) -> Verdict:
     verdict = Verdict(round=round_number, cap=cap)
     for test in failures:
@@ -382,21 +383,40 @@ def classify(
             verdict.advisory.append(test)
         else:
             verdict.blocking.append(test)
-    # pytest: 0 all passed, 1 tests failed, anything else is not a test verdict —
-    # 2 interrupted, 3 internal error, 4 usage error, 5 nothing collected. A
-    # partial junit from an interrupted run is exactly what must not be read
-    # as "here are all the failures".
+    verdict.pipeline_error = pipeline_error(pytest_status, bool(failures), junit_read)
+    return verdict
+
+
+#: timeout(1) stopped the suite at its budget (#854): 124 after TERM, 137 after KILL.
+BUDGET_STATUSES = (124, 137)
+
+
+def pipeline_error(pytest_status: int, failed: bool, junit_read: bool) -> str | None:
+    """Why this run is no test verdict at all, or None when it is one.
+
+    pytest: 0 all passed, 1 tests failed, anything else is not a test verdict —
+    2 interrupted, 3 internal error, 4 usage error, 5 nothing collected. A
+    partial junit from an interrupted run is exactly what must not be read as
+    "here are all the failures", and no report at all is not "nothing failed".
+    """
+    if pytest_status in BUDGET_STATUSES:
+        return (
+            f"the unit suite ran out of its wall-clock budget (status {pytest_status}, #854) — "
+            "a partial junit is not a test verdict"
+        )
     if pytest_status not in (0, 1):
-        verdict.pipeline_error = (
+        return (
             f"pytest exited {pytest_status}: interrupted, internal error, usage error or "
             "nothing collected — a partial junit is not a test verdict"
         )
-    elif pytest_status == 1 and not failures:
-        verdict.pipeline_error = (
+    if not junit_read:
+        return f"pytest exited {pytest_status} but wrote no junit report — not a test verdict"
+    if pytest_status == 1 and not failed:
+        return (
             "pytest exited 1 with no parsable failures — an absent or incomplete junit "
             "report; not a test verdict"
         )
-    return verdict
+    return None
 
 
 def mark_xfail(repo: Path, test: TestId, reason: str) -> None:
@@ -441,14 +461,13 @@ def _add_pytest_import(text: str) -> str:
 
 
 def render_comment(verdict: Verdict, run_url: str) -> str:
+    if verdict.pipeline_error:
+        return _render_pipeline_error(verdict, run_url)
     lines: list[str] = []
     if verdict.blocks:
         lines.append(
             f"codex-tests BLOCKED (round {verdict.round} of {verdict.cap} blocking rounds)."
         )
-        if verdict.pipeline_error:
-            lines.append("")
-            lines.append(f"{verdict.pipeline_error}.")
         if verdict.foreign:
             lines.append("")
             lines.append("Pre-existing tests broken by this head — a regression, never advisory:")
@@ -478,6 +497,22 @@ def render_comment(verdict: Verdict, run_url: str) -> str:
         lines.extend(f"- `{t.node}`" for t in verdict.advisory)
     lines.append("")
     lines.append(f"Run: {run_url}")
+    return "\n".join(lines) + "\n"
+
+
+def _render_pipeline_error(verdict: Verdict, run_url: str) -> str:
+    """No test verdict: say so, and never write the phrase the round counter reads."""
+    lines = [
+        f"codex-tests PIPELINE ERROR — no test verdict (round {verdict.round}; "
+        "not counted as a blocking round).",
+        "",
+        f"{verdict.pipeline_error}.",
+    ]
+    seen = verdict.foreign + verdict.blocking + verdict.advisory
+    if seen:
+        lines += ["", "Failures reported before the run ended (not a verdict):"]
+        lines += [f"- `{t.node}`" for t in seen]
+    lines += ["", f"Run: {run_url}"]
     return "\n".join(lines) + "\n"
 
 
@@ -511,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         repo=args.repo,
         pytest_status=args.pytest_status,
         before_sha=args.before_sha,
+        junit_read=args.junit.is_file(),
     )
     if args.apply and not verdict.blocks:
         for test in verdict.advisory:
