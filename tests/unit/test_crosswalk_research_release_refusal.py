@@ -91,6 +91,7 @@ def test_the_release_candidate_command_writes_nothing_for_a_research_file(
     data = tmp_path / "research.jsonl"
     data.write_bytes(research_file)
     output = tmp_path / "out" / "candidate.jsonl"
+    output.parent.mkdir()
     before = _files(tmp_path)
     with pytest.raises(CrosswalkError, match=REFUSAL):
         release_candidate_impl(data, proof / approvals.APPROVAL_FILE, capture_dir, output)
@@ -104,6 +105,7 @@ def test_the_manifest_command_writes_nothing_for_a_research_file(
     data = tmp_path / "research.jsonl"
     data.write_bytes(research_file)
     output = tmp_path / "out" / "manifest.json"
+    output.parent.mkdir()
     before = _files(tmp_path)
     for cache in (capture_dir, None):
         with pytest.raises(CrosswalkError, match=REFUSAL):
