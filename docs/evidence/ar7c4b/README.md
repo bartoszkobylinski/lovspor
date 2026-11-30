@@ -93,15 +93,41 @@ do either.
      --out docs/evidence/ar7c4b/installation-scope-live.json
    .venv/bin/python -m scripts.probes.ar7c4b_github_probe suspension \
      --app-id <APP_ID> --key-file <key.pem> --installation-id <INSTALLATION_ID> \
+     --approval <approval.json> \
      --out docs/evidence/ar7c4b/suspension-live.json
    ```
 
-   `suspension` refuses before suspending unless:
-   - the App's slug is allowlisted;
-   - the installation is on `bartoszkobylinski`, with selected repositories;
-   - every listed repository is allowlisted.
+5. **Before `suspension`**, check the installation's settings page and write
+   the approval record. The listing from `installation-scope` is not enough:
+   whether that listing is complete is itself what #1077 tests.
 
-   It unsuspends in a `finally` block, then checks that it can mint again.
+   ```json
+   {"app_id": <APP_ID>, "app_slug": "lovspor-ar7c4b-probe-<suffix>",
+    "installation_id": <INSTALLATION_ID>, "account": "bartoszkobylinski",
+    "repositories": ["bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+                     "bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b"],
+    "reviewed_at": "<UTC time you checked the settings page>"}
+   ```
+
+   `suspension` refuses **before** `PUT .../suspended` unless all of these
+   hold (`scripts/probes/ar7c4b_suspension.py`):
+   - the record has exactly these fields, and it names allowlisted
+     disposable repositories, the owner's account, and an allowlisted App;
+   - `GET /app` is that App, registered with `metadata: read` only;
+   - the installation is the recorded one: same App, the owner's account,
+     `selected` repositories, `metadata: read` only, not suspended;
+   - every page of `GET /installation/repositories` was read through
+     `Link: rel="next"`:
+     - with one `total_count` and that many distinct repositories;
+     - with no unreadable page, and with no more than 10 pages;
+     - listing exactly the recorded repositories, and not none;
+   - for each recorded repository, `GET /repos/<repo>/installation` (JWT)
+     names the recorded installation.
+
+   A suspension counts only on a `204`. The `finally` block always
+   unsuspends, then checks three things: a `204`, `suspended_at` cleared, and
+   a fresh token. If any check fails, the report carries an `incident` with
+   recovery steps, and the command exits 3.
 
 ## Cleanup and recovery
 

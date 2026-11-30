@@ -6,7 +6,9 @@ These tests never reach GitHub and prove nothing about it. They prove:
   mutating;
 - a probe never writes a credential;
 - a probe classifies a refusal as a rule violation only when GitHub says so;
-- a probe restores a suspended installation even when a step fails.
+- the scope probe compares GitHub's listing with the installed repositories.
+
+The suspension guard has its own tests: ``test_ar7c4b_suspension_guard.py``.
 
 The live evidence is ``docs/evidence/ar7c4b/rulesets-live.json``. Its tests
 here check only that the record is well-formed and free of secrets.
@@ -166,46 +168,6 @@ class FakeGitHub:
             return 200, {"account": {"login": self.owner}, "repository_selection": "selected"}
         repos = [{"id": 1, "full_name": DISPOSABLE}, {"id": 2, "full_name": DISPOSABLE + "-b"}]
         return 200, {"total_count": 2, "repositories": repos}
-
-
-def test_an_app_that_is_not_the_test_app_is_refused_after_one_read() -> None:
-    github = FakeGitHub(slug="lovspor-forarbeider-publisher")
-
-    with pytest.raises(Refused, match="not an allowlisted test App"):
-        installs.run_suspension(github, 7)
-
-    assert github.calls == [("GET", "/app")]
-
-
-def test_another_accounts_installation_is_never_suspended() -> None:
-    github = FakeGitHub(owner="someone-else")
-
-    with pytest.raises(Refused):
-        installs.run_suspension(github, 7)
-
-    assert not any(path.endswith("/suspended") for _, path in github.calls)
-
-
-def test_a_suspension_probe_restores_the_installation_even_when_a_step_fails() -> None:
-    github = FakeGitHub()
-    github.fail_on = "/installation/repositories"
-
-    with pytest.raises(RuntimeError):
-        installs.run_suspension(github, 7)
-
-    assert ("DELETE", "/app/installations/7/suspended") in github.calls
-    assert github.suspended is False
-
-
-def test_a_suspension_probe_records_what_github_allowed() -> None:
-    report = installs.run_suspension(FakeGitHub(), 7)
-
-    assert (
-        report.verdicts["a_suspended_installation_cannot_mint_a_token"]["verdict"]
-        == "LIVE VERIFIED"
-    )
-    assert report.verdicts["the_installation_was_restored"]["verdict"] == "LIVE VERIFIED"
-    assert SECRET not in json.dumps([s.capture.body for s in report.steps if s.capture])
 
 
 def test_the_scope_probe_compares_the_listing_with_the_installed_repositories() -> None:

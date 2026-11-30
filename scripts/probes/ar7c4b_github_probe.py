@@ -27,7 +27,11 @@ capture passes through :func:`sanitized`.
 - ``installation-scope`` and ``suspension`` (#1077): need a test GitHub App
   and its installation on two disposable repositories. Both are owner acts in
   GitHub's web UI. The probes take the App id, key file and installation id.
-  ``suspension`` always unsuspends in a ``finally`` block.
+  ``suspension`` needs the owner's reviewed installation record
+  (``--approval``) and refuses before suspending unless GitHub's complete
+  view agrees with it (``ar7c4b_suspension``). It always unsuspends in a
+  ``finally`` block, checks that it worked, and exits 3 with an incident if
+  it did not.
 
 Each step records the expected outcome, the sanitized request and response
 (status, request id, date, API version, body), and the outcome. Each probe
@@ -147,6 +151,10 @@ class Report:
     steps: list[Step] = field(default_factory=list)
     verdicts: dict[str, dict[str, str]] = field(default_factory=dict)
     cleanup: list[str] = field(default_factory=list)
+    #: Set by a probe that changes state and must undo it: whether undoing was checked.
+    restored: bool | None = None
+    #: An operational incident: what is wrong, why, and the exact recovery steps.
+    incident: dict[str, Any] | None = None
 
     def judge(self, assumption: str, verdict: Verdict, why: str) -> None:
         self.verdicts[assumption] = {"verdict": verdict, "why": why}
@@ -236,10 +244,18 @@ def main(argv: list[str] | None = None) -> int:
             "--expect", nargs="*", default=[], help="owner/name of each installed repo"
         )
         app.add_argument("--out", type=Path, required=True)
+        if name == "suspension":
+            app.add_argument(
+                "--approval",
+                type=Path,
+                required=True,
+                help="the owner's reviewed installation record (JSON)",
+            )
     args = parser.parse_args(argv)
     # One module object for the probe's own names, whether run as ``-m`` or imported.
     from scripts.probes import ar7c4b_github_probe as probe  # noqa: PLC0415
     from scripts.probes import ar7c4b_installation as installs  # noqa: PLC0415
+    from scripts.probes import ar7c4b_suspension as suspension  # noqa: PLC0415
     from scripts.probes.ar7c4b_rulesets import run_rulesets  # noqa: PLC0415
 
     try:
@@ -252,7 +268,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.probe == "installation-scope":
                 report = installs.run_installation_scope(call, args.installation_id, args.expect)
             else:
-                report = installs.run_suspension(call, args.installation_id)
+                approval = suspension.load_approval(args.approval)
+                if (approval.app_id, approval.installation_id) != (
+                    args.app_id,
+                    args.installation_id,
+                ):
+                    raise probe.Refused("--app-id/--installation-id differ from the approval")
+                report = suspension.run_suspension(call, approval)
     except probe.Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
         return 2
@@ -260,6 +282,9 @@ def main(argv: list[str] | None = None) -> int:
     for assumption, verdict in report.verdicts.items():
         print(f"{verdict['verdict']:18} {assumption}: {verdict['why']}")
     print("cleanup:", *report.cleanup, sep="\n  ")
+    if report.incident is not None:
+        print("INCIDENT:", json.dumps(report.incident, indent=2), file=sys.stderr)
+        return 3
     return 0
 
 
