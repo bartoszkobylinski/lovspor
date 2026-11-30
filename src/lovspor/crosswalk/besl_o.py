@@ -11,7 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lovspor.crosswalk.cache import Entry, Manifest, case_snapshot, latest, parsed_listing, parses
-from lovspor.crosswalk.identity import identity_sha256
+from lovspor.crosswalk.identity import besl_o_case_identity, besl_o_hint_identity, identity_sha256
 from lovspor.stortinget_besl_o import (
     BESL_O_CASE_PARSER_VERSION,
     BESL_O_DISCOVERY_PARSER_VERSION,
@@ -67,12 +67,16 @@ def besl_o_candidates(cache: Path, manifest: Manifest, laws: list[Entry]) -> lis
     return sorted({sak for candidates in found if candidates for sak in candidates})
 
 
-def _proposed(cache: Path, manifest: Manifest, law: Entry, session: str) -> list[int] | None:
-    """The cases this one listing proposes for the header's Innst. O.; None if it did not parse."""
+def _proposals(cache: Path, manifest: Manifest, law: Entry, session: str) -> list[Entry] | None:
+    """Per distinct Innst. O. of the header, the cases this one listing proposes for it.
+
+    In (session, number) order, each list sorted; None when the listing did not parse.
+    """
     hints = parsed_listing(cache, manifest, "saker", session)
     if hints is None:
         return None
-    return sorted({s for i in _innst(law) for s in innst_o_candidates(hints, i)})
+    innst = sorted(set(_innst(law)), key=lambda i: (i.session_id, i.number))
+    return [{"innst_o": asdict(i), "sak_ids": list(innst_o_candidates(hints, i))} for i in innst]
 
 
 def _listings(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) -> list[Entry]:
@@ -81,7 +85,7 @@ def _listings(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision
         record = latest(manifest, "discovery", "saker", session)
         if record is not None:
             fields = {f: record.get(f) for f in _LISTING_FIELDS}
-            found.append({**fields, "proposed_sak_ids": _proposed(cache, manifest, law, session)})
+            found.append({**fields, "proposals": _proposals(cache, manifest, law, session)})
     return found
 
 
@@ -205,15 +209,6 @@ def _evidence(role: str, record: Entry, upstream: str, identity: Entry) -> Entry
     }
 
 
-def _hint_identity(listing: Entry, innst_o: list[Entry]) -> Entry:
-    """What the parser read from this listing: the cases it proposed for the header's Innst. O."""
-    return {
-        "session_id": listing["key"],
-        "innst_o": innst_o,
-        "proposed_sak_ids": listing["proposed_sak_ids"],
-    }
-
-
 def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
     """The hint listings read and the one confirming case, only for an attested case edge."""
     if found is None or not case_attested:
@@ -223,11 +218,11 @@ def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
             "decision_hint",
             {**x, "parser_version": found["parser_version"]},
             f"saker/{x['key']}",
-            _hint_identity(x, found["innst_o"]),
+            besl_o_hint_identity(x["key"], x["proposals"]),
         )
         for x in found["listings"]
         if x["error"] is None
     ]
     case = found["cases"][0]
-    identity = {"sak_id": case["sak_id"], "typed_besl_o": case["typed_besl_o"]}
+    identity = besl_o_case_identity(case["sak_id"], case["typed_besl_o"])
     return [*hints, _evidence("decision_case", case, f"sak/{case['sak_id']}", identity)]

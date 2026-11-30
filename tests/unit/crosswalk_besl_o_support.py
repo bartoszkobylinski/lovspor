@@ -43,6 +43,15 @@ ACTS = {
     ),
 }
 LAWS = sorted(ACTS)
+# The first act again, its header naming two Innst. O. of the same session (#1074).
+SEVERAL_INNST_O = {
+    **ACTS,
+    "LOV-2002-06-07-18": (
+        ACTS["LOV-2002-06-07-18"][0],
+        f"Ot.prp.nr.35 (2001{D}2002), Innst.O.nr.30 (2001{D}2002), Innst.O.nr.31 (2001{D}2002)"
+        f" og Besl.O.nr.45 (2001{D}2002).",
+    ),
+}
 EXPECTED = {
     "LOV-2001-12-21-112": ("ambiguous", "multiple_candidates", None),
     "LOV-2002-06-07-18": ("attested", None, 23063),
@@ -72,8 +81,8 @@ def besl_sak(sak_id: int, session: str, *refs: tuple[str, str]) -> bytes:
     ).encode()
 
 
-def archives() -> dict[str, bytes]:
-    members = {path: document(law, misc) for law, (path, misc) in ACTS.items()}
+def archives(acts: dict[str, tuple[str, str]] | None = None) -> dict[str, bytes]:
+    members = {path: document(law, misc) for law, (path, misc) in (acts or ACTS).items()}
     return {
         "lovtidend-avd1-2001-2025.tar.bz2": tar_bytes(members),
         "lovtidend-avd1-2026.tar.bz2": tar_bytes({}),
@@ -123,8 +132,11 @@ def cases() -> dict[str, bytes]:
     }
 
 
-def mock_besl_o_scenario(httpx_mock: Any, *, stortinget: bool = True) -> None:
-    found = archives()
+def mock_besl_o_scenario(
+    httpx_mock: Any, *, stortinget: bool = True, acts: dict[str, tuple[str, str]] | None = None
+) -> None:
+    """Mock the scenario; `acts` replaces the headers, keeping the same act ids."""
+    found = archives(acts)
     httpx_mock.add_response(
         url=f"{API}/list",
         json=[
