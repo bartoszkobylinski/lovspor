@@ -43,6 +43,7 @@ from tests.unit.forarbeider_github_protection_support import (
     INTEGRITY,
     OBSERVED,
     READER_APP_ID,
+    REPO,
     REPO_ID,
     RUNNER,
     TAGS,
@@ -86,10 +87,13 @@ def not_passing(verdict: ProtectionVerdict) -> dict[str, str]:
 # --- the honest ceiling ------------------------------------------------------------------------
 
 
-def test_the_safe_configuration_passes_everything_but_independent_bypass_evidence() -> None:
+def test_the_safe_configuration_passes_everything_but_bypass_evidence_and_runner() -> None:
     verdict = judged(safe_config())
 
-    assert not_passing(verdict) == {"independent_bypass_evidence": "unknown"}
+    assert not_passing(verdict) == {
+        "independent_bypass_evidence": "unknown",
+        "runner_identity": "unknown",
+    }
     assert verdict.status == "incomplete"
     assert (verdict.missing, verdict.contradictions) == ((), ())
     assert status(verdict, "tag_no_update")[0] == "pass"
@@ -545,34 +549,25 @@ def test_the_recorded_grant_never_holds_the_token() -> None:
     assert "ghs_" not in observed.model_dump_json()
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("app_id", APP_ID + 1),
-        ("app_slug", "someone-else"),
-        ("permissions", {"contents": "write", "metadata": "read", "administration": "write"}),
-        ("permissions", {"contents": "write", "metadata": "read", "workflows": "write"}),
-        ("repository_selection", "all"),
-        ("suspended_at", "2026-11-29T11:00:00Z"),
-    ],
-)
-def test_a_runner_installation_other_than_the_pinned_one_is_unsafe(
-    field: str, value: object
-) -> None:
-    config = safe_config()
-    config["installation"][field] = value
+def test_an_observation_never_decides_the_runner_identity() -> None:
+    """#1071: a reader's installation token cannot read the runner's installation.
 
-    assert status(judged(config), "runner_identity")[0] == "fail"
-
-
-def test_a_runner_installed_on_a_second_repository_is_unsafe() -> None:
-    config = safe_config()
-    config["installation_repos"]["total_count"] = 2
-    config["installation_repos"]["repositories"].append(
-        {"id": 1, "full_name": "bartoszkobylinski/lovverk"}
+    Even an observation that carries GitHub-shaped runner pages, as AR7c-1's
+    fixtures used to serve them, leaves ``runner_identity`` unknown: those
+    pages are not read, so they are not evidence.
+    """
+    exp = expectation()
+    planted = with_response(
+        observation_of(safe_config(), exp),
+        f"/repos/{REPO}/installation",
+        200,
+        safe_config()["installation"],
     )
+    found, reasons = status(verify(planted, exp, OBSERVED), "runner_identity")
 
-    assert status(judged(config), "runner_identity")[0] == "fail"
+    assert found == "unknown"
+    assert "#1071" in reasons[0]
+    assert all("installation" not in r.path for r in observation_of(safe_config(), exp).responses)
 
 
 def test_a_write_deploy_key_or_a_deploy_key_bypass_is_unsafe_on_path_a() -> None:

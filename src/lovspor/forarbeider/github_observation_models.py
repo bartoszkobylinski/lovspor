@@ -14,7 +14,7 @@ is read-only by contract. AR7c-2 adds a **protection observer**:
 - it announces the evidence digest in a witness log of its own, which gives
   the durable anchor below.
 
-**Evidence** (:class:`ProtectionEvidence`, ``github-protection-evidence/1``)
+**Evidence** (:class:`ProtectionEvidence`, ``github-protection-evidence/2``)
 carries:
 
 - the repository's numeric id and full name;
@@ -23,6 +23,10 @@ carries:
 - when the reading started and ended;
 - the observer App, and the permissions of the token that read;
 - a nonce, and the sequence this evidence takes in the observer's log.
+
+Version 2 (AR7c-4A, #1071) no longer holds the runner's installation pages,
+which the observer's installation token cannot read. Version 1 is refused by
+name.
 
 Its digest is the SHA-256 of its canonical bytes. It holds no token or other
 secret: a token-shaped key or value refuses the record.
@@ -56,11 +60,15 @@ from lovspor.forarbeider.github_protection_models import (
     RulesetSummary,
     verdict_status,
 )
+from lovspor.forarbeider.github_runner_identity_models import RUNNER_BEYOND
 from lovspor.forarbeider.policy_authorization_models import Instant
 from lovspor.forarbeider.publication_execution_models import AppIdentity
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
 
-EVIDENCE_VERSION: Final = "github-protection-evidence/1"
+EVIDENCE_VERSION: Final = "github-protection-evidence/2"
+#: Retired: its path-A observations held runner pages an installation token cannot
+#: read (#1071). Such evidence is refused by name, never reinterpreted.
+RETIRED_EVIDENCE_VERSIONS: Final = frozenset({"github-protection-evidence/1"})
 #: The purpose of the observer's witness log in the engine's log registry.
 ANCHOR_PURPOSE: Final = "github_protection"
 #: The token scope that shows bypass lists, and nothing more.
@@ -99,6 +107,7 @@ SIGNED_BEYOND: Final[tuple[str, ...]] = (
     "the_observer_clock_dates_the_evidence_only_the_anchor_orders_it",
     "integration_actor_id_is_the_app_id_assumed_per_section_9_7",
     "tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe",
+    *RUNNER_BEYOND,
 )
 _SECRET_KEYS: Final = frozenset(
     {"token", "access_token", "refresh_token", "authorization", "private_key", "client_secret"}
@@ -137,7 +146,7 @@ class ProtectionEvidence(Frozen):
     record_type: Literal["forarbeider_github_protection_evidence"] = (
         "forarbeider_github_protection_evidence"
     )
-    evidence_version: Literal["github-protection-evidence/1"] = EVIDENCE_VERSION
+    evidence_version: Literal["github-protection-evidence/2"] = EVIDENCE_VERSION
     repository: NonBlank
     repository_id: int = Field(ge=1)
     observer: AppIdentity

@@ -35,12 +35,14 @@ from lovspor.forarbeider.github_observation_models import (
 )
 from lovspor.forarbeider.github_observer import announce, capture, next_sequence, sign
 from lovspor.forarbeider.github_protection_models import Observation
+from lovspor.forarbeider.github_runner_identity import RunnerRead
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
     CHECKPOINT_NAMESPACE,
     LOG_NAMESPACE,
     OBSERVATION_NAMESPACE,
     POLICY_NAMESPACE,
+    RUNNER_IDENTITY_NAMESPACE,
     TrustRoot,
 )
 from lovspor.forarbeider.publication_execution_models import AppIdentity
@@ -59,6 +61,7 @@ from tests.unit.forarbeider_authorization_support import (
 from tests.unit.forarbeider_checkpoint_support import key_fingerprint, make_authority
 from tests.unit.forarbeider_execution_support import KeySigner
 from tests.unit.forarbeider_github_protection_support import (
+    APP_ID,
     OBSERVED,
     READER_APP_ID,
     REPO,
@@ -69,6 +72,7 @@ from tests.unit.forarbeider_github_protection_support import (
     responses,
     safe_config,
 )
+from tests.unit.forarbeider_github_runner_support import report_of, runner_read
 from tests.unit.forarbeider_log_selection_support import Build, registry_bytes, write_build
 
 OBSERVER = AppIdentity(
@@ -116,6 +120,12 @@ class ObserverRig:
     - ``other``: observer A's key, principal ``observer-app-<A>``;
     - ``unbound``: an observation key whose principal names no App;
     - ``lookalike``: principal ``observer-app-<B>x``, which names no App either.
+
+    Runner-identity keys (AR7c-4A), in ``runner_keys``:
+
+    - ``runner``: principal ``runner-app-<runner>``, the pinned runner's key;
+    - ``foreign``: principal ``runner-app-<another App>``;
+    - ``unbound``: a runner-identity key whose principal names no App.
     """
 
     tmp: Path
@@ -130,6 +140,7 @@ class ObserverRig:
     anchor: Witnessing
     build: Build
     revoked: tuple[Key, ...] = field(default_factory=tuple)
+    runner_keys: dict[str, Key] = field(default_factory=dict)
 
     @property
     def signer(self) -> KeySigner:
@@ -156,6 +167,9 @@ def _lines(keys: dict[str, Key], windows: dict[str, tuple[str, str]]) -> list[st
         line(principal_of(OTHER_OBSERVER), "other", OBSERVATION_NAMESPACE),
         line("test-observer-unbound", "unbound", OBSERVATION_NAMESPACE),
         line(f"{principal_of(OBSERVER)}x", "lookalike", OBSERVATION_NAMESPACE),
+        line(f"runner-app-{APP_ID}", "runner", RUNNER_IDENTITY_NAMESPACE),
+        line(f"runner-app-{APP_ID + 1}", "runner_foreign", RUNNER_IDENTITY_NAMESPACE),
+        line("test-runner-unbound", "runner_unbound", RUNNER_IDENTITY_NAMESPACE),
     ]
 
 
@@ -165,7 +179,18 @@ def make_observer(
     repository: str = REPO,
     windows: dict[str, tuple[str, str]] | None = None,
 ) -> ObserverRig:
-    names = ("owner", "observer", "witness", "observer2", "other", "unbound", "lookalike")
+    names = (
+        "owner",
+        "observer",
+        "witness",
+        "observer2",
+        "other",
+        "unbound",
+        "lookalike",
+        "runner",
+        "runner_foreign",
+        "runner_unbound",
+    )
     keys = {name: new_key(tmp / "keys", name) for name in names}
     lines = _lines(keys, windows or {})
     root = trust_root(tmp / "root", lines, tuple(keys[name] for name in revoked))
@@ -195,6 +220,11 @@ def make_observer(
         root,
         anchor,
         build,
+        runner_keys={
+            "runner": keys["runner"],
+            "foreign": keys["runner_foreign"],
+            "unbound": keys["runner_unbound"],
+        },
     )
     assert witness_checkpoint.bootstrap(anchor, rig.witness_signer).status == "bootstrapped"
     return rig
@@ -261,6 +291,7 @@ def judged(
     signed: SignedEvidence,
     evidence: ProtectionEvidence,
     send: Observation | None | str = "default",
+    runner: RunnerRead | None | str = "default",
     **changes: Any,
 ) -> SignedProtectionVerdict:
     """AR7c-2's requirements with a send read made here, as the engine's recheck would pass it.
@@ -272,4 +303,7 @@ def judged(
     if send == "default":
         send = send_read(end=evidence.ended_at + timedelta(seconds=20))
     read = None if send is None else SendRead(send, expectation(), "")  # type: ignore[arg-type]
-    return _judge(judging(rig, signed, evidence, **changes), read)
+    if runner == "default":
+        report = report_of(end=evidence.ended_at + timedelta(seconds=10))
+        runner = runner_read(rig.runner_keys["runner"], report)
+    return _judge(judging(rig, signed, evidence, **changes), read, runner)  # type: ignore[arg-type]

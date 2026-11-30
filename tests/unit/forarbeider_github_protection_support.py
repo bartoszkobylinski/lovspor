@@ -22,8 +22,6 @@ from typing import Any
 from lovspor.forarbeider.github_protection_facts import (
     READER_APP,
     effective_path,
-    installation_path,
-    installation_repos_path,
     keys_path,
     repo_path,
     ruleset_path,
@@ -221,8 +219,6 @@ def responses(
         effective_path(exp): (200, effective),
         keys_path(exp): (200, config["keys"]),
         READER_APP: (200, config["reader_app"]),
-        installation_path(exp): (200, config["installation"]),
-        installation_repos_path(INSTALLATION_ID): (200, config["installation_repos"]),
     }
     for ruleset in config["rulesets"]:
         table[ruleset_path(exp, ruleset["id"])] = (200, ruleset)
