@@ -23,7 +23,7 @@ from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.stortinget_case_source import CaseSnapshot, LawDecision
 from lovspor.stortinget_discovery import SakHint, parse_case
 
-BESL_O_DISCOVERY_PARSER_VERSION = "besl-o-discovery-2"
+BESL_O_DISCOVERY_PARSER_VERSION = "besl-o-discovery-3"
 BESL_O_CASE_PARSER_VERSION = "sak-besl-o-1"
 _NS = "http://data.stortinget.no"
 _LINK = re.compile(

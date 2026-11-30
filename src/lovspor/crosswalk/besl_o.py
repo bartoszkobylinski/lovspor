@@ -66,12 +66,16 @@ def besl_o_candidates(cache: Path, manifest: Manifest, laws: list[Entry]) -> lis
     return sorted({sak for candidates in found if candidates for sak in candidates})
 
 
-def _proposed(cache: Path, manifest: Manifest, law: Entry, session: str) -> list[int] | None:
-    """The cases this one listing proposes for the header's Innst. O.; None if it did not parse."""
+def _proposals(cache: Path, manifest: Manifest, law: Entry, session: str) -> list[Entry] | None:
+    """Per distinct Innst. O. of the header, the cases this one listing proposes for it.
+
+    In (session, number) order, each list sorted; None when the listing did not parse.
+    """
     hints = parsed_listing(cache, manifest, "saker", session)
     if hints is None:
         return None
-    return sorted({s for i in _innst(law) for s in innst_o_candidates(hints, i)})
+    innst = sorted(set(_innst(law)), key=lambda i: (i.session_id, i.number))
+    return [{"innst_o": asdict(i), "sak_ids": list(innst_o_candidates(hints, i))} for i in innst]
 
 
 def _listings(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) -> list[Entry]:
@@ -80,7 +84,7 @@ def _listings(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision
         record = latest(manifest, "discovery", "saker", session)
         if record is not None:
             fields = {f: record.get(f) for f in _LISTING_FIELDS}
-            found.append({**fields, "proposed_sak_ids": _proposed(cache, manifest, law, session)})
+            found.append({**fields, "proposals": _proposals(cache, manifest, law, session)})
     return found
 
 
