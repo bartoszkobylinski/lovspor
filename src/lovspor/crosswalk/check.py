@@ -14,7 +14,7 @@ is not a failure of `check`, but it bars the record from the release-candidate
 gate.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -28,7 +28,7 @@ from lovspor.crosswalk.canonical import (
     parse_records,
     record_key,
 )
-from lovspor.crosswalk.contract import validate_records
+from lovspor.crosswalk.contract import RESEARCH_SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError
 
 _IDENTITY_FIELDS = ("role", "upstream_id", "parsed_identity_sha256", "parser_version")
@@ -109,12 +109,17 @@ def _judge(found: Provenance, law_id: str, record: Record, rebuilt: Record | Non
 def provenance(records: list[Record], cache: Path) -> Provenance:
     """Rebuild from the cached bytes: identities first, then the exact raw bytes claimed."""
     manifest, current = load_manifest(cache), current_records(records)
-    options = _rebuild_options(manifest, sorted(current))
+    options = replace(_rebuild_options(manifest, sorted(current)), besl_o=_research(current))
     fresh = {r["amending_lov_id"]: r for r in derive_records(cache, manifest, options)}
     found = Provenance()
     for law_id, record in sorted(current.items()):
         _judge(found, law_id, record, fresh.get(law_id))
     return found
+
+
+def _research(records: dict[str, Record]) -> bool:
+    """A research file is rebuilt as research: the same build, never the other one."""
+    return any(r.get("schema_version") == RESEARCH_SCHEMA_VERSION for r in records.values())
 
 
 def _rebuild_options(manifest: dict[str, object], law_ids: list[str]) -> BuildOptions:

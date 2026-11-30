@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from lovspor.crosswalk.besl_o import besl_o_evidence
 from lovspor.crosswalk.cache import Entry
 from lovspor.crosswalk.contract import SCHEMA_VERSION
 from lovspor.crosswalk.identity import (
@@ -43,6 +44,8 @@ _CASE_CODES = {
     "not_found": "case_not_found",
     "incomplete": "source_unreadable",
     "not_attempted": "case_not_found",
+    "contradicted": "source_disagreement",
+    "no_hint": "case_not_found",
 }
 
 
@@ -55,6 +58,7 @@ class Context:
     sanctioned: dict[str, list[Entry]]
     discoveries: dict[str, Entry]
     publications: dict[str, frozenset[str] | None]
+    schema_version: str = SCHEMA_VERSION
 
 
 def decision_key(decision: object) -> str:
@@ -93,6 +97,8 @@ def reason(law: Entry, edges: dict[str, str]) -> tuple[str, str]:
 
 def decision_of(law: Entry) -> Record | None:
     edge, header = law["law_decision"], law.get("header", {})
+    if edge["status"] == "attested" and edge.get("kind") == "besl_o":
+        return dict(edge["decision"])
     if edge["status"] == "attested":
         return {"kind": "lovvedtak", **edge["decision"]}
     if edge.get("kind") == "besl_o" and len(header.get("besl_o", [])) == 1:
@@ -121,9 +127,10 @@ def law_evidence(law: Entry) -> list[Record]:
     law_id, header = law["amending_lov_id"], law["header"]
     cited = law_identity(law_id, header["lovvedtak"])
     found = [_member_evidence(law, "law_identity", CHAIN_PARSER_VERSION, cited)]
-    if law["law_decision"]["status"] == "attested":
+    edge = law["law_decision"]
+    if edge["status"] == "attested" and edge.get("kind") != "besl_o":
         found.append(_member_evidence(law, "law_decision_pair", CHAIN_PARSER_VERSION, cited))
-    elif law["law_decision"]["kind"] == "besl_o":
+    elif edge["kind"] == "besl_o":
         odelsting = besl_o_identity(law_id, header["besl_o"])
         found.append(
             _member_evidence(law, "law_decision_pair", ODELSTING_PARSER_VERSION, odelsting)
@@ -204,7 +211,7 @@ def observed_on(record: Record) -> str:
 def _skeleton(law: Entry, ctx: Context, edges: dict[str, str]) -> Record:
     lovverk_commit, producer_commit = ctx.commits
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": ctx.schema_version,
         "release_state": "research_only",
         "amending_lov_id": law["amending_lov_id"],
         "record_revision": 1,
@@ -221,14 +228,20 @@ def _skeleton(law: Entry, ctx: Context, edges: dict[str, str]) -> Record:
     }
 
 
+def _decision_evidence(law: Entry, ctx: Context, edges: dict[str, str]) -> list[Record]:
+    """A Besl. O. chain rests on its hints and typed case; a Lovvedtak chain on the list."""
+    if "besl_o_discovery" in law:
+        return besl_o_evidence(law["besl_o_discovery"], edges["decision_case"] == "attested")
+    found = ctx.discoveries.get(decision_key(law["law_decision"].get("decision")))
+    return publication_evidence(found, ctx) + case_evidence(found, edges)
+
+
 def build_record(law: Entry, ctx: Context) -> Record:
     """Revision 1 of the act's record; the build renumbers it against the previous release."""
     edges = edge_status(law)
     record = _skeleton(law, ctx, edges)
-    found = ctx.discoveries.get(decision_key(law["law_decision"].get("decision")))
     record["sanction_events"] = sanction_events(law, ctx)
-    evidence = law_evidence(law) + publication_evidence(found, ctx) + case_evidence(found, edges)
-    record["evidence"] = evidence
+    record["evidence"] = law_evidence(law) + _decision_evidence(law, ctx, edges)
     if record["status"] != "attested":
         record["reason"], record["reason_code"] = reason(law, edges)
     record["observed_on"] = observed_on(record)
