@@ -119,11 +119,7 @@ def _unfinished_step(job: dict[str, Any]) -> str:
 
 
 def _cancelled_step(job: dict[str, Any]) -> str:
-    """Name the step GitHub stopped when the job hit its own time limit (#854).
-
-    The caller only asks about a run that was not itself cancelled, so a
-    cancelled lane job there is a lane that ran out of `timeout-minutes`.
-    """
+    """Name the step GitHub stopped when it cancelled the job (#854)."""
     for step in job.get("steps") or []:
         if step.get("conclusion") == "cancelled" or step.get("status") != "completed":
             return str(step.get("name") or "(unnamed step)")
@@ -180,7 +176,17 @@ def _in_job(job: dict[str, Any], lane: str, log: str) -> Verdict:
     return Verdict("in_job", job=lane)
 
 
-def classify(jobs: list[dict[str, Any]], lanes: list[str], log: str = "") -> Verdict:
+#: GitHub's annotation on a job stopped at its own `timeout-minutes` (run
+#: 46506444383, #854). A cancel without it is manual or a newer run's.
+TIME_LIMIT_ANNOTATION = "has exceeded the maximum execution time"
+
+
+def classify(
+    jobs: list[dict[str, Any]],
+    lanes: list[str],
+    log: str = "",
+    annotations: list[str] | None = None,
+) -> Verdict:
     """Classify the first failed lane job in `lanes` order.
 
     `log` is that job's log, when the caller fetched it. It only refines a job
@@ -191,7 +197,10 @@ def classify(jobs: list[dict[str, Any]], lanes: list[str], log: str = "") -> Ver
     for lane in lanes:
         job = by_name.get(lane)
         if job is not None and job.get("conclusion") == "cancelled":
-            return Verdict("timeout", job=lane, step=_cancelled_step(job))
+            timed_out = any(TIME_LIMIT_ANNOTATION in note for note in annotations or [])
+            return Verdict(
+                "timeout" if timed_out else "cancelled", job=lane, step=_cancelled_step(job)
+            )
         if job is None or job.get("conclusion") != "failure":
             continue
         step = _unfinished_step(job)
@@ -213,6 +222,18 @@ def _load(path: str) -> list[dict[str, Any]]:
     return [job for job in jobs if isinstance(job, dict)]
 
 
+def _annotations(path: str | None) -> list[str]:
+    """Messages of `gh api .../check-runs/<id>/annotations`; none when unreadable."""
+    if path is None or not Path(path).is_file():
+        return []
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8") or "[]")
+    except json.JSONDecodeError:
+        return []
+    items = payload if isinstance(payload, list) else []
+    return [str(item.get("message", "")) for item in items if isinstance(item, dict)]
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", default="-", help="jobs JSON file, or - for stdin")
@@ -227,6 +248,11 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="the failed lane job's log; adds the credential class and a signature= line",
     )
+    parser.add_argument(
+        "--annotations",
+        default=None,
+        help="the lane job's check-run annotations (gh api JSON); tells a timeout from a cancel",
+    )
     return parser
 
 
@@ -234,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     lanes = args.lane or ["codex-author", "codex-tests"]
     log = None if args.log is None else Path(args.log).read_text(encoding="utf-8", errors="replace")
-    verdict = classify(_load(args.jobs), lanes, log or "")
+    verdict = classify(_load(args.jobs), lanes, log or "", _annotations(args.annotations))
     print(f"kind={verdict.kind}")
     print(f"job={verdict.job}")
     print(f"step={verdict.step}")

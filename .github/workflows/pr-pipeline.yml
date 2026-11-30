@@ -535,10 +535,11 @@ jobs:
     runs-on: ubuntu-latest
     # A backstop, not the verdict's clock (#854): each suite run below has its
     # own budget and ends in an explicit pipeline error. Two full runs (the
-    # advisory recheck is the second) plus 15 minutes for set-up, the verdict
-    # and the push fit under it, so the budget always fires first. A job GitHub
-    # cancels at this limit runs none of its own escalation steps.
-    timeout-minutes: 95
+    # advisory recheck is the second), each with its 60 s kill grace, plus 15
+    # minutes for set-up, the verdict and the push fit under it, so the budget
+    # always fires first. A job GitHub cancels at this limit runs none of its
+    # own escalation steps; codex-tests-report speaks for it then.
+    timeout-minutes: 100
     permissions:
       contents: read
       pull-requests: write
@@ -695,14 +696,22 @@ jobs:
             recheck=$?
             set -e
             if [ "$recheck" -ne 0 ]; then
-              echo "pipeline_error=true" >> "$GITHUB_OUTPUT"
+              echo "recheck_error=true" >> "$GITHUB_OUTPUT"
+              case "$recheck" in
+                124) why="it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget" ;;
+                137) why="it was killed, after its budget or out of memory" ;;
+                1) why="a test failed after the proposals were marked xfail" ;;
+                *) why="pytest did not reach a verdict" ;;
+              esac
               {
                 echo "codex-tests PIPELINE ERROR — no test verdict (#854)."
                 echo ""
-                echo "The advisory proposals were marked \`xfail(strict=True)\`, and the recheck of the"
-                echo "full unit suite exited $recheck (124 or 137: it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget)."
-                echo "Nothing was pushed."
+                echo "The advisory proposals below were marked \`xfail(strict=True)\`, and the recheck"
+                echo "of the full unit suite exited $recheck: $why. Nothing was pushed."
                 echo ""
+                python3 -c 'import json,sys; [print(f"- `{n}`") for n in json.load(open(sys.argv[1]))["advisory"]]' "$RUNNER_TEMP/verdict.json"
+                echo ""
+                echo "Recheck log: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`."
                 echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
               } > "$RUNNER_TEMP/escalation.md"
               exit 1
@@ -727,20 +736,28 @@ jobs:
           path: |
             ${{ runner.temp }}/codex-tests.patch
             ${{ runner.temp }}/codex-pytest.log
+            ${{ runner.temp }}/codex-recheck.log
 
       - name: Escalate — Codex test exposed an implementation defect
         if: failure() && steps.verdict.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A run that ended without a test verdict (a budget, a crash, no
-          # report) is the pipeline's, never the implementation's (#854).
-          PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}
+          # report, a failed recheck) is the pipeline's, never the
+          # implementation's (#854). Only an explicit "false" — the verdict
+          # completed and found no pipeline error — blames the head; a verdict
+          # step that died before writing it reads as the pipeline's.
+          PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}
         run: |
-          if [ "$PIPELINE_ERROR" = "true" ]; then
-            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
-          else
+          if [ "$PIPELINE_ERROR" = "false" ]; then
             gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          else
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
           fi
+          [ -s "$RUNNER_TEMP/escalation.md" ] || {
+            echo "codex-tests PIPELINE ERROR — the convergence verdict did not complete, so there"
+            echo "is no test verdict. Nothing was pushed."
+          } >> "$RUNNER_TEMP/escalation.md"
           # The verdict already wrote the escalation body, carrying the round
           # number and the exact phrase the round counter reads. Append the
           # evidence pointer — append, never overwrite.
@@ -872,6 +889,28 @@ jobs:
           fi
           scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/pipeline-escalation.md"
 
+      # #854: GitHub cancels a job at its `timeout-minutes`, and a cancelled job
+      # runs none of the `failure()` steps above: on PR #1062 that left no
+      # verdict, no label and no comment. An `always()` step still runs on a
+      # cancel (the runner re-evaluates step conditions; post-steps ran in run
+      # 46506444383), so the lane speaks for itself. A hand-cancelled round is
+      # reported the same way; the label is retracted by the next green run.
+      - name: Report a round cancelled before its verdict
+        if: always() && job.status == 'cancelled' && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            echo "codex-tests PIPELINE ERROR — no test verdict: the job was cancelled (#854)."
+            echo ""
+            echo "GitHub stopped the job before its verdict: its time limit, or a manual cancel."
+            echo "Nothing here is evidence about the implementation, and nothing was pushed."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/cancel-escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/cancel-escalation.md"
+
   # Issue #193. Both escalations in `codex-tests` are steps of that job, and a
   # step cannot run on a runner that no longer exists — so no in-job condition
   # can report a job that died with its runner. On #192 five steps ran, the
@@ -887,9 +926,13 @@ jobs:
     # after a failed dependency, without claiming a cancelled one. A skipped
     # lane (fork PRs) is not a failure either, and `== 'failure'` excludes it.
     # #854: a job stopped at its own `timeout-minutes` ends `cancelled`, not
-    # `failure`, and none of its escalation steps run. The run itself is not
-    # cancelled then, so `!cancelled()` still tells it apart from a concurrency
-    # cancellation.
+    # `failure`, and none of its `failure()` steps run. `codex-tests` reports
+    # that itself in its last step (`job.status == 'cancelled'`); this job is
+    # the second line, for a lane whose own step could not run. Whether
+    # `!cancelled()` holds after a job timeout is not verified (the run itself
+    # concluded `cancelled` in 46506444383), and `always()` is ruled out here
+    # (#101). The classifier needs GitHub's time-limit annotation to call a
+    # cancelled lane a timeout; a manual or concurrency cancel labels nothing.
     if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-tests.result == 'cancelled' || needs.codex-author.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
@@ -939,7 +982,8 @@ jobs:
           # Issue #270: an expired push token kills `actions/checkout`, and only
           # the failed job's log says so. A log that cannot be fetched stays
           # empty — no evidence, so the verdict falls back to the old wording.
-          job="$(classify | sed -n 's/^job=//p')"
+          first="$(classify)"
+          job="$(printf '%s\n' "$first" | sed -n 's/^job=//p')"
           : > "$RUNNER_TEMP/lane.log"
           if [ -n "$job" ]; then
             id="$(jq -rn --arg name "$job" \
@@ -952,7 +996,17 @@ jobs:
               || gh api "$logs" > "$RUNNER_TEMP/lane.log" \
               || { : > "$RUNNER_TEMP/lane.log"; echo "::warning::could not fetch the $job log; classifying without it"; }
           fi
-          classify --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+          # #854: GitHub's time-limit annotation is in the check run, not the log.
+          # An older head's classifier (#381) never says kind=cancelled, so it
+          # never gets --annotations it cannot parse.
+          # Only a cancelled lane needs them, so a failed lane's calls are unchanged.
+          if printf '%s\n' "$first" | grep -qx 'kind=cancelled'; then
+            gh api "repos/${{ github.repository }}/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json" \
+              || echo "[]" > "$RUNNER_TEMP/annotations.json"
+            classify --log "$RUNNER_TEMP/lane.log" --annotations "$RUNNER_TEMP/annotations.json" >> "$GITHUB_OUTPUT"
+          else
+            classify --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Report a codex-tests job that never reached its own escalation
         # always(): the classifier above is best-effort, and a skipped reporting
@@ -968,6 +1022,12 @@ jobs:
           SIGNATURE: ${{ steps.classify.outputs.signature }}
         run: |
           set -euo pipefail
+          # #854: under `always()` this job also sees a lane cancelled by hand or
+          # by a newer run. That is not a blocked PR: say nothing, label nothing.
+          if [ "${{ steps.classify.outputs.kind }}" = "cancelled" ]; then
+            echo "lane cancelled without GitHub's time-limit annotation; not a blocked PR"
+            exit 0
+          fi
           # The in-job escalation runs before `codex-tests` completes, so its
           # label is already visible here. Two labels and two comments for one
           # failure trains a reader to ignore both.

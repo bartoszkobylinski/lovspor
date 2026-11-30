@@ -374,6 +374,7 @@ def classify(
     pytest_status: int = 0,
     before_sha: str | None = None,
     junit_read: bool = True,
+    junit_problem: str | None = None,
 ) -> Verdict:
     verdict = Verdict(round=round_number, cap=cap)
     for test in failures:
@@ -384,11 +385,34 @@ def classify(
         else:
             verdict.blocking.append(test)
     verdict.pipeline_error = pipeline_error(pytest_status, bool(failures), junit_read)
+    if verdict.pipeline_error is None:
+        verdict.pipeline_error = junit_problem
     return verdict
 
 
 #: timeout(1) stopped the suite at its budget (#854): 124 after TERM, 137 after KILL.
 BUDGET_STATUSES = (124, 137)
+
+#: Under pytest-xdist a collection error and a dead worker exit 1, not 2, and land
+#: in the junit as an <error> testcase (pytest 9.0.3, xdist 3.8.0). Neither is a
+#: test verdict: serially the first exits 2 and the second writes no report.
+_XDIST_COLLECTION = "collection failure"
+_XDIST_CRASH = re.compile(r"worker '[^']+' crashed")
+
+
+def junit_problem(junit_path: Path) -> str | None:
+    """Why this junit report is no test verdict despite a pytest exit of 1."""
+    root = ET.parse(junit_path).getroot()  # noqa: S314 - pytest-written file on the runner
+    for case in root.iter("testcase"):
+        error = case.find("error")
+        if error is None:
+            continue
+        message = error.get("message", "")
+        if message == _XDIST_COLLECTION or not case.get("classname"):
+            return f"a collection error in {case.get('name', '?')} — the suite did not run"
+        if _XDIST_CRASH.search(message) or _XDIST_CRASH.search(error.text or ""):
+            return f"an xdist worker crashed in {case.get('name', '?')} — not a test verdict"
+    return None
 
 
 def pipeline_error(pytest_status: int, failed: bool, junit_read: bool) -> str | None:
@@ -401,8 +425,9 @@ def pipeline_error(pytest_status: int, failed: bool, junit_read: bool) -> str | 
     """
     if pytest_status in BUDGET_STATUSES:
         return (
-            f"the unit suite ran out of its wall-clock budget (status {pytest_status}, #854) — "
-            "a partial junit is not a test verdict"
+            f"the unit suite was stopped (status {pytest_status}: 124 is its wall-clock budget, "
+            "#854; 137 a kill, after the budget or out of memory) — a partial junit is not "
+            "a test verdict"
         )
     if pytest_status not in (0, 1):
         return (
@@ -547,6 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         pytest_status=args.pytest_status,
         before_sha=args.before_sha,
         junit_read=args.junit.is_file(),
+        junit_problem=junit_problem(args.junit) if args.junit.is_file() else None,
     )
     if args.apply and not verdict.blocks:
         for test in verdict.advisory:

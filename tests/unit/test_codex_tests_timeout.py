@@ -302,9 +302,9 @@ def test_the_advisory_recheck_is_the_same_full_suite_and_fails_as_a_pipeline_err
 
     assert "scripts/ci/codex_suite.sh" in recheck
     assert "tests/unit/ -q -n auto" in recheck
-    assert 'echo "pipeline_error=true" >> "$GITHUB_OUTPUT"' in recheck
+    assert 'echo "recheck_error=true" >> "$GITHUB_OUTPUT"' in recheck
     assert "codex-tests PIPELINE ERROR" in recheck
-    assert recheck.index("pipeline_error=true") < recheck.index("exit 1")
+    assert recheck.index("recheck_error=true") < recheck.index("exit 1")
 
 
 def test_the_verdict_publishes_a_pipeline_error_before_it_fails() -> None:
@@ -317,11 +317,13 @@ def test_the_verdict_publishes_a_pipeline_error_before_it_fails() -> None:
 def test_a_pipeline_error_is_labelled_for_a_human_and_a_failing_test_for_a_fix() -> None:
     step = _step("codex-tests", "Escalate — Codex test exposed an implementation defect")
 
-    assert step["env"]["PIPELINE_ERROR"] == "${{ steps.verdict.outputs.pipeline_error }}"
+    assert step["env"]["PIPELINE_ERROR"] == (
+        "${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}"
+    )
     run = step["run"]
-    human = run.index('--add-label "needs-human:pipeline"')
     fix = run.index('--add-label "needs-implementation-fix"')
-    assert run.index('if [ "$PIPELINE_ERROR" = "true" ]; then') < human < run.index("else") < fix
+    human = run.index('--add-label "needs-human:pipeline"')
+    assert run.index('if [ "$PIPELINE_ERROR" = "false" ]; then') < fix < run.index("else") < human
 
 
 def test_the_job_limit_is_a_backstop_above_both_suite_budgets() -> None:
@@ -332,8 +334,9 @@ def test_the_job_limit_is_a_backstop_above_both_suite_budgets() -> None:
     job = _jobs()["codex-tests"]
     budget = int(job["env"]["CODEX_SUITE_BUDGET_SECONDS"])
 
+    kill_after = 60
     assert budget >= 1387 * 1.5
-    assert job["timeout-minutes"] * 60 >= 2 * budget + 15 * 60
+    assert job["timeout-minutes"] * 60 > 2 * (budget + kill_after) + 15 * 60
 
 
 def test_a_lane_that_still_hits_the_job_limit_is_reported() -> None:
@@ -367,7 +370,11 @@ def test_a_cancelled_lane_job_classifies_as_a_timeout_at_its_running_step() -> N
         }
     ]
 
-    verdict = lanes.classify(jobs, ["codex-author", "codex-tests"])
+    verdict = lanes.classify(
+        jobs,
+        ["codex-author", "codex-tests"],
+        annotations=["The job has exceeded the maximum execution time of 30m0s"],
+    )
 
     assert verdict.kind == "timeout"
     assert verdict.job == "codex-tests"
@@ -424,3 +431,143 @@ def test_the_step_hands_the_verdict_the_suites_own_status(
     """The step never fails on its own and never turns a status into another,
     whether the PR head carries the script or predates it (#381)."""
     assert _run_step(tmp_path, uv_body, with_script=with_script, budget=budget) == status
+
+
+# --- xdist reports a collection error and a dead worker as exit 1 (review of #1082)
+# Captured from pytest 9.0.3 + pytest-xdist 3.8.0 (bodies trimmed): serially the
+# collection error exits 2 and the crash never writes a report; under -n auto both
+# exit 1 with an <error> testcase, which must not read as a test verdict.
+
+XDIST_COLLECTION_ERROR = (
+    '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+    '<testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2">'
+    '<testcase classname="" name="tests.unit.test_b" time="0.000">'
+    '<error message="collection failure">ImportError while importing test module'
+    "</error></testcase>"
+    '<testcase classname="tests.unit.test_a" name="test_ok" time="0.001" />'
+    "</testsuite></testsuites>"
+)
+XDIST_WORKER_CRASH = (
+    '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+    '<testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2">'
+    '<testcase classname="tests.unit.test_c" name="test_crash" time="0.000">'
+    "<error message=\"failed on setup with &quot;worker 'gw1' crashed while running "
+    "'tests/unit/test_c.py::test_crash'&quot;\">worker 'gw1' crashed while running "
+    "'tests/unit/test_c.py::test_crash'</error></testcase>"
+    '<testcase classname="tests.unit.test_a" name="test_ok" time="0.001" />'
+    "</testsuite></testsuites>"
+)
+
+
+@pytest.mark.parametrize(
+    ("junit", "words"),
+    [(XDIST_COLLECTION_ERROR, "collection"), (XDIST_WORKER_CRASH, "worker")],
+    ids=["collection-error", "worker-crash"],
+)
+def test_an_xdist_exit_1_that_is_no_test_verdict_is_a_pipeline_error(
+    tmp_path: Path, junit: str, words: str
+) -> None:
+    verdict = _cli(tmp_path, 1, junit)
+
+    assert verdict["blocks"] is True
+    assert words in verdict["pipeline_error"]
+    comment = (tmp_path / "comment.md").read_text(encoding="utf-8")
+    assert comment.startswith("codex-tests PIPELINE ERROR")
+    assert cc.BLOCKED_PHRASE not in comment
+    assert "Pre-existing tests broken" not in comment
+
+
+def test_an_ordinary_xdist_error_in_a_test_is_still_a_test_verdict(tmp_path: Path) -> None:
+    junit = (
+        '<?xml version="1.0"?><testsuites><testsuite name="pytest">'
+        '<testcase classname="tests.unit.test_thing" name="test_new_contract">'
+        '<error message="failed on setup with &quot;KeyError&quot;">x</error></testcase>'
+        "</testsuite></testsuites>"
+    )
+
+    verdict = _cli(tmp_path, 1, junit)
+
+    assert verdict["pipeline_error"] is None
+    assert verdict["foreign"] == ["tests/unit/test_thing.py::test_new_contract"]
+
+
+def test_a_verdict_that_never_completed_is_labelled_for_a_human() -> None:
+    """If the convergence script itself dies, no pipeline_error output exists:
+    only an explicit `false` may blame the implementation."""
+    run = _step("codex-tests", "Escalate — Codex test exposed an implementation defect")["run"]
+
+    assert 'if [ "$PIPELINE_ERROR" = "false" ]; then' in run
+    assert run.index('= "false" ]; then') < run.index("needs-implementation-fix")
+    assert run.index("needs-implementation-fix") < run.index("needs-human:pipeline")
+    assert '[ -s "$RUNNER_TEMP/escalation.md" ] ||' in run
+
+
+def test_the_recheck_reports_through_its_own_output_and_keeps_its_log() -> None:
+    verdict = _step("codex-tests", "Convergence verdict")
+    run = verdict["run"]
+    upload = _step("codex-tests", "Upload Codex tests and log")
+    escalate = _step("codex-tests", "Escalate — Codex test exposed an implementation defect")
+
+    assert run.count('echo "pipeline_error=') == 1
+    assert 'echo "recheck_error=true" >> "$GITHUB_OUTPUT"' in run
+    assert "${{ steps.verdict.outputs.recheck_error }}" in escalate["env"]["PIPELINE_ERROR"]
+    assert "codex-recheck.log" in upload["with"]["path"]
+    assert "advisory" in run[run.index("recheck_error=true") :]
+
+
+def test_a_lane_job_cancelled_without_the_time_limit_annotation_is_no_timeout() -> None:
+    """A manual or concurrency cancel is not a blocked PR; only GitHub's own
+    time-limit annotation makes a cancelled lane a timeout."""
+    job = {
+        "name": "codex-tests",
+        "conclusion": "cancelled",
+        "steps": [
+            {
+                "name": "Run tests on Codex additions",
+                "status": "completed",
+                "conclusion": "cancelled",
+            }
+        ],
+    }
+
+    assert lanes.classify([job], ["codex-tests"]).kind == "cancelled"
+    timed_out = lanes.classify(
+        [job],
+        ["codex-tests"],
+        annotations=["The job has exceeded the maximum execution time of 30m0s"],
+    )
+    assert timed_out.kind == "timeout"
+    assert timed_out.step == "Run tests on Codex additions"
+
+
+def test_the_reporter_runs_after_a_job_limit_and_stays_silent_on_a_plain_cancel() -> None:
+    reporter = _jobs()["codex-tests-report"]
+    classify = next(s for s in reporter["steps"] if s.get("name") == "Classify the lane failure")
+    report = next(
+        s["run"]
+        for s in reporter["steps"]
+        if s.get("name") == "Report a codex-tests job that never reached its own escalation"
+    )
+
+    assert reporter["if"].startswith("${{ !cancelled() && ")
+    assert "check-runs/$id/annotations" in classify["run"]
+    assert "--annotations" in classify["run"]
+    assert report.index('= "cancelled" ]; then') < report.index(
+        '--add-label "needs-human:pipeline"'
+    )
+
+
+def test_a_cancelled_round_reports_itself_before_the_job_ends() -> None:
+    """The first line for #854: a step that runs on a cancel, labels the PR for a
+    human and says PIPELINE ERROR. It must be the job's last step, and it must
+    not fire for a round that never started."""
+    steps = _jobs()["codex-tests"]["steps"]
+    step = steps[-1]
+
+    assert step["name"] == "Report a round cancelled before its verdict"
+    assert step["if"].startswith("always() && job.status == 'cancelled'")
+    assert "needs.codex-author.result == 'success'" in step["if"]
+    assert "needs.codex-author.outputs.skip != 'true'" in step["if"]
+    assert '--add-label "needs-human:pipeline"' in step["run"]
+    assert "codex-tests PIPELINE ERROR" in step["run"]
+    assert "scripts/ci/pr_sticky_comment.sh pipeline" in step["run"]

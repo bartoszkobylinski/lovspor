@@ -565,7 +565,8 @@ def test_codex_test_failure_preserves_untracked_tests_and_log() -> None:
     assert upload["if"] == condition
     assert upload["with"] == {
         "name": "codex-tests-${{ github.event.pull_request.head.sha }}",
-        "path": "${{ runner.temp }}/codex-tests.patch\n${{ runner.temp }}/codex-pytest.log\n",
+        "path": "${{ runner.temp }}/codex-tests.patch\n${{ runner.temp }}/codex-pytest.log\n"
+        "${{ runner.temp }}/codex-recheck.log\n",
     }
 
 
@@ -595,7 +596,9 @@ def test_codex_test_failure_escalates_on_the_current_pr() -> None:
     assert escalation["if"] == "failure() && steps.verdict.outcome == 'failure'"
     assert escalation["env"] == {
         "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-        "PIPELINE_ERROR": "${{ steps.verdict.outputs.pipeline_error }}",
+        "PIPELINE_ERROR": (
+            "${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}"
+        ),
     }
     assert (
         'gh pr edit "${{ github.event.pull_request.number }}" '
@@ -922,13 +925,15 @@ class TestEscalationCoversEveryFailure:
         order, so a failure in step N cannot trigger a step at N-1. Placed
         before the push, this escalation could never report a push that
         failed — and a rejected non-fast-forward push is a real mode, seen in
-        issue #67. It must sit last."""
+        issue #67. It must sit last of the failure reports; only the report of a
+        cancelled round (#854), which never runs on a failure, follows it."""
         names = [step.get("name") for step in _steps("pr-pipeline.yml", "codex-tests")]
 
         assert names.index("Escalate — the pipeline failed before the tests ran") > names.index(
             "Commit and push test additions"
         )
-        assert names[-1] == "Escalate — the pipeline failed before the tests ran"
+        assert names[-2] == "Escalate — the pipeline failed before the tests ran"
+        assert names[-1] == "Report a round cancelled before its verdict"
 
     def test_the_pipeline_escalation_names_the_pr_and_the_preserved_artifact(self) -> None:
         """Also the author's: a comment that does not say where the work went
