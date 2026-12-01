@@ -15,6 +15,15 @@ request (`scripts/probes/ar7c4b_github_probe.py`, `NEVER`).
   - `bartoszkobylinski/lovspor-ar7c4b-probe-20261130`, created by the ruleset
     probe;
   - `bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b`, created for #1077.
+- **Test GitHub App (#1077):** `lovspor-ar7c4b-probe-20261201`, App id
+  6006714, owned by `bartoszkobylinski`, created by the owner in the web UI.
+  Its permissions are `metadata: read` only, with no webhook and no events.
+  Installation 187818452 on the user account `bartoszkobylinski` has
+  `repository_selection: selected` and covers only the two disposable
+  repositories. The owner checked this on the installation's settings page,
+  and `GET /repos/bartoszkobylinski/lovspor/installation` with the App JWT
+  returns `404`. The App's private key is kept outside every repository with
+  mode `600`, and is never printed or recorded.
 - **API version:** `2022-11-28` was requested; GitHub's
   `X-GitHub-Api-Version-Selected` confirms it.
 - **Sanitizing:** the first capture still held one short-lived token, the
@@ -25,6 +34,9 @@ request (`scripts/probes/ar7c4b_github_probe.py`, `NEVER`).
 - **Runs:** 2026-11-30, 15:46:34Z and 15:48:11Z. `rulesets-live.json` holds
   the second run. The first run gave the same verdicts; it predates the two
   admin verdicts that were added for the second run.
+- **Installation-scope run:** 2026-12-01, 10:57:34–10:57:37 UTC, once.
+  `installation-scope-live.json` holds it. Both minted installation tokens
+  are recorded as `<redacted>`.
 
 Before any mutation, the probe requires the exact opt-in
 `LOVSPOR_LIVE_GITHUB_PROBE=i-understand-this-mutates-a-disposable-github-repository`,
@@ -45,10 +57,11 @@ the sanitizer, the classification and the cleanup.
 | A `deletion` rule blocks deleting a matching branch | **LIVE VERIFIED** | API `422` "Cannot delete this branch"; the control branch was deleted (`204`) |
 | An admin reader is shown `bypass_actors` | **LIVE VERIFIED** | `GET rulesets/<id>` as the owner returns `bypass_actors: []` |
 | An admin not listed as a bypass actor is bound by the ruleset | **LIVE VERIFIED** | `current_user_can_bypass: "never"`, and every protected change by the owner was refused by a rule |
-| `GET /installation/repositories` lists every repository of the installation, and `total_count` is the installation's scope | **NOT RUN** | needs a test GitHub App (see below) |
-| A single page can hide repositories, and says so with `Link: rel="next"` | **NOT RUN** | needs a test GitHub App |
-| A token restricted with `repository_ids` lists only those | **NOT RUN** | needs a test GitHub App |
-| A suspended installation cannot mint, its earlier token stops working, and the App JWT still reads `suspended_at` | **NOT RUN** | needs a test GitHub App |
+| `GET /installation/repositories` lists every repository of the installation | **LIVE VERIFIED** | with `per_page=100`, it listed exactly `…-20261130` and `…-20261130-b`, the installed set (`installation-scope-live.json`) |
+| `total_count` is the installation's scope | **LIVE VERIFIED** | `total_count` 2 for 2 repositories, also on a `per_page=1` page that holds one |
+| A single page can hide repositories, and says so with `Link: rel="next"` | **LIVE VERIFIED** | `per_page=1` listed 1 repository, with `Link: <…per_page=1&page=2>; rel="next", …; rel="last"` |
+| A token restricted with `repository_ids` lists only those | **LIVE VERIFIED** | the mint response names one repository; that token's listing has `total_count` 1 and that repository |
+| A suspended installation cannot mint, its earlier token stops working, and the App JWT still reads `suspended_at` | **NOT RUN** | needs the owner's explicit authorization |
 
 How a rule refusal is told apart from an authentication or permission
 refusal (`rule_violation`):
@@ -59,7 +72,7 @@ A `401`, a `403`, a `404`, or a `422` for another reason is never counted.
 Each protected attempt was paired with an unprotected control ref, changed in
 the same way by the same credential, and every control succeeded.
 
-What this does **not** show:
+What the ruleset runs do **not** show:
 - that GitHub enforces the same rules at another time, or on another
   repository or plan;
 - anything about bypass actors other than "none".
@@ -67,11 +80,20 @@ What this does **not** show:
 The verdicts keep naming `github_enforces_what_its_api_reports`, now beside
 `tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`.
 
-## #1077: not run, and how to run it
+What the installation-scope run does **not** show:
+- that following `rel="next"` yields the rest of the repositories, because
+  the scope probe never fetches page 2. The suspension gate's
+  `_all_repositories` does follow it, but that gate has not run live;
+- completeness for a larger installation: only two repositories were
+  tested, so the `per_page=100` listing fits on one page;
+- repeatability: it is one live execution;
+- universal GitHub behaviour at another time, or on another account or plan.
 
-The two installation probes need a test GitHub App. Creating one and
-installing it are owner acts in GitHub's web UI; no token the probe holds can
-do either.
+## #1077: how the installation probes are run
+
+The installation-scope probe ran on 2026-12-01; the suspension probe has not
+run. Both need a test GitHub App. Creating one and installing it are owner
+acts in GitHub's web UI; no token the probe holds can do either.
 
 1. Create a GitHub App: Settings → Developer settings → GitHub Apps → New.
    - Name: `lovspor-ar7c4b-probe-<suffix>`, matching `ALLOWED_APP`.
