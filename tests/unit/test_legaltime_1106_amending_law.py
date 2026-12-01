@@ -18,7 +18,7 @@ from hashlib import sha256
 
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.document import Document
-from lovspor.legaltime.run import events_for, state_at
+from lovspor.legaltime.run import build_report, events_for, state_at
 from lovspor.legaltime.silence import AMENDMENT, CHAINED, SILENT, amending_laws
 from tests.unit.test_legaltime_893_nested_timing import (
     _act,
@@ -96,6 +96,20 @@ def test_the_problem_counts_from_the_later_members_publication() -> None:
     later = _later(DIRECT, CHAINED_PART)
     assert _state(INTERMEDIATE_LAW, later, at=date(2024, 6, 20))[0] == ()
     assert _state(INTERMEDIATE_LAW, later, at=date(2024, 6, 21))[0] == (_owed(CHAIN, "II", 0),)
+
+
+def test_report_preserves_each_chained_source_across_publication_boundary() -> None:
+    later = _later(DIRECT, CHAINED_PART, CHAINED_PART)
+    evidence = Evidence(
+        act=ACT, archives=(), baseline=BASE, amenders=(INTERMEDIATE_LAW, later), decisions=()
+    )
+    report = build_report(evidence, [date(2024, 6, 21), date(2024, 6, 20)], None, [])
+
+    assert [state["at"] for state in report["states"]] == ["2024-06-20", "2024-06-21"]
+    assert [state["act_level_problems"] for state in report["states"]] == [
+        [],
+        [_owed(CHAIN, "II", 0), _owed(CHAIN, "III", 0)],
+    ]
 
 
 def test_nothing_applied_today_stops_being_applied() -> None:
