@@ -129,6 +129,7 @@ hold until it appears, which is the fail-closed direction.
 | Compromised `sync` job (the same malicious engine code) | Gets its own newly published head sealed | Residual. What is sealed is what that run published; the seal attests publication by the workflow, not that the engine was uncompromised. |
 | Fork pull requests | No access | The workflow runs on schedule and manual dispatch only; forks get no secrets. The environment admits `main` only. |
 | A workflow run from a branch other than `main` (a dispatch of an unreviewed branch, a pushed workflow file, a same-repository pull request) | Would read every repository secret | Neither lovverk key is a repository secret: both are secrets of environments that admit `main` only (`lovverk-sync`, `lovverk-seal`). The sync workflow is never dispatched on another branch (Live verification). |
+| An agent session, or anything else holding a token that can dispatch, starts a sync on `main` | Would publish and seal without the owner seeing the run | The `dispatch_approval` job: every event other than the schedule waits for the owner in `lovverk-dispatch-approval` (Dispatch approval). Residual: re-runs, listed there. |
 | Write access to `lovspor` (can edit `sync.yml` or the script) | Could change the seal job to leak the key | Branch protection and review on `main`; the environment is restricted to `main`. Residual: a merged malicious change. |
 | Steals the seal key | Can seal arbitrary commits | Revocation (remove the key from every allowed-signers file) and a new key. |
 | SHA-1 collisions on git object ids | Same strength as git commit signing | Noted, not mitigated here. |
@@ -173,6 +174,82 @@ sealing required, the sync job refuses the unsealed head. Otherwise the owner
 re-bootstraps (see Bootstrap and Revocation). The seal job runs whenever the
 sync job's push completed, even if a later notification step of that job
 failed.
+
+## Dispatch approval
+
+The nightly schedule publishes unattended. Every other run of `sync.yml`, and
+every run of `verify-lovverk-key.yml`, first waits for the owner.
+
+- **Why.** On 2026-11-27 the owner added a required reviewer to
+  `lovverk-sync` and `lovverk-seal`, so that an agent session allowed to
+  dispatch workflows without a prompt could not publish on its own. An
+  environment gate cannot tell a schedule from a dispatch, so from 2026-11-28
+  the scheduled runs waited for approval too and the corpus stopped updating.
+- **How.** A job `dispatch_approval` runs for every event except `schedule`,
+  in the environment `lovverk-dispatch-approval`. That environment holds no
+  secret, admits `main` only and requires the owner as reviewer. The `sync`
+  job needs it: it runs when the gate was skipped by the schedule, or when the
+  gate succeeded. The `seal` job runs only after `sync`. `lovverk-sync` and
+  `lovverk-seal` keep their secrets and their `main`-only policy and carry no
+  required reviewer.
+- **Why it holds.** GitHub sets `github.event_name`; a caller cannot. The
+  schedule always runs the head of `main`, so changing what it runs needs a
+  reviewed merge, and the G6 gate (`tests/fixtures/add_only/sync-boundary.json`)
+  fails on any change to the jobs, environments or guards.
+- **Known limits.**
+  - A re-run of a scheduled run keeps `event_name == 'schedule'` and passes
+    without approval. It runs the same `main` commit as the original run.
+  - Re-running only the failed jobs of an approved dispatch does not ask
+    again, because the gate job already succeeded.
+  - While a dispatch waits for approval, the workflow-level concurrency group
+    holds the next scheduled run. Reject a dispatch that is not wanted
+    (Actions, the run, "Review deployments", Reject) instead of leaving it.
+
+Owner setup, in this order. Creating the gate environment before the merge
+matters: a workflow that names a missing environment makes GitHub create it
+unprotected on first use.
+
+1. Before merging the change, create the gate environment:
+
+   ```bash
+   OWNER_ID="$(gh api user --jq .id)"
+   gh api --method PUT repos/bartoszkobylinski/lovspor/environments/lovverk-dispatch-approval --input - <<EOF
+   {"can_admins_bypass": false,
+    "prevent_self_review": false,
+    "reviewers": [{"type": "User", "id": ${OWNER_ID}}],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   EOF
+   gh api --method POST repos/bartoszkobylinski/lovspor/environments/lovverk-dispatch-approval/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
+2. After the merge, remove the required reviewer from the key environments,
+   keeping their branch policy and administrator setting:
+
+   ```bash
+   for env in lovverk-sync lovverk-seal; do
+     gh api --method PUT "repos/bartoszkobylinski/lovspor/environments/$env" --input - <<'EOF'
+   {"can_admins_bypass": false,
+    "reviewers": [],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   EOF
+   done
+   ```
+
+3. Check all three:
+
+   ```bash
+   for env in lovverk-dispatch-approval lovverk-sync lovverk-seal; do
+     gh api "repos/bartoszkobylinski/lovspor/environments/$env" \
+       --jq '"\(.name): admins_bypass=\(.can_admins_bypass) " + ([.protection_rules[] | .type + (if .reviewers then "=" + ([.reviewers[].reviewer.login] | join(",")) else "" end)] | join(" "))'
+     gh api "repos/bartoszkobylinski/lovspor/environments/$env/deployment-branch-policies" \
+       --jq '"  branches: " + ([.branch_policies[].name] | join(","))'
+   done
+   ```
+
+   Expected: `lovverk-dispatch-approval` has `required_reviewers=bartoszkobylinski`;
+   the other two have only `branch_policy`; every one shows `admins_bypass=false`
+   and `branches: main`.
 
 ## Owner setup
 

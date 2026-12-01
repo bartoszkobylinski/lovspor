@@ -32,6 +32,23 @@ def test_verification_is_manual_main_only_and_environment_scoped() -> None:
     assert job["steps"][-1]["if"] == "always()"
 
 
+def test_verification_waits_for_owner_approval() -> None:
+    jobs = _workflow()["jobs"]
+    gate = jobs["dispatch_approval"]
+    assert gate["environment"] == "lovverk-dispatch-approval"
+    assert gate["if"] == "github.ref == 'refs/heads/main'"
+    assert "secrets." not in str(gate)
+    assert jobs["verify"]["needs"] == "dispatch_approval"
+
+
+def test_approval_job_has_no_token_permissions_or_actions() -> None:
+    workflow = _workflow()
+    gate = workflow["jobs"]["dispatch_approval"]
+    # Job permissions override workflow permissions when explicitly supplied.
+    assert gate.get("permissions", workflow["permissions"]) == {}
+    assert all("uses" not in step for step in gate["steps"])
+
+
 @pytest.mark.parametrize("matches", [True, False])
 def test_fingerprint_check_rejects_the_wrong_key(tmp_path: Path, matches: bool) -> None:
     # The second call reads the key from its stdin, as `ssh-keygen -lf -` does.
