@@ -33,7 +33,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Owner approval for every run that is not the nightly schedule. The
+  # `lovverk-sync` and `lovverk-seal` environments carry no required reviewer,
+  # so the schedule runs unattended; a dispatch (by the owner, an agent session
+  # or anything else holding a token that can dispatch) waits here until the
+  # owner approves it in the `lovverk-dispatch-approval` environment, which
+  # holds no secret. `github.event_name` is set by GitHub, not by the caller.
+  # The schedule always runs the head of `main`, so changing what it does needs
+  # a reviewed merge. Known limits (docs/publication-seal.md, "Dispatch
+  # approval"): a re-run of a scheduled run keeps `event_name == 'schedule'`,
+  # and re-running only the failed jobs of an approved dispatch does not ask
+  # again; while this job waits, the workflow-level concurrency group holds the
+  # next scheduled run, so a dispatch that is not wanted should be rejected.
+  dispatch_approval:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lovverk-dispatch-approval
+    permissions: {}
+    steps:
+      - name: Owner approved this dispatch
+        run: echo "Approved ${GITHUB_EVENT_NAME} run on ${GITHUB_REF}"
+
   sync:
+    needs: dispatch_approval
+    # `!cancelled()` lets the job run when `dispatch_approval` was skipped (the
+    # schedule); otherwise only an approved, successful gate admits it.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
     runs-on: ubuntu-latest
     # Holds the lovverk write key. With this environment restricted to `main`
     # and the key stored as its secret instead of a repository secret, a run
