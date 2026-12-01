@@ -77,7 +77,10 @@ def _validator(version: str = SCHEMA_VERSION) -> Draft202012Validator:
 def _schema_version(record: object) -> str:
     """The schema a record names; any other value is judged, and refused, by 1.0.0-rc."""
     named = record.get("schema_version") if isinstance(record, dict) else None
-    return named if named in SCHEMA_RESOURCES else SCHEMA_VERSION
+    # A list or dict is unhashable: test the type before the membership.
+    if isinstance(named, str) and named in SCHEMA_RESOURCES:
+        return named
+    return SCHEMA_VERSION
 
 
 def schema_problems(record: object) -> list[str]:
