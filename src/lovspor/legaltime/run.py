@@ -21,7 +21,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-9"  # #918: a renamed host's list is never dated "straks"
+REPLAY_VERSION = "legaltime-replay-10"  # #171: applicability statements date nothing
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -247,6 +247,14 @@ def _commencement_record(commencement: Commencement) -> dict[str, Any]:
                 "timing": entry.timing.model_dump(mode="json"),
             }
             for entry in commencement.units
+        ],
+        "applicability": [
+            {
+                "unit": fact.unit.describe(),
+                "shape": fact.shape,
+                "proof": fact.proof.model_dump(mode="json"),
+            }
+            for fact in commencement.applicability
         ],
     }
 
