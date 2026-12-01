@@ -292,3 +292,25 @@ def test_an_address_beside_a_predecessor_that_implies_nothing_is_kept() -> None:
 )
 def test_a_malformed_address_supplies_nothing(move_part: str) -> None:
     assert _renumber(_move(SHIFT_LEDD, move_part)).address.section is None
+
+
+def test_nested_changes_replace_addresses_without_leaking_to_siblings() -> None:
+    outer_move = _pair("§1", "ledd", 4, 5)
+    inner_move = _pair("§2", "ledd", 4, 5)
+    outer_change = f"{BVL}/§1/ledd/4"
+    inner_change = f"{BVL}/§2/ledd/4"
+    body = (
+        f'<article class="change" data-move-part="{outer_move}" '
+        f'data-change-part="{outer_change}">'
+        '<article class="defaultP">Before.</article>'
+        f'<article class="change" data-move-part="{inner_move}" '
+        f'data-change-part="{inner_change}"><article class="defaultP">Inner.</article></article>'
+        '<article class="change"><article class="defaultP">Empty.</article></article>'
+        '<article class="defaultP">After.</article></article>'
+    )
+    nodes = parse_document(_law(body), "m.xml").parts[0].nodes
+    addresses = {node.text: (node.move_part, node.change_part) for node in nodes}
+    assert addresses["Before."] == ((outer_move,), (outer_change,))
+    assert addresses["Inner."] == ((inner_move,), (inner_change,))
+    assert addresses["Empty."] == ((), ())
+    assert addresses["After."] == ((outer_move,), (outer_change,))
