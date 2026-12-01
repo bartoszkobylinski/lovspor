@@ -82,6 +82,20 @@ def test_the_verbatim_barnevernsloven_intro_reaches_section_18_2_only() -> None:
     assert single_section(_op(VERBATIM, act=BARNEVERNSLOVEN)) == "§18-2"
 
 
+@pytest.mark.parametrize(
+    ("instruction", "key"),
+    [
+        ("§ 2 første ledd bokstav c og d skal lyde:", "§2"),  # items, not sections
+        ("§ 2 nr. 11, 12 og nytt nr. 13 lyde:", "§2"),  # items, not sections
+        ("§ 2 tredje ledd nr. 2 skal falle bort.", "§2"),  # a sub-unit falls away
+        ("§ 4-2 endres slik:", "§4-2"),  # friskolelova #0:I:21.0, a header
+        ("I § 15-11 gjøres følgende endringer:", "§15-11"),  # arbeidsmiljøloven, a header
+    ],
+)
+def test_sub_units_and_headers_stay_within_their_section(instruction: str, key: str) -> None:
+    assert single_section(_op(instruction)) == key
+
+
 def test_a_plain_single_section_intro_reaches_that_section() -> None:
     assert single_section(_op("I § 2 tredje ledd skal ordet «x» erstattes med «y»:")) == "§2"
 
@@ -112,6 +126,16 @@ def test_a_plain_single_section_intro_reaches_that_section() -> None:
         "I § 2-A1 tredje ledd første punktum skal lyde:",  # an annex key, not § 2
         "§ 2 fjerde ledd nåverande sjette punktum blir sjuande punktum.",  # renumbering cue
         "§ 2.",  # a payload fragment (a heading's label), not an instruction
+        "§ 2 blir omnummerert.",  # renumbers
+        "§ 2 skal falle bort.",  # repeals the whole section
+        "§ 2 faller bort.",  # repeals the whole section
+        "§ 2-1 \u2013 2-3 skal lyde:",  # en-dash range
+        "§ 2-1 - 2-3 skal lyde:",  # hyphen range
+        "§ 2\u20133 skal lyde:",  # en-dash range without spaces
+        "§ 2 a og b skal lyde:",  # two lettered sections
+        "§ 2, 3 skal lyde:",  # comma-separated sections
+        "§ 4-2 andre ledd blir § 6A-4 første ledd.",  # friskolelova #0:I:22.0, child of a header
+        "Siste punktum blir § 6A-5.",  # friskolelova #0:I:26.0, child of a header
     ],
 )
 def test_an_instruction_outside_the_rule_reaches_no_single_section(instruction: str) -> None:

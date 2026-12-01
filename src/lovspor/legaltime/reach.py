@@ -21,13 +21,22 @@ _HEAD = re.compile(  # a key followed by more of a key (``§ 28-A1``) is not rea
     r"^(?:I\s+)?(§\s*\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?(?:\s*[a-hj-zæøå](?![a-zæøå]))?)(?![\w-])"
 )
 _SEVERAL = re.compile(r"§§|\b(?:og|til|eller)\s+(?:§|\d)", re.I)
+_AFTER_HEAD = (
+    re.compile(  # ``§ 12 a og b``, ``§ 12, 13``, ``§ 12-1`` dash ``12-3``: several sections
+        r"\s*(?:,|og\b|til\b|eller\b|[-\u2013\u2014])\s*(?:\d|[a-zæøå](?![a-zæøå]))", re.I
+    )
+)
 _STRUCTURAL = re.compile(
     r"\bny(?:tt|e)?\s+(?:§|kapit|kap\.|del\b|\w+\s+del\b)|\b(?:blir|vert)\s+(?:ny\w*|§|kapit\w*|del)"
-    r"|\b(?:nåværende|nåverande|noverande|noværende|gjeldende|gjeldande|tidlegare|tidligere)\b|\bflytt\w*|\bkapit\w*|\bkap\."
+    r"|\b(?:nåværende|nåverande|noverande|noværende|gjeldende|gjeldande|tidlegare|tidligere)\b|\bflytt\w*|\bomnummer\w*|\bkapit\w*|\bkap\."
     r"|\bdel(?:en)?\b|\b(?:loven|lova|lovens|lovas|øvrig|øvrige|hele|heile|overalt|samtlige)\b",
     re.I,
 )
-_REPEAL = re.compile(r"\b(?:oppheves|opphevast|oppheva|opphevet|strykes|sletta|utgår)\b", re.I)
+_REPEAL = re.compile(
+    r"\b(?:oppheves|opphevast|oppheva|opphevet|strykes|sletta|utgår|falle\s+bort|faller\s+bort"
+    r"|fell\s+bort|bortfall\w*)\b",
+    re.I,
+)
 _INSTRUCTS = re.compile(  # a payload fragment such as a bare heading ``§ 70.`` instructs nothing
     r"\b(?:lyde|skal|oppheves|opphevast|oppheva|strykes|sletta|utgår|erstattes|føyes|endres"
     r"|endrast|endra|gjøres|gjerast|blir|vert)\b",
@@ -43,6 +52,8 @@ def single_section(op: Operation) -> str | None:
     own = _own_text(op.instruction, op.act)
     head = _HEAD.match(own) if own is not None else None
     if own is None or head is None or own.count("§") != 1 or _SEVERAL.search(own):
+        return None
+    if _AFTER_HEAD.match(own, head.end()):
         return None
     if not _INSTRUCTS.search(op.instruction):
         return None

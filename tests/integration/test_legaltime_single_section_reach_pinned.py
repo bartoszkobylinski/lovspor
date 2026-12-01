@@ -50,3 +50,35 @@ def test_the_motivating_operation_reaches_section_18_2_only() -> None:
     section = next(p for p in state.provisions if p.key == "§18-2")
     assert section.status == "unresolved"
     assert any(problem.startswith(f"{OP}: ") for problem in section.problems)
+
+
+FRISKOLELOVA = "lov/2003-07-04-84"
+HEADER_MEMBER_SHA = "7c76967adb8cddaaeaad0eae614d587e31a7528ae50c8a6221663980988e7a1e"
+HEADERS = {  # header sentence → (its section, the structural child that follows it)
+    "lov/2004-11-26-74#0:I:21.0": ("§4-2", "lov/2004-11-26-74#0:I:22.0"),
+    "lov/2004-11-26-74#0:I:25.0": ("§4-4", "lov/2004-11-26-74#0:I:26.0"),
+}
+
+
+def test_a_header_reaches_its_section_only_because_its_children_stay_act_level() -> None:
+    """``lti/2004/nl-20041126-074.xml`` (sha256 ``7c76967a…7a1e``), amending friskolelova.
+
+    "§ 4-2 endres slik:" is followed by "§ 4-2 andre ledd blir § 6A-4 første ledd."; "§ 4-4
+    endres slik:" by "Siste punktum blir § 6A-5.". The headers carry no payload and reach one
+    section; the children move text into new sections, are separate operations and stay act-level
+    problems. Were the parser to fold a child into its header, this fails.
+    """
+    evidence = collect(FRISKOLELOVA, ARCHIVES)
+    member = next(d for d in evidence.amenders if d.header.refid == "lov/2004-11-26-74")
+    assert member.sha256 == HEADER_MEMBER_SHA
+    events = events_for(evidence)
+    ops = {e.operation.id: e.operation for e in events}
+    state = state_at(evidence, events, date(2008, 1, 1))
+    act_level = {problem.split(": ", 1)[0] for problem in state.act_level_problems}
+    provisions = {p.key: p for p in state.provisions}
+    for header_id, (key, child_id) in HEADERS.items():
+        header, child = ops[header_id], ops[child_id]
+        assert (header.ledd, header.new_provision, single_section(header)) == ((), None, key)
+        assert (child.kind, single_section(child)) == ("unsupported", None)
+        assert child_id in act_level and header_id not in act_level
+        assert any(p.startswith(f"{header_id}: ") for p in provisions[key].problems)

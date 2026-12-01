@@ -23,16 +23,16 @@ Before/after runs used frozen copies of `src/`: B = `git archive origin/main src
 
 1. `op.kind == "unsupported"` and `op.act` is set. The operation was attributed by the existing proof path (ADR-0020 D7, Phase 4B, #872). The rule never attributes anything, and an unattributed operation stays an act-level problem.
 2. The section heads the instruction: `§ N …` or `I § N …`. A key that continues (`§ 28-A1`) is not read as `§ 28`.
-3. The part naming this act's units holds exactly one `§`, no `§§`, and no `og|til|eller` followed by `§` or a digit (no list, no range). A `§` after a dated citation of **another** act (`lov 29. april 2005 nr. 20 … § 5`) belongs to that act. That tail may hold only one `§` and no list. A citation of the act itself refuses.
+3. Directly after the head there is no second section: no `, 13`, `og 13`, `til 13`, `og b` (`§ 12 a og b`) and no hyphen or en/em-dash range (`§ 12-1 – 12-3`). The part naming this act's units holds exactly one `§`, no `§§`, and no `og|til|eller` followed by `§` or a digit (no list, no range). A `§` after a dated citation of **another** act (`lov 29. april 2005 nr. 20 … § 5`) belongs to that act. That tail may hold only one `§` and no list. A citation of the act itself refuses.
 4. No structural cue appears anywhere in the sentence:
    - `ny/nytt/nye` + `§`/`kapittel`/`kap.`/`del`;
    - `blir/vert` + `ny…`/`§`/`kapittel`/`del`;
    - `Nåværende/Nåverande/Noverande/Noværende/Gjeldende/Gjeldande/Tidligere/Tidlegare`;
-   - `flytt…`;
+   - `flytt…`, `omnummer…`;
    - `kapittel`/`kap.`, which covers chapter headings;
    - `del`/`delen` (parts);
    - act-wide words: `loven`, `lova`, `øvrig`, `hele`, `heile`, `overalt`, `samtlige`.
-5. A repeal word (`oppheves`, `opphevast`, `oppheva`, `opphevet`, `strykes`, `sletta`, `utgår`) is allowed only together with a sub-unit (`ledd`, `punktum`, `nr.`, `bokstav`). A whole-section repeal refuses.
+5. A repeal word (`oppheves`, `opphevast`, `oppheva`, `opphevet`, `strykes`, `sletta`, `utgår`, `falle/faller/fell bort`, `bortfall…`) is allowed only together with a sub-unit (`ledd`, `punktum`, `nr.`, `bokstav`). A whole-section repeal refuses.
 6. The sentence instructs: it contains `lyde`, `skal`, a repeal word, `erstattes`, `føyes`, `endres/endrast/endra`, `gjøres/gjerast`, `blir` or `vert`. A payload fragment such as a heading label `§ 70.` refuses.
 
 `replay.py` uses the key in exactly two places:
@@ -43,16 +43,17 @@ Before/after runs used frozen copies of `src/`: B = `git archive origin/main src
 - **dated and in effect:** the handler's `unsupported instruction: …` problem lands on the section, which becomes `unresolved`;
 - **unresolved timing:** the section carries `commencement <reason>` in **every** state. The act-level leg's `known_from` gate does not apply here, as for every known target. Pinned by `test_a_named_target_with_unknown_timing_stays_on_its_own_section` (phase 4A) and now also by `test_an_undated_single_section_instruction_unsettles_its_section_in_every_state`;
 - **pending or future:** a pending operation is listed on the section. A future one is listed and settles nothing;
-- **per-unit gate (Decision 4):** a reached section that is not in force at D is `withheld`.
+- **per-unit gate (Decision 4), the `withheld` path:** a dated operation whose reached section is not yet in force at D is `withheld`. It records **no problem** on the section, exactly as for every other known-target operation (`_Run._apply` returns before `_apply`). This is safe because such a section's verdict is `not_in_force`, never `PROVEN`. At a later D, when the section is in force, the operation reaches the handler and leaves its `unsupported instruction` problem. A reached section that is in force but `unresolved` in commencement gets that reason instead.
 
 ## 2. Red first
 
-`tests/unit/test_legaltime_single_section_reach.py` has 44 tests. Its docstring carries the verbatim II:22.0 intro, the member id and the member sha.
+`tests/unit/test_legaltime_single_section_reach.py` has 59 tests. Its docstring carries the verbatim II:22.0 intro, the member id and the member sha.
 
 | run | result |
 |---|---|
 | red: `single_section` stubbed to return None (main's behaviour) | **4 failed, 37 passed**. The 37 are the refusals and the blanket controls, which main already satisfies. |
-| green | 44 passed. Three refusals were added during the audit (§ 3). |
+| green (first commit, `a4c8faad`) | 44 passed. Three refusals were added during the audit (§ 3). |
+| review follow-up | Five synthetic holes returned a section under `a4c8faad`'s reader and now refuse: "§ 12 blir omnummerert.", "§ 12 skal falle bort.", "§ 12-1 – 12-3 skal lyde:", "§ 12 a og b skal lyde:", "§ 12, 13 skal lyde:". Also covered: an en-dash range without spaces, a hyphen range, `faller bort`, and the two structural children of friskolelova's headers. Positive controls check that item lists (`bokstav c og d`, `nr. 11, 12 og nytt nr. 13`), a sub-unit that falls away, and the header shapes still reach their one section. 59 passed. |
 
 The negatives cover every refusal condition named in the brief:
 - two sections: `§ 2 og § 3`, `§§ 2 og 3`, `§ 2 og 3`;
@@ -63,11 +64,16 @@ The negatives cover every refusal condition named in the brief:
 - attribution and kind: an unattributed operation, a supported kind;
 - a section not in the act, dated and undated: the act-level problem is kept.
 
-`tests/integration/test_legaltime_single_section_reach_pinned.py` runs on the 2026-12-01 pins and skips otherwise (1 passed). It checks that II:22.0:
-- is `unsupported` and attributed to barnevernsloven;
-- reaches `§18-2`;
-- is no act-level problem at 2023-01-01;
-- leaves § 18-2 `unresolved` with its own problem.
+`tests/integration/test_legaltime_single_section_reach_pinned.py` runs on the 2026-12-01 pins and skips otherwise (2 passed). The second test pins why a header instruction may reach one section:
+- friskolelova `lov/2004-11-26-74#0:I:21.0` ("§ 4-2 endres slik:") and `I:25.0` ("§ 4-4 endres slik:") carry no payload and reach § 4-2 and § 4-4. The member is `lti/2004/nl-20041126-074.xml`, sha256 `7c76967a…7a1e`;
+- their structural children `I:22.0` ("§ 4-2 andre ledd blir § 6A-4 første ledd.") and `I:26.0` ("Siste punktum blir § 6A-5.") are separate `unsupported` operations that the rule refuses and that stay act-level problems at 2008-01-01;
+- if the parser ever folded a child into its header, the test fails.
+
+The first test checks that II:22.0:
+  - is `unsupported` and attributed to barnevernsloven;
+  - reaches `§18-2`;
+  - is no act-level problem at 2023-01-01;
+  - leaves § 18-2 `unresolved` with its own problem.
 
 ## 3. Audit: every operation the rule reads, 8 phase-4B acts + 4 pilots
 
@@ -84,6 +90,8 @@ The audit script asserts two things for every act and state:
 - **Wrong key.** `tvisteloven lov/2016-04-22-3#1:I:104.0` and `105.0` ("I § 28-A1 …", "§ 28-A3 …"): the first head pattern read `§ 28`. The head now refuses a key that continues. Both had stayed act-level anyway, because `§28` is not a tvisteloven section, but a wrong key is still a wrong key.
 - **Missed cue.** `straffeloven lov/2018-06-15-37#5:VInkurieopprettingar:35.0` ("§ 53 fjerde ledd nåverande sjette punktum blir sjuande punktum."): the first cue list missed `nåverande`. The renumbering stays within one section, but the sentence is refused for consistency with the cue list.
 - **Not an instruction.** `utlendingsloven lov/2021-05-07-32#1:I:13.0` ("§ 70."): this is the label line of § 70's new heading, the payload of `#1:I:12.0` ("Overskriften til § 70 skal lyde:"). It would have reached § 70, the payload's own section, so it was not unsafe. A fragment is still not an instruction: condition 6 now refuses it, and it stays act-level.
+
+**Re-audit after the review follow-up** (five more refusals, § 2): the count is unchanged. Exactly the same 153 operations satisfy the rule, op for op.
 
 **No other case surprised.** All 153 are edits inside one section:
 - ledd, punktum, bokstav and nr.;
@@ -291,17 +299,54 @@ Only dangling commit objects were created, no branch. The stack was measured wit
 | state | act-level S → S+R | sections S+R (oracle verdicts) |
 |---|---|---|
 | 2022-12-31 | 0 → 0 | not yet in force |
-| **2023-01-01** | **1 → 0** (II:22.0) | **80 proven** (42 `exact_raw`, 38 `exact_normalized`); 60 `text_differs`, 28 `unresolved`, 20 `only_in_oracle` |
-| 2023-06-30 | 1 → 0 | 81 proven (+ § 12-9) |
-| 2023-07-01 | 1 → 0 | 81 proven (+ § 12-9) |
+| **2023-01-01** | **1 → 0** (II:22.0) | **80 agree with the oracle under `verify()`** (D8: not a certified intermediate state) (42 `exact_raw`, 38 `exact_normalized`); 60 `text_differs`, 28 `unresolved`, 20 `only_in_oracle` |
+| 2023-06-30 | 1 → 0 | 81 agree (+ § 12-9) |
+| 2023-07-01 | 1 → 0 | 81 agree (+ § 12-9) |
 | 2024-01-01 | 3 → 2 | 0: blanketed by `lov/2023-06-16-42#3:III:3.0`, `III:5.0` ("renumbering not implied by the operation before it") |
 | 2026-11-06 | 12 → 8 | 0: the two renumberings, three chapter-level unsupported instructions (`lov/2025-06-20-39#1:I:53.0`, `I:106.0`, `lov/2025-12-22-115#4:IV:5.0`), `lov/2025-12-22-115#4:IV:18.0` (renumbering) and two unattributed (`lov/2025-04-25-12#9:…:367.0`, `400.0`) |
 
 #1085 and #1088 remove the three remaining 2023 act-level problems that §4 lists. The rule removes the last one. **The exact remaining blocker after 2023-07-01** is `lov/2023-06-16-42#3:III:3.0`/`III:5.0`, two renumbering statements the engine cannot tie to the operation before them (ADR-0020 D7/D13: section renumbering stays `unresolved`). The rule does not touch them.
 
-**What "proven" means here** (`verify.py`): the replayed text at D equals the text of the consolidated oracle pinned 2026-12-01, and no act-level problem blankets the state. The oracle speaks only for current text. A section proven at 2023-01-01 is one whose text, rebuilt from the dated trail, has not changed since, and the trail shows no change. The 60 `text_differs` at 2023-01-01 are sections amended after that date: an expected difference, not a refutation of the 2023 state.
+**What "proven" means here.** Every "proven" in this note means: **agrees with the oracle at D under `verify()`** (ADR-0020 D8: not a certified intermediate state). The replayed text at D equals the text of the consolidated oracle pinned 2026-12-01, and no act-level problem blankets the state at D. Nothing more follows. The oracle speaks only for current text. A section can agree at D and still have changed in between.
 
-### Proof chains of the 80 sections proven at 2023-01-01 (S+R)
+§ 14-18 is the counter-example, text A → B → A:
+- `lov/2023-05-11-13#4:IV:0.0` adds "og § 36-6 a" from 2024-01-01;
+- `lov/2024-12-13-78#3:III:0.0` removes it again from 2025-01-01.
+
+The 60 `text_differs` at 2023-01-01 are, for the most part, sections amended after that date. They are an expected difference, not a refutation of the 2023 state.
+
+### Report-only strict subset: text at D = text now = oracle
+
+The strict subset leaves `verify()` unchanged. It is computed afterwards from the same engine objects (stacked engine, the barnevernsloven events and the oracle member's own amendment notes). A section that agrees at D is in the subset only when both conditions hold:
+
+- **(a)** no attributed operation of any status that targets the section lies after D. That excludes an operation dated after D, and every `pending` or `unresolved` one whatever its `known_from`. "Targets" means its named section, destination, inserted provision, substitution locations, or the single section this rule gives an unsupported instruction;
+- **(b)** the oracle's notes on the section ("Endret ved …", "Endres ved …") cite only laws in force on or before D. Each cited law must also have a trail operation targeting the section that is dated on or before D. A note announcing a future amendment ("Endres ved", "i kraft fra den tid Kongen bestemmer") excludes the section.
+
+For a section in the subset, text@D = text@now = oracle follows. The trail and Lovdata's own notes both show no amendment after D.
+
+Operations of **unknown target** after D cannot be excluded by (a). They are the 2024 renumberings `lov/2023-06-16-42#3:III:3.0`/`III:5.0`, the 2026 chapter-level instructions and the two unattributed operations. For these, (b) is the evidence: Lovdata records no amendment of the section after D.
+
+| D | agrees under `verify()` | strict subset | excluded |
+|---|---|---|---|
+| 2023-01-01 | 80 | **75** | 5 |
+| 2023-06-30 | 81 | **76** (+ § 12-9: note "Endret ved lov 16 juni 2023 nr. 41 (i kraft 16 juni 2023 …)", matched by the trail) | 5 (the same) |
+| 2023-07-01 | 81 | **76** (as 2023-06-30) | 5 (the same) |
+
+Strict subset at 2023-01-01 (75): § 1-1, § 1-3, § 1-4, § 1-5, § 1-6, § 1-7, § 1-8, § 1-9, § 2-1, § 2-3, § 2-4, § 3-7, § 3-8, § 4-1, § 4-3, § 5-2, § 5-5, § 5-7, § 5-8, § 5-9, § 5-10, § 7-1, § 7-2, § 7-3, § 7-4, § 7-5, § 7-6, § 8-2, § 8-5, § 8-6, § 9-1, § 9-3, § 9-4, § 9-5, § 9-7, § 9-11, § 11-2, § 11-4, § 11-6, § 11-8, § 12-2, § 12-4, § 12-5, § 12-6, § 12-8, § 12-10, § 13-3, § 14-1, § 14-2, § 14-4, § 14-5, § 14-6, § 14-7, § 14-8, § 14-9, § 14-10, § 14-11, § 14-12, § 14-13, § 14-14, § 14-15, § 14-19, § 14-21, § 14-24, § 14-25, § 15-4, § 15-9, § 15-10, § 15-11, § 16-1, § 16-2, § 16-5, § 17-1, § 17-6, § 18-1.
+- 74 of the 75 carry no oracle note.
+- § 15-11's note ("Endret ved lov 17 juni 2022 nr. 45.") is matched by `lov/2022-06-17-45#2:II:19.0`, dated 2022-06-17.
+
+Excluded, with the reason (identical at all three dates):
+
+| section | reason |
+|---|---|
+| § 14-18 | `lov/2023-05-11-13#4:IV:0.0` dated 2024-01-01 and `lov/2024-12-13-78#3:III:0.0` dated 2025-01-01 (A → B → A); the oracle note cites both laws, in force 2024-01-01 and 2025-01-01 |
+| § 3-4 | `lov/2025-06-20-40#17:…:114.0` `pending`; oracle note "Endres ved lov 20 juni 2025 nr. 40 (i kraft fra den tid Kongen bestemmer)" |
+| § 17-2 | `lov/2025-06-20-39#1:I:203.0` dated 2027-01-01; oracle note "Endres ved lov 20 juni 2025 nr. 39 (i kraft 1 jan 2027 …)" |
+| § 17-4 | `lov/2025-06-20-39#1:I:207.0` dated 2027-01-01; same note |
+| § 17-5 | `lov/2025-06-20-39#1:I:209.0` dated 2027-01-01; same note |
+
+### Proof chains of the 80 sections that agree with the oracle at 2023-01-01 under `verify()` (S+R)
 
 The parts below are common to all 80 sections.
 - **Baseline:** the enacting member `lti/2021/nl-20210618-097.xml` (`lov/2021-06-18-97`), sha256 `179333dbc828dcd9aee09aa5633d470c9beb08e911dbbb84f98309dec3f138e1`.
@@ -323,4 +368,4 @@ The parts below are common to all 80 sections.
 - No general reach set R(op) (lovspor-notebook #173 stays gated). No operation of any other kind changes target.
 - No attribution, timing or commencement changes: the event lists of all twelve reports are identical between B and R. Only the state buckets and verdicts move.
 - No chapter, part or renumbering instruction is narrowed.
-- The proven sections in § 5 need #1085 and #1088 merged as well. On main's base alone, barnevernsloven stays at 0 proven.
+- The sections that agree with the oracle in § 5 (and the strict subset) need #1085 and #1088 merged as well. On main's base alone, barnevernsloven stays at 0 proven.
