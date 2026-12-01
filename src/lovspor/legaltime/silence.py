@@ -17,15 +17,17 @@ such operations is still owed, with its own reason.
   an operation comes from a node after it before the next intro, one for the act when the
   intro names it.
 - An instruction stated after an inline ``lyde:`` payload in a node that is a source.
-- Every source of an operation attributed to a law that itself amends the act (#1106): its
-  header lists the act, or the engine reads an operation of it for the act. That is an
-  amendment of an amendment of the act however the act is named (``lov 2024-06-21-47`` V
-  changes the § 9 a that ``lov 2022-04-29-26`` inserts, naming utlendingsloven by short title).
-  Owed until amendments of amendments are read; what the intermediate law applies is kept.
-  The engine cannot tell which text of that law the operation changes, so one aimed at a law
-  that amended the act only in passing (its "endringer i andre lover") is owed too, with its
-  own reason unless it is worded as an amendment of an amendment. #1097's debts and its
-  silent-member problem are unchanged.
+- A source of an operation attributed to a law that itself amends the act (#1106: its header
+  lists the act, or the engine reads an operation of it for the act), when the source is
+  worded as an amendment of an amendment citing no act but that law, or its address before
+  any ``lyde:`` payload names the act (citation or short title), or that law is a pure
+  amending act whose title names the act ("Lov om endringer i utlendingsloven …").
+  ``lov 2024-06-21-47`` V changes the § 9 a that ``lov 2022-04-29-26`` inserts. An ordinary
+  act that once amended the act in passing is not the act: an amendment of its own text is
+  not owed, nor an amendment of an amendment of another act it cites. The reason says
+  "amendment of the act" only for the first shape. Owed until amendments of amendments are
+  read; what the intermediate law applies is kept. #1097's debts and its silent-member
+  problem are unchanged.
 - A member that yields no operation for the act and none for no act, and owes nothing above.
 
 Each names its member, refid and (per node) the digest of the text read, never a target or a
@@ -71,6 +73,8 @@ _AMENDS_AMENDMENT = re.compile(
     r"|\bdel\s+\w+\s+om\s+endring\w*\s+i\s+lov\b|\bi\s+lov\s+[^:]*?\bom\s+endring\w*\s+i\b",
     re.I,
 )
+_PURE = re.compile(r"^(?:midlertidig\s+)?lov\s+om\s+(?:\w+\s+)?endring\w*\s+i\b|endringslov", re.I)
+_SHORT = re.compile(r"\(([^()\s]+)\)\s*\.?\s*$")
 _OPENS_PAYLOAD = re.compile(r"\blyde(?:\s+slik)?:\s*$")
 _OPENS_PAYLOAD_IN = re.compile(r"\blyde(?:\s+slik)?:")
 _INLINE = re.compile(r"\blyde(?:\s+slik)?:(?P<tail>.+)$", re.S)
@@ -169,11 +173,60 @@ class _Part:
         return found
 
 
-class _Member:
-    """One member's debts to the act; ``amending`` are the laws that themselves amend it."""
+def _address(text: str) -> str:
+    """``text`` up to its first ``lyde:`` payload."""
+    payload = _OPENS_PAYLOAD_IN.search(text)
+    return text[: payload.start()] if payload else text
 
-    def __init__(self, document: Document, act: str, amending: frozenset[str]) -> None:
-        self.document, self.act, self.amending = document, act, amending
+
+def _amends_amendment_of(text: str, acts: set[str]) -> bool:
+    """Worded as an amendment of an amendment of ``acts``, citing no other act it changes."""
+    if _AMENDS_AMENDMENT.search(text) is None:
+        return False
+    return all(any(names({cited}, law) for law in acts) for cited in mentions(_address(text)))
+
+
+class Chain(Frozen):
+    """What ties an operation of another law to the act (#1106).
+
+    ``amending``: the laws that themselves amend the act; ``pure``: those of them whose title
+    is an amending law's naming the act.
+    """
+
+    act: str
+    short: str | None
+    amending: frozenset[str]
+    pure: frozenset[str]
+
+    def names_act(self, text: str) -> bool:
+        """``text`` cites the act or names it by short title before any ``lyde:`` payload."""
+        text = _address(text)
+        if names(mentions(text), self.act):
+            return True
+        return (
+            self.short is not None
+            and re.search(rf"\b{re.escape(self.short)}\b", text, re.I) is not None
+        )
+
+    def owes(self, text: str, acts: set[str]) -> bool:
+        """A source of operations of ``acts`` amends an amendment of the act."""
+        if not any(names(acts, law) for law in self.amending):
+            return False
+        pure = any(names(acts, law) for law in self.pure)
+        return pure or self.names_act(text) or _amends_amendment_of(text, acts)
+
+
+def short_title(title: str) -> str | None:
+    """The one-word short title closing an act's title: ``… (utlendingsloven)``."""
+    match = _SHORT.search(title)
+    return match.group(1) if match else None
+
+
+class _Member:
+    """One member's debts to the act."""
+
+    def __init__(self, document: Document, act: str, chain: Chain) -> None:
+        self.document, self.act, self.chain = document, act, chain
         self.sources, self.unattributed = _sources(document)
         published = document.header.published_at
         self.known = published.date() if published else None
@@ -198,17 +251,17 @@ class _Member:
             for index in unread:
                 amends = _AMENDS_AMENDMENT.search(nodes[index].text)
                 found.append(self.owed((part, index), AMENDMENT if amends else UNREAD))
-            for index in sorted(self._chained(part) - set(unread)):
-                amends = _AMENDS_AMENDMENT.search(nodes[index].text)
-                chained.append(self.owed((part, index), AMENDMENT if amends else CHAINED))
+            for index in sorted(self._chained(part, nodes) - set(unread)):
+                worded = _amends_amendment_of(nodes[index].text, self.sources[(part, index)])
+                chained.append(self.owed((part, index), AMENDMENT if worded else CHAINED))
         return found, chained
 
-    def _chained(self, part: int) -> set[int]:
-        """The sources in ``part`` of an operation attributed to a law that amends the act."""
+    def _chained(self, part: int, nodes: list[Node]) -> set[int]:
+        """The sources in ``part`` owed as amending an amendment of the act."""
         return {
             node
             for (p, node), acts in self.sources.items()
-            if p == part and any(names(acts, law) for law in self.amending)
+            if p == part and self.chain.owes(nodes[node].text, acts)
         }
 
     def _global(self, part: int, nodes: list[Node]) -> list[Silence]:
@@ -243,17 +296,33 @@ def amending_laws(act: str, amenders: tuple[Document, ...], read: list[Event]) -
     return frozenset(listed | {e.law for e in read if e.operation.act == act})
 
 
-def silences(act: str, amenders: tuple[Document, ...], read: list[Event]) -> list[Silence]:
+def chain(act: str, title: str, amenders: tuple[Document, ...], read: list[Event]) -> Chain:
+    """The laws amending ``act`` (titled ``title``), and the pure amending acts naming it."""
+    short, amending = short_title(title), amending_laws(act, amenders, read)
+    partial = Chain(act=act, short=short, amending=amending, pure=frozenset())
+    pure = {
+        d.header.refid
+        for d in amenders
+        if d.header.refid in amending
+        and _PURE.search(d.header.title)
+        and partial.names_act(d.header.title)
+    }
+    return partial.model_copy(update={"pure": frozenset(pure)})
+
+
+def silences(
+    act: str, amenders: tuple[Document, ...], read: list[Event], title: str = ""
+) -> list[Silence]:
     """Every act-level problem owed by members that list ``act`` for what is not read for it.
 
     ``read`` is every event the engine took from the amenders: those aimed at ``act`` and
     those naming no act.
     """
     speaking = {event.member for event in read}
-    amending = amending_laws(act, amenders, read)
+    ties = chain(act, title, amenders, read)
     found: list[Silence] = []
     for document in amenders:
-        member = _Member(document, act, amending)
+        member = _Member(document, act, ties)
         debts, chained = member.debts()
         if not debts and document.member not in speaking:
             debts = [member.silent()]

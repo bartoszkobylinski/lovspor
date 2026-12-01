@@ -9,7 +9,10 @@ the 2022 wording with no problem raised.
 
 Until amendments of amendments are read, an operation whose act is a law that itself amends the
 act (its header lists the act, or the engine reads an operation of it for the act) keeps the act
-unproven from the member's publication on. Nothing applied today stops being applied. The markup
+unproven from the member's publication on, when its source is worded as an amendment of an
+amendment, or addresses the act (citation or short title), or that law is a pure amending act
+whose title names the act. An ordinary act that once amended the act in passing (grenseloven)
+keeps its own-text amendments to itself. Nothing applied today stops being applied. The markup
 is synthetic; the sentence shapes are the archive's.
 """
 
@@ -42,21 +45,27 @@ CHAIN = (
     "passasjerlisteopplysninger mv.) skal utlendingsloven ny § 9 a i del I lyde:"
 )
 STRAKS = (_p("Loven trer i kraft straks."),)
-BASE = _act(
+TITLE = "Lov om utlendingers adgang til riket og deres opphold her (utlendingsloven)"
+_ENACTED = _act(
     ACT, "lti/2008/nl-20080515-035.xml", ("§1", "Loven gjelder."), ("§9", "Visum."),
     in_force="2010-01-01",
 )  # fmt: skip
+BASE = _ENACTED.model_copy(update={"header": _ENACTED.header.model_copy(update={"title": TITLE})})
 NEW_9A = _future("§9a", "ETIAS", "Forordning (EU) 2018/1240 gjelder som lov.")
 AMENDED_9A = _future("§9a", "ETIAS", "Forordning (EU) 2018/1240, som endret, gjelder som lov.")
 
 
-def _law(refid: str, member: str, changes: tuple[str, ...], *parts: tuple[str, ...]) -> Document:
+def _law(
+    refid: str, member: str, changes: tuple[str, ...], *parts: tuple[str, ...], title: str = ""
+) -> Document:
     labels = ("I", "II", "III", "IV", "V")[: len(parts) + 1]
     body = "".join(_part(n, *nodes) for n, nodes in zip(labels, (*parts, STRAKS), strict=True))
     year, month, day = refid.split("/")[1].split("-")[:3]
     published = f"{year}-{month}-{day} 12:00"
     return _doc(
-        member, _header(refid, published[:10], published, "Lov om endringer", changes), body
+        member,
+        _header(refid, published[:10], published, title or "Lov om endringer", changes),
+        body,
     )
 
 
@@ -127,11 +136,82 @@ def test_a_member_whose_only_part_amends_the_amendment_keeps_its_silence_and_is_
     assert problems == (f"{LATER}: {SILENT} ({LATER_MEMBER})", _owed(CHAIN, "I", 0))
 
 
-def test_a_law_that_amended_the_act_in_passing_is_owed_with_its_own_reason() -> None:
-    """Grenseloven lists utlendingsloven: the engine cannot tell which of its texts is changed."""
-    passing = _law(UNRELATED, "lti/2018/nl-20180420-008.xml", (ACT,), INSERTS)
+PASSING_TITLE = "Lov om grensetilsyn og grensekontroll av personer (grenseloven)"
+
+
+def test_an_own_text_amendment_of_an_act_that_once_amended_the_act_is_not_owed() -> None:
+    """Grenseloven lists utlendingsloven; a later change to grenseloven § 8 is grenseloven's."""
+    passing = _law(UNRELATED, "lti/2018/nl-20180420-008.xml", (ACT,), INSERTS, title=PASSING_TITLE)
     problems, _ = _state(passing, _later(DIRECT, ELSEWHERE, changes=(ACT, UNRELATED)))
-    assert problems == (_owed(ELSEWHERE_TEXT, "II", 0, CHAINED),)
+    assert problems == ()
+
+
+NAMING = "I lov 20. april 2018 nr. 8 om grensetilsyn skal § 8 om utlendingsloven lyde:"
+
+
+def test_a_node_naming_the_act_by_short_title_is_owed() -> None:
+    passing = _law(UNRELATED, "lti/2018/nl-20180420-008.xml", (ACT,), INSERTS, title=PASSING_TITLE)
+    later = _later(DIRECT, (_p(NAMING), _ledd("Ny tekst.")), changes=(ACT, UNRELATED))
+    assert _state(passing, later)[0] == (_owed(NAMING, "II", 0, CHAINED),)
+
+
+INLINE = "I lov 20. april 2018 nr. 8 om grensetilsyn skal § 8 lyde: Utlendingsloven gjelder."
+
+
+def test_a_payload_naming_the_act_does_not_tie_an_own_text_amendment_to_it() -> None:
+    """Only the address counts: grenseloven § 8 may quote utlendingsloven and stay its own."""
+    passing = _law(UNRELATED, "lti/2018/nl-20180420-008.xml", (ACT,), INSERTS, title=PASSING_TITLE)
+    later = _later(DIRECT, (_p(INLINE),), changes=(ACT, UNRELATED))
+    assert _state(passing, later)[0] == ()
+
+
+PURE_TITLE = "Lov om endringer i grenseloven, utlendingsloven og politiregisterloven (ETIAS)"
+REPEAL = "I lov 29. april 2022 nr. 26 skal § 3 lyde:"
+
+
+def test_any_operation_on_a_pure_amending_act_naming_the_act_is_owed() -> None:
+    """Its text is its instructions: nothing in it is not an amendment."""
+    pure = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=PURE_TITLE)
+    later = _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst.")))
+    assert _state(pure, later)[0] == (_owed(REPEAL, "II", 0, CHAINED),)
+
+
+def test_a_pure_amending_act_not_naming_the_act_in_its_title_is_not_pure() -> None:
+    titled = "Lov om endringer i grenseloven (ETIAS)"
+    other = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    assert _state(other, _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst."))))[0] == ()
+
+
+OTHER_CHANGE = (
+    "I lov 29. april 2022 nr. 26 om endringer i grenseloven skal endringen i lov 20. april "
+    "2018 nr. 8 om grensetilsyn § 8 lyde:"
+)
+
+
+def test_an_amendment_of_an_amendment_of_another_cited_act_is_not_owed() -> None:
+    """Barnevernsloven shape: lov 2022-06-17-45 III changes an amendment of the 1992 act."""
+    titled = "Lov om endringer i grenseloven (ETIAS)"
+    other = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    later = _later(DIRECT, (_p(OTHER_CHANGE), _ledd("Ny tekst.")))
+    assert _state(other, later)[0] == ()
+
+
+WORDED = "I lov 29. april 2022 nr. 26 om endringer i grenseloven skal endringen i del I lyde:"
+
+
+def test_the_wording_alone_ties_an_amendment_of_an_amendment_to_the_act() -> None:
+    """No short title, no citation of the act, an ordinary title: the wording is enough."""
+    titled = "Lov om endringer i grenseloven (ETIAS)"
+    other = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    later = _later(DIRECT, (_p(WORDED), _ledd("Ny tekst.")))
+    assert _state(other, later)[0] == (_owed(WORDED, "II", 0),)
+
+
+def test_a_pure_act_changing_an_amendment_of_another_act_is_owed_as_chained() -> None:
+    """Straffeloven shape (lov 2013-04-05-12 I nr. 56): owed, but not as the act's amendment."""
+    pure = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=PURE_TITLE)
+    later = _later(DIRECT, (_p(OTHER_CHANGE), _ledd("Ny tekst.")))
+    assert _state(pure, later)[0] == (_owed(OTHER_CHANGE, "II", 0, CHAINED),)
 
 
 def test_the_intermediate_act_amends_the_act_by_its_header() -> None:
