@@ -21,7 +21,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-9"  # #918: a renamed host's list is never dated "straks"
+REPLAY_VERSION = "legaltime-replay-10"  # owner 2026-12-01 (#861): one-section unsupported reach
 
 
 def _stamp(value: datetime | None) -> str | None:
