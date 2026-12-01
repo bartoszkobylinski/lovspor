@@ -311,3 +311,112 @@ def test_a_substitution_the_grammar_reads_is_left_to_it() -> None:
     kinds = [e.operation.kind for e in events_for(_evidence(amender))]
     assert kinds == ["substitute_term"]
     assert _problems(amender, date(2022, 7, 1)) == ()
+
+
+# --------------------------------------------------------------------------- review 2 (#1100)
+
+
+def test_a_node_citing_another_act_does_not_hide_an_unread_instruction_after_it() -> None:
+    """Repro: a read repeal, a ledd citing another act, then an instruction left unread."""
+    unread = "§ 4 skal endres slik at «a» blir «b»."
+    nodes = (
+        *OWN,
+        _ledd("Ny § 3 gjelder etter lov 4. juli 2003 nr. 84."),
+        _ledd(unread),
+    )
+    amender = _amender(nodes)
+    assert [e.operation.kind for e in events_for(_evidence(amender))] == ["repeal_section"]
+    assert _problems(amender, date(2022, 7, 1)) == (_owed(unread, "I", 3, silence.UNREAD),)
+
+
+def test_the_reviewers_literal_repro_states_the_paragraph() -> None:
+    """With "§ 4 skal lyde:" as a paragraph the reader states it; nothing is owed for it."""
+    nodes = (*OWN, _ledd("Ny § 3 gjelder etter lov 4. juli 2003 nr. 84."), _p("§ 4 skal lyde:"))
+    amender = _amender(nodes)
+    ops = [e.operation.id for e in events_for(_evidence(amender))]
+    assert ops == [f"{AMENDER}#0:I:1.0", f"{AMENDER}#0:I:3.0"]
+    assert not [p for p in _problems(amender, date(2022, 7, 1)) if silence.UNREAD in p]
+
+
+def test_a_ledd_instruction_after_a_read_repeal_is_owed() -> None:
+    """A repeal takes no payload, so the ledd the reader swallowed after it is no payload."""
+    unread = "§ 5 skal endres slik at «a» blir «b»."
+    amender = _amender((*OWN, _ledd(unread)))
+    assert _problems(amender, date(2022, 7, 1)) == (_owed(unread, "I", 2, silence.UNREAD),)
+
+
+def test_a_ledd_inside_a_lyde_payload_is_payload() -> None:
+    nodes = (OWN[0], _p("§ 2 skal lyde:"), _ledd("§ 5 i denne lova blir gjeldande."))
+    assert _problems(_amender(nodes), date(2022, 7, 1)) == ()
+
+
+def test_an_instruction_after_an_inline_payload_is_owed() -> None:
+    text = "§ 2 skal lyde: Ny tekst. § 1 oppheves."
+    amender = _amender((OWN[0], _p(text)))
+    assert [e.operation.kind for e in events_for(_evidence(amender))] == ["replace_section"]
+    assert _problems(amender, date(2022, 7, 1)) == (_owed(text, "I", 1, silence.UNREAD),)
+
+
+def test_an_unattributed_operation_keeps_its_own_problem_only() -> None:
+    """#859 owns an operation of unknown act; it is not reported a second time."""
+    amender = _amender((_p("§ 9 oppheves."),))
+    assert [e.operation.act for e in unattributed_for(_evidence(amender))] == [None]
+    assert _problems(amender, date(2022, 7, 1)) == (
+        f"{AMENDER}#0:I:0.0: unattributed operation, act unknown ({MEMBER})",
+    )
+
+
+def test_an_unattributed_operation_does_not_read_its_intro() -> None:
+    """An intro whose block yields only operations of unknown act is still owed (review item 4)."""
+    intro = "I lov 18. juni 2021 om barnevern gjøres følgende endringer:"  # #872: date only
+    amender = _amender((*OWN, _p(intro), _p("§ 9 oppheves.")))
+    assert [e.operation.act for e in unattributed_for(_evidence(amender))] == [None]
+    assert _problems(amender, date(2022, 7, 1)) == (
+        f"{AMENDER}#0:I:3.0: unattributed operation, act unknown ({MEMBER})",
+        _owed(intro, "I", 2, silence.UNREAD),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "§ 1 andre ledd skal lyda: tekst",
+        "§ 1 vert oppheva.",
+        "I § 1 innsettes et nytt annet punktum.",
+        "I § 1 tilføyes et nytt ledd.",
+        "I § 1 skal innsetjast eit nytt punktum.",
+        "I § 1 skal tilføyast eit nytt ledd.",
+    ],
+)
+def test_nynorsk_and_insertion_verbs_make_an_instruction(text: str) -> None:
+    assert silence._instruction(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I del III om endringer i lov 18. juni 2021 nr. 97 om barnevern oppheves endringen i § 1.",
+        "I lovens del III skal endringen i lov 18. juni 2021 nr. 97 om barnevern § 2 lyde:",
+    ],
+)
+def test_an_amendment_of_an_amendment_says_so(text: str) -> None:
+    amender = _amender(OWN, (_p(text),))
+    assert _problems(amender, date(2022, 7, 1)) == (_owed(text, "II", 0, silence.AMENDMENT),)
+
+
+def test_a_source_naming_the_act_whose_operation_went_elsewhere_is_owed() -> None:
+    """ "I lov <other> … skal endringen i lov <act> § 2 lyde:" is read for the other act only."""
+    text = (
+        "I lov 4. juli 2003 nr. 84 om frittståande skolar skal endringen i lov 18. juni 2021 "
+        "nr. 97 om barnevern § 2 lyde:"
+    )
+    amender = _amender(OWN, (_p(text), _ledd("Ny tekst.")))
+    assert {e.operation.act for e in events_for(_evidence(amender))} == {ACT}
+    assert _problems(amender, date(2022, 7, 1)) == (_owed(text, "II", 0, silence.AMENDMENT),)
+
+
+def test_an_intro_naming_the_act_is_not_read_by_another_acts_operation() -> None:
+    intro = "I lov 18. juni 2021 nr. 97 om barnevern § 1 nr. 3 gjøres følgende endring:"
+    other = (_p("I lov 4. juli 2003 nr. 84 om frittståande skolar skal § 1-1 lyde:"),)
+    amender = _amender(OWN, (_p(intro), *other, _ledd("Ny tekst.")))
+    assert _owed(intro, "II", 0, silence.UNREAD) in _problems(amender, date(2022, 7, 1))
