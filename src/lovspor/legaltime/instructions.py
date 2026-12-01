@@ -668,9 +668,8 @@ def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
 def _conflicts(current: Operation, previous: Operation, shift: Shift) -> bool:
     """A ``data-move-part`` section that absorption would overrule: neither wins (fail closed)."""
     supplied = current.address.section if shift.section is None else None
-    if supplied is None or supplied == previous.address.section:
-        return False
-    return _absorbed(_as_insertion(previous, shift) or previous, shift)
+    stated = supplied not in (None, previous.address.section)
+    return stated and _absorbed(_as_insertion(previous, shift) or previous, shift)
 
 
 def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, ...]:
