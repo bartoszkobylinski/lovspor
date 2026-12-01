@@ -80,9 +80,9 @@ MAX_APPROVAL_BYTES: Final = 64 * 1024
 #: The pinned digest of ``trust/runner-installation``; ``None`` while none is approved.
 ENGINE_RUNNER_APPROVAL_SHA256: str | None = None
 _DIRECTORY: Final = TRUST_DIRECTORY
-#: The reviewed binding of a runner-identity key to one runner App.
 #: Domain separation for :func:`runner_challenge`; never a digest of anything else.
 CHALLENGE_DOMAIN: Final = "lovspor-forarbeider-runner-challenge/1"
+#: The reviewed binding of a runner-identity key to one runner App.
 RUNNER_PRINCIPAL: Final = re.compile(r"^runner-app-([1-9][0-9]{0,18})(?:\.[a-z0-9-]{1,32})?$")
 
 
