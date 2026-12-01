@@ -975,6 +975,15 @@ def test_a_title_contradicting_the_sentences_one_chapter_is_refused() -> None:
     assert built.placement is not None and built.placement.stated is None
 
 
+def test_a_title_outside_the_sentences_chapter_range_is_refused() -> None:
+    """``Nye kapitler 21 til 22`` with a ``Kapittel 40`` title: the title lies outside the range."""
+    sentence = "Nye kapitler 21 til 22 skal lyde:"
+    built = _one(_chapter_insertion(sentence, "Kapittel 40. Feil", "§40-1"))
+    assert isinstance(built, Unbuilt) and built.reason == CHAPTER_CONFLICT
+    inside = _one(_chapter_insertion(sentence, "Kapittel 22. Rett", "§22-1"))
+    assert not isinstance(inside, Unbuilt)
+
+
 def test_a_title_agreeing_with_the_sentences_chapter_is_built() -> None:
     document = _chapter_insertion("Nytt kapittel 16 skal lyde:", "Kapittel 16. Rett", "§16-1")
     built = _one(document)

@@ -227,6 +227,24 @@ def test_a_range_of_chapters_without_a_title_before_the_text_places_nothing(
     assert relation(Unit(chapter="kap21"), op) == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("sentence", "title", "placed"),
+    [
+        ("Nye kapitler 21 til 22 plasseres i annen del, og skal lyde:", "Kapittel 40 Annet", None),
+        ("Nye kapitler 21 til 23 skal lyde:", "Kapittel 2 Annet", None),
+        ("Nye kapitler 21 til 23 skal lyde:", "Kapittel 22 Annet", "kap22"),
+        ("Nye kapitler 21 til 23 skal lyde:", "Kapittel 23 Annet", "kap23"),
+    ],
+)
+def test_a_title_outside_the_sentences_chapters_places_nothing(
+    sentence: str, title: str, placed: str | None
+) -> None:
+    """Several chapters: the title places the text only inside the chapters the sentence names."""
+    op = _one(_member(_p(INTRO) + _p(sentence) + _title(title) + _future("§301")))
+    assert op.stated is not None and op.stated.chapter_from == "title"
+    assert inserted_chapter(op) == (UNPLACED if placed is None else placed)
+
+
 def test_a_title_agreeing_with_the_sentence_places_the_section() -> None:
     payload = _title("Kapittel 6A Nytt") + _future("§6A-1")
     op = _one(_member(_p(INTRO) + _p("Nytt kapittel 6A skal lyde:") + payload))

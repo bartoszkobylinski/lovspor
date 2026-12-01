@@ -27,7 +27,13 @@ from typing import Final, Literal
 
 from lovspor.legaltime.document import Frozen
 from lovspor.legaltime.instructions import Operation
-from lovspor.legaltime.text import ORDINAL_ALT, chapter_key, ordinal, section_key_of
+from lovspor.legaltime.text import (
+    ORDINAL_ALT,
+    chapter_in_range,
+    chapter_key,
+    ordinal,
+    section_key_of,
+)
 
 Relation = Literal["covers", "spans", "disjoint", "unknown"]
 
@@ -144,7 +150,8 @@ def inserted_chapter(operation: Operation) -> str | Literal[Unplaced.CHAPTER]:
         return UNPLACED
     named = chapter_key(stated.sentence)
     if _SEVERAL_CHAPTERS.search(stated.sentence) is not None:
-        return new.chapter if stated.chapter_from == "title" else UNPLACED
+        titled = stated.chapter_from == "title" and chapter_in_range(stated.sentence, new.chapter)
+        return new.chapter if titled else UNPLACED
     return UNPLACED if named not in {None, new.chapter} else new.chapter
 
 

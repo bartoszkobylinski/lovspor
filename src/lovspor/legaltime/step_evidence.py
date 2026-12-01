@@ -83,7 +83,7 @@ from lovspor.legaltime.step import (
     _operations,
 )
 from lovspor.legaltime.structure import Pair, Structure, StructureError, enacted_structure_by_id
-from lovspor.legaltime.text import chapter_key, section_key
+from lovspor.legaltime.text import chapter_in_range, chapter_key, section_key
 
 Step0Policy = Literal["lovspor-step0-label-node-v1"]
 STEP0_POLICY: Step0Policy = "lovspor-step0-label-node-v1"
@@ -482,9 +482,11 @@ def _unstated(stated: StatedPlacement, payload: Provision) -> str | None:
 
 
 def _contradicted(sentence: str, chapter: str | None) -> bool:
-    """A sentence naming exactly one chapter, and a title that stamped another."""
+    """A title that stamped a chapter the sentence does not name, alone or in its range."""
+    if _SEVERAL_CHAPTERS.search(sentence):
+        return chapter is not None and not chapter_in_range(sentence, chapter)
     named = chapter_key(sentence)
-    return named is not None and not _SEVERAL_CHAPTERS.search(sentence) and chapter != named
+    return named is not None and chapter != named
 
 
 def _inherited(enclosures: tuple[Enclosure, ...]) -> Pair:
