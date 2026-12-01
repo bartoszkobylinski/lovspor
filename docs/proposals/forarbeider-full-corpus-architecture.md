@@ -2008,6 +2008,20 @@ Remaining gaps, classified:
   - the runner learns to produce the report;
   - the behaviour of the two undocumented points is checked on a disposable repository.
 
+**AR7c-4B status: live GitHub probes on disposable resources (#1077, #1046).** The probes are opt-in. They run only against allowlisted, private, marker-described disposable repositories, and refuse Lovspor's own repositories by name. They never run in CI. Full record: [`docs/evidence/ar7c4b/`](../evidence/ar7c4b/README.md).
+
+- **Live verified on 2026-11-30**, as the owner (an admin), by rulesets with no bypass actor:
+  - a tag `update` rule refuses moving a matching tag, through the REST API (`422` "Repository rule violations found") and through `git push --force` (`GH013`);
+  - a tag `deletion` rule refuses deleting one;
+  - creating a new matching tag stays allowed;
+  - `non_fast_forward` refuses force-pushing `main` and a matching branch;
+  - `deletion` refuses deleting a matching branch;
+  - an admin is shown `bypass_actors`, has `current_user_can_bypass: "never"`, and is bound.
+
+  Each refusal is told apart from authentication or permission errors by its rule-violation message, beside an unprotected control ref that the same credential changed.
+- **Not run, #1077:** the installation-scope and suspension probes need a test GitHub App. Creating and installing one are owner acts in GitHub's web UI. Their scripts and an exact runbook are ready, and the second disposable repository exists. `runner_identity` keeps naming both as assumptions.
+- **Contract change, justified by the evidence:** `tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe` becomes `tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`. `github_enforces_what_its_api_reports` stays: one probe is not per-run enforcement.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).
