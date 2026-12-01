@@ -125,6 +125,22 @@ def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
     assert [s["act_level_problems"] for s in report["states"]] == [[], [EXPECTED]]
 
 
+def test_the_problem_blankets_a_section_without_the_term() -> None:
+    """Review 1 of #1105: with no «friskolelova» in the act the replacement is refused (no place)
+    and the #1100 blanket still reaches § 1, which is proven once the act problems are stripped.
+    """
+    plain = _act(
+        ACT, "lti/2021/nl-20210618-097.xml", ("§1", "Annan regel."), ("§2", "Annan tekst."),
+        in_force="2021-07-01",
+    )  # fmt: skip
+    evidence = Evidence(act=ACT, archives=(), baseline=plain, amenders=(REAL,), decisions=())
+    state = state_at(evidence, events_for(evidence), date(2022, 7, 1))
+    assert EXPECTED in state.act_level_problems
+    assert {s.verdict for s in verify.verify(state, plain).sections}.isdisjoint(PROVEN)
+    clean = verify.verify(state.model_copy(update={"act_level_problems": ()}), plain)
+    assert {s.key for s in clean.sections if s.verdict in PROVEN} == {"§1", "§2"}
+
+
 LIST = ": lov 18. juni 2021 nr. 97 om barnevern"
 
 
