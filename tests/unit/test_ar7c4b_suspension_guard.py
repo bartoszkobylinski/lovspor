@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 from scripts.probes import ar7c4b_github_probe as probe
+from scripts.probes import ar7c4b_installation as installs
 from scripts.probes.ar7c4b_github_probe import Capture, Refused
 from scripts.probes.ar7c4b_suspension import (
     MAX_PAGES,
@@ -352,22 +353,158 @@ def test_a_failed_restoration_is_an_incident_never_a_success(bend: dict[str, Any
     assert report.verdicts["the_installation_was_restored"]["verdict"] == "LIVE CONTRADICTED"
 
 
-def test_a_step_failing_while_suspended_still_restores() -> None:
-    github = FakeGitHub(raise_on=("GET", "/installation/repositories"))
-    github.raise_on = None
-    original = github.__call__
+# --- failures during the probe never hide the restoration outcome ------------------------------
 
-    def failing(method: str, path: str, auth: str, payload: Any) -> tuple[Capture, Any]:
-        if (
-            github.suspended
-            and method == "GET"
-            and path.startswith("/app/installations/")
-            and "/suspended" not in path
-        ):
-            raise ConnectionError("dropped while suspended")
-        return original(method, path, auth, payload)
 
-    with pytest.raises(ConnectionError):
-        run_suspension(failing, approval())  # type: ignore[arg-type]
+def failing_while_suspended(github: FakeGitHub, path_prefix: str) -> FakeGitHub:
+    """``github``, whose reads under ``path_prefix`` drop while the installation is suspended."""
+    real = github.answer
+
+    def answer(method: str, path: str) -> tuple[int, Any, dict[str, str]]:
+        if github.suspended and method == "GET" and path.startswith(path_prefix):
+            raise ConnectionError("read dropped while suspended")
+        return real(method, path)
+
+    github.answer = answer  # type: ignore[method-assign]
+    return github
+
+
+def run_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github: FakeGitHub
+) -> tuple[int, dict[str, Any]]:
+    monkeypatch.setenv("LOVSPOR_LIVE_GITHUB_PROBE", probe.OPT_IN)
+    monkeypatch.setattr(installs, "http_call", lambda app_id, key: github)
+    monkeypatch.setattr(installs, "read_key", lambda path: b"k")
+    out = tmp_path / "report.json"
+    argv = ["suspension", "--app-id", str(APP_ID), "--installation-id", str(INSTALLATION)]
+    argv += ["--key-file", "k", "--approval", str(write(tmp_path)), "--out", str(out)]
+    code = probe.main(argv)
+    return code, json.loads(out.read_text())
+
+
+SUSPENDED_VERDICTS = (
+    "a_suspended_installation_cannot_mint_a_token",
+    "a_token_minted_before_suspension_stops_working",
+    "the_app_jwt_still_reads_a_suspended_installation_and_sees_suspended_at",
+)
+
+
+def test_a_failure_after_suspension_is_recorded_and_the_restoration_still_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = failing_while_suspended(FakeGitHub(), "/installation/repositories")
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
+
+    assert code == 4
+    assert report["failure"]["stage"] == "suspended: earlier token read"
+    assert "ConnectionError" in report["failure"]["error"]
+    assert report["failure"]["suspension_state"] == "confirmed"
+    assert report["restored"] is True and report["incident"] is None
+    assert {report["verdicts"][n]["verdict"] for n in SUSPENDED_VERDICTS} == {"INCONCLUSIVE"}
+    assert report["verdicts"]["the_installation_was_restored"]["verdict"] == "LIVE VERIFIED"
+
+
+def test_a_failure_after_suspension_with_a_failed_restoration_exits_3_with_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = FakeGitHub(statuses={("DELETE", SUSPEND[1]): 500})
+    failing_while_suspended(github, "/installation/repositories")
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
+
+    assert code == 3
+    assert "ConnectionError" in report["failure"]["error"]
+    assert report["restored"] is False
+    assert "DELETE /app/installations/777/suspended answered 500" in report["incident"]["problems"]
+    assert any("DELETE" in step for step in report["incident"]["recover"])
+    assert report["cleanup"] == report["incident"]["recover"]
+    assert report["verdicts"]["the_installation_was_restored"]["verdict"] == "LIVE CONTRADICTED"
+
+
+def test_a_put_that_raised_may_have_suspended_and_is_restored_and_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = FakeGitHub()
+    real = github.answer
+
+    def answer(method: str, path: str) -> tuple[int, Any, dict[str, str]]:
+        if (method, path) == SUSPEND:
+            github.suspended = True  # GitHub acted on the request...
+            raise ConnectionError("response lost")  # ...and the answer never arrived
+        return real(method, path)
+
+    github.answer = answer  # type: ignore[method-assign]
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
 
     assert ("DELETE", SUSPEND[1]) in github.calls
+    assert github.suspended is False
+    assert report["failure"]["stage"] == "suspend"
+    assert report["failure"]["suspension_state"] == "unknown"
+    assert report["restored"] is True and code == 4
+    assert {report["verdicts"][n]["verdict"] for n in SUSPENDED_VERDICTS} == {"INCONCLUSIVE"}
+
+
+def test_an_ambiguous_put_whose_restoration_cannot_be_confirmed_is_an_incident(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = FakeGitHub(raise_on=SUSPEND, statuses={("DELETE", SUSPEND[1]): 404})
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
+
+    assert code == 3
+    assert report["incident"]["suspension_state"] == "unknown"
+    assert report["failure"]["suspension_state"] == "unknown"
+
+
+def test_a_204_unsuspend_that_leaves_the_installation_suspended_is_an_incident(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = FakeGitHub()
+    real = github.answer
+
+    def answer(method: str, path: str) -> tuple[int, Any, dict[str, str]]:
+        if (method, path) == ("DELETE", SUSPEND[1]):
+            return 204, None, {}  # says done, changes nothing
+        return real(method, path)
+
+    github.answer = answer  # type: ignore[method-assign]
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
+
+    assert code == 3
+    assert any("suspended_at" in problem for problem in report["incident"]["problems"])
+    assert report["restored"] is False
+
+
+def test_a_cleared_suspension_that_still_cannot_mint_is_an_incident(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = FakeGitHub()
+    real = github.answer
+    mints: list[int] = []
+
+    def answer(method: str, path: str) -> tuple[int, Any, dict[str, str]]:
+        if path.endswith("/access_tokens"):
+            mints.append(1)
+            if len(mints) >= 3:  # baseline, suspended, then the restored mint fails
+                return 500, {"message": "boom"}, {}
+        return real(method, path)
+
+    github.answer = answer  # type: ignore[method-assign]
+
+    code, report = run_cli(tmp_path, monkeypatch, github)
+
+    assert code == 3
+    assert "the installation cannot mint after unsuspending" in report["incident"]["problems"]
+
+
+def test_a_clean_round_trip_exits_0_and_writes_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, report = run_cli(tmp_path, monkeypatch, FakeGitHub())
+
+    assert code == 0
+    assert report["failure"] is None and report["incident"] is None and report["restored"] is True
+    assert SECRET not in json.dumps(report)

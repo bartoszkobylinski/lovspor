@@ -124,10 +124,19 @@ do either.
    - for each recorded repository, `GET /repos/<repo>/installation` (JWT)
      names the recorded installation.
 
-   A suspension counts only on a `204`. The `finally` block always
-   unsuspends, then checks three things: a `204`, `suspended_at` cleared, and
-   a fresh token. If any check fails, the report carries an `incident` with
-   recovery steps, and the command exits 3.
+   A suspension counts only on a `204`. A `PUT` that raised may still have
+   reached GitHub, so it is treated as possibly suspended. Either way, the
+   `finally` block always unsuspends and then checks three things: a `204`,
+   `suspended_at` cleared, and a fresh token.
+
+   A failure after the `PUT` is recorded in the report's `failure` field
+   (stage, error, what is known about the suspension). The suspension
+   verdicts then become `INCONCLUSIVE`. The report is always written, and the
+   command exits:
+   - 3 if the restoration failed or could not be confirmed, even beside a
+     probe failure; the report's `incident` holds the recovery steps;
+   - 4 if the probe failed but the restoration was checked;
+   - 0 otherwise.
 
 ## Cleanup and recovery
 

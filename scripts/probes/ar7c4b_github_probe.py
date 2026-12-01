@@ -30,8 +30,10 @@ capture passes through :func:`sanitized`.
   ``suspension`` needs the owner's reviewed installation record
   (``--approval``) and refuses before suspending unless GitHub's complete
   view agrees with it (``ar7c4b_suspension``). It always unsuspends in a
-  ``finally`` block, checks that it worked, and exits 3 with an incident if
-  it did not.
+  ``finally`` block and checks that it worked. The report is always written
+  first. The exit code is 3 for a restoration incident (even beside a probe
+  failure), 4 for a probe failure whose restoration was checked, and 0
+  otherwise.
 
 Each step records the expected outcome, the sanitized request and response
 (status, request id, date, API version, body), and the outcome. Each probe
@@ -155,6 +157,8 @@ class Report:
     restored: bool | None = None
     #: An operational incident: what is wrong, why, and the exact recovery steps.
     incident: dict[str, Any] | None = None
+    #: The probe's own failure, kept beside the restoration outcome, never instead of it.
+    failure: dict[str, Any] | None = None
 
     def judge(self, assumption: str, verdict: Verdict, why: str) -> None:
         self.verdicts[assumption] = {"verdict": verdict, "why": why}
@@ -282,10 +286,12 @@ def main(argv: list[str] | None = None) -> int:
     for assumption, verdict in report.verdicts.items():
         print(f"{verdict['verdict']:18} {assumption}: {verdict['why']}")
     print("cleanup:", *report.cleanup, sep="\n  ")
+    if report.failure is not None:
+        print("PROBE FAILED:", json.dumps(report.failure, indent=2), file=sys.stderr)
     if report.incident is not None:
         print("INCIDENT:", json.dumps(report.incident, indent=2), file=sys.stderr)
         return 3
-    return 0
+    return 4 if report.failure is not None else 0
 
 
 def now() -> str:

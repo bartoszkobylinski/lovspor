@@ -31,6 +31,12 @@ else, both as registered (``GET /app``) and as installed. Even an
 installation wider than recorded then gives the App no access worth
 protecting, and suspending it removes only that App's own read access.
 
+**Failure.** From the ``PUT`` on, an exception is recorded as
+``report.failure`` (stage, error, what is known about the suspension), and
+the probe's verdicts become ``INCONCLUSIVE``. It never escapes past the
+restoration. A ``PUT`` that raised may still have reached GitHub, so it is
+restored and checked like a confirmed one.
+
 **Restoration.** A suspension counts only on a ``204``. The ``finally``
 block always unsuspends, then checks three things: a ``204``, an
 installation whose ``suspended_at`` is empty again, and a fresh token. If
@@ -220,26 +226,60 @@ def run_suspension(call: Call, approval: ApprovedInstallation) -> Report:
     if before is None:
         raise Refused("no healthy baseline: the installation cannot mint")
     proven_disposable_installation(call, report, approval, before)
-    suspended_path = f"/app/installations/{installation}/suspended"
-    suspended = minted = False
-    try:
-        capture, _ = call("PUT", suspended_path, "jwt", None)
-        record(report, "suspend the installation (JWT)", "allowed", capture)
-        suspended = capture.status == NO_CONTENT
-        if suspended:
-            minted = _mint(call, report, installation, "suspended: mint") is not None
-            detail, _ = call("GET", f"/app/installations/{installation}", "jwt", None)
-            record(report, "suspended: GET /app/installations/{id} (JWT)", "allowed", detail)
-            read, _ = call("GET", f"/installation/repositories?per_page={PER_PAGE}", before, None)
-            record(report, "suspended: read with the token minted before", "allowed", read)
-    finally:
-        _restore(call, report, installation)
-    _judge(report, suspended, minted)
+    state, minted, completed = _suspend_and_observe(call, report, installation, before)
+    _judge(report, state, minted, completed)
     return report
 
 
-def _restore(call: Call, report: Report, installation: int) -> None:
-    """Unsuspend, then check it; anything short of that is an incident, never a success."""
+SuspensionState = str  # "not_requested" | "unknown" | "refused" | "confirmed"
+
+
+def _suspend_and_observe(
+    call: Call, report: Report, installation: int, before: str
+) -> tuple[SuspensionState, bool, bool]:
+    """Suspend, observe, and always restore; a failure is recorded, never lost.
+
+    From the moment the ``PUT`` is attempted, the request may have reached
+    GitHub, even when the transport raised. So restoration always runs, and
+    an exception becomes ``report.failure`` instead of escaping and taking
+    the restoration incident with it.
+    """
+    path = f"/app/installations/{installation}/suspended"
+    state: SuspensionState = "not_requested"
+    minted = completed = False
+    stage = "suspend"
+    try:
+        state = "unknown"
+        capture, _ = call("PUT", path, "jwt", None)
+        record(report, "suspend the installation (JWT)", "allowed", capture)
+        state = "confirmed" if capture.status == NO_CONTENT else "refused"
+        if state == "confirmed":
+            stage = "suspended: mint"
+            minted = _mint(call, report, installation, "suspended: mint") is not None
+            stage = "suspended: installation read"
+            detail, _ = call("GET", f"/app/installations/{installation}", "jwt", None)
+            record(report, "suspended: GET /app/installations/{id} (JWT)", "allowed", detail)
+            stage = "suspended: earlier token read"
+            read, _ = call("GET", f"/installation/repositories?per_page={PER_PAGE}", before, None)
+            record(report, "suspended: read with the token minted before", "allowed", read)
+        completed = True
+    except Exception as error:
+        report.failure = {
+            "stage": stage,
+            "error": f"{type(error).__name__}: {error}",
+            "suspension_state": state,
+        }
+    finally:
+        _restore(call, report, installation, state)
+    return state, minted, completed
+
+
+def _restore(call: Call, report: Report, installation: int, state: str = "confirmed") -> None:
+    """Unsuspend, then check it; anything short of that is an incident, never a success.
+
+    ``state`` says what is known about the suspension. ``unknown`` (the ``PUT``
+    raised) is treated as possibly suspended: the same three checks decide.
+    """
     path = f"/app/installations/{installation}/suspended"
     problems = []
     try:
@@ -259,6 +299,7 @@ def _restore(call: Call, report: Report, installation: int) -> None:
     if problems:
         report.incident = {
             "what": "the test installation may still be suspended",
+            "suspension_state": state,
             "problems": problems,
             "recover": [
                 f"DELETE {path} with the test App's JWT (expect 204)",
@@ -270,16 +311,20 @@ def _restore(call: Call, report: Report, installation: int) -> None:
         report.cleanup = list(report.incident["recover"])
 
 
-def _judge(report: Report, suspended: bool, minted: bool) -> None:
+def _judge(report: Report, state: str, minted: bool, completed: bool) -> None:
     steps = {s.name: s for s in report.steps}
-    if not suspended:
-        why = f"PUT /suspended answered {steps['suspend the installation (JWT)'].capture.status}"  # type: ignore[union-attr]
+    if state != "confirmed" or not completed:
+        if report.failure is not None:
+            why = f"interrupted at {report.failure['stage']}: {report.failure['error']}"
+        else:
+            put = steps["suspend the installation (JWT)"].capture
+            why = f"not suspended: PUT /suspended answered {put.status if put else '?'}"
         for name in (
             "a_suspended_installation_cannot_mint_a_token",
             "a_token_minted_before_suspension_stops_working",
             "the_app_jwt_still_reads_a_suspended_installation_and_sees_suspended_at",
         ):
-            report.judge(name, "INCONCLUSIVE", f"not suspended: {why}")
+            report.judge(name, "INCONCLUSIVE", why)
     else:
         read = steps["suspended: read with the token minted before"].capture
         detail = steps["suspended: GET /app/installations/{id} (JWT)"].capture
