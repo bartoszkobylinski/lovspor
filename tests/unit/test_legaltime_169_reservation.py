@@ -5,8 +5,10 @@ are straffeloven's: § 411 ledd 2 as lov 2009-06-19-74 writes it, ledd 1 as lov
 2015-06-19-65 rewrites it, and FOR-2008-03-07-225 for kap. 16; the act is synthetic.
 """
 
+import ast
 from datetime import date
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +18,7 @@ from lovspor.legaltime.baseline import (
     _Reserved,
     _Statement,
     baseline_commencement,
+    instrument_statements,
 )
 from lovspor.legaltime.commencement import CONFLICT, Decisions, Proof, Timing
 from lovspor.legaltime.document import Document, parse_document
@@ -86,9 +89,10 @@ def _fold(
     return baseline_commencement(act, context, events, texts)
 
 
-def _kap16(commencement: Commencement) -> Timing:
-    (entry,) = [e for e in commencement.units if e.unit == Unit(chapter="kap16")]
-    return entry.timing
+def _kap16(commencement: Commencement, part: str | None = "I") -> Timing:
+    """Kap. 16 as the instrument naming it reaches it (``del I``), else the unit's rest."""
+    entries = {e.part: e.timing for e in commencement.units if e.unit == Unit(chapter="kap16")}
+    return entries[part] if part in entries else entries[None]
 
 
 def _no_conflict(commencement: Commencement) -> bool:
@@ -109,6 +113,9 @@ def test_a_proven_same_section_reservation_dates_kap16_by_its_own_instrument_alo
     )  # fmt: skip
     assert {p.refid for p in kap16.proofs} == {"forskrift/2008-03-07-225"}
     assert _no_conflict(commencement)
+    rest = _kap16(commencement, None)  # sections of kap. 16 the ``del I`` qualifier misses
+    assert (rest.status, rest.effective) == ("pending", None)
+    assert commencement.section_timing("§101", "kap16", ("del3",)).status == "pending"
 
 
 def test_the_default_still_dates_every_unit_outside_the_reserved_chapter() -> None:
@@ -181,6 +188,50 @@ def test_an_announced_reservation_without_proven_text_names_it_and_dates_nothing
     assert reservation.quote_sha256 == sha256(RESERVING.encode()).hexdigest()
     assert commencement.section_timing("§101", "kap16", ("I",)).status == "unresolved"
     assert commencement.default.effective == date(2015, 10, 1)
+    rest = _kap16(commencement, None)
+    assert (rest.status, rest.effective, rest.reason) == ("unresolved", None, RESERVED_UNPROVEN)
+    assert commencement.section_timing("§101", "kap16", ("del3",)).status == "unresolved"
+
+
+def test_an_announced_reservation_no_instrument_names_is_never_dated_by_the_default() -> None:
+    commencement = _fold(amenders=(_amender(),), decisions=())
+    assert commencement.default.effective == date(2015, 10, 1)
+    kap16 = _kap16(commencement)
+    assert (kap16.status, kap16.effective, kap16.reason) == ("unresolved", None, RESERVED_UNPROVEN)
+    assert {p.refid for p in kap16.proofs} == {"lov/2015-06-19-65", "lov/2009-06-19-74"}
+    inside = commencement.section_timing("§101", "kap16", ())
+    assert (inside.status, inside.effective) == ("unresolved", None)
+    outside = commencement.section_timing("§1", "kap1", ("del1",))
+    assert (outside.status, outside.effective) == ("dated", date(2015, 10, 1))
+
+
+def test_every_announced_reservation_covering_the_unit_is_named() -> None:
+    second = "§ 101 kan settes i kraft fra den tid Kongen bestemmer."
+    section = _decision(
+        "forskrift/2008-03-07-226",
+        "Delvis ikraftsetting av lov 20. mai 2005 nr. 28 om straff (straffeloven)",
+        "2008-03-07",
+        "Loven § 101 trer i kraft 7. mars 2008.",
+        "2008-03-11 15:35",
+    )
+    amender = _amender(second=f"{LEDD_2} {second}")
+    commencement = _fold(amenders=(amender,), decisions=(section,))
+    (own,) = [e.timing for e in commencement.units if e.unit == Unit(section="§101")]
+    assert (own.status, own.effective, own.reason) == ("unresolved", None, RESERVED_UNPROVEN)
+    digests = {p.quote_sha256 for p in own.proofs if p.refid == "lov/2009-06-19-74"}
+    assert digests == {
+        sha256(RESERVING.encode()).hexdigest(), sha256(second.encode()).hexdigest(),
+    }  # fmt: skip
+
+
+def test_an_unnamed_unit_reserved_twice_carries_both_reserving_sentences() -> None:
+    again = "Kapittel 16 kan setjast i kraft frå den tid Kongen fastset."
+    commencement = _fold(amenders=(_amender(second=f"{LEDD_2} {again}"),), decisions=())
+    kap16 = _kap16(commencement, None)
+    assert (kap16.status, kap16.reason) == ("unresolved", RESERVED_UNPROVEN)
+    assert [p.quote_sha256 for p in kap16.proofs if p.refid == "lov/2009-06-19-74"] == [
+        sha256(RESERVING.encode()).hexdigest(), sha256(again.encode()).hexdigest(),
+    ]  # fmt: skip
 
 
 def test_announced_text_proves_nothing_when_the_replay_proves_another_text() -> None:
@@ -286,7 +337,16 @@ def test_a_default_another_instrument_also_dates_keeps_d6_whole() -> None:
         (RESERVING, Unit(chapter="kap16")),
         ("Kapittel 9 A kan settes i kraft fra den tid Kongen bestemmer.", Unit(chapter="kap9a")),
         ("§ 12 kan setjast i kraft frå den tid Kongen fastset.", Unit(section="§12")),
-        ("§ 2-6 kan settes i kraft fra den tid Kongen bestemmer", Unit(section="§2-6")),
+        ("§ 2-6 kan settes i kraft fra den tid Kongen bestemmer.", Unit(section="§2-6")),
+        ("§ 12 a kan settes i kraft fra den tid Kongen bestemmer.", Unit(section="§12a")),
+        ("§ 2-6 kan settes i kraft fra den tid Kongen bestemmer", None),
+        ("Kapittel 16b kan settes i kraft fra den tid Kongen bestemmer.", None),
+        ("Kapittel 16 x kan settes i kraft fra den tid Kongen bestemmer.", None),
+        ("§ 12 B kan settes i kraft fra den tid Kongen bestemmer.", None),
+        ("§12 kan settes i kraft fra den tid Kongen bestemmer.", None),
+        ("Kapittel16 kan settes i kraft fra den tid Kongen bestemmer.", None),
+        ("kapittel 16 kan settes i kraft fra den tid kongen bestemmer.", None),
+        ("KAPITTEL 16 KAN SETTES I KRAFT FRA DEN TID KONGEN BESTEMMER.", None),
         ("Kongen kan sette kapittel 16 i kraft.", None),
         ("Loven trer i kraft fra den tid Kongen bestemmer.", None),
         ("Del I kan settes i kraft fra den tid Kongen bestemmer.", None),
@@ -347,9 +407,97 @@ def test_a_reserved_section_is_dated_apart_when_the_act_holds_it() -> None:
     assert _no_conflict(commencement)
 
 
-def test_only_a_statement_rewriting_one_ledd_carries_a_same_section_reservation() -> None:
-    fold = _Fold(_straffeloven(), {})
+def _reading(section: str | None, ledd: int | None) -> _Reserved:
     statement = Proof(refid="lov/2015-06-19-65", member=STEP, sha256="1" * 64, quote_sha256="")
-    fold.reserved = _Reserved((_text(LEDD_1, LEDD_2),), [])
-    fold.reserved.read(_Statement(when=None, known_from=None, published_at=None, proof=statement))
-    assert (fold.reserved.statement, fold.reserved.proven) == (statement, [])
+    reserved = _Reserved((_text(LEDD_1, LEDD_2),), [])
+    reserved.read(
+        _Statement(when=None, known_from=None, published_at=None, proof=statement,
+                   section=section, ledd=ledd)
+    )  # fmt: skip
+    return reserved
+
+
+def test_a_statement_rewriting_one_ledd_reads_the_other_ledd_of_its_section() -> None:
+    assert [r.unit for r in _reading("§411", 1).proven] == [Unit(chapter="kap16")]
+    assert _reading("§411", 2).proven == []  # the reserving ledd itself is rewritten
+    assert _reading("§412", 1).proven == []
+    assert _reading(None, None).proven == []
+    assert _reading("§411", None).proven == []
+
+
+@pytest.mark.parametrize(
+    ("instruction", "section_and_ledd"),
+    [
+        ("§ 411 første ledd lyde:", ("§411", 1)),
+        ("§ 411 første og annet ledd lyde:", (None, None)),
+    ],
+)
+def test_only_a_single_ledd_replacement_names_the_section_a_reservation_shares(
+    instruction: str, section_and_ledd: tuple[str | None, int | None]
+) -> None:
+    act = _straffeloven()
+    events = events_for(_evidence(act, (_rewriting(instruction),), ()))
+    (statement,) = instrument_statements(act.header.refid, events)
+    assert (statement.section, statement.ledd) == section_and_ledd
+
+
+def test_a_statement_rewriting_a_ledd_range_never_reaches_past_a_reservation() -> None:
+    act = _straffeloven()
+    instrument = _rewriting("§ 411 første og annet ledd lyde:")
+    events = events_for(_evidence(act, (instrument,), (CHAPTER_16,)))
+    context = Decisions(documents=(CHAPTER_16,), chapter_of=INSERTED)
+    commencement = baseline_commencement(act, context, events, (_text(LEDD_1, LEDD_2),))
+    assert commencement.default.effective == date(2015, 10, 1)
+    assert (_kap16(commencement).status, _kap16(commencement).reason) == ("unresolved", CONFLICT)
+
+
+def _rewriting(instruction: str) -> Document:
+    """lov 2015-06-19-65 § 1 with another instruction over the same default sentence."""
+    xml = (
+        '<html><body><header><dl><dd class="refid">lov/2015-06-19-65</dd>'
+        '<dd class="dateInForce">2015-06-19</dd><dd class="dateOfPublication">2015-06-19 15:20</dd>'
+        '<dd class="title">Lov om ikraftsetting av straffeloven 2005</dd>'
+        '<dd class="changesToDocuments"><ul><li>lov/2005-05-20-28</li></ul></dd>'
+        "</dl></header><main>"
+        '<article class="legalArticle" data-name="§1"><h3 class="legalArticleHeader">'
+        '<span class="legalArticleValue">§ 1</span></h3>'
+        f'<article class="legalP">I lov 20. mai 2005 nr. 28 om straff skal {instruction}</article>'
+        '<article class="legalP">Loven trer i kraft 1. oktober 2015.</article>'
+        '<article class="legalP">Kapittel 16 trer i kraft samtidig.</article></article>'
+        '<article class="legalArticle" data-name="§8"><h3 class="legalArticleHeader">'
+        '<span class="legalArticleValue">§ 8</span></h3>'
+        '<article class="legalP">Loven her trer i kraft straks.</article></article>'
+        "</main></body></html>"
+    )
+    return parse_document(xml.encode(), "lti/2015/nl-20150619-065.xml")
+
+
+# ------------------------------------------------ guard (i) has no producer in the engine
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "lovspor"
+
+
+def _calls(name: str) -> list[tuple[Path, ast.Call]]:
+    found = []
+    for path in sorted(SRC.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            callee = getattr(node, "func", None)
+            label = getattr(callee, "id", None) or getattr(callee, "attr", None)
+            if isinstance(node, ast.Call) and label == name:
+                found.append((path, node))
+    return found
+
+
+def test_nothing_in_the_engine_builds_proven_section_text() -> None:
+    """Guard (i) has no producer yet: wiring one is a reviewed change that edits this test."""
+    assert _calls("SectionText") == []
+    assert [n for _, n in _calls("model_construct") if "SectionText" in ast.unparse(n)] == []
+
+
+def test_every_engine_commencement_passes_no_section_text() -> None:
+    calls = _calls("baseline_commencement")
+    assert {path.name for path, _ in calls} == {"run.py", "hosts.py"}
+    for _, call in calls:
+        assert len(call.args) <= 3
+        texts = [k.value for k in call.keywords if k.arg == "texts"]
+        assert all(isinstance(v, ast.Tuple) and not v.elts for v in texts)

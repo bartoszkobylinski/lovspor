@@ -24,15 +24,17 @@ from hashlib import sha256
 
 from lovspor.legaltime.commencement import Event, Proof
 from lovspor.legaltime.document import Frozen
-from lovspor.legaltime.text import chapter_key, section_key, split_sentences
+from lovspor.legaltime.text import chapter_key, collapse, section_key, split_sentences
 from lovspor.legaltime.units import Unit
 
 RESERVED_UNPROVEN = "reserved unit dated apart; reservation text not proven"
 NAMES_NO_STRUCTURE = "commencement names no structure"
+# The shape exactly as the sources print it, case and spacing included: a chapter number with
+# an optional capital letter after one space (``Kapittel 9 A``), or a section number with an
+# optional lower-case letter after one space (``§ 12 a``), and the closing full stop.
 _RESERVED = re.compile(
-    r"^(?P<unit>Kapittel\s+\d+\s*[A-Z]?|§\s*\d+(?:-\d+)?\s*[a-z]?)\s+kan\s+(?:settes|setjast)"
-    r"\s+i\s+kraft\s+(?:fra|frå)\s+den\s+tid\s+Kongen\s+(?:bestemmer|fastset)\.?$",
-    re.I,
+    r"^(?P<unit>Kapittel \d+(?: [A-Z])?|§ \d+(?:-\d+)?(?: [a-z])?) kan (?:settes|setjast) i kraft"
+    r" (?:fra|frå) den tid Kongen (?:bestemmer|fastset)\.$"
 )
 
 
@@ -49,7 +51,11 @@ class SectionText(Frozen):
     """One section's ledd in the act's replayed text immediately before an instrument's step.
 
     ``step`` is the member path of that instrument; ``carrier`` is the announcement member
-    that carries the text (D3a). Only a replay that proves the text may build one.
+    that carries the text (D3a). An instance *is* the guard (i) proof, and ``proven`` trusts
+    it, so only a replay that proves the text may build one. None does yet: no module of the
+    engine constructs one and ``run.commencement_for`` passes ``texts=()``, both held by
+    structural tests in ``tests/unit/test_legaltime_169_reservation.py``; wiring a producer
+    is a reviewed change to those tests, never a side effect.
     """
 
     section: str
@@ -60,7 +66,7 @@ class SectionText(Frozen):
 
 def reserved_unit(sentence: str) -> Unit | None:
     """``Kapittel 16 kan settes i kraft fra den tid Kongen bestemmer.`` → chapter ``kap16``."""
-    match = _RESERVED.match(sentence.strip())
+    match = _RESERVED.match(collapse(sentence))
     if match is None:
         return None
     label = match.group("unit")

@@ -225,10 +225,10 @@ def instrument_statements(act: str, events: list[Event]) -> list[_Statement]:
     return found
 
 
-def _unresolved_by(current: Timing, reason: str, proof: Proof) -> Timing:
+def _unresolved_by(current: Timing, reason: str, *proofs: Proof) -> Timing:
     return current.model_copy(
         update={"status": "unresolved", "effective": None, "retroactive": False,
-                "reason": reason, "proofs": (*current.proofs, proof)}
+                "reason": reason, "proofs": (*current.proofs, *proofs)}
     )  # fmt: skip
 
 
@@ -324,18 +324,33 @@ class _Fold:
         return Commencement(default=self.default, units=(*units, *self._unnamed()))
 
     def _unnamed(self) -> list[UnitTiming]:
-        """Guard (iii): a proven reserved unit no instrument names is ``pending``."""
-        unnamed = []
-        for reservation in self.reserved.proven:
-            if not self.reserved.covering(self.default, reservation.unit, self.chapter_of):
+        """A reserved unit no instrument names whole, so the default never dates what is left.
+
+        Proven (rule B, guard (iii)): ``pending``. Announced only (rule D): ``unresolved``.
+        A unit named only with a part, or only by some of its sections, still gets this entry
+        for the rest of it.
+        """
+        unnamed: dict[Unit, Timing] = {}
+        for reservation in (*self.reserved.proven, *self.reserved.unproven):
+            unit = reservation.unit
+            if (unit, None) in self.units:
                 continue
-            if any(covers(reservation.unit, unit, self.chapter_of) for unit, _ in self.units):
+            if not self.reserved.covering(self.default, unit, self.chapter_of):
                 continue
-            timing = Timing(status="pending", proofs=(reservation.proof,))
-            if not self._placeable(reservation.unit):
-                timing = _unresolved_by(timing, NAMES_NO_STRUCTURE, reservation.proof)
-            unnamed.append(UnitTiming(unit=reservation.unit, timing=timing))
-        return unnamed
+            unnamed[unit] = self._reserved_timing(reservation, unnamed.get(unit))
+        return [UnitTiming(unit=unit, timing=timing) for unit, timing in unnamed.items()]
+
+    def _reserved_timing(self, reservation: Reservation, current: Timing | None) -> Timing:
+        if current is not None:  # one more reservation of the same unit: one more proof
+            return current.model_copy(update={"proofs": (*current.proofs, reservation.proof)})
+        if not self.reserved.is_proven(reservation):
+            proofs = (*self.default.proofs, reservation.proof)
+            return Timing(status="unresolved", reason=RESERVED_UNPROVEN, proofs=proofs)
+        if not self._placeable(reservation.unit):
+            return Timing(
+                status="unresolved", reason=NAMES_NO_STRUCTURE, proofs=(reservation.proof,)
+            )
+        return Timing(status="pending", proofs=(reservation.proof,))
 
     def _placeable(self, unit: Unit) -> bool:
         """Guard (ii), by the engine's chapter map: ADR-0023 R8 snapshots are not wired."""
@@ -352,13 +367,13 @@ class _Fold:
         if key in self.excluded or timing.status != "dated":
             return timing
         reserved = self.reserved.covering(self.default, key[0], self.chapter_of)
-        apart = bool(reserved) and self.reserved.is_proven(reserved[0])
-        if apart and not self._placeable(reserved[0].unit):
-            return _unresolved_by(timing, NAMES_NO_STRUCTURE, reserved[0].proof)
-        disagreeing = [t for t in self._wider(key, apart) if t.effective != timing.effective]
+        apart = [r for r in reserved if self.reserved.is_proven(r)]  # proven first: B, else D
+        if not all(self._placeable(r.unit) for r in apart):
+            return _unresolved_by(timing, NAMES_NO_STRUCTURE, *(r.proof for r in apart))
+        disagreeing = [t for t in self._wider(key, bool(apart)) if t.effective != timing.effective]
         if not disagreeing:
             return timing
-        named = reserved[:1] if disagreeing == [self.default] else []  # rule D, never a date
+        named = reserved if disagreeing == [self.default] else []  # rule D, every reservation
         proofs = (*(p for t in disagreeing for p in t.proofs), *(r.proof for r in named))
         return timing.model_copy(
             update={"status": "unresolved", "effective": None, "retroactive": False,
