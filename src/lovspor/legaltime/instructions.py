@@ -13,6 +13,7 @@ from typing import Literal
 from lovspor.legaltime import attribution, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
+from lovspor.legaltime.shifted import refusal
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
     ORDINALS,
@@ -152,6 +153,7 @@ class Operation(Frozen):
     host_section: str | None = None
     absorbed_by: str | None = None  # renumber only: the operation whose effect this sentence states
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
+    refused: str | None = None  # why this reading must not apply, whatever its kind says (#1098)
 
 
 class Interpretation(Frozen):
@@ -683,6 +685,8 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
         converted = _as_insertion(previous, shift)
         if converted is not None:
             result[index - 1] = previous = converted
+        elif (reason := refusal(previous, shift)) is not None:
+            result[index - 1] = previous = previous.model_copy(update={"refused": reason})
         result[index] = _absorb(current, previous, shift)
     return tuple(result)
 
