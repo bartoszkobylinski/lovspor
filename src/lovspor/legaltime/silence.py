@@ -8,7 +8,9 @@ from its id (``<part>:<label>:<node>``). An operation of unknown act keeps its o
 such operations is still owed, with its own reason.
 
 - A global word replacement across a list of acts (``silence_listing``) whose list may name
-  the act. It is not applied: that is new semantics awaiting an owner ruling.
+  the act. When ``global_terms`` reads it as an operation for the act (owner ruling
+  2026-12-01), the problem is cleared in a state where that operation applied, or is still in
+  the future; in every other state (refused, withheld, pending, unresolved) it stays.
 - Every instruction-shaped node of the member that is no operation's source and not provably
   payload, whatever act it names: the engine does not know it is not this act's. A source
   that names the act but whose operations went to other acts is owed too. Provably
@@ -31,6 +33,7 @@ from hashlib import sha256
 from lovspor.legaltime.attribution import is_intro
 from lovspor.legaltime.commencement import Event
 from lovspor.legaltime.document import Document, Frozen, Node
+from lovspor.legaltime.global_terms import global_operations
 from lovspor.legaltime.instructions import _SUBSTITUTE, _next_instruction, interpret
 from lovspor.legaltime.replay import ReplayState
 from lovspor.legaltime.silence_listing import global_names, is_global, mentions, names
@@ -74,6 +77,7 @@ class Silence(Frozen):
 
     problem: str
     known_from: date | None
+    cleared_by: str | None = None  # the operation whose application settles the problem
 
 
 def position(op_id: str) -> Position | None:
@@ -189,8 +193,11 @@ class _Member:
 
     def _global(self, part: int, nodes: list[Node]) -> list[Silence]:
         parts, act = self.document.parts, self.act
+        read = {position(op.id): op.id for op in global_operations(self.document, act)}
         return [
-            self.owed((part, i), GLOBAL_REPLACEMENT)
+            self.owed((part, i), GLOBAL_REPLACEMENT).model_copy(
+                update={"cleared_by": read.get((part, i))}
+            )
             for i, node in enumerate(nodes)
             if is_global(node.text) and global_names(parts, (part, i), act)
         ]
@@ -232,7 +239,12 @@ def silences(act: str, amenders: tuple[Document, ...], read: list[Event]) -> lis
 
 def blanket(state: ReplayState, owed: list[Silence]) -> ReplayState:
     """The state with every problem known by its date added to its act-level problems."""
-    extra = tuple(s.problem for s in owed if s.known_from is None or s.known_from <= state.at)
+    settled = {*state.applied, *state.future}
+    extra = tuple(
+        s.problem
+        for s in owed
+        if (s.known_from is None or s.known_from <= state.at) and s.cleared_by not in settled
+    )
     if not extra:
         return state
     return state.model_copy(update={"act_level_problems": (*state.act_level_problems, *extra)})

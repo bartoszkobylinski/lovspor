@@ -91,10 +91,14 @@ def _global(*parts: tuple[str, ...]) -> tuple[str, ...]:
 # --------------------------------------------------------------------------- the defect
 
 
-def test_the_member_yields_no_operation_for_the_act() -> None:
-    """The precondition of the hole: nothing in the member is read as aimed at the act."""
+def test_the_member_yields_no_operation_for_the_act_but_the_global_replacement() -> None:
+    """The precondition of the hole; since the 2026-12-01 ruling the replacement is read (#1097).
+
+    BASE's § 1 holds «Friskolelova», another case than the listed term, so the replay refuses
+    it and the problem below stays (``test_legaltime_1097_global_apply``).
+    """
     evidence = _evidence(REAL)
-    assert events_for(evidence) == []
+    assert [e.operation.kind for e in events_for(evidence)] == ["replace_globally"]
     assert unattributed_for(evidence) == []
 
 
@@ -104,8 +108,10 @@ def test_a_global_replacement_naming_the_act_is_an_act_level_problem() -> None:
 
 
 def test_the_problem_counts_from_the_members_publication() -> None:
+    """Between publication and the effective day the read replacement is future: proven text."""
     assert _problems(REAL, date(2022, 6, 9)) == ()
-    assert _problems(REAL, PUBLISHED) == (EXPECTED,)
+    assert _problems(REAL, PUBLISHED) == ()
+    assert _problems(REAL, date(2022, 6, 15)) == (EXPECTED,)
 
 
 def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
@@ -114,7 +120,7 @@ def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
     verification = verify.verify(state, BASE)
     assert {s.verdict for s in verification.sections}.isdisjoint(PROVEN)
     clean = verify.verify(state.model_copy(update={"act_level_problems": ()}), BASE)
-    assert {s.key for s in clean.sections if s.verdict in PROVEN} == {"§1", "§2"}
+    assert {s.key for s in clean.sections if s.verdict in PROVEN} == {"§2"}  # § 1 refused it
     report = build_report(evidence, [date(2022, 6, 1), date(2022, 7, 1)], None, [])
     assert [s["act_level_problems"] for s in report["states"]] == [[], [EXPECTED]]
 
@@ -182,7 +188,8 @@ def test_a_list_that_cannot_be_read_fails_closed(sentence: str) -> None:
 def test_a_replacement_beside_an_operation_for_the_act_is_still_reported() -> None:
     """The member is read for § 2, yet the replacement still reaches the act unread."""
     amender = _amender(OWN, (_ledd(REPLACEMENT),))
-    assert [e.operation.kind for e in events_for(_evidence(amender))] == ["repeal_section"]
+    kinds = [e.operation.kind for e in events_for(_evidence(amender))]
+    assert kinds == ["repeal_section", "replace_globally"]
     assert _problems(amender, date(2022, 7, 1)) == (EXPECTED,)
 
 
