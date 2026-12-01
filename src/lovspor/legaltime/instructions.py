@@ -411,10 +411,9 @@ class _Reader:
 
     def _moved(self, start: int, moves: tuple[str, ...]) -> None:
         """A renumbering from ``start`` on may take its section from ``data-move-part``."""
-        changes = self.document.header.changes_to_documents
         for index in range(start, len(self.operations)):
             op = self.operations[index]
-            self.operations[index] = move_part.supplied(op, _shift(op.instruction), moves, changes)
+            self.operations[index] = move_part.supplied(op, _shift(op.instruction), moves)
 
     def _open_block(self, text: str) -> str | tuple[str, str] | None:
         """Name the act an intro opens; the sentence(s) to classify, or None for an intro alone."""
@@ -666,12 +665,23 @@ def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
     return current.model_copy(update={"address": address, "absorbed_by": previous.id})
 
 
+def _conflicts(current: Operation, previous: Operation, shift: Shift) -> bool:
+    """A ``data-move-part`` section that absorption would overrule: neither wins (fail closed)."""
+    supplied = current.address.section if shift.section is None else None
+    if supplied is None or supplied == previous.address.section:
+        return False
+    return _absorbed(_as_insertion(previous, shift) or previous, shift)
+
+
 def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, ...]:
     result = list(operations)
     for index in range(1, len(result)):
         current, previous = result[index], result[index - 1]
         shift = _shift(current.instruction)  # only a renumbering sentence matches
         if shift is None or current.act != previous.act:
+            continue
+        if _conflicts(current, previous, shift):
+            result[index] = current.model_copy(update={"address": Address()})
             continue
         converted = _as_insertion(previous, shift)
         if converted is not None:

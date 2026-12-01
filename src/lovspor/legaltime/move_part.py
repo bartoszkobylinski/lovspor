@@ -8,17 +8,19 @@ address supplies the missing section, and nothing else, only when every conditio
 - exactly one ``<from>;;<to>`` pair, both ends on the same act, section and unit;
 - the unit and both ordinals equal what the prose says (``ledd`` is ``ledd``, ``punktum``
   is ``setning``), and the prose renumbers one unit;
-- the address's act passes ``attribution.identified``, the header proof a
-  ``data-change-part`` act passes (#872), and is the act the operation already has.
+- the address's act equals the act the operation already has. That act was bound by the
+  existing header-proof path (canonical intro, ``attribution.identified``, #872), so the
+  address adds no attribution of its own; an address naming any other act supplies nothing.
 
 Anything else fails closed: the operation keeps exactly what the prose gave it. An address
 never attributes an operation, never overrides a section, and is read for no other kind.
+Where absorption (``instructions._absorb``) would place the operation in another section,
+neither wins: ``instructions._conflicts`` leaves it without a section.
 """
 
 import re
 from typing import TYPE_CHECKING
 
-from lovspor.legaltime.attribution import identified
 from lovspor.legaltime.document import Frozen
 from lovspor.legaltime.text import section_key
 
@@ -58,21 +60,17 @@ def _pair(move_part: tuple[str, ...]) -> tuple[_End, _End] | None:
     return (old, new) if same else None
 
 
-def _section(
-    shift: "Shift", move_part: tuple[str, ...], act: str, changes: tuple[str, ...]
-) -> str | None:
+def _section(shift: "Shift", move_part: tuple[str, ...], act: str) -> str | None:
     pair = _pair(move_part)
     if pair is None or len(shift.pairs) != 1:
         return None
     old, new = pair
     if old.unit != _UNIT[shift.unit] or (old.number, new.number) != shift.pairs[0]:
         return None
-    return old.section if identified(old.act, changes) == act else None
+    return old.section if old.act == act else None
 
 
-def supplied(
-    op: "Operation", shift: "Shift | None", move_part: tuple[str, ...], changes: tuple[str, ...]
-) -> "Operation":
+def supplied(op: "Operation", shift: "Shift | None", move_part: tuple[str, ...]) -> "Operation":
     """``op`` with its section from ``move_part`` when every condition holds, else ``op``.
 
     ``shift`` is the renumbering the prose states, read by ``instructions._shift``.
@@ -81,7 +79,7 @@ def supplied(
         return op
     if shift is None or shift.section is not None or not move_part:
         return op
-    section = _section(shift, move_part, op.act, changes)
+    section = _section(shift, move_part, op.act)
     if section is None:
         return op
     return op.model_copy(update={"address": op.address.model_copy(update={"section": section})})

@@ -249,8 +249,46 @@ def test_a_sectioned_operation_keeps_its_own_section_beside_an_address() -> None
     assert [(op.kind, op.address.section) for op in _ops(body)] == [("repeal_ledd", "§4-4")]
 
 
-def test_absorption_still_decides_when_it_applies() -> None:
-    """An absorbed renumbering keeps its predecessor's section, as before this rule."""
+def test_absorption_in_the_same_section_still_decides() -> None:
+    insert = _change("§ 8-3 nytt fjerde ledd skal lyde:", _ledd("A."))
+    ops = _ops(insert + _move(SHIFT_LEDD, _pair("§8-3", "ledd", 4, 5)))
+    assert (ops[1].address.section, ops[1].absorbed_by) == ("§8-3", ops[0].id)
+
+
+def test_an_address_against_absorption_leaves_no_section() -> None:
+    """Address §10-17, predecessor §8-3: conflicting evidence, so neither wins."""
     insert = _change("§ 8-3 nytt fjerde ledd skal lyde:", _ledd("A."))
     ops = _ops(insert + _move(SHIFT_LEDD, _pair("§10-17", "ledd", 4, 5)))
-    assert (ops[1].address.section, ops[1].absorbed_by) == ("§8-3", ops[0].id)
+    assert (ops[1].address.section, ops[1].absorbed_by) == (None, None)
+    assert ops[0].address.section == "§8-3"
+
+
+def test_an_address_against_an_implied_insertion_converts_nothing() -> None:
+    rewrite = _change("§ 8-3 fjerde ledd skal lyde:", _ledd("A."), change_part=f"{BVL}/§8-3/ledd/4")
+    ops = _ops(rewrite + _move(SHIFT_LEDD, _pair("§10-17", "ledd", 4, 5)))
+    assert [(op.kind, op.address.section, op.absorbed_by) for op in ops] == [
+        ("replace_ledd", "§8-3", None), ("renumber", None, None),
+    ]  # fmt: skip
+
+
+def test_an_address_beside_a_predecessor_that_implies_nothing_is_kept() -> None:
+    insert = _change("§ 8-3 andre ledd oppheves.")
+    ops = _ops(insert + _move(SHIFT_LEDD, _pair("§10-17", "ledd", 4, 5)))
+    assert ops[1].address.section == "§10-17"  # a repealed ledd 2 implies 3→2, not 4→5
+
+
+@pytest.mark.parametrize(
+    "move_part",
+    [
+        pytest.param("", id="empty"),
+        pytest.param(";;", id="separator-alone"),
+        pytest.param(f"{BVL}/§10-17/ledd/x;;{BVL}/§10-17/ledd/5", id="non-integer-ordinal"),
+        pytest.param(f"{_pair('§10-17', 'ledd', 4, 5)};;", id="trailing-separator"),
+        pytest.param(f"{BVL}/§10-17/ledd/4 ;; {BVL}/§10-17/ledd/5", id="spaced-separator"),
+        pytest.param(f"{BVL}/kap10;;{BVL}/kap11", id="chapter"),
+        pytest.param(f"{BVL}/§10-17/ledd/1/bokstav/d;;{BVL}/§10-17/ledd/1/bokstav/e", id="bokstav"),
+        pytest.param(f"{BVL}/§10-17/bokstav/4;;{BVL}/§10-17/bokstav/5", id="bokstav-unit"),
+    ],
+)
+def test_a_malformed_address_supplies_nothing(move_part: str) -> None:
+    assert _renumber(_move(SHIFT_LEDD, move_part)).address.section is None

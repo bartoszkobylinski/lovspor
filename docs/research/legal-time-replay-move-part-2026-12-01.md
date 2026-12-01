@@ -4,7 +4,7 @@ This note covers one target defect. A relative renumbering whose prose names no 
 
 Lovdata's markup around such a sentence carries a structured address. The engine already reads the same markup family's `data-change-part` as an address, under the header proof of #872. `data-move-part` was not read. This change reads it and lets it supply the missing section of such a renumbering, and nothing else.
 
-The change **moves two operations from "target unknown" to a named section**. No operation is added or dropped, and none changes act, kind, instruction or payload. In the barnevernsloven ladder one act-level problem leaves every state. That operation becomes a provision-level problem of § 10-17, because its commencement ("Kongen bestemmer") is still unresolved. No date, verdict, applied count or verification count changed.
+The change **moves two operations from "target unknown" to a named section**. No operation is added or dropped, and none changes act, kind, instruction or payload. In the barnevernsloven ladder (research-only, non-pinned 2026 archive `138fa4e0…`) one act-level problem leaves every state. That operation becomes a provision-level problem of § 10-17, because its commencement ("Kongen bestemmer") is still unresolved. No date, verdict, applied count or verification count changed.
 
 Nothing is served, published or written into `lovverk`. The MCP, API and public JSON surfaces are untouched. No ADR changed.
 
@@ -37,32 +37,39 @@ The blocking element, verbatim from the member:
 2. its prose is a ledd/punktum shift (`instructions._shift`) that names no section and renumbers exactly one unit;
 3. `data-move-part` holds exactly one pair, and the pair is exactly `lov/<id>/§<key>/<unit>/<n>` at both ends. Both ends share one act, one section in `data-name` key form, and one unit, `ledd` or `setning`;
 4. the unit equals the prose's (`ledd` → `ledd`, `punktum` → `setning`), and the two numbers equal the prose's ordinals. The ordinal table is the engine's own, so Bokmål and Nynorsk forms both count (`annet`/`andre`, `fyrste`, `Noverande`, `Tidlegare`);
-5. the address's act passes `attribution.identified`, the header proof a `data-change-part` act passes (#872). It must also **equal** the act the operation already has.
+5. the address's act **equals** the act the operation already has. That act was bound by the existing header-proof path (a canonical or proven intro, and `attribution.identified` for a `data-change-part`, #872). So the guard is this equality: an address never attributes anything by itself. `attribution.identified` is not called on the address. For a full `lov/YYYY-MM-DD-N` refid it returns its input, so it would add nothing. For a date-only refid, equality with an already proven date-only act implies the same proof.
 
 The address supplies a section and nothing else:
 - it never attributes an unattributed operation;
 - it never overrides a section the prose names;
 - it is read for no other operation kind. A section renumbering (`Nåværende § 5 blir § 6.`), a list item or a chapter keeps today's reading.
 
-Absorption runs after the reader, as before. An absorbed renumbering keeps its predecessor's section, whatever the address says. In both archives, no absorbed operation's address disagrees with its absorbed section (§ 3).
+Absorption runs after the reader, as before. When the address agrees with the section absorption would assign, absorption proceeds unchanged. When they **conflict** (address § X, predecessor § Y, and the predecessor implies the shift), neither wins (`instructions._conflicts`):
+- the renumbering keeps no section, as on main before absorption;
+- it is not absorbed;
+- the predecessor is not converted to an insertion.
+
+In both archives, no absorbed operation's address disagrees with its absorbed section (§ 3), so the conflict path changes no measured operation.
 
 To stay under the 700-line file ratchet, `instructions.py` moved `_clause_like` and its two patterns, unchanged, to `attribution.clause_like` / `attribution.OPENS_PAYLOAD`. The new rule lives in its own module, `move_part.py`.
 
 ## 2. Red first
 
-`tests/unit/test_legaltime_move_part.py`, 37 tests. They use inline synthetic laws, plus the three renumbering elements copied verbatim from the member (no raw XML file is added).
+`tests/unit/test_legaltime_move_part.py`, 48 tests. They use inline synthetic laws, plus the three renumbering elements copied verbatim from the member (no raw XML file is added).
 
 | | main `48a2337c` | branch |
 |---|---|---|
 | positives (stamp ×2, § 10-17 ×2, siblings alone ×2, Nynorsk/Bokmål ×4, lettered §, date-only proven act) | 12 failed | 12 passed |
-| pins (§ 8-3 and § 3-2 siblings keep their absorbed reading; absorption still decides) | passed | passed |
+| pins (§ 8-3 and § 3-2 siblings keep their absorbed reading; absorption in the same section still decides; an address beside a predecessor that implies nothing is kept) | passed / n/a | passed |
+| conflict: address § 10-17 against an absorbing § 8-3 predecessor (insertion, and an implied insertion from `replace_ledd`) | not applicable on main; 2 failed at the first branch commit `ab4e4c67` (absorbed to § 8-3) | 2 passed (no section, not absorbed, predecessor unconverted) |
+| malformed attribute: empty, `;;` alone, non-integer ordinal, trailing `;;`, spaced `;;`, chapter, bokstav path, bokstav unit | passed | passed |
 | negatives: ordinal mismatch (old, new), unit mismatch, cross-section, cross-act, cross-unit, no pair, three ends, a deeper path (`ledd/2/setning/4`), a chapter address, a non-key section, a regulation; two pairs, two identical pairs, a prose range against one pair; an unproven date-only act, an act other than the operation's, an unattributed operation; a prose-named section; a section renumbering; a non-renumber operation; a sectioned repeal | passed (nothing is supplied today) | passed |
 
 The legaltime unit suite (`pytest tests/unit -k "legaltime or legal_time"`, nice 10): 1782 passed.
 
 ## 3. Audit: every operation of the 12 acts' amenders, before and after
 
-The scope is the amenders of the eight phase-4B acts and the four pilots, in both archives. Every law member whose header lists one of the twelve acts was dumped per operation (kind, act, address, instruction, payload) by both versions. The dump tool is `scripts/legal_time_parse_diff.py`, copied unchanged from `origin/fix/legaltime-payload-paragraph-split` at `e3af6ff4`. It is not committed with this branch.
+The scope is the amenders of the eight phase-4B acts and the four pilots, in both archives. Every law member whose header lists one of the twelve acts was dumped per operation (kind, act, address, instruction, payload) by both versions. The counts below were measured with `scripts/legal_time_parse_diff.py` from PR #1085 (commit `e3af6ff4`, branch `fix/legaltime-payload-paragraph-split`), copied unchanged and run from a scratchpad. It is not committed with this branch; the script lands in the repository with #1085. They were re-measured after the conflict rule (§ 1): the dumps, the barnevernsloven report (apart from `replay_version`) and the move-part audit came out byte-identical.
 
 | archive | members | operations | changed | dump sha256 before / after |
 |---|---|---|---|---|
@@ -143,5 +150,5 @@ So the operation is now placed but still undated. The member's commencement is "
 - **Prose that names a section in a shape the shift grammar does not read** ("Nåværende § 2-1 tredje … ledd blir …", 5 cases). The prose does name a section, so the address must not supply one. The fix belongs in the prose grammar, where the section would be read from the sentence itself.
 - **Renumberings that carry a payload** ("… blir nytt tredje ledd og skal lyde:") and three-item lists stay outside the shift grammar.
 - **Section, chapter and list-item renumberings** with `data-move-part` (`§90a;;§90g`, `kapVIII;;kapXI`, `bokstav/c;;bokstav/d`) are out of scope: the address is read for no other kind.
-- **Absorption against the address**: absorption still wins. No disagreement exists in either archive today, but none is detected if one appears.
+- **Absorption against the address**: a conflict leaves the renumbering without a section (fail closed). No conflict exists in either archive today.
 - The 2026 numbers rest on a non-pinned archive and a non-pinned oracle. They are research-only until a pinned 2026 copy is restored and the measurement is repeated against it.
