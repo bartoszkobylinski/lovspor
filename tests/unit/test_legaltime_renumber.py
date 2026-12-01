@@ -450,3 +450,60 @@ def test_renumbering_count_messages_name_what_is_missing() -> None:
     assert working.apply_renumber(listed) == "renumbering names punktum 2, the ledd has 0"
     garbled = missing.model_copy(update={"instruction": "i"})
     assert working.apply_renumber(garbled) == "renumbering sentence no longer parses"
+
+
+# ---------------------------------------------------------------- plural ``nye`` (#861, 2026-12-01)
+
+
+def test_plural_nye_shift_is_read_like_nytt() -> None:
+    shift = _shift("Nåværende fjerde til sjette ledd blir nye femte til sjuende ledd.")
+    assert shift is not None and shift.pairs == ((4, 5), (5, 6), (6, 7))
+    nynorsk = _shift("Noverande første og andre ledd blir nye tredje og fjerde ledd.")
+    assert nynorsk is not None and nynorsk.pairs == ((1, 3), (2, 4))
+
+
+def test_plural_nye_shift_after_an_insertion_is_absorbed_and_applied() -> None:
+    articles = (
+        _instruction("§ 1 nytt første ledd skal lyde:"),
+        _text("Nytt."),
+        _instruction("Nåværende første til annet ledd blir nye annet til tredje ledd."),
+    )
+    ops = _ops(*articles)
+    assert [op.kind for op in ops] == ["insert_ledd", "renumber"]
+    assert ops[1].absorbed_by == ops[0].id and ops[1].address == Address(section="§1")
+    state = _state(*articles)
+    assert state.unresolved == () and _ledd(state, "§1")[0] == "Nytt."
+
+
+def test_nynorsk_plural_nye_shift_after_a_two_ledd_insertion_is_absorbed() -> None:
+    ops = _ops(
+        _instruction("§ 1 nye første og andre ledd skal lyde:"),
+        _text("Ett."),
+        _text("To."),
+        _instruction("Noverande første og andre ledd blir nye tredje og fjerde ledd."),
+    )
+    assert ops[1].absorbed_by == ops[0].id
+
+
+def test_plural_nye_shift_the_insertion_did_not_cause_stays_unresolved() -> None:
+    articles = (
+        _instruction("§ 1 nytt annet ledd skal lyde:"),
+        _text("Nytt."),
+        _instruction("Nåværende annet og tredje ledd blir nye fjerde og femte ledd."),
+    )
+    ops = _ops(*articles)
+    assert ops[1].absorbed_by is None
+    assert [problem for _, problem in _state(*articles).unresolved] == [
+        "renumbering not implied by the operation before it"
+    ]
+
+
+def test_plural_nye_shift_in_another_provision_is_not_absorbed() -> None:
+    articles = (
+        _instruction("§ 1 nytt annet ledd skal lyde:"),
+        _text("Nytt."),
+        _instruction("§ 3 nåværende annet og tredje ledd blir nye tredje og fjerde ledd."),
+    )
+    ops = _ops(*articles)
+    assert ops[1].absorbed_by is None
+    assert len(_state(*articles).unresolved) == 1

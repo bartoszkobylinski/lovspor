@@ -583,10 +583,11 @@ def _operation(
     )  # fmt: skip
 
 
-_SPAN = rf"(?P<a>{_ORD})(?:\s+(?P<j>og|til)\s+(?:nytt\s+|ny\s+)?(?P<b>{_ORD}))?"
+_RENUMBERED = r"(?:nytt\s+|nye\s+|ny\s+)?"  # plural ``nye`` reads like ``nytt`` (#861)
+_SPAN = rf"(?P<a>{_ORD})(?:\s+(?P<j>og|til)\s+{_RENUMBERED}(?P<b>{_ORD}))?"
 _RENUMBER_SHIFT = re.compile(
     rf"^(?:(?P<sec>{_SEC})\s+)?(?:Nåværende|Noverande|Gjeldende|Tidlegare|Tidligere|nåværende|noverande|tidlegare|tidligere)\s+"
-    rf"{_SPAN}\s+(?P<unit>ledd|punktum)\s+blir\s+(?:nytt\s+|ny\s+)?"
+    rf"{_SPAN}\s+(?P<unit>ledd|punktum)\s+blir\s+{_RENUMBERED}"
     rf"{_SPAN.replace('?P<a>', '?P<c>').replace('?P<j>', '?P<k>').replace('?P<b>', '?P<d>')}"
     r"\s+(?P<unit2>ledd|punktum)\.?$"
 )
