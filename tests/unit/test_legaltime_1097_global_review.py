@@ -11,7 +11,7 @@ from datetime import date
 
 import pytest
 
-from lovspor.legaltime import global_apply
+from lovspor.legaltime import global_scope
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.global_terms import lists_act, read_terms
@@ -255,7 +255,7 @@ def test_a_combining_mark_after_the_term_refuses() -> None:
 
 
 def test_a_text_not_in_nfc_where_a_term_occurs_refuses() -> None:
-    decomposed = "Gjeld frittstånde skoler og friskolelova."  # å as a + ring
+    decomposed = "Gjeld frittsta\u030aende skoler og friskolelova."  # å as a + ring
     state = _state(
         _amender(REPLACEMENT), baseline=_act(("§13-2", "Plikt", S13_2), ("§15-8", "S", decomposed))
     )
@@ -264,7 +264,7 @@ def test_a_text_not_in_nfc_where_a_term_occurs_refuses() -> None:
 
 
 def test_terms_are_read_in_nfc() -> None:
-    head = "I følgende lover skal «frittstånde skoler» erstattes med «private skolar»"
+    head = "I følgende lover skal «frittsta\u030aende skoler» erstattes med «private skolar»"
     assert read_terms(head) == (("frittstående skoler", "private skolar"),)
 
 
@@ -343,5 +343,5 @@ def test_once_applied_the_decided_operation_clears_the_problem() -> None:
 
 
 def test_the_outside_text_of_a_plain_act_is_its_title_only() -> None:
-    assert global_apply.outside_text(BASE) == ("Lov om barnevern",)
+    assert global_scope.outside_text(BASE) == ("Lov om barnevern",)
     assert S1  # BASE's sections are inside, never outside

@@ -27,6 +27,7 @@ from lovspor.legaltime.baseline import (
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
 from lovspor.legaltime.global_apply import candidates, replace_globally, touches_flagged
+from lovspor.legaltime.global_scope import outside_text
 from lovspor.legaltime.instructions import Address, Operation, _shift
 from lovspor.legaltime.term_places import _locations, _replace_words
 from lovspor.legaltime.text import section_sort_key, split_sentences
@@ -126,6 +127,7 @@ class _Working:
         }
         self.done: set[str] = set()  # ids of operations that applied, for absorbed renumberings
         self.hits: dict[str, tuple[str, ...]] = {}  # replace_globally: the sections replaced
+        self.outside = outside_text(baseline)  # replace_globally: the act's text no section holds
 
     def unit_state(self, key: str, chapter: str | None, parts: tuple[str, ...]) -> UnitState:
         """The section's commencement at D; without a commencement every unit is in force."""
@@ -369,7 +371,7 @@ class _Working:
         return 0 if isinstance(found, str) else len(found[2])
 
     def apply_replace_globally(self, op: Operation) -> str | None:
-        return replace_globally(self.map, op, self.hits)
+        return replace_globally(self.map, op, self.hits, self.outside)
 
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"

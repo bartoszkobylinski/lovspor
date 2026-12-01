@@ -7,9 +7,15 @@ other form (an inflection not itself listed, another case, inside a longer word)
 quotation, in a heading (headings are not edited), where two listed terms overlap, where the
 markup and the text disagree on the number of places, or when no place is found at all. The
 sections replaced are recorded per operation, so each one is attributed to it.
+
+Review 1 of #1105 widened the refusals: a term outside the sections (``global_scope``), a
+compound joined by a slash or any Unicode dash, a combining mark after the term, a ledd whose
+text is not in NFC where a term occurs, and a term inside straight, curly or low-high quotes
+as well as «…».
 """
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from itertools import pairwise
 from typing import Protocol
@@ -23,6 +29,12 @@ Span = tuple[int, int, str]  # start, end, the new term
 Swapped = tuple[str, int] | str  # (new value, places) or the reason for refusing
 
 NONE_FOUND = "no listed term occurs in the act"
+OUTSIDE = "a listed term occurs outside the sections (title, heading, preamble or note)"
+_JOIN = (
+    r"\w/\-\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d"  # slash, hyphens and dashes
+    r"\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f"  # combining marks
+)
+_QUOTES = (("«", "»"), ("\u201c", "\u201d"), ("\u2018", "\u2019"), ("\u201e", "\u201c"))
 _TAG = re.compile(r"(<[^>]*>)")
 
 
@@ -36,7 +48,7 @@ class Held(Protocol):
 
 
 def _token(term: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])")
+    return re.compile(rf"(?<![{_JOIN}]){re.escape(term)}(?![{_JOIN}])")
 
 
 def _spans(text: str, terms: Terms) -> list[Span]:
@@ -53,8 +65,23 @@ def _flaw(text: str, terms: Terms, spans: list[Span]) -> str | None:
         for m in re.finditer(re.escape(old), text, re.I):
             if not any(s <= m.start() and m.end() <= e for s, e, _ in spans):
                 return f"«{old}» occurs in a form other than the exact term"
-    if any(text[:s].count("«") > text[:s].count("»") for s, _, _ in spans):
+    return None
+
+
+def _quoted(before: str) -> bool:
+    """An opening mark before the place is not closed (fail closed: „…“ counts “ twice)."""
+    if before.count('"') % 2:
+        return True
+    return any(before.count(start) > before.count(end) for start, end in _QUOTES)
+
+
+def _text_flaw(text: str, terms: Terms) -> str | None:
+    """What only the plain text can show: a quotation around a place, or a form not in NFC."""
+    if any(_quoted(text[:start]) for start, _, _ in _spans(text, terms)):
         return "a listed term occurs inside a quotation"
+    composed = unicodedata.normalize("NFC", text)
+    if composed != text and _mentions(composed, terms):
+        return "a ledd holding a listed term is not in NFC"
     return None
 
 
@@ -84,6 +111,9 @@ def _swap_markup(xml: str, terms: Terms) -> Swapped:
 
 
 def _ledd(ledd: Ledd, terms: Terms) -> tuple[Ledd, int] | str:
+    flaw = _text_flaw(ledd.text, terms)
+    if flaw is not None:
+        return flaw
     text, xml = _swap(ledd.text, terms), _swap_markup(ledd.xml, terms)
     if isinstance(text, str):
         return text
@@ -112,9 +142,17 @@ def _section(held: Held, terms: Terms) -> tuple[list[Ledd], int] | str:
 
 
 def replace_globally(
-    sections: Mapping[str, Held], op: Operation, hits: dict[str, tuple[str, ...]]
+    sections: Mapping[str, Held],
+    op: Operation,
+    hits: dict[str, tuple[str, ...]],
+    outside: tuple[str, ...],
 ) -> str | None:
-    """Replace every place or none; record the sections replaced under ``op.id`` in ``hits``."""
+    """Replace every place or none; record the sections replaced under ``op.id`` in ``hits``.
+
+    ``outside`` is the act's text that is no section's (``global_scope.outside_text``).
+    """
+    if any(_mentions(text, op.terms) for text in outside):
+        return OUTSIDE
     edits: dict[str, list[Ledd]] = {}
     for key, held in sections.items():
         if held.repealed:

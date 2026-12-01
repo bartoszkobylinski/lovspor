@@ -10,7 +10,9 @@ such operations is still owed, with its own reason.
 - A global word replacement across a list of acts (``silence_listing``) whose list may name
   the act. When ``global_terms`` reads it as an operation for the act (owner ruling
   2026-12-01), the problem is cleared in a state where that operation applied, or is still in
-  the future; in every other state (refused, withheld, pending, unresolved) it stays.
+  the future and its timing is known by the state's date (review 1 of #1105: a future date
+  stated only later proves nothing yet); in every other state (refused, withheld, pending,
+  unresolved) it stays.
 - Every instruction-shaped node of the member that is no operation's source and not provably
   payload, whatever act it names: the engine does not know it is not this act's. A source
   that names the act but whose operations went to other acts is owed too. Provably
@@ -78,6 +80,7 @@ class Silence(Frozen):
     problem: str
     known_from: date | None
     cleared_by: str | None = None  # the operation whose application settles the problem
+    cleared_from: date | None = None  # when that operation's timing was first known
 
 
 def position(op_id: str) -> Position | None:
@@ -227,23 +230,42 @@ def silences(act: str, amenders: tuple[Document, ...], read: list[Event]) -> lis
     those naming no act.
     """
     speaking = {event.member for event in read}
+    timings = {event.operation.id: event.timing.known_from for event in read}
     found: list[Silence] = []
     for document in amenders:
         member = _Member(document, act)
         debts = member.debts()
         if not debts and document.member not in speaking:
             debts = [member.silent()]
-        found.extend(debts)
+        found.extend(_timed(debt, timings) for debt in debts)
     return found
+
+
+def _timed(debt: Silence, timings: dict[str, date | None]) -> Silence:
+    """The debt with its clearing operation's known-from day; uncleared if no event is read."""
+    if debt.cleared_by is None:
+        return debt
+    if debt.cleared_by not in timings:
+        return debt.model_copy(update={"cleared_by": None})
+    return debt.model_copy(update={"cleared_from": timings[debt.cleared_by]})
+
+
+def _settled(debt: Silence, state: ReplayState) -> bool:
+    """Its operation applied at D, or is future at D with a timing known by D."""
+    if debt.cleared_by is None:
+        return False
+    if debt.cleared_by in state.applied:
+        return True
+    known = debt.cleared_from is None or debt.cleared_from <= state.at
+    return known and debt.cleared_by in state.future
 
 
 def blanket(state: ReplayState, owed: list[Silence]) -> ReplayState:
     """The state with every problem known by its date added to its act-level problems."""
-    settled = {*state.applied, *state.future}
     extra = tuple(
         s.problem
         for s in owed
-        if (s.known_from is None or s.known_from <= state.at) and s.cleared_by not in settled
+        if (s.known_from is None or s.known_from <= state.at) and not _settled(s, state)
     )
     if not extra:
         return state
