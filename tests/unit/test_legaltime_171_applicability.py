@@ -106,6 +106,23 @@ def test_each_listed_shape_is_an_applicability_statement_on_the_units_it_names(
         "nr. 4 om arbeidervern og arbeidsmiljø m.v. § 61 nr. 4.",
         "§ 5 får ikke anvendelse overfor saker etter lov 4. februar 1977 nr. 4.",
         "§ 5 gjelder fra 1. juli 2012 for saker etter § 6.",
+        # a second, dated clause after the listed shape: it must still date (review of #1095)
+        "For personer som er ansatt før 1. juli 2024, trer § 3 i kraft 1. januar 2010 og "
+        "kapittel 7 trer i kraft 1. juli 2012.",
+        "For personer som er ansatt før 1. juli 2024, trer § 3 i kraft 1. januar 2010, "
+        "mens kapittel 7 trer i kraft straks.",
+        "For personer som er ansatt, kapittel 7 trer i kraft 1. juli 2012, trer § 3 i kraft "
+        "1. januar 2010.",
+        "§ 5 får ikke anvendelse for saker om X, og kapittel 3 trer i kraft 1. juli 2010.",
+        "§ 5 får ikke anvendelse for saker om X, og loven trer i kraft straks.",
+        "§ 5 får ikke anvendelse for saker som er anlagt før 2010.",
+        "§ 5 gjelder fra 1. juli 2012 for kommunene og loven trer i kraft straks.",
+        "§ 5 gjelder fra 1. juli 2012 for kommunene og loven gjelder fra samme dag.",
+        # a universal class is no condition: the sentence dates as before
+        "§ 5 gjelder fra 1. juli 2012 for alle.",
+        "§ 5 gjelder fra 1. juli 2012 for hele riket.",
+        "§ 5 gjelder fra 1. juli 2012 for samtlige kommuner.",
+        "§ 5 gjelder fra 1. juli 2012 for enhver.",
         # units the unit grammar cannot read
         "Kapittel IV gjelder fra 1. juli 2012 for utenlandske treslag.",
         "Bestemmelsen gjelder fra 1. juli 2012 for utenlandske treslag.",
@@ -213,6 +230,9 @@ def test_d6_unchanged_a_later_applicability_statement_replaces_no_earlier_date()
     [
         "Kapittel 15 gjelder bare for statlige virksomheter fra 1. januar 2025.",
         "For arbeidstakere i staten trer kapittel 15 i kraft 1. januar 2025.",
+        "For personer som er ansatt før 1. juli 2024, trer § 2-1 i kraft 1. januar 2010 og "
+        "kapittel 15 trer i kraft 1. juli 2012.",
+        "§ 2-1 får ikke anvendelse for saker om X, og kapittel 15 trer i kraft 1. juli 2010.",
     ],
 )
 def test_an_unlisted_condition_still_unsettles_every_unit_it_could_reach(sentence: str) -> None:
@@ -226,6 +246,15 @@ def test_a_fact_in_an_unreadable_decision_is_kept_and_the_decision_still_unsettl
     commencement = baseline_commencement(_act(), (decision,), [])
     assert (commencement.default.status, commencement.default.reason) == ("unresolved", OUTSIDE)
     assert [f.unit for f in commencement.applicability] == [Unit(chapter="kap15")]
+
+
+def test_a_universal_class_still_dates_the_units_it_names() -> None:
+    commencement = baseline_commencement(
+        _act(), (_later("§ 2-1 gjelder fra 1. juli 2023 for alle."),), []
+    )
+    section = next(e.timing for e in commencement.units if e.unit == Unit(section="§2-1"))
+    assert (section.status, section.effective) == ("dated", date(2023, 7, 1))
+    assert commencement.applicability == ()
 
 
 def test_an_applicability_only_decision_is_not_one_that_names_nothing() -> None:
