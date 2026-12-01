@@ -27,18 +27,13 @@ from lovspor.legaltime.baseline import (
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
 from lovspor.legaltime.instructions import Address, Operation, _shift
-from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
+from lovspor.legaltime.term_places import _locations, _replace_words
+from lovspor.legaltime.text import section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
 ProvisionStatus = Literal["replayed", "unresolved"]
 StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
-_SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
-_LEDD_REF = re.compile(
-    rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
-    re.I,
-)
-_ORDINAL_WORD = re.compile(ORDINAL_ALT, re.I)
 _LIST_MARKUP = re.compile(r"<(?:ul|ol)\b")
 
 
@@ -373,44 +368,6 @@ class _Working:
 
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"
-
-
-def _locations(text: str) -> list[tuple[str, frozenset[int]]]:
-    """``§ 14 andre ledd tredje punktum og sjette ledd, § 15`` → [(§14, {2, 6}), (§15, {})]."""
-    places: list[tuple[str, frozenset[int]]] = []
-    chunks = list(_SECTION_REF.finditer(text))
-    for index, match in enumerate(chunks):
-        tail = text[match.end() : chunks[index + 1].start() if index + 1 < len(chunks) else None]
-        ledd = frozenset(n for phrase in _LEDD_REF.findall(tail) for n in _ledd_numbers(phrase))
-        places.append((f"§{match.group(1).replace(' ', '')}{match.group(2) or ''}", ledd))
-    return places
-
-
-def _ledd_numbers(phrase: str) -> list[int]:
-    """``tredje og fjerde`` → [3, 4]; ``andre til femte`` → [2, 3, 4, 5]."""
-    numbers = [n for word in _ORDINAL_WORD.findall(phrase) if (n := ordinal(word)) is not None]
-    bounds = 2  # "andre til femte" names the two ends of a range
-    if " til " in phrase and len(numbers) == bounds:
-        return list(range(numbers[0], numbers[1] + 1))
-    return numbers
-
-
-def _word_pattern(word: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\wæøåÆØÅ]){re.escape(word)}(?![\wæøåÆØÅ])")
-
-
-def _replace_words(value: str, old: str, new: str) -> str:
-    """Whole-word replacement of ``old`` and its capitalised form, outside markup tags."""
-    pairs = ((old, new), (old[:1].upper() + old[1:], new[:1].upper() + new[1:]))
-    pieces = re.split(r"(<[^>]*>)", value)
-    for index, piece in enumerate(pieces):
-        if piece.startswith("<"):
-            continue
-        replaced = piece
-        for before, after in pairs:
-            replaced = _word_pattern(before).sub(after, replaced)
-        pieces[index] = replaced
-    return "".join(pieces)
 
 
 def _substitute(provision: _Provision, ledd: frozenset[int], terms: tuple[str, str]) -> bool:

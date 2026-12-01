@@ -19,7 +19,7 @@ import typer
 from lxml import etree
 from pytest_httpx import HTTPXMock
 
-from lovspor.legaltime import commencement, instructions, replay, run, scopes, verify
+from lovspor.legaltime import commencement, instructions, replay, run, scopes, term_places, verify
 from lovspor.legaltime.archive import (
     INDEX_VERSION,
     _cached_index,
@@ -636,8 +636,8 @@ def test_replace_words_capitalisation_and_markup() -> None:
         replay._replace_words('<a href="fylkesmannen">fylkesmannen</a>', "fylkesmannen", "x")
         == '<a href="fylkesmannen">x</a>'
     )
-    assert replay._ledd_numbers("andre til femte") == [2, 3, 4, 5]
-    assert replay._ledd_numbers("andre til femte og sjette") == [2, 5, 6]
+    assert term_places._ledd_numbers("andre til femte") == [2, 3, 4, 5]
+    assert term_places._ledd_numbers("andre til femte og sjette") == [2, 5, 6]
     assert replay._sentence_slice(Address(), 3) == (1, 1)
     assert replay._sentence_slice(Address(last_punktum=True), 3) == (3, 3)
     assert replay._sentence_slice(Address(punktum=2, punktum_end=3), 5) == (2, 3)
