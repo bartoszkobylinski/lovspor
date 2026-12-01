@@ -94,9 +94,14 @@ The verdicts keep naming `github_enforces_what_its_api_reports`, now beside
 `tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`.
 
 What the installation-scope run does **not** show:
-- that following `rel="next"` yields the rest of the repositories, because
-  the scope probe never fetches page 2. The suspension gate's
-  `_all_repositories` does follow it, but that gate has not run live;
+- that following `rel="next"` yields the rest of the repositories. The
+  installation-scope probe did not fetch page 2. The suspension guard
+  (`_all_repositories`) ran live in the suspension run with `per_page=100`
+  and listed both repositories on page 1, so it had no next page to follow.
+  Before that run, a separate read-only dry run of the suspension guard,
+  with `per_page=1`, followed `rel="next"` to page 2 and succeeded. That dry
+  run is not part of the committed evidence: no committed JSON file records
+  a page-2 request (the `page=2` URL appears only inside a `Link` header);
 - completeness for a larger installation: only two repositories were
   tested, so the `per_page=100` listing fits on one page;
 - repeatability: it is one live execution;
