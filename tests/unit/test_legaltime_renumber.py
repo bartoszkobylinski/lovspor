@@ -507,3 +507,21 @@ def test_plural_nye_shift_in_another_provision_is_not_absorbed() -> None:
     ops = _ops(*articles)
     assert ops[1].absorbed_by is None
     assert len(_state(*articles).unresolved) == 1
+
+
+def test_plural_nye_shift_with_mismatched_unit_or_count_is_not_a_shift() -> None:
+    unit = "Nåværende første til annet ledd blir nye annet til tredje punktum."
+    assert _shift(unit) is None
+    assert _shift("Nåværende annet og tredje ledd blir nye fjerde ledd.") is None
+    ops = _ops(_instruction("§ 1 nytt første ledd skal lyde:"), _text("Nytt."), _instruction(unit))
+    assert ops[1].absorbed_by is None
+
+
+def test_plural_nye_shift_turns_a_replacement_into_an_insertion() -> None:
+    ops = _ops(
+        _instruction("§ 1 første ledd skal lyde:"),
+        _text("Nytt første."),
+        _instruction("Nåværende første til annet ledd blir nye annet til tredje ledd."),
+    )
+    assert [op.kind for op in ops] == ["insert_ledd", "renumber"]
+    assert ops[1].absorbed_by == ops[0].id
