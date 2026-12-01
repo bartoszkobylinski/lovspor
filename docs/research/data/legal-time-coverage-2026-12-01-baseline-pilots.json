@@ -1,0 +1,835 @@
+{
+ "arveloven": {
+  "act": "lov/2019-06-14-21",
+  "archives": [
+   {
+    "archive": "lovtidend-avd1-2001-2025.tar.bz2",
+    "sha256": "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+   },
+   {
+    "archive": "lovtidend-avd1-2026.tar.bz2",
+    "sha256": "1480f07f44a92366d91010b1e45b66e3b889edbee50fca833f6a1866ccabf883"
+   }
+  ],
+  "baseline": {
+   "effective": "2021-01-01",
+   "reason": "",
+   "status": "dated"
+  },
+  "commencement": {
+   "default": {
+    "effective": "2021-01-01",
+    "known_from": "2020-03-02",
+    "reason": "",
+    "status": "dated"
+   },
+   "default_proofs": [
+    "forskrift/2020-02-28-200"
+   ],
+   "units": []
+  },
+  "end_state": {
+   "act_level_reasons": {},
+   "at": "2026-11-06",
+   "buckets": {
+    "act_level_problems": 0,
+    "applied": 19,
+    "future": 3,
+    "pending": 0,
+    "unresolved": 0,
+    "withheld": 0
+   },
+   "status": "replayed",
+   "unresolved_reasons": {}
+  },
+  "events": 22,
+  "kinds": {
+   "insert_ledd": 4,
+   "insert_punktum": 3,
+   "insert_section": 2,
+   "move_ledd": 1,
+   "renumber": 2,
+   "replace_ledd": 1,
+   "replace_punktum": 4,
+   "replace_section": 2,
+   "substitute_term": 3
+  },
+  "ladder": [
+   {
+    "act_level_problems": 0,
+    "applied": 0,
+    "at": "2020-12-31",
+    "future": 16,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "not_yet_in_force",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 6
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 6,
+    "at": "2021-01-01",
+    "future": 16,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 7,
+    "at": "2021-06-01",
+    "future": 15,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 8,
+    "at": "2022-01-01",
+    "future": 14,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 19,
+    "at": "2023-10-01",
+    "future": 3,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 19,
+    "at": "2026-11-06",
+    "future": 3,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   }
+  ],
+  "members": {
+   "amending": 6,
+   "decision": 6,
+   "enacting": 1
+  },
+  "replay_version": "legaltime-replay-9",
+  "timing": {
+   "dated": 22
+  },
+  "timing_reasons": {},
+  "unattributed_operations": 0,
+  "unsupported_instructions": {},
+  "verification": {
+   "counts": {
+    "editorial_omission": 1,
+    "exact_normalized": 127,
+    "exact_raw": 55
+   },
+   "counts_before_blanket": null,
+   "ledd_counts": {
+    "ledd_not_in_force": 0,
+    "ledd_proven": 464,
+    "oracle_ledd": 464
+   },
+   "ledd_proven": "464 of 464",
+   "notes_without_replay_event": 2,
+   "replay_events_without_note": 0,
+   "sections_proven": "183 of 183",
+   "sections_proven_before_blanket": null,
+   "text_differs": []
+  }
+ },
+ "barnevernsloven": {
+  "act": "lov/2021-06-18-97",
+  "archives": [
+   {
+    "archive": "lovtidend-avd1-2001-2025.tar.bz2",
+    "sha256": "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+   },
+   {
+    "archive": "lovtidend-avd1-2026.tar.bz2",
+    "sha256": "1480f07f44a92366d91010b1e45b66e3b889edbee50fca833f6a1866ccabf883"
+   }
+  ],
+  "baseline": {
+   "effective": "2023-01-01",
+   "reason": "",
+   "status": "dated"
+  },
+  "commencement": {
+   "default": {
+    "effective": "2023-01-01",
+    "known_from": "2022-10-14",
+    "reason": "",
+    "status": "dated"
+   },
+   "default_proofs": [
+    "forskrift/2022-10-14-1739"
+   ],
+   "units": [
+    {
+     "effective": null,
+     "part": null,
+     "proofs": [
+      "lov/2021-06-18-97",
+      "forskrift/2022-10-14-1739"
+     ],
+     "reason": "",
+     "status": "pending",
+     "unit": "§2-6"
+    },
+    {
+     "effective": "2023-07-01",
+     "part": null,
+     "proofs": [
+      "forskrift/2022-10-14-1739",
+      "forskrift/2022-10-14-1739"
+     ],
+     "reason": "",
+     "status": "dated",
+     "unit": "§15-7 ledd 4"
+    }
+   ]
+  },
+  "end_state": {
+   "act_level_reasons": {
+    "renumbering not implied by the operation before it": 3,
+    "target unknown, commencement commencement sentence outside the grammar": 3,
+    "unattributed operation, act unknown (lti/2025/nl-20250425-012.xml); co": 2,
+    "unsupported instruction": 7
+   },
+   "at": "2026-11-06",
+   "buckets": {
+    "act_level_problems": 15,
+    "applied": 101,
+    "future": 15,
+    "pending": 3,
+    "unresolved": 66,
+    "withheld": 0
+   },
+   "status": "replayed",
+   "unresolved_reasons": {
+    "commencement sentence outside the grammar": 45,
+    "partial decision outside the grammar": 3,
+    "punktum 2-2": 1,
+    "renumbering not implied by the operation before it": 3,
+    "target ledd range does not exist": 1,
+    "target provision missing or no heading text": 5,
+    "term not found in ['§6-1', '§6-2']": 1,
+    "unsupported instruction": 7
+   }
+  },
+  "events": 185,
+  "kinds": {
+   "insert_ledd": 10,
+   "insert_punktum": 4,
+   "insert_section": 18,
+   "renumber": 10,
+   "repeal_ledd": 1,
+   "replace_bokstav": 14,
+   "replace_heading": 8,
+   "replace_ledd": 53,
+   "replace_punktum": 45,
+   "replace_section": 12,
+   "substitute_term": 1,
+   "unsupported": 9
+  },
+  "ladder": [
+   {
+    "act_level_problems": 3,
+    "applied": 0,
+    "at": "2022-12-31",
+    "future": 119,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "not_yet_in_force",
+    "unresolved": 48,
+    "unresolved_commencement": 0,
+    "withheld": 15
+   },
+   {
+    "act_level_problems": 4,
+    "applied": 13,
+    "at": "2023-01-01",
+    "future": 119,
+    "ledd_not_in_force": {
+     "§15-7": [
+      4
+     ]
+    },
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 50,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 4,
+    "applied": 14,
+    "at": "2023-06-30",
+    "future": 117,
+    "ledd_not_in_force": {
+     "§15-7": [
+      4
+     ]
+    },
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 51,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 4,
+    "applied": 14,
+    "at": "2023-07-01",
+    "future": 117,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 51,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 6,
+    "applied": 20,
+    "at": "2024-01-01",
+    "future": 109,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 53,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 15,
+    "applied": 101,
+    "at": "2026-11-06",
+    "future": 15,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 3,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 66,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   }
+  ],
+  "members": {
+   "amending": 18,
+   "decision": 23,
+   "enacting": 1
+  },
+  "replay_version": "legaltime-replay-9",
+  "timing": {
+   "dated": 134,
+   "pending": 3,
+   "unresolved": 48
+  },
+  "timing_reasons": {
+   "commencement sentence outside the grammar": 45,
+   "partial decision outside the grammar": 3
+  },
+  "unattributed_operations": 2,
+  "unsupported_instructions": {
+   "I § 18-2 nr. 16 skal endringen i lov 29. april 2005 nr. 20 om innkreving av underholdsbidr": 1,
+   "Kapittel 10 skal lyde:": 1,
+   "Kapittel 6 overskriften skal lyde:": 1,
+   "Overskriften til kapittel 5 skal lyde:": 1,
+   "Plikten til å legge fram politiattest i samsvar med første punktum gjelder også den eller ": 1,
+   "Tilsynsansvaret gjelder også familiebaserte botilbud etter § 11-1 femte ledd.": 1,
+   "§ 12-7 andre og nytt tredje ledd skal lyde:": 1,
+   "§ 16-3 fjerde ledd bokstav c og d skal lyde:": 1,
+   "§ 16-7 bokstav c og ny bokstav d skal lyde:": 1
+  },
+  "verification": {
+   "counts": {
+    "unresolved": 188
+   },
+   "counts_before_blanket": {
+    "editorial_omission": 1,
+    "exact_normalized": 66,
+    "exact_raw": 56,
+    "only_in_oracle": 12,
+    "text_differs": 21,
+    "unresolved": 32
+   },
+   "ledd_counts": {
+    "ledd_unresolved": 498,
+    "oracle_ledd": 498
+   },
+   "ledd_proven": "0 of 498",
+   "notes_without_replay_event": 33,
+   "replay_events_without_note": 0,
+   "sections_proven": "0 of 188",
+   "sections_proven_before_blanket": "123 of 188",
+   "text_differs": []
+  }
+ },
+ "personopplysningsloven": {
+  "act": "lov/2018-06-15-38",
+  "archives": [
+   {
+    "archive": "lovtidend-avd1-2001-2025.tar.bz2",
+    "sha256": "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+   },
+   {
+    "archive": "lovtidend-avd1-2026.tar.bz2",
+    "sha256": "1480f07f44a92366d91010b1e45b66e3b889edbee50fca833f6a1866ccabf883"
+   }
+  ],
+  "baseline": {
+   "effective": "2018-07-20",
+   "reason": "",
+   "status": "dated"
+  },
+  "commencement": {
+   "default": {
+    "effective": "2018-07-20",
+    "known_from": "2018-07-17",
+    "reason": "",
+    "status": "dated"
+   },
+   "default_proofs": [
+    "forskrift/2018-06-15-875",
+    "forskrift/2018-07-17-1195"
+   ],
+   "units": []
+  },
+  "end_state": {
+   "act_level_reasons": {},
+   "at": "2026-11-06",
+   "buckets": {
+    "act_level_problems": 0,
+    "applied": 2,
+    "future": 0,
+    "pending": 0,
+    "unresolved": 0,
+    "withheld": 0
+   },
+   "status": "replayed",
+   "unresolved_reasons": {}
+  },
+  "events": 2,
+  "kinds": {
+   "insert_section": 1,
+   "replace_section": 1
+  },
+  "ladder": [
+   {
+    "act_level_problems": 0,
+    "applied": 0,
+    "at": "2018-07-20",
+    "future": 2,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 1,
+    "at": "2021-07-01",
+    "future": 1,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 2,
+    "at": "2022-01-01",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 2,
+    "at": "2026-11-06",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   }
+  ],
+  "members": {
+   "amending": 2,
+   "decision": 4,
+   "enacting": 1
+  },
+  "replay_version": "legaltime-replay-9",
+  "timing": {
+   "dated": 2
+  },
+  "timing_reasons": {},
+  "unattributed_operations": 0,
+  "unsupported_instructions": {},
+  "verification": {
+   "counts": {
+    "editorial_omission": 1,
+    "exact_normalized": 24,
+    "exact_raw": 10,
+    "oracle_annex": 99
+   },
+   "counts_before_blanket": null,
+   "ledd_counts": {
+    "ledd_not_in_force": 0,
+    "ledd_proven": 76,
+    "oracle_ledd": 76
+   },
+   "ledd_proven": "76 of 76",
+   "notes_without_replay_event": 0,
+   "replay_events_without_note": 0,
+   "sections_proven": "35 of 134",
+   "sections_proven_before_blanket": null,
+   "text_differs": []
+  }
+ },
+ "sivilombudsloven": {
+  "act": "lov/2021-06-18-121",
+  "archives": [
+   {
+    "archive": "lovtidend-avd1-2001-2025.tar.bz2",
+    "sha256": "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+   },
+   {
+    "archive": "lovtidend-avd1-2026.tar.bz2",
+    "sha256": "1480f07f44a92366d91010b1e45b66e3b889edbee50fca833f6a1866ccabf883"
+   }
+  ],
+  "baseline": {
+   "effective": "2021-07-01",
+   "reason": "",
+   "status": "dated"
+  },
+  "commencement": {
+   "default": {
+    "effective": "2021-07-01",
+    "known_from": "2021-06-18",
+    "reason": "",
+    "status": "dated"
+   },
+   "default_proofs": [
+    "lov/2021-06-18-121"
+   ],
+   "units": []
+  },
+  "end_state": {
+   "act_level_reasons": {},
+   "at": "2026-11-06",
+   "buckets": {
+    "act_level_problems": 0,
+    "applied": 3,
+    "future": 0,
+    "pending": 0,
+    "unresolved": 0,
+    "withheld": 0
+   },
+   "status": "replayed",
+   "unresolved_reasons": {}
+  },
+  "events": 3,
+  "kinds": {
+   "renumber": 1,
+   "repeal_punktum": 1,
+   "replace_ledd": 1
+  },
+  "ladder": [
+   {
+    "act_level_problems": 0,
+    "applied": 0,
+    "at": "2021-07-01",
+    "future": 3,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 2,
+    "at": "2022-06-10",
+    "future": 1,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 3,
+    "at": "2026-01-01",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 3,
+    "at": "2026-11-06",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   }
+  ],
+  "members": {
+   "amending": 2,
+   "decision": 2,
+   "enacting": 1
+  },
+  "replay_version": "legaltime-replay-9",
+  "timing": {
+   "dated": 3
+  },
+  "timing_reasons": {},
+  "unattributed_operations": 0,
+  "unsupported_instructions": {},
+  "verification": {
+   "counts": {
+    "exact_normalized": 19,
+    "exact_raw": 16
+   },
+   "counts_before_blanket": null,
+   "ledd_counts": {
+    "ledd_not_in_force": 0,
+    "ledd_proven": 94,
+    "oracle_ledd": 94
+   },
+   "ledd_proven": "94 of 94",
+   "notes_without_replay_event": 0,
+   "replay_events_without_note": 0,
+   "sections_proven": "35 of 35",
+   "sections_proven_before_blanket": null,
+   "text_differs": []
+  }
+ },
+ "spraklova": {
+  "act": "lov/2021-05-21-42",
+  "archives": [
+   {
+    "archive": "lovtidend-avd1-2001-2025.tar.bz2",
+    "sha256": "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+   },
+   {
+    "archive": "lovtidend-avd1-2026.tar.bz2",
+    "sha256": "1480f07f44a92366d91010b1e45b66e3b889edbee50fca833f6a1866ccabf883"
+   }
+  ],
+  "baseline": {
+   "effective": "2022-01-01",
+   "reason": "",
+   "status": "dated"
+  },
+  "commencement": {
+   "default": {
+    "effective": "2022-01-01",
+    "known_from": "2021-05-26",
+    "reason": "",
+    "status": "dated"
+   },
+   "default_proofs": [
+    "forskrift/2021-05-21-1619"
+   ],
+   "units": []
+  },
+  "end_state": {
+   "act_level_reasons": {},
+   "at": "2026-11-06",
+   "buckets": {
+    "act_level_problems": 0,
+    "applied": 8,
+    "future": 0,
+    "pending": 0,
+    "unresolved": 0,
+    "withheld": 0
+   },
+   "status": "replayed",
+   "unresolved_reasons": {}
+  },
+  "events": 8,
+  "kinds": {
+   "insert_ledd": 1,
+   "renumber": 2,
+   "repeal_ledd": 1,
+   "replace_bokstav": 1,
+   "replace_ledd": 2,
+   "replace_section": 1
+  },
+  "ladder": [
+   {
+    "act_level_problems": 0,
+    "applied": 0,
+    "at": "2021-12-31",
+    "future": 8,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "not_yet_in_force",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 0,
+    "at": "2022-01-01",
+    "future": 8,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 8,
+    "at": "2025-07-01",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   },
+   {
+    "act_level_problems": 0,
+    "applied": 8,
+    "at": "2026-11-06",
+    "future": 0,
+    "ledd_not_in_force": {},
+    "not_in_force": 0,
+    "pending": 0,
+    "pending_commencement": 0,
+    "status": "replayed",
+    "unresolved": 0,
+    "unresolved_commencement": 0,
+    "withheld": 0
+   }
+  ],
+  "members": {
+   "amending": 2,
+   "decision": 2,
+   "enacting": 1
+  },
+  "replay_version": "legaltime-replay-9",
+  "timing": {
+   "dated": 8
+  },
+  "timing_reasons": {},
+  "unattributed_operations": 0,
+  "unsupported_instructions": {},
+  "verification": {
+   "counts": {
+    "editorial_omission": 1,
+    "exact_normalized": 12,
+    "exact_raw": 9
+   },
+   "counts_before_blanket": null,
+   "ledd_counts": {
+    "ledd_not_in_force": 0,
+    "ledd_proven": 46,
+    "oracle_ledd": 46
+   },
+   "ledd_proven": "46 of 46",
+   "notes_without_replay_event": 0,
+   "replay_events_without_note": 0,
+   "sections_proven": "22 of 22",
+   "sections_proven_before_blanket": null,
+   "text_differs": []
+  }
+ }
+}
