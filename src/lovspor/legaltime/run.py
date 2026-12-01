@@ -23,7 +23,7 @@ from lovspor.legaltime.silence import Silence, blanket, silences
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-10"  # #1097: a member listing the act, read for nothing, blankets
+    "legaltime-replay-11"  # #1106: an operation of a law amending the act is owed to it
 )
 
 
