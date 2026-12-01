@@ -162,6 +162,17 @@ def test_a_list_that_does_not_name_the_act_raises_no_problem() -> None:
     assert _problems(amender, date(2022, 7, 1)) == ()
 
 
+def test_a_citation_inside_a_quoted_term_is_not_a_listed_act() -> None:
+    """The archive's own list quotes «lov 4. juli 2003 nr. 84 om frittståande skolar» as a term."""
+    quoted = NOT_LISTED.replace(
+        "«friskolelovas» med",
+        "«lov 18. juni 2021 nr. 97 om barnevern» med «x», «friskolelovas» med",
+    )
+    amender = _amender(OWN, (_ledd(quoted),))
+    assert list(global_replacements(amender, ACT)) == []
+    assert _problems(amender, date(2022, 7, 1)) == ()
+
+
 def test_an_ordinary_supported_amendment_is_unaffected() -> None:
     evidence = _evidence(_amender(OWN))
     state = state_at(evidence, events_for(evidence), date(2022, 7, 1))

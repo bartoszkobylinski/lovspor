@@ -34,6 +34,7 @@ _GLOBAL = re.compile(
     r"\s+(?:med|til)\s+«",
     re.I,
 )  # the replaced term and its replacement, with no section named for either
+_QUOTED = re.compile(r"«[^»]*»")
 
 
 class Silence(Frozen):
@@ -44,8 +45,12 @@ class Silence(Frozen):
 
 
 def _cites(nodes: list[Node], act: str) -> bool:
-    """The list that follows the instruction names ``act`` (a date-only act by its date)."""
-    cited = {c for node in nodes for c in citations(node.text)}
+    """The list that follows the instruction names ``act`` (a date-only act by its date).
+
+    A citation inside a quoted term (``«lov 4. juli 2003 nr. 84 om …»``) is a word replaced,
+    not a listed act.
+    """
+    cited = {c for node in nodes for c in citations(_QUOTED.sub("", node.text))}
     return act in cited or any(c.rsplit("-", 1)[0] == act for c in cited)
 
 
