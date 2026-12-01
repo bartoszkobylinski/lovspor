@@ -10,7 +10,9 @@ ikraftsettingslov`` replacing § 411 with "Loven trer i kraft 1. oktober
 instruments naming different days for one unit leave it ``unresolved``, and
 an instrument whose scope cannot be read unsettles every unit it could have
 reached. A unit excepted from a date keeps whatever state it had, never the
-date it was excepted from.
+date it was excepted from. A unit the default's own section leaves to the King
+is read by ``reservation`` (#169): apart from the default under three guards,
+else ``unresolved`` with the reservation named.
 """
 
 import re
@@ -37,6 +39,15 @@ from lovspor.legaltime.commencement import (
 )
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
+from lovspor.legaltime.reservation import (
+    NAMES_NO_STRUCTURE,
+    RESERVED_UNPROVEN,
+    Reservation,
+    SectionText,
+    announced,
+    covers,
+    proven,
+)
 from lovspor.legaltime.scopes import _RESERVATION, _STRAKS, Scope
 from lovspor.legaltime.text import parse_date, split_sentences
 from lovspor.legaltime.units import Unit
@@ -136,6 +147,17 @@ class _Statement(Frozen):
     published_at: datetime | None
     proof: Proof
     problem: str | None = None
+    section: str | None = None  # the act's section whose single ledd the statement rewrites
+    ledd: int | None = None
+
+
+def _rewritten_ledd(event: Event) -> tuple[str | None, int | None]:
+    """The (section, ledd) a ``replace_ledd`` of one ledd rewrites; else nothing."""
+    address = event.operation.address
+    single = address.ledd_end is None or address.ledd_end == address.ledd
+    if event.operation.kind == "replace_ledd" and single:
+        return address.section, address.ledd
+    return None, None
 
 
 def _payload_sentence(event: Event) -> str | None:
@@ -183,9 +205,11 @@ def _statement(event: Event, sentence: str) -> _Statement | None:
     problem = None if when is not None else "commencement statement without a readable date"
     if event.timing.status != "dated":
         when, problem = None, INSTRUMENT_UNDATED
+    section, ledd = _rewritten_ledd(event)
     return _Statement(
-        when=when, known_from=known, published_at=event.published_at, proof=proof, problem=problem
-    )
+        when=when, known_from=known, published_at=event.published_at, proof=proof,
+        problem=problem, section=section, ledd=ledd,
+    )  # fmt: skip
 
 
 def instrument_statements(act: str, events: list[Event]) -> list[_Statement]:
@@ -236,10 +260,50 @@ def _part_only(scope: Scope) -> bool:
     return scope.part is not None and not scope.units
 
 
+class _Reserved:
+    """The units the default's own section leaves to the King (#169, rules B and D).
+
+    Read when a statement dates the default; in effect only while that statement is the
+    default's sole proof, so a default any other instrument also reaches keeps D6 whole.
+    """
+
+    def __init__(self, texts: tuple[SectionText, ...], announced: list[Reservation]) -> None:
+        self.texts, self.announced = texts, announced
+        self.statement: Proof | None = None
+        self.proven: list[Reservation] = []
+        self.unproven: list[Reservation] = []
+
+    def read(self, statement: _Statement) -> None:
+        self.statement, self.proven, self.unproven = statement.proof, [], []
+        section, ledd = statement.section, statement.ledd
+        if section is None or ledd is None:
+            return
+        texts = proven(self.texts, section, statement.proof.member)
+        self.proven = [r for r in texts if r.ledd != ledd]
+        units = {r.unit for r in self.proven}
+        self.unproven = [
+            r for r in self.announced
+            if r.section == section and r.ledd != ledd and r.unit not in units
+        ]  # fmt: skip
+
+    def covering(
+        self, default: Timing, unit: Unit, chapter_of: dict[str, str]
+    ) -> list[Reservation]:
+        """The reservations, proven first, whose unit holds ``unit``; none when not in effect."""
+        if default.status != "dated" or default.proofs != (self.statement,):
+            return []
+        return [r for r in (*self.proven, *self.unproven) if covers(r.unit, unit, chapter_of)]
+
+    def is_proven(self, reservation: Reservation) -> bool:
+        return reservation in self.proven
+
+
 class _Fold:
     """The act's default and unit timings, folded instrument by instrument."""
 
-    def __init__(self, act: Document, chapter_of: dict[str, str]) -> None:
+    def __init__(
+        self, act: Document, chapter_of: dict[str, str], reserved: _Reserved | None = None
+    ) -> None:
         self.act = act
         self.chapter_of = {**chapter_of, **{p.key: p.chapter for p in act.provisions if p.chapter}}
         self.chapters = set(chapter_of.values()) | {
@@ -249,6 +313,7 @@ class _Fold:
         self.default: Timing = header_timing(act)
         self.units: dict[tuple[Unit, str | None], Timing] = {}
         self.excluded: set[tuple[Unit, str | None]] = set()
+        self.reserved = reserved or _Reserved((), [])
 
     def result(self) -> Commencement:
         units = [
@@ -256,7 +321,27 @@ class _Fold:
             for key, timing in self.units.items()
             for unit, part in (key,)
         ]
-        return Commencement(default=self.default, units=tuple(units))
+        return Commencement(default=self.default, units=(*units, *self._unnamed()))
+
+    def _unnamed(self) -> list[UnitTiming]:
+        """Guard (iii): a proven reserved unit no instrument names is ``pending``."""
+        unnamed = []
+        for reservation in self.reserved.proven:
+            if not self.reserved.covering(self.default, reservation.unit, self.chapter_of):
+                continue
+            if any(covers(reservation.unit, unit, self.chapter_of) for unit, _ in self.units):
+                continue
+            timing = Timing(status="pending", proofs=(reservation.proof,))
+            if not self._placeable(reservation.unit):
+                timing = _unresolved_by(timing, NAMES_NO_STRUCTURE, reservation.proof)
+            unnamed.append(UnitTiming(unit=reservation.unit, timing=timing))
+        return unnamed
+
+    def _placeable(self, unit: Unit) -> bool:
+        """Guard (ii), by the engine's chapter map: ADR-0023 R8 snapshots are not wired."""
+        if unit.section is not None:
+            return unit.section in self.sections
+        return unit.chapter in self.chapters
 
     def _reconciled(self, key: tuple[Unit, str | None], timing: Timing) -> Timing:
         """A unit every wider statement also reaches must agree with each (Decision 6).
@@ -266,20 +351,30 @@ class _Fold:
         """
         if key in self.excluded or timing.status != "dated":
             return timing
-        wider = [self.default] if self.default.status == "dated" else []
+        reserved = self.reserved.covering(self.default, key[0], self.chapter_of)
+        apart = bool(reserved) and self.reserved.is_proven(reserved[0])
+        if apart and not self._placeable(reserved[0].unit):
+            return _unresolved_by(timing, NAMES_NO_STRUCTURE, reserved[0].proof)
+        disagreeing = [t for t in self._wider(key, apart) if t.effective != timing.effective]
+        if not disagreeing:
+            return timing
+        named = reserved[:1] if disagreeing == [self.default] else []  # rule D, never a date
+        proofs = (*(p for t in disagreeing for p in t.proofs), *(r.proof for r in named))
+        return timing.model_copy(
+            update={"status": "unresolved", "effective": None, "retroactive": False,
+                    "reason": RESERVED_UNPROVEN if named else CONFLICT,
+                    "proofs": (*timing.proofs, *proofs)}
+        )  # fmt: skip
+
+    def _wider(self, key: tuple[Unit, str | None], apart: bool) -> list[Timing]:
+        """The dated default, unless the unit is reserved apart, and its dated chapter."""
+        wider = [self.default] if self.default.status == "dated" and not apart else []
         chapter = self.chapter_of.get(key[0].section or "")
         wider.extend(
             t for (unit, _), t in self.units.items()
             if unit.chapter is not None and unit.chapter == chapter and t.status == "dated"
         )  # fmt: skip
-        disagreeing = [t for t in wider if t.effective != timing.effective]
-        if not disagreeing:
-            return timing
-        proofs = tuple(p for t in disagreeing for p in t.proofs)
-        return timing.model_copy(
-            update={"status": "unresolved", "effective": None, "retroactive": False,
-                    "reason": CONFLICT, "proofs": (*timing.proofs, *proofs)}
-        )  # fmt: skip
+        return wider
 
     def unsettle_all(self, decision: Document, reason: str) -> None:
         self.default = _unsettled(self.default, decision, reason)
@@ -329,8 +424,15 @@ class _Fold:
         named = [Unit(section=key) for key in sorted(scope.own_sections)] or list(scope.units)
         for unit in named:
             key = (unit, scope.part)
-            base = self.units.get(key, self.default)
+            base = self.units[key] if key in self.units else self._base(unit)
             self.units[key] = _settle(base, scope.when, decision, scope.quote)
+
+    def _base(self, unit: Unit) -> Timing:
+        """A unit's state before its first naming: the default's, unless proven reserved."""
+        reserved = self.reserved.covering(self.default, unit, self.chapter_of)
+        if reserved and self.reserved.is_proven(reserved[0]):
+            return header_timing(self.act)  # pending: only an instrument naming it dates it
+        return self.default
 
     def _excepted(self, decision: Document, quote: str) -> Timing:
         """An excepted unit keeps the header's state (pending), with the exception as proof."""
@@ -348,6 +450,7 @@ class _Fold:
 
     def statement(self, statement: _Statement) -> None:
         self.default = _fold_statement(self.default, statement)
+        self.reserved.read(statement)
 
 
 def _ordered(reads: list[_Decision], statements: list[_Statement]) -> list[_Decision | _Statement]:
@@ -360,15 +463,20 @@ def _ordered(reads: list[_Decision], statements: list[_Statement]) -> list[_Deci
 
 
 def baseline_commencement(
-    act: Document, decisions: DecisionsLike, events: list[Event]
+    act: Document,
+    decisions: DecisionsLike,
+    events: list[Event],
+    texts: tuple[SectionText, ...] = (),
 ) -> Commencement:
     """The act's commencement per unit, from its header, its decisions and other instruments.
 
     A dated or unreadable header is the whole answer, as for ``baseline_timing``; a
     delegated header (``Kongen bestemmer``) is folded with every instrument in reach.
+    ``texts`` are sections of the act's replayed text proven before a step (#169 guard (i)).
     """
     context: Decisions = _decisions(decisions)
-    fold = _Fold(act, context.chapter_of)
+    reserved = _Reserved(texts, announced(events, act.header.refid))
+    fold = _Fold(act, context.chapter_of, reserved)
     if fold.default.status != "pending":
         return fold.result()
     statements = instrument_statements(act.header.refid, events)
