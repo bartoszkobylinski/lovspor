@@ -19,6 +19,7 @@ from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import Address, Operation, interpret
 from lovspor.legaltime.marking import stated_keys
 from lovspor.legaltime.replay import Event, ProvisionState, ReplayState
+from lovspor.legaltime.shifted import UNPROVEN
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "legaltime"
 ENACTED = Timing(status="dated", effective=date(2021, 1, 1))
@@ -33,6 +34,7 @@ INTRO = (
     '<article class="defaultP">I lov 14. juni 2019 nr. 99 om prøving gjøres følgende endringer:'
     "</article>"
 )
+
 FIRST_LEDD = "Loven gjelder prøving av fylkesmannen. Den gjelder også retting."
 
 
@@ -171,7 +173,12 @@ def test_a_renumbering_of_another_provision_does_not_refuse() -> None:
     assert _provision(state, "§1").ledd[0].text.endswith("Nytt annet.")
 
 
-def test_a_renumbering_of_another_unit_or_of_other_numbers_does_not_refuse() -> None:
+def test_a_renumbering_of_later_numbers_only_does_not_refuse() -> None:
+    """Proven unrelated from the text: the shift leaves the replaced position where it was.
+
+    Moving only ledd 2 and later cannot move a sentence in ledd 1; moving only punktum 3 and
+    later, or ledd 2 when ledd 3 is replaced, leaves the replaced number itself in place.
+    """
     ledd_shift = _ops(
         _instruction("§ 1 første ledd annet punktum skal lyde:"),
         _text("Nytt annet."),
@@ -190,6 +197,85 @@ def test_a_renumbering_of_another_unit_or_of_other_numbers_does_not_refuse() -> 
     assert ledd_shift[0].refused is None
     assert later_only[0].refused is None
     assert earlier_only[0].refused is None
+
+
+def test_a_punktum_renumbering_after_a_ledd_replacement_is_refused() -> None:
+    """The punktum shift names no ledd: it cannot be proven to miss the replaced ledd."""
+    ops = _ops(
+        _instruction("§ 1 annet ledd skal lyde:"),
+        _text("Nytt annet ledd."),
+        _instruction("Nåværende annet punktum blir nytt tredje punktum."),
+    )
+    assert ops[0].kind == "replace_ledd" and ops[0].refused == UNPROVEN
+
+
+def test_a_ledd_renumbering_that_moves_the_replaced_sentence_s_ledd_is_refused() -> None:
+    ops = _ops(
+        _instruction("§ 1 annet ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("Nåværende annet ledd blir nytt tredje ledd."),
+    )
+    assert ops[0].kind == "replace_punktum" and ops[0].refused == UNPROVEN
+
+
+def test_nye_refuses_but_is_not_newly_absorbed() -> None:
+    """``nye`` refuses like ``nytt``; absorbing it would remove a problem, so it is not done."""
+    ops = _ops(
+        _instruction("§ 1 første ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("Nåværende annet og tredje punktum blir nye tredje og fjerde punktum."),
+    )
+    assert ops[0].refused == SHIFTED_PUNKTUM
+    ledd = _ops(
+        _instruction("§ 1 annet ledd skal lyde:"),
+        _text("Nytt annet ledd."),
+        _instruction("Noverande annet ledd blir nye fjerde ledd."),
+    )
+    assert ledd[0].refused == SHIFTED_LEDD
+    inserted = _ops(
+        _instruction("§ 1 nytt annet ledd skal lyde:"),
+        _text("Nytt."),
+        _instruction("Nåværende annet ledd blir nye tredje ledd."),
+    )
+    assert inserted[1].absorbed_by is None  # unresolved, as on main
+
+
+def test_an_intervening_operation_does_not_hide_the_shift() -> None:
+    named = _ops(
+        _instruction("§ 1 første ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("§ 4 oppheves."),
+        _instruction("§ 1 nåværende annet punktum blir nytt tredje punktum."),
+    )
+    assert [op.kind for op in named] == ["replace_punktum", "repeal_section", "renumber"]
+    assert named[0].refused == SHIFTED_PUNKTUM
+    same_section = _ops(
+        _instruction("§ 1 første ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("§ 1 annet ledd oppheves."),
+        _instruction("Nåværende annet punktum blir nytt tredje punktum."),
+    )
+    assert same_section[0].refused == SHIFTED_PUNKTUM
+
+
+def test_a_sectionless_shift_after_another_provision_refuses_when_unsure() -> None:
+    ops = _ops(
+        _instruction("§ 1 første ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("§ 4 oppheves."),
+        _instruction("Nåværende annet punktum blir nytt tredje punktum."),
+    )
+    assert ops[0].refused == SHIFTED_PUNKTUM
+
+
+def test_a_named_shift_of_another_provision_after_an_intervening_op_does_not_refuse() -> None:
+    ops = _ops(
+        _instruction("§ 1 første ledd annet punktum skal lyde:"),
+        _text("Nytt annet."),
+        _instruction("§ 4 oppheves."),
+        _instruction("§ 3 nåværende annet punktum blir nytt tredje punktum."),
+    )
+    assert ops[0].refused is None
 
 
 def test_a_two_punktum_replacement_is_refused_when_its_last_number_moves() -> None:
@@ -254,6 +340,12 @@ def test_only_a_sentence_that_opens_with_its_target_names_it() -> None:
     assert stated_keys(unread("I § 3 nr. 16 skal endringen lyde:"), chapters) == ["§3"]
     assert stated_keys(unread("Tilsynet gjelder også etter § 1 femte ledd."), chapters) == []
     assert stated_keys(unread("Kapittel 2 skal lyde:"), chapters) == ["§3", "§4"]
+    ranged = {"§15-1": "k", "§15-2": "k", "§15-3": "k", "§15-3a": "k", "§15-8": "k", "§15-9": "k"}
+    expected = ["§15-2", "§15-3", "§15-3a", "§15-8"]
+    assert stated_keys(unread("§§ 15-2 til 15-8 oppheves."), ranged) == expected
+    listed = {"§11": None, "§101": None, "§102": None, "§194": None, "§195": None}
+    sentence = "I §§ 11, 101 og 194 erstattes «a» med «b»."
+    assert stated_keys(unread(sentence), listed) == ["§11", "§101", "§194"]
     assert stated_keys(unread("Kapittel 2 overskriften skal lyde:"), chapters) == []
     addressed = unread("§ 1 skal lyde:").model_copy(update={"address": Address(section="§3")})
     assert stated_keys(addressed, chapters) == []  # its address already names its target

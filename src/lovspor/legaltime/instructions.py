@@ -13,10 +13,9 @@ from typing import Literal
 from lovspor.legaltime import attribution, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
-from lovspor.legaltime.shifted import refusal
+from lovspor.legaltime.shifted import Shift, _ordinals, refuse_shifted
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
-    ORDINALS,
     act_refid,
     chapter_key,
     ordinal,
@@ -595,22 +594,6 @@ _RENUMBER_SHIFT = re.compile(
 _INLINE_PAYLOAD = re.compile(r"^(?P<head>.*?\blyde:)\s*(?P<tail>\S.*)$", re.S)
 
 
-class Shift(Frozen):
-    """``Nåværende X [og|til Y] ledd blir A [og|til B] ledd``, read as old→new pairs."""
-
-    section: str | None
-    unit: str
-    pairs: tuple[tuple[int, int], ...]
-
-
-def _ordinals(first: str, joiner: str | None, last: str | None) -> list[int]:
-    a = ORDINALS[first.lower()]
-    if last is None:
-        return [a]
-    b = ORDINALS[last.lower()]
-    return list(range(a, b + 1)) if joiner == "til" else [a, b]
-
-
 def _shift(sentence: str) -> Shift | None:
     match = _RENUMBER_SHIFT.match(sentence)
     if match is None or match.group("unit") != match.group("unit2"):
@@ -685,8 +668,6 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
         converted = _as_insertion(previous, shift)
         if converted is not None:
             result[index - 1] = previous = converted
-        elif (reason := refusal(previous, shift)) is not None:
-            result[index - 1] = previous = previous.model_copy(update={"refused": reason})
         result[index] = _absorb(current, previous, shift)
     return tuple(result)
 
@@ -694,6 +675,5 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
     reading = _Reader(document).run()
-    return reading.model_copy(
-        update={"operations": _with_renumber_insertions(list(reading.operations))}
-    )
+    operations = _with_renumber_insertions(list(reading.operations))
+    return reading.model_copy(update={"operations": refuse_shifted(operations, _shift)})
