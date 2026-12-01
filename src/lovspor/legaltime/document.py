@@ -105,6 +105,7 @@ class Node(Frozen):
     provision: Provision | None = None
     ledd: Ledd | None = None
     change_part: tuple[str, ...] = ()
+    move_part: tuple[str, ...] = ()  # ``data-move-part``: ``<from>;;<to>`` address pairs
     host_section: str | None = None  # the act's own § this node sits in, for embedded amendments
 
 
@@ -282,23 +283,32 @@ def _node(element: etree._Element) -> Node:
     return Node(kind="other", css_class=css or element.tag, text=element_text(element))
 
 
-def _nodes(
-    elements: list[etree._Element], change_part: tuple[str, ...] = (), host: str | None = None
-) -> list[Node]:
+_Stamp = dict[str, object]  # what a node inherits from its ancestors: addresses and host §
+_UNSTAMPED: _Stamp = {"change_part": (), "move_part": (), "host_section": None}
+
+
+def _addressed(element: etree._Element, stamp: _Stamp) -> _Stamp:
+    """A ``change`` element's structured addresses replace its ancestors', even when absent."""
+    parts = tuple((element.get("data-change-part") or "").split())
+    moves = tuple((element.get("data-move-part") or "").split())  # ``<from>;;<to>`` pairs
+    return {**stamp, "change_part": parts, "move_part": moves}
+
+
+def _nodes(elements: list[etree._Element], stamp: _Stamp | None = None) -> list[Node]:
+    stamp = stamp or _UNSTAMPED
     nodes: list[Node] = []
     for element in elements:
         if _css(element) == "change":
-            parts = tuple((element.get("data-change-part") or "").split())
-            nodes.extend(_nodes(list(element), parts, host))
+            nodes.extend(_nodes(list(element), _addressed(element, stamp)))
         elif _css(element) == "legalArticle":
-            nodes.extend(_nodes(list(element), change_part, element.get("data-name") or host))
+            host = element.get("data-name") or stamp["host_section"]
+            nodes.extend(_nodes(list(element), {**stamp, "host_section": host}))
         elif _css(element) in _TRANSPARENT or element.tag in _LIST_TAGS:
-            nodes.extend(_nodes(list(element), change_part, host))
+            nodes.extend(_nodes(list(element), stamp))
         elif element.tag == "section":
             nodes.extend(_part(element).nodes)
         else:
-            stamped = {"change_part": change_part, "host_section": host}
-            nodes.append(_node(element).model_copy(update=stamped))
+            nodes.append(_node(element).model_copy(update=stamp))
     return nodes
 
 

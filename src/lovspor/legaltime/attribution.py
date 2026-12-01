@@ -222,6 +222,20 @@ def inline(text: str, changes: tuple[str, ...]) -> tuple[str, str] | None:
 
 
 _COMMENCEMENT_HEADING = re.compile(r"ikraft|iverkset|i\s+kraft", re.I)
+_COMMENCEMENT_SHAPED = re.compile(
+    r"\bi\s+kraft\b|\bgjeld(?:er)?\s+fr[aå]\b|\bte[kr]\s+til\s+å\s+gjelde\b|\btar\s+til\s+å\s+gjelde\b",
+    re.I,
+)
+OPENS_PAYLOAD = re.compile(r"lyde(?:\s+slik)?:$")
+
+
+def clause_like(sentence: str) -> bool:
+    """A commencement-shaped sentence that opens no payload.
+
+    ``De delene av § 102 … som ikke allerede er satt i kraft, blir § 402, og skal lyde slik:``
+    instructs, whatever it says about being in force; it is an unsupported operation.
+    """
+    return bool(_COMMENCEMENT_SHAPED.search(sentence)) and OPENS_PAYLOAD.search(sentence) is None
 
 
 def commencement_provisions(document: Document) -> list[str]:
