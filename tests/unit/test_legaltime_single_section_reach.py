@@ -223,3 +223,32 @@ def test_an_unattributed_single_section_instruction_stays_an_act_level_problem()
     )
     assert _section(state, "§2").problems == ()
     assert _proven(state) == set()
+
+
+def test_pending_single_section_instruction_is_recorded_only_on_its_section() -> None:
+    pending = Timing(status="pending", reason="delegated commencement")
+    state = _state(_event(_op(ON_SECTION_2), pending))
+    assert state.pending == ("x#I:0.0",)
+    assert state.act_level_problems == ()
+    assert _section(state, "§2").pending == ("x#I:0.0",)
+    assert _section(state, "§2").problems == ()
+    assert _proven(state) == _proven(_state())
+
+
+@pytest.mark.parametrize(
+    ("at", "has_act_problem"),
+    [(date(2022, 5, 31), False), (date(2022, 6, 1), True)],
+)
+def test_unresolved_absent_section_becomes_an_act_problem_when_known(
+    at: date, has_act_problem: bool
+) -> None:
+    state = _state(_event(_op(ON_SECTION_2.replace("§ 2", "§ 9")), UNRESOLVED), at=at)
+    assert bool(state.act_level_problems) is has_act_problem
+    assert state.unresolved == (("x#I:0.0", "commencement sentence outside the grammar"),)
+    if has_act_problem:
+        assert state.act_level_problems == (
+            "x#I:0.0: target unknown, commencement commencement sentence outside the grammar",
+        )
+        assert _proven(state) == set()
+    else:
+        assert _proven(state) == _proven(_state(at=at))
