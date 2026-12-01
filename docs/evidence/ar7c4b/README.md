@@ -37,6 +37,16 @@ request (`scripts/probes/ar7c4b_github_probe.py`, `NEVER`).
 - **Installation-scope run:** 2026-12-01, 10:57:34–10:57:37 UTC, once.
   `installation-scope-live.json` holds it. Both minted installation tokens
   are recorded as `<redacted>`.
+- **Suspension run:** 2026-12-01, 11:48:06–11:48:11 UTC, once, after the
+  owner's explicit authorization of one temporary suspension and restoration
+  of installation 187818452. Before the run, the owner checked the
+  installation's settings page between 11:26 and 11:46 UTC. That check is
+  recorded as an interval in the local approval record (`reviewed_at`), which
+  stays outside the repository. Every pre-suspension guard passed. The
+  installation was suspended for about two seconds (`PUT` at 11:48:09, the
+  unsuspend `DELETE` at 11:48:11). A separate read-only check at 11:48:29 UTC
+  showed it unsuspended, with an unchanged scope. `suspension-live.json`
+  holds the run; its two minted tokens are recorded as `<redacted>`.
 
 Before any mutation, the probe requires the exact opt-in
 `LOVSPOR_LIVE_GITHUB_PROBE=i-understand-this-mutates-a-disposable-github-repository`,
@@ -61,7 +71,10 @@ the sanitizer, the classification and the cleanup.
 | `total_count` is the installation's scope | **LIVE VERIFIED** | `total_count` 2 for 2 repositories, also on a `per_page=1` page that holds one |
 | A single page can hide repositories, and says so with `Link: rel="next"` | **LIVE VERIFIED** | `per_page=1` listed 1 repository, with `Link: <…per_page=1&page=2>; rel="next", …; rel="last"` |
 | A token restricted with `repository_ids` lists only those | **LIVE VERIFIED** | the mint response names one repository; that token's listing has `total_count` 1 and that repository |
-| A suspended installation cannot mint, its earlier token stops working, and the App JWT still reads `suspended_at` | **NOT RUN** | needs the owner's explicit authorization |
+| A suspended installation cannot mint a token | **LIVE VERIFIED** | after `PUT …/suspended` → `204`, `POST …/access_tokens` → `403` "This installation has been suspended" (`suspension-live.json`) |
+| A token minted before the suspension stops working | **LIVE VERIFIED** | `GET /installation/repositories` with the earlier token → `403` "This GitHub App installation is currently suspended." |
+| The App JWT still reads a suspended installation and sees `suspended_at` | **LIVE VERIFIED** | `GET /app/installations/187818452` → `200`, `suspended_at` `2026-12-01T11:48:09Z`, `suspended_by` the App's bot |
+| The installation can be restored, and the restoration is checked | **LIVE VERIFIED** | `DELETE …/suspended` → `204`; `suspended_at` then `null`; a fresh token minted (`201`). Exit code `0`, no incident, no failure |
 
 How a rule refusal is told apart from an authentication or permission
 refusal (`rule_violation`):
@@ -89,10 +102,16 @@ What the installation-scope run does **not** show:
 - repeatability: it is one live execution;
 - universal GitHub behaviour at another time, or on another account or plan.
 
+What the suspension run does **not** show:
+- how long an earlier token stays refused, or whether it works again after
+  the restoration: it was not re-read after the unsuspend;
+- suspension of an organization installation, or by another actor such as
+  the account owner in the web UI;
+- repeatability: it is one live execution.
+
 ## #1077: how the installation probes are run
 
-The installation-scope probe ran on 2026-12-01; the suspension probe has not
-run. Both need a test GitHub App. Creating one and installing it are owner
+Both probes ran once on 2026-12-01. Both need a test GitHub App. Creating one and installing it are owner
 acts in GitHub's web UI; no token the probe holds can do either.
 
 1. Create a GitHub App: Settings → Developer settings → GitHub Apps → New.

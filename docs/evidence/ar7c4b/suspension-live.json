@@ -1,0 +1,780 @@
+{
+  "cleanup": [],
+  "failure": null,
+  "incident": null,
+  "probe": "suspension",
+  "restored": true,
+  "started_at": "2026-12-01T11:48:06+00:00",
+  "steps": [
+    {
+      "capture": {
+        "body": {
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:29:50Z",
+          "description": "Disposable GitHub API validation for Lovspor #1077",
+          "events": [],
+          "external_url": "https://github.com/bartoszkobylinski/lovspor",
+          "html_url": "https://github.com/apps/lovspor-ar7c4b-probe-20261201",
+          "id": 6006714,
+          "installations_count": 1,
+          "name": "lovspor-ar7c4b-probe-20261201",
+          "node_id": "A_kwDOANTDEM4AW6e6",
+          "owner": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "permissions": {
+            "metadata": "read"
+          },
+          "slug": "lovspor-ar7c4b-probe-20261201",
+          "updated_at": "2026-12-01T10:50:49Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:07 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D832:1DB68E:24DDF17:3616071:6B0EB3F7"
+        },
+        "method": "GET",
+        "path": "/app",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "GET /app with the App JWT",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "expires_at": "2026-12-01T12:48:07Z",
+          "permissions": {
+            "metadata": "read"
+          },
+          "repository_selection": "selected",
+          "token": "<redacted>"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:07 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D833:1F6009:25A9CEC:3721D6E:6B0EB3F7"
+        },
+        "method": "POST",
+        "path": "/app/installations/187818452/access_tokens",
+        "request": {
+          "permissions": {
+            "metadata": "read"
+          }
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "baseline: mint",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "access_tokens_url": "https://api.github.com/app/installations/187818452/access_tokens",
+          "account": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "app_id": 6006714,
+          "app_slug": "lovspor-ar7c4b-probe-20261201",
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:34:13.000Z",
+          "events": [],
+          "has_multiple_single_files": false,
+          "html_url": "https://github.com/settings/installations/187818452",
+          "id": 187818452,
+          "permissions": {
+            "metadata": "read"
+          },
+          "repositories_url": "https://api.github.com/installation/repositories",
+          "repository_selection": "selected",
+          "single_file_name": null,
+          "single_file_paths": [],
+          "suspended_at": null,
+          "suspended_by": null,
+          "target_id": 13943568,
+          "target_type": "User",
+          "updated_at": "2026-12-01T10:57:23.000Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:08 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D835:1071CC:24D5BF4:362B51C:6B0EB3F7"
+        },
+        "method": "GET",
+        "path": "/app/installations/187818452",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "guard: GET /app/installations/{id} (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "repositories": [
+            {
+              "allow_forking": true,
+              "archive_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/{archive_format}{/ref}",
+              "archived": false,
+              "assignees_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/assignees{/user}",
+              "blobs_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/blobs{/sha}",
+              "branches_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/branches{/branch}",
+              "clone_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+              "collaborators_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/collaborators{/collaborator}",
+              "comments_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/comments{/number}",
+              "commits_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/commits{/sha}",
+              "compare_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/compare/{base}...{head}",
+              "contents_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/contents/{+path}",
+              "contributors_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/contributors",
+              "created_at": "2026-11-30T15:46:35Z",
+              "default_branch": "main",
+              "deployments_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/deployments",
+              "description": "DISPOSABLE AR7c-4B probe (#1077, #1046); safe to delete",
+              "disabled": false,
+              "downloads_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/downloads",
+              "events_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/events",
+              "fork": false,
+              "forks": 0,
+              "forks_count": 0,
+              "forks_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/forks",
+              "full_name": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+              "git_commits_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits{/sha}",
+              "git_refs_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs{/sha}",
+              "git_tags_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/tags{/sha}",
+              "git_url": "git://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+              "has_discussions": false,
+              "has_downloads": false,
+              "has_issues": true,
+              "has_pages": false,
+              "has_projects": true,
+              "has_pull_requests": true,
+              "has_wiki": true,
+              "homepage": null,
+              "hooks_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/hooks",
+              "html_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+              "id": 1478070906,
+              "is_template": false,
+              "issue_comment_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/issues/comments{/number}",
+              "issue_events_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/issues/events{/number}",
+              "issues_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/issues{/number}",
+              "keys_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/keys{/key_id}",
+              "labels_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/labels{/name}",
+              "language": null,
+              "languages_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/languages",
+              "license": null,
+              "merges_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/merges",
+              "milestones_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/milestones{/number}",
+              "mirror_url": null,
+              "name": "lovspor-ar7c4b-probe-20261130",
+              "node_id": "R_kgDOWBmSeg",
+              "notifications_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/notifications{?since,all,participating}",
+              "open_issues": 0,
+              "open_issues_count": 0,
+              "owner": {
+                "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+                "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+                "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+                "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+                "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+                "gravatar_id": "",
+                "html_url": "https://github.com/bartoszkobylinski",
+                "id": 13943568,
+                "login": "bartoszkobylinski",
+                "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+                "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+                "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+                "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+                "site_admin": false,
+                "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+                "type": "User",
+                "url": "https://api.github.com/users/bartoszkobylinski",
+                "user_view_type": "public"
+              },
+              "permissions": {
+                "admin": false,
+                "maintain": false,
+                "pull": false,
+                "push": false,
+                "triage": false
+              },
+              "private": true,
+              "pull_request_creation_policy": "all",
+              "pulls_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/pulls{/number}",
+              "pushed_at": "2026-11-30T15:48:40Z",
+              "releases_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/releases{/id}",
+              "size": 1,
+              "ssh_url": "git@github.com:bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+              "stargazers_count": 0,
+              "stargazers_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/stargazers",
+              "statuses_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/statuses/{sha}",
+              "subscribers_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/subscribers",
+              "subscription_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/subscription",
+              "svn_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+              "tags_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/tags",
+              "teams_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/teams",
+              "topics": [],
+              "trees_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/trees{/sha}",
+              "updated_at": "2026-11-30T15:46:38Z",
+              "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+              "visibility": "private",
+              "watchers": 0,
+              "watchers_count": 0,
+              "web_commit_signoff_required": false
+            },
+            {
+              "allow_forking": true,
+              "archive_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/{archive_format}{/ref}",
+              "archived": false,
+              "assignees_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/assignees{/user}",
+              "blobs_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/git/blobs{/sha}",
+              "branches_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/branches{/branch}",
+              "clone_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b.git",
+              "collaborators_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/collaborators{/collaborator}",
+              "comments_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/comments{/number}",
+              "commits_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/commits{/sha}",
+              "compare_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/compare/{base}...{head}",
+              "contents_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/contents/{+path}",
+              "contributors_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/contributors",
+              "created_at": "2026-11-30T15:52:18Z",
+              "default_branch": "main",
+              "deployments_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/deployments",
+              "description": "DISPOSABLE AR7c-4B probe (#1077, #1046); safe to delete",
+              "disabled": false,
+              "downloads_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/downloads",
+              "events_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/events",
+              "fork": false,
+              "forks": 0,
+              "forks_count": 0,
+              "forks_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/forks",
+              "full_name": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b",
+              "git_commits_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/git/commits{/sha}",
+              "git_refs_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/git/refs{/sha}",
+              "git_tags_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/git/tags{/sha}",
+              "git_url": "git://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b.git",
+              "has_discussions": false,
+              "has_downloads": false,
+              "has_issues": true,
+              "has_pages": false,
+              "has_projects": true,
+              "has_pull_requests": true,
+              "has_wiki": true,
+              "homepage": null,
+              "hooks_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/hooks",
+              "html_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b",
+              "id": 1478078308,
+              "is_template": false,
+              "issue_comment_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/issues/comments{/number}",
+              "issue_events_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/issues/events{/number}",
+              "issues_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/issues{/number}",
+              "keys_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/keys{/key_id}",
+              "labels_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/labels{/name}",
+              "language": null,
+              "languages_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/languages",
+              "license": null,
+              "merges_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/merges",
+              "milestones_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/milestones{/number}",
+              "mirror_url": null,
+              "name": "lovspor-ar7c4b-probe-20261130-b",
+              "node_id": "R_kgDOWBmvZA",
+              "notifications_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/notifications{?since,all,participating}",
+              "open_issues": 0,
+              "open_issues_count": 0,
+              "owner": {
+                "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+                "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+                "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+                "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+                "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+                "gravatar_id": "",
+                "html_url": "https://github.com/bartoszkobylinski",
+                "id": 13943568,
+                "login": "bartoszkobylinski",
+                "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+                "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+                "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+                "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+                "site_admin": false,
+                "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+                "type": "User",
+                "url": "https://api.github.com/users/bartoszkobylinski",
+                "user_view_type": "public"
+              },
+              "permissions": {
+                "admin": false,
+                "maintain": false,
+                "pull": false,
+                "push": false,
+                "triage": false
+              },
+              "private": true,
+              "pull_request_creation_policy": "all",
+              "pulls_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/pulls{/number}",
+              "pushed_at": "2026-11-30T15:52:20Z",
+              "releases_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/releases{/id}",
+              "size": 0,
+              "ssh_url": "git@github.com:bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b.git",
+              "stargazers_count": 0,
+              "stargazers_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/stargazers",
+              "statuses_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/statuses/{sha}",
+              "subscribers_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/subscribers",
+              "subscription_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/subscription",
+              "svn_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b",
+              "tags_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/tags",
+              "teams_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/teams",
+              "topics": [],
+              "trees_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/git/trees{/sha}",
+              "updated_at": "2026-11-30T15:52:20Z",
+              "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b",
+              "visibility": "private",
+              "watchers": 0,
+              "watchers_count": 0,
+              "web_commit_signoff_required": false
+            }
+          ],
+          "repository_selection": "selected",
+          "total_count": 2
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:08 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D836:171DB2:26417C2:3828979:6B0EB3F8"
+        },
+        "method": "GET",
+        "path": "/installation/repositories?per_page=100&page=1",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "guard: GET /installation/repositories page 1",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "access_tokens_url": "https://api.github.com/app/installations/187818452/access_tokens",
+          "account": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "app_id": 6006714,
+          "app_slug": "lovspor-ar7c4b-probe-20261201",
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:34:13.000Z",
+          "events": [],
+          "has_multiple_single_files": false,
+          "html_url": "https://github.com/settings/installations/187818452",
+          "id": 187818452,
+          "permissions": {
+            "metadata": "read"
+          },
+          "repositories_url": "https://api.github.com/installation/repositories",
+          "repository_selection": "selected",
+          "single_file_name": null,
+          "single_file_paths": [],
+          "suspended_at": null,
+          "suspended_by": null,
+          "target_id": 13943568,
+          "target_type": "User",
+          "updated_at": "2026-12-01T10:57:23.000Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:08 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D838:1071CC:24D67C2:362C6D4:6B0EB3F8"
+        },
+        "method": "GET",
+        "path": "/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/installation",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "guard: GET /repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/installation (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "access_tokens_url": "https://api.github.com/app/installations/187818452/access_tokens",
+          "account": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "app_id": 6006714,
+          "app_slug": "lovspor-ar7c4b-probe-20261201",
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:34:13.000Z",
+          "events": [],
+          "has_multiple_single_files": false,
+          "html_url": "https://github.com/settings/installations/187818452",
+          "id": 187818452,
+          "permissions": {
+            "metadata": "read"
+          },
+          "repositories_url": "https://api.github.com/installation/repositories",
+          "repository_selection": "selected",
+          "single_file_name": null,
+          "single_file_paths": [],
+          "suspended_at": null,
+          "suspended_by": null,
+          "target_id": 13943568,
+          "target_type": "User",
+          "updated_at": "2026-12-01T10:57:23.000Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:09 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D839:14F9D1:272CBAE:3986F3D:6B0EB3F9"
+        },
+        "method": "GET",
+        "path": "/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/installation",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "guard: GET /repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130-b/installation (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:09 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D83A:539DA:2634ACB:3801797:6B0EB3F9"
+        },
+        "method": "PUT",
+        "path": "/app/installations/187818452/suspended",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "suspend the installation (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/reference/apps#create-an-installation-access-token-for-an-app",
+          "message": "This installation has been suspended",
+          "status": "403"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:10 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D83B:206B85:283D43B:3AE944C:6B0EB3F9"
+        },
+        "method": "POST",
+        "path": "/app/installations/187818452/access_tokens",
+        "request": {
+          "permissions": {
+            "metadata": "read"
+          }
+        },
+        "status": 403
+      },
+      "expected": "allowed",
+      "name": "suspended: mint",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "access_tokens_url": "https://api.github.com/app/installations/187818452/access_tokens",
+          "account": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "app_id": 6006714,
+          "app_slug": "lovspor-ar7c4b-probe-20261201",
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:34:13.000Z",
+          "events": [],
+          "has_multiple_single_files": false,
+          "html_url": "https://github.com/settings/installations/187818452",
+          "id": 187818452,
+          "permissions": {
+            "metadata": "read"
+          },
+          "repositories_url": "https://api.github.com/installation/repositories",
+          "repository_selection": "selected",
+          "single_file_name": null,
+          "single_file_paths": [],
+          "suspended_at": "2026-12-01T11:48:09Z",
+          "suspended_by": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/events{/privacy}",
+            "followers_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/followers",
+            "following_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/following{/other_user}",
+            "gists_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/apps/lovspor-ar7c4b-probe-20261201",
+            "id": 363488796,
+            "login": "lovspor-ar7c4b-probe-20261201[bot]",
+            "node_id": "BOT_kgDOFapmHA",
+            "organizations_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/orgs",
+            "received_events_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/received_events",
+            "repos_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D/subscriptions",
+            "type": "Bot",
+            "url": "https://api.github.com/users/lovspor-ar7c4b-probe-20261201%5Bbot%5D",
+            "user_view_type": "public"
+          },
+          "target_id": 13943568,
+          "target_type": "User",
+          "updated_at": "2026-12-01T11:48:09.000Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:10 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D83C:3BB960:24F1BCC:3636ECE:6B0EB3FA"
+        },
+        "method": "GET",
+        "path": "/app/installations/187818452",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "suspended: GET /app/installations/{id} (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest",
+          "message": "This GitHub App installation is currently suspended.",
+          "status": "403"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:10 GMT",
+          "x-github-request-id": "D83D:1F6009:25AC8AF:3725F4D:6B0EB3FA"
+        },
+        "method": "GET",
+        "path": "/installation/repositories?per_page=100",
+        "request": null,
+        "status": 403
+      },
+      "expected": "allowed",
+      "name": "suspended: read with the token minted before",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:11 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D83E:206B85:283E282:3AEA979:6B0EB3FA"
+        },
+        "method": "DELETE",
+        "path": "/app/installations/187818452/suspended",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "restore: unsuspend the installation (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "access_tokens_url": "https://api.github.com/app/installations/187818452/access_tokens",
+          "account": {
+            "avatar_url": "https://avatars.githubusercontent.com/u/13943568?v=4",
+            "events_url": "https://api.github.com/users/bartoszkobylinski/events{/privacy}",
+            "followers_url": "https://api.github.com/users/bartoszkobylinski/followers",
+            "following_url": "https://api.github.com/users/bartoszkobylinski/following{/other_user}",
+            "gists_url": "https://api.github.com/users/bartoszkobylinski/gists{/gist_id}",
+            "gravatar_id": "",
+            "html_url": "https://github.com/bartoszkobylinski",
+            "id": 13943568,
+            "login": "bartoszkobylinski",
+            "node_id": "MDQ6VXNlcjEzOTQzNTY4",
+            "organizations_url": "https://api.github.com/users/bartoszkobylinski/orgs",
+            "received_events_url": "https://api.github.com/users/bartoszkobylinski/received_events",
+            "repos_url": "https://api.github.com/users/bartoszkobylinski/repos",
+            "site_admin": false,
+            "starred_url": "https://api.github.com/users/bartoszkobylinski/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/bartoszkobylinski/subscriptions",
+            "type": "User",
+            "url": "https://api.github.com/users/bartoszkobylinski",
+            "user_view_type": "public"
+          },
+          "app_id": 6006714,
+          "app_slug": "lovspor-ar7c4b-probe-20261201",
+          "client_id": "Iv23lisuWISAav9DCMYI",
+          "created_at": "2026-12-01T10:34:13.000Z",
+          "events": [],
+          "has_multiple_single_files": false,
+          "html_url": "https://github.com/settings/installations/187818452",
+          "id": 187818452,
+          "permissions": {
+            "metadata": "read"
+          },
+          "repositories_url": "https://api.github.com/installation/repositories",
+          "repository_selection": "selected",
+          "single_file_name": null,
+          "single_file_paths": [],
+          "suspended_at": null,
+          "suspended_by": null,
+          "target_id": 13943568,
+          "target_type": "User",
+          "updated_at": "2026-12-01T11:48:10.000Z"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:11 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D83F:3ABE9C:253792E:36DD938:6B0EB3FB"
+        },
+        "method": "GET",
+        "path": "/app/installations/187818452",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "restore: GET /app/installations/{id} (JWT)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "expires_at": "2026-12-01T12:48:11Z",
+          "permissions": {
+            "metadata": "read"
+          },
+          "repository_selection": "selected",
+          "token": "<redacted>"
+        },
+        "headers": {
+          "date": "Tue, 01 Dec 2026 11:48:11 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "D840:28F82A:26C7E2F:38EE2E9:6B0EB3FB"
+        },
+        "method": "POST",
+        "path": "/app/installations/187818452/access_tokens",
+        "request": {
+          "permissions": {
+            "metadata": "read"
+          }
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "restored: mint",
+      "outcome": "allowed"
+    }
+  ],
+  "target": "installation 187818452",
+  "verdicts": {
+    "a_suspended_installation_cannot_mint_a_token": {
+      "verdict": "LIVE VERIFIED",
+      "why": "mint while suspended: 403"
+    },
+    "a_token_minted_before_suspension_stops_working": {
+      "verdict": "LIVE VERIFIED",
+      "why": "read with the earlier token: 403"
+    },
+    "the_app_jwt_still_reads_a_suspended_installation_and_sees_suspended_at": {
+      "verdict": "LIVE VERIFIED",
+      "why": "status 200, suspended_at shown: True"
+    },
+    "the_installation_was_restored": {
+      "verdict": "LIVE VERIFIED",
+      "why": "unsuspend answered 204, suspended_at cleared, and a token minted"
+    }
+  }
+}
