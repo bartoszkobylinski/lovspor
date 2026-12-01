@@ -164,9 +164,15 @@ def test_an_inherited_chapter_is_never_mapped_or_related() -> None:
 
 
 def test_a_new_chapter_is_only_the_text_its_own_insertion_carries() -> None:
-    """``nytt kapittel 6A`` names the chapter insertion's text; a plain ``Ny §`` is not it."""
+    """``nytt kapittel 6A`` names the chapter insertion's text; a plain ``Ny §`` may sit in it.
+
+    Owner ruling 2026-12-01 (#861 item 2,
+    https://github.com/bartoszkobylinski/lovspor/issues/861#issuecomment-7308977182):
+    an unplaced plain insertion may land inside a chapter another amender created, so
+    against a new chapter it is ``unknown`` (fail closed), never ``disjoint``.
+    """
     new = Unit(chapter="kap6a", new=True)
-    assert relation(new, _one(PLAIN)) == "disjoint"
+    assert relation(new, _one(PLAIN)) == "unknown"
     assert relation(new, _one(SENTENCE)) == "covers"
     assert relation(Unit(chapter="kap13", new=True), _one(SENTENCE)) == "disjoint"
 

@@ -128,7 +128,8 @@ def test_a_chapter_unit_reaches_insertions_stamped_with_it_and_nothing_it_cannot
     plain = _op("insert_section", section="§5-12").model_copy(
         update={"new_provision": placed.model_copy(update={"key": "§5-12", "chapter": None})}
     )
-    assert relation(Unit(chapter="kap9a", new=True), plain) == "disjoint"  # not the new chapter
+    # may sit in a chapter another amender created: #861 ruling 2026-12-01, item 2
+    assert relation(Unit(chapter="kap9a", new=True), plain) == "unknown"
     assert relation(unit, plain) == "unknown"  # an existing chapter: only the act can place it
     assert relation(unit, plain, {"§5-12": "kap9a"}) == "unknown"  # nor a section map (#935)
     chapters = {"§9A-1": "kap9a", "§3-1": "kap3"}

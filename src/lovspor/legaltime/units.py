@@ -170,10 +170,10 @@ def _chapter_relation(unit: Unit, operation: Operation, chapter_of: ChapterOf) -
         return "disjoint"  # no operation kind addresses a chapter heading
     if operation.kind == "insert_section":
         claim = inserted_chapter(operation)
-        if claim is UNPLACED and unit.new and operation.stated is None:
-            return "disjoint"  # a new chapter is the text its own insertion carries, not this
         if claim is UNPLACED:
-            return "unknown"  # never read from the label or the amending member's chapter
+            # never read from the label or the amending member's chapter; a plain ``Ny §``
+            # may sit in a chapter another amender created (#861 ruling 2026-12-01, item 2)
+            return "unknown"
         return "covers" if claim == unit.chapter else "disjoint"
     chapter = chapter_of.get(operation.address.section or "")
     if chapter is None:
