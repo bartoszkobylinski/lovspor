@@ -19,7 +19,7 @@ import typer
 from lxml import etree
 from pytest_httpx import HTTPXMock
 
-from lovspor.legaltime import commencement, instructions, replay, run, scopes, verify
+from lovspor.legaltime import commencement, instructions, replay, run, scopes, term_places, verify
 from lovspor.legaltime.archive import (
     INDEX_VERSION,
     _cached_index,
@@ -218,7 +218,7 @@ def test_build_report_pins_oracle_sorted_inputs_and_json_mode(tmp_path: Path) ->
     report = run.build_report(evidence, [date(2023, 1, 1)], oracle, [first, second])
     assert [p["filename"] for p in report["inputs"]] == [second.name, first.name]
     assert report["oracle"] == {"member": "nl/x.xml", "sha256": oracle.sha256}
-    assert report["replay_version"] == "legaltime-replay-10"
+    assert report["replay_version"] == "legaltime-replay-11"
     assert report["verification"][0]["at"] == "2023-01-01"
     assert isinstance(report["verification"][0]["counts"], dict)
     json.dumps(report)
@@ -636,8 +636,8 @@ def test_replace_words_capitalisation_and_markup() -> None:
         replay._replace_words('<a href="fylkesmannen">fylkesmannen</a>', "fylkesmannen", "x")
         == '<a href="fylkesmannen">x</a>'
     )
-    assert replay._ledd_numbers("andre til femte") == [2, 3, 4, 5]
-    assert replay._ledd_numbers("andre til femte og sjette") == [2, 5, 6]
+    assert term_places._ledd_numbers("andre til femte") == [2, 3, 4, 5]
+    assert term_places._ledd_numbers("andre til femte og sjette") == [2, 5, 6]
     assert replay._sentence_slice(Address(), 3) == (1, 1)
     assert replay._sentence_slice(Address(last_punktum=True), 3) == (3, 3)
     assert replay._sentence_slice(Address(punktum=2, punktum_end=3), 5) == (2, 3)

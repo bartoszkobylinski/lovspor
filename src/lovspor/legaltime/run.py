@@ -15,6 +15,7 @@ from lovspor.legaltime.archive import Evidence, pins
 from lovspor.legaltime.baseline import Commencement, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import Document
+from lovspor.legaltime.global_terms import global_operations
 from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
@@ -22,9 +23,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.silence import Silence, blanket, silences
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = (
-    "legaltime-replay-10"  # #1097: a member listing the act, read for nothing, blankets
-)
+REPLAY_VERSION = "legaltime-replay-11"  # #1097: a narrowly read global word replacement applies
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -50,10 +49,11 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
     """The member's operations aimed at ``act``; ``None`` selects those naming no act."""
     result = interpret(amender)
     regions = nesting(amender, result)  # #893: an item's date is its host's, not this law's
-    timings = resolve_timings(amender, regions.clauses, result.operations, decisions)
+    operations = (*result.operations, *(global_operations(amender, act) if act else ()))
+    timings = resolve_timings(amender, regions.clauses, operations, decisions)
     timings = nested_timings(regions, timings, decisions)
     events = []
-    for index, op in enumerate(result.operations):
+    for index, op in enumerate(operations):
         if op.act != act:
             continue
         events.append(
@@ -119,7 +119,7 @@ def _operation_record(op: Operation) -> dict[str, Any]:
         "provision": op.new_provision.key if op.new_provision else None,
         "ledd": len(op.ledd),
     }
-    return {
+    record: dict[str, Any] = {
         "id": op.id,
         "kind": op.kind,
         "part": op.part,
@@ -131,6 +131,9 @@ def _operation_record(op: Operation) -> dict[str, Any]:
         "absorbed_by": op.absorbed_by,
         "payload": payload,
     }
+    if op.kind == "replace_globally":
+        record.update(terms=[list(pair) for pair in op.terms], quote_sha256=op.quote_sha256)
+    return record
 
 
 def _event_record(event: Event) -> dict[str, Any]:

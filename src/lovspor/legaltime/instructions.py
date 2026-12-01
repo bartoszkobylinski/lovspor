@@ -28,7 +28,7 @@ OpKind = Literal[
     "replace_section", "insert_section", "replace_ledd", "insert_ledd", "replace_punktum",
     "insert_punktum", "replace_bokstav", "insert_bokstav", "repeal_bokstav", "repeal_section",
     "repeal_ledd", "repeal_punktum", "move_ledd", "renumber", "replace_heading", "substitute_term",
-    "unsupported",
+    "unsupported", "replace_globally",
 ]  # fmt: skip
 
 _SEC = (  # "i" is the preposition, not a letter; ``§ 9 A-1`` carries a spaced chapter letter
@@ -152,6 +152,8 @@ class Operation(Frozen):
     host_section: str | None = None
     absorbed_by: str | None = None  # renumber only: the operation whose effect this sentence states
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
+    terms: tuple[tuple[str, str], ...] = ()  # replace_globally only: (old, new) pairs
+    quote_sha256: str | None = None  # replace_globally only: digest of the node read
 
 
 class Interpretation(Frozen):
