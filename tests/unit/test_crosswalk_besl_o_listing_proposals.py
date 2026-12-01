@@ -47,9 +47,8 @@ def _discovery(
     cache = tmp_path / "capture"
     cap.capture_with_besl_o(cache, LAWS, COMMIT, cap.Sources(pacer=pacer))
     manifest = load_manifest(cache)
-    law = next(
-        x for x in law_records(cache, manifest["lovdata"], LAWS) if x["amending_lov_id"] == ACT
-    )
+    research = law_records(cache, manifest["lovdata"], LAWS, innst_o=True)
+    law = next(x for x in research if x["amending_lov_id"] == ACT)
     found = besl_o_discovery(cache, manifest, law)
     assert found is not None
     return found

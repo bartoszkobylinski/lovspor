@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lovspor.crosswalk.cache import Entry, Manifest, case_snapshot, latest, parsed_listing, parses
+from lovspor.legislative_chain import INNST_O_PARSER_VERSION
 from lovspor.stortinget_besl_o import (
     BESL_O_CASE_PARSER_VERSION,
     BESL_O_DISCOVERY_PARSER_VERSION,
@@ -103,6 +104,7 @@ def _base(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) ->
     return {
         "decision": asdict(decision),
         "innst_o": [asdict(i) for i in _innst(law)],
+        "innst_o_parser_version": INNST_O_PARSER_VERSION,
         "listings": _listings(cache, manifest, law, decision),
         "parser_version": BESL_O_DISCOVERY_PARSER_VERSION,
     }

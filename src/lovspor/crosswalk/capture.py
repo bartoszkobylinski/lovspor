@@ -265,7 +265,8 @@ def _besl_o(manifest: Manifest) -> bool:
 
 def capture_stortinget(client: httpx.Client, cache: Path, manifest: Manifest, pacer: Pacer) -> None:
     """Listings of every cited decision's sessions, then every case a hint proposes."""
-    laws = law_records(cache, manifest["lovdata"], manifest["scope"]["law_ids"])
+    scope = manifest["scope"]["law_ids"]
+    laws = law_records(cache, manifest["lovdata"], scope, innst_o=_besl_o(manifest))
     decisions = cited_decisions(laws)
     keys = listing_keys(decisions)
     if _besl_o(manifest):
