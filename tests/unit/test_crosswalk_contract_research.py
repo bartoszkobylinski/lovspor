@@ -7,6 +7,7 @@ research schema; 1.0.0-rc and its file stay byte for byte as frozen.
 """
 
 import copy
+from collections.abc import Callable
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -22,6 +23,7 @@ RC_SCHEMA_SHA256 = "6462e99921f0a2cd8002933c6531dba4c89f44703ea64ac892dec72957e9
 HINT_URL = "https://data.stortinget.no/eksport/saker?sesjonid=2008-2009"
 CASE_URL = "https://data.stortinget.no/eksport/sak?sakid=41000"
 MEMBER = "lti/2009/nl-20090619-107.xml"
+Record = dict[str, Any]
 
 
 def besl_o_attested() -> dict[str, Any]:
@@ -135,6 +137,47 @@ def test_a_file_never_mixes_schema_versions() -> None:
     validate_records([other])
     with pytest.raises(CrosswalkContractError, match="schema versions"):
         validate_records([besl_o_attested(), other])
+
+
+@pytest.mark.parametrize("make", [attested, besl_o_attested])
+def test_each_known_schema_version_judges_its_own_record(make: Callable[[], Record]) -> None:
+    record = make()
+    assert record["schema_version"] in contract.SCHEMA_RESOURCES
+    assert record_problems(record) == []
+    validate_records([record])
+
+
+# A file is untrusted input: whatever its schema_version holds, the record is
+# judged by 1.0.0-rc and refused there with a diagnostic, never a TypeError.
+_NOT_A_KNOWN_VERSION = [
+    pytest.param([], id="empty-list"),
+    pytest.param({}, id="empty-dict"),
+    pytest.param(["2.0.0-research"], id="list"),
+    pytest.param({"schema_version": "2.0.0-research"}, id="dict"),
+    pytest.param([["1.0.0-rc"]], id="nested-list"),
+    pytest.param({"v": {"v": "1.0.0-rc"}}, id="nested-dict"),
+    pytest.param(None, id="null"),
+    pytest.param(2, id="int"),
+    pytest.param(2.0, id="float"),
+    pytest.param(True, id="bool"),
+    pytest.param("", id="empty-string"),
+    pytest.param("3.0.0-research", id="unknown-string"),
+]
+
+
+@pytest.mark.parametrize("version", _NOT_A_KNOWN_VERSION)
+@pytest.mark.parametrize("make", [attested, besl_o_attested])
+def test_a_schema_version_naming_no_known_schema_is_a_schema_problem(
+    make: Callable[[], Record], version: object
+) -> None:
+    record = make()
+    record["schema_version"] = version
+    problems = schema_problems(record)
+    assert any(problem.startswith("/schema_version:") for problem in problems)
+    assert record_problems(record) == problems
+    with pytest.raises(CrosswalkContractError) as refused:
+        validate_records([record])
+    assert any("/schema_version:" in problem for problem in refused.value.problems)
 
 
 def test_release_tooling_refuses_a_research_file() -> None:

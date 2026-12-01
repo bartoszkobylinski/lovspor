@@ -9,7 +9,20 @@ import lovspor
 
 SOURCE = Path(lovspor.__file__).parent
 PACKAGE = SOURCE / "forarbeider"
-FORBIDDEN_IN_PACKAGE = {"httpx", "requests", "urllib.request", "socket", "subprocess", "aiohttp"}
+FORBIDDEN_IN_PACKAGE = {
+    "httpx",
+    "requests",
+    "urllib.request",
+    "socket",
+    "subprocess",
+    "aiohttp",
+    "http",
+    "ssl",
+}
+#: AR7c-3 (#1046): the one module that reaches the network, and exactly what it may use. The
+#: trusted send recheck must read GitHub itself, over verified TLS, and nothing else in the
+#: package may. A deliberate, reviewed exception to "forarbeider stay offline".
+NETWORK_EXCEPTION = {"github_transport.py": {"socket", "ssl", "http.client"}}
 LICENCE_WORDS = ("NLOD", "CC0", "CC-BY")
 
 # Every test here reads src/ as text: none can kill a mutant (pyproject [tool.mutmut]).
@@ -46,7 +59,16 @@ def _string_literals(path: Path) -> list[str]:
 def test_package_cannot_reach_the_network() -> None:
     for path in PACKAGE.glob("*.py"):
         reached = {name for name in _imports(path) if name.split(".")[0] in FORBIDDEN_IN_PACKAGE}
-        assert reached == set(), path
+        assert reached == NETWORK_EXCEPTION.get(path.name, set()), path
+
+
+def test_only_the_trusted_recheck_imports_the_network_transport() -> None:
+    importers = {
+        path.name
+        for path in PACKAGE.glob("*.py")
+        if any(name.startswith("lovspor.forarbeider.github_transport") for name in _imports(path))
+    }
+    assert importers == {"github_recheck.py"}
 
 
 def test_no_existing_module_but_the_ops_mount_imports_the_package() -> None:
