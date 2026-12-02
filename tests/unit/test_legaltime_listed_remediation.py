@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from lxml import etree
 
-from lovspor.legaltime import commencement, document, instructions, replay, scopes, units
+from lovspor.legaltime import commencement, document, instructions, marking, scopes, units
 from tests.unit.test_legaltime_mutants import _op
 from tests.unit.test_legaltime_remediation import xml_doc
 
@@ -150,7 +150,7 @@ def test_named_act_and_bare_unit_scope():
 
 
 def test_replay_location_spacing():
-    assert replay._locations("§ 6 A-7 andre ledd og § 2") == [
+    assert marking.locations("§ 6 A-7 andre ledd og § 2") == [
         ("§6A-7", frozenset({2})),
         ("§2", frozenset()),
     ]

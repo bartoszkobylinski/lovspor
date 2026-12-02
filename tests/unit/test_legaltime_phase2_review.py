@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.legaltime import commencement as cm
-from lovspor.legaltime import replay, scopes
+from lovspor.legaltime import marking, replay, scopes
 from lovspor.legaltime.document import Ledd, parse_document
 from lovspor.legaltime.instructions import Address, classify, interpret
 from lovspor.legaltime.replay import _Working
@@ -109,7 +109,7 @@ def test_straks_beside_an_explicit_date_is_unresolved_everywhere() -> None:
 
 # 7. 6A keys everywhere a section is matched
 def test_lettered_section_keys_in_substitution_locations_and_listings() -> None:
-    assert replay._locations("§ 6A-4 første ledd og § 7") == [
+    assert marking.locations("§ 6A-4 første ledd og § 7") == [
         ("§6A-4", frozenset({1})),
         ("§7", frozenset()),
     ]

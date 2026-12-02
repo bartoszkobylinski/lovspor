@@ -8,7 +8,8 @@ import pytest
 from lovspor.legaltime.commencement import Timing, resolve_timings
 from lovspor.legaltime.document import Document, Ledd, parse_document
 from lovspor.legaltime.instructions import Address, Operation, OpKind, interpret
-from lovspor.legaltime.replay import Event, ReplayState, _locations, replay
+from lovspor.legaltime.marking import locations as _locations
+from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "legaltime"

@@ -27,18 +27,13 @@ from lovspor.legaltime.baseline import (
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
 from lovspor.legaltime.instructions import Address, Operation, _shift
-from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
+from lovspor.legaltime.marking import locations, named, stated_keys, target_keys
+from lovspor.legaltime.text import section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
 ProvisionStatus = Literal["replayed", "unresolved"]
 StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
-_SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
-_LEDD_REF = re.compile(
-    rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
-    re.I,
-)
-_ORDINAL_WORD = re.compile(ORDINAL_ALT, re.I)
 _LIST_MARKUP = re.compile(r"<(?:ul|ol)\b")
 
 
@@ -82,6 +77,7 @@ _IN_FORCE = UnitState(in_force="in_force", effective=None, flagged=(), problems=
 class _Provision:
     def __init__(self, source: Provision, unit: UnitState = _IN_FORCE) -> None:
         self.label, self.heading, self.ledd = source.label, source.heading, list(source.ledd)
+        self.chapter = source.chapter
         self.repealed = False
         self.unit = unit
         self.problems: list[str] = list(unit.problems)
@@ -333,7 +329,7 @@ class _Working:
         return None
 
     def apply_substitute_term(self, op: Operation) -> str | None:
-        places = _locations(op.locations)
+        places = locations(op.locations)
         missing = [k for k, _ in places if k not in self.map]
         if not places or missing or op.term_old is None or op.term_new is None:
             return f"substitution locations unresolved: {missing or 'none listed'}"
@@ -373,26 +369,6 @@ class _Working:
 
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"
-
-
-def _locations(text: str) -> list[tuple[str, frozenset[int]]]:
-    """``§ 14 andre ledd tredje punktum og sjette ledd, § 15`` → [(§14, {2, 6}), (§15, {})]."""
-    places: list[tuple[str, frozenset[int]]] = []
-    chunks = list(_SECTION_REF.finditer(text))
-    for index, match in enumerate(chunks):
-        tail = text[match.end() : chunks[index + 1].start() if index + 1 < len(chunks) else None]
-        ledd = frozenset(n for phrase in _LEDD_REF.findall(tail) for n in _ledd_numbers(phrase))
-        places.append((f"§{match.group(1).replace(' ', '')}{match.group(2) or ''}", ledd))
-    return places
-
-
-def _ledd_numbers(phrase: str) -> list[int]:
-    """``tredje og fjerde`` → [3, 4]; ``andre til femte`` → [2, 3, 4, 5]."""
-    numbers = [n for word in _ORDINAL_WORD.findall(phrase) if (n := ordinal(word)) is not None]
-    bounds = 2  # "andre til femte" names the two ends of a range
-    if " til " in phrase and len(numbers) == bounds:
-        return list(range(numbers[0], numbers[1] + 1))
-    return numbers
 
 
 def _word_pattern(word: str) -> re.Pattern[str]:
@@ -514,19 +490,13 @@ def _insert_position(order: list[str], key: str) -> int:
 
 
 def _targets(op: Operation, working: _Working) -> list[_Provision]:
-    keys = (
-        [op.address.section, op.destination]
-        if op.kind != "substitute_term"
-        else [k for k, _ in _locations(op.locations)]
-    )
-    return [working.map[k] for k in keys if k and k in working.map]
+    return [working.map[k] for k in target_keys(op) if k in working.map]
 
 
-def _named(op: Operation) -> bool:
-    """The operation names the provision it is aimed at, present in the state or not."""
-    if op.kind == "substitute_term":
-        return bool(_locations(op.locations))
-    return bool(op.address.section or op.destination)
+def _marked(op: Operation, working: _Working) -> list[_Provision]:
+    """The provisions a failure of ``op`` marks: its targets, else those its sentence names."""
+    chapters = {k: p.chapter for k, p in working.map.items()}
+    return _targets(op, working) or [working.map[k] for k in stated_keys(op, chapters)]
 
 
 def _known_by(timing: Timing, at: date) -> bool:
@@ -547,14 +517,14 @@ def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "
 def _apply(working: _Working, event: Event, act_problems: list[str]) -> str | None:
     op = event.operation
     handler: Callable[[Operation], str | None] = getattr(working, f"apply_{op.kind}")
-    problem = handler(op)
+    problem = op.refused or handler(op)  # a refused reading never reaches its handler (#1098)
     targets = _targets(op, working)
     if problem is None:
         working.done.add(op.id)
         for target in targets:
             target.applied.append(op.id)
         return None
-    for target in targets:
+    for target in targets or _marked(op, working):
         target.problems.append(f"{op.id}: {problem}")
     if not targets:
         act_problems.append(f"{op.id}: {problem}")
@@ -569,7 +539,7 @@ def _baseline_status(baseline_timing: Timing, at: date) -> StateStatus:
 
 def _substitutes_flagged(op: Operation, working: _Working) -> bool:
     """A term substitution reaches a ledd not in force: a listed one, or any when none is listed."""
-    for key, ledd in _locations(op.locations):
+    for key, ledd in locations(op.locations):
         target = working.map.get(key)
         if target is None:
             continue
@@ -637,9 +607,9 @@ class _Run:
         elif verdict == "unresolved":
             reason = event.timing.reason
             self.unresolved.append((op.id, reason))
-            for target in _targets(op, self.working):
+            for target in _marked(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
-            if not _named(op) and _known_by(event.timing, self.at):  # #858: may be in effect at D
+            if not named(op) and _known_by(event.timing, self.at):  # #858: may be in effect at D
                 self.act_problems.append(f"{op.id}: target unknown, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)

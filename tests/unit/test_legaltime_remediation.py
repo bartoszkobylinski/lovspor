@@ -19,6 +19,7 @@ from lovspor.legaltime import (
     commencement,
     document,
     instructions,
+    marking,
     replay,
     run,
     scopes,
@@ -241,7 +242,7 @@ def test_replacing_section_restores_repealed_flag() -> None:
 
 
 def test_location_scopes_do_not_leak_between_sections() -> None:
-    assert replay._locations("§ 1 første ledd og § 2 annet ledd") == [
+    assert marking.locations("§ 1 første ledd og § 2 annet ledd") == [
         ("§1", frozenset({1})),
         ("§2", frozenset({2})),
     ]
@@ -555,7 +556,7 @@ def test_substitution_targets_include_lettered_sections() -> None:
 
 
 def test_location_scopes_stop_before_next_section_even_without_own_ledd() -> None:
-    assert replay._locations("§ 1 og § 2 annet ledd") == [
+    assert marking.locations("§ 1 og § 2 annet ledd") == [
         ("§1", frozenset()),
         ("§2", frozenset({2})),
     ]
@@ -634,7 +635,7 @@ def test_unknown_abbreviation_suffix_does_not_merge_sentences() -> None:
 
 
 def test_three_section_scopes_remain_independent() -> None:
-    assert replay._locations("§ 1 første ledd, § 2 annet ledd og § 3 tredje ledd") == [
+    assert marking.locations("§ 1 første ledd, § 2 annet ledd og § 3 tredje ledd") == [
         ("§1", frozenset({1})),
         ("§2", frozenset({2})),
         ("§3", frozenset({3})),
