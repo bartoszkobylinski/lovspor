@@ -106,7 +106,7 @@ SIGNED_BEYOND: Final[tuple[str, ...]] = (
     "the_send_read_is_authenticated_by_tls_to_api_github_com_not_signed_by_github",
     "the_observer_clock_dates_the_evidence_only_the_anchor_orders_it",
     "integration_actor_id_is_the_app_id_assumed_per_section_9_7",
-    "tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe",
+    "tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run",
     *RUNNER_BEYOND,
 )
 _SECRET_KEYS: Final = frozenset(

@@ -108,7 +108,7 @@ BEYOND_GITHUB_API: Final[tuple[str, ...]] = (
     "witness_authority_refs_not_on_github_ar7a_local",
     "collaborators_and_visibility_not_in_ar7c1",
     "integration_actor_id_is_the_app_id_assumed_per_section_9_7",
-    "tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe",
+    "tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run",
     "whether_one_rulesets_bypass_escapes_another_is_undocumented",
 )
 

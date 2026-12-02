@@ -2008,6 +2008,69 @@ Remaining gaps, classified:
   - the runner learns to produce the report;
   - the behaviour of the two undocumented points is checked on a disposable repository.
 
+**AR7c-4B status: live GitHub probes on disposable resources (#1077, #1046).** The probes are opt-in. They run only against allowlisted, private, marker-described disposable repositories, and refuse Lovspor's own repositories by name. They never run in CI. Full record: [`docs/evidence/ar7c4b/`](../evidence/ar7c4b/README.md).
+
+- **Live verified on 2026-11-30**, as the owner (an admin), by rulesets with no bypass actor:
+  - a tag `update` rule refuses moving a matching tag, through the REST API (`422` "Repository rule violations found") and through `git push --force` (`GH013`);
+  - a tag `deletion` rule refuses deleting one;
+  - creating a new matching tag stays allowed;
+  - `non_fast_forward` refuses force-pushing `main` and a matching branch;
+  - `deletion` refuses deleting a matching branch;
+  - an admin is shown `bypass_actors`, has `current_user_can_bypass: "never"`, and is bound.
+
+  Each refusal is told apart from authentication or permission errors by its rule-violation message, beside an unprotected control ref that the same credential changed.
+- **#1077, run once on 2026-12-01 (#1094):** the installation-scope and suspension probes ran against a disposable test App (`metadata: read` only) installed on the two disposable repositories. All eight results are LIVE VERIFIED, among them: the listing without `repository_ids` named exactly the installed repositories, a suspended installation could not mint a token (`403`), and a token minted before the suspension was refused. The installation was restored and checked. `runner_identity` keeps naming both as assumptions: see the AR7c-5 status below.
+- **Contract change, justified by the evidence:** `tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe` becomes `tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`. `github_enforces_what_its_api_reports` stays: one probe is not per-run enforcement.
+
+**AR7c-5 status: the authorization path reaches the engine's recheck (#1046, #1071, #738).** Simulation only. No reader configuration, runner approval or runner key ships, so in the shipped engine `ar7_repository_settings` stays `unavailable`, and production stays denied.
+
+- **What was missing:**
+  - `authorize` listed `ar7_repository_settings` as `unavailable` without looking. AR7c-3's `recheck` and AR7c-4A's `runner_identity` were reached by nothing on the publication path.
+  - A runner report's `nonce` was bound to nothing. A genuine, fresh report made for one attempt also verified another attempt within the 120 s window. The RED test shows `passed` for a replayed report.
+- **The connection** (`publication_repository_settings.py`):
+  - `AuthorizationInputs.protection` is the caller's offer: the owner-signed protection evidence, the observer's witness log and the runner's signed report. All three are untrusted inputs, judged and never believed.
+  - The check binds the attempt's settings (repository, path, runner App) to the engine-pinned expectation (`trust/github-reader`). A mismatch is `failed`.
+  - It runs `github_recheck.recheck` with the attempt's challenge, `runner_challenge(attempt_id, transaction_id)`. The challenge is a domain-separated SHA-256 the engine derives; no input supplies it. The report's `nonce` must equal it. This is checked after the signature and the key binding, never before.
+  - `verified` gives `passed`. `unsafe` gives `failed`. Anything else, or a refused reader configuration, gives `unavailable` with the verdict's reasons.
+- **Authorization decisions:** none becomes more permissive.
+  - Production: `decide` denies every attempt (`production_execution_disabled`), whatever the checks say.
+  - Simulation: the check was waived before. A `passed` check decides what the waiver decided. A `failed` check now denies a simulation that the waiver let through, so this is stricter.
+  - No offer: the check keeps its old reason, `repository_settings_unverified_ar7_pending`.
+- **Runner key, provisioning and rotation** (unchanged contract, now on the path):
+  - The owner creates the runner's identity key on the runner host. The private key never enters a repository.
+  - Its public key enters the trust root under `runner-app-<App id>`, in the namespace `lovspor-forarbeider-runner-identity`. The trust root is pinned by `ENGINE_TRUST_ROOT_SHA256`, so adding a key is an engine release.
+  - To rotate, add `runner-app-<App id>.<label>`, then list the old key in the trust root's `revoked-keys`. An engine release whose root lists it accepts nothing it signed, including reports signed before. Tests show a revoked key refused and its rotated successor accepted.
+  - A key bound to another App, or to no App, signs nothing for the runner.
+- **#1077 evidence and the contract:** `RUNNER_BEYOND` is unchanged, and so is every verdict that names it.
+  - **Observed once:** the behaviour in #1094 (2026-12-01, one disposable `metadata: read` App, two repositories, a user account). It supports the assumptions; it does not guarantee them.
+  - **Documented by GitHub:** a token minted without `repository_ids` covers "all repositories that the installation was granted access to".
+  - **Still assumed on every run:** that the listing is complete, and how a suspended installation behaves on another occasion, account or plan.
+
+  Removing either assumption would be a contract change that needs its own rationale and review.
+- **Tests:** `test_forarbeider_ar7_repository_settings.py` (32 cases, through the real engine against AR7c-3's TLS fixture). They cover:
+  - absent offer, report, approval and anchor;
+  - the shipped engine;
+  - a forged, tampered, foreign-bound, unbound or revoked signature, and a rotated key;
+  - a report for another attempt or transaction, or with an arbitrary nonce;
+  - a stale or malformed report;
+  - another installation, account, selection, permissions, a suspension, or a wider repository list;
+  - an incomplete paginated listing;
+  - a runner that could not read its installation;
+  - settings for another runner or path;
+  - a concealed change;
+  - GitHub unreachable;
+  - unsafe evidence denying a simulation.
+
+  Besides these:
+  - `test_forarbeider_github_runner_identity.py` adds four challenge cases;
+  - `test_forarbeider_publication_execute.py` adds three through `authorize` and `execute`.
+- **Production blockers** (unchanged by AR7c-5):
+  - **Owner acts:** the reader App and `trust/github-reader` with its pin; the runner's identity key and its `runner-app-<id>` trust-root entry; a reviewed `trust/runner-installation` with its pin.
+  - **Runner:** it learns to produce the report for the attempt's challenge.
+  - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired.
+  - **Other gates:** `ar1_gate_verdict`, FC7b's blockers, the AR5 anchors and `ar7_quarantine_source` in production.
+  - **Path B:** it stays `unknown`, because its publisher is not a GitHub App.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).

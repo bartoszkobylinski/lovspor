@@ -22,7 +22,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.scopes import short_title
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-10"  # #861 grammar: an act-named multi-act list dates its act
+REPLAY_VERSION = "legaltime-replay-11"  # #1086: act-named multi-act lists; the D6 remainder
 
 
 def _stamp(value: datetime | None) -> str | None:

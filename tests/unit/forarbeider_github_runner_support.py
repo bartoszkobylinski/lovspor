@@ -152,12 +152,17 @@ def report_of(
     github: RunnerGitHub | None = None,
     end: datetime = OBSERVED + timedelta(seconds=10),
     runner: AppIdentity = RUNNER,
+    nonce: str | None = None,
 ) -> RunnerIdentityReport:
-    """The runner's report of itself, read from ``github`` with the right token types."""
+    """The runner's report of itself, read from ``github`` with the right token types.
+
+    ``nonce`` is the engine's challenge for one attempt (AR7c-5); by default an
+    arbitrary one that answers no attempt.
+    """
     github = github or RunnerGitHub()
     clock = Clock(end)
     clock.now = end - timedelta(seconds=6)
-    nonce = sha256(f"runner:{end}".encode()).hexdigest()
+    nonce = nonce or sha256(f"runner:{end}".encode()).hexdigest()
     target = ReportTarget(runner, REPO, REPO_ID)
     return capture_report(target, (github.read, github.grant), clock, nonce)
 

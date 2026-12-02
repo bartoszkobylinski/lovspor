@@ -21,7 +21,20 @@ on:
 permissions: {}
 
 jobs:
+  # The two key environments carry no required reviewer (the nightly sync runs
+  # unattended), so this manual check waits for the owner here first, as a
+  # sync dispatch does (sync.yml, `dispatch_approval`).
+  dispatch_approval:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lovverk-dispatch-approval
+    steps:
+      - name: Owner approved this dispatch
+        run: echo "Approved ${GITHUB_EVENT_NAME} run on ${GITHUB_REF}"
+
   verify:
+    needs: dispatch_approval
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
