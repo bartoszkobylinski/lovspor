@@ -23,7 +23,7 @@ from lovspor.legaltime.silence import Silence, blanket, silences
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-10"  # #1097: a member listing the act, read for nothing, blankets
+    "legaltime-replay-11"  # #1106: an operation of a law amending the act is owed to it
 )
 
 
@@ -105,7 +105,7 @@ def commencement_for(evidence: Evidence, events: list[Event]) -> Commencement:
 
 def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
     """ADR-0020 D7 (#1097): what members listing the act owe it when not read for it."""
-    return silences(evidence.act, evidence.amenders, every)
+    return silences(evidence.act, evidence.amenders, every, evidence.baseline.header.title)
 
 
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:

@@ -17,6 +17,21 @@ such operations is still owed, with its own reason.
   an operation comes from a node after it before the next intro, one for the act when the
   intro names it.
 - An instruction stated after an inline ``lyde:`` payload in a node that is a source.
+- A source of an operation attributed to a law that itself amends the act (#1106: its header
+  lists the act, or the engine reads an operation of it for the act), when the source is
+  worded as an amendment of an amendment citing no act but that law, or its address before
+  any ``lyde:``/``lyda:`` payload names the act (citation, or short title outside «…» quotes,
+  genitive too, not followed by another year: "straffeloven 1902" is not the 2005 act), or
+  that law is a pure amending act whose title names the act ("Lov om endringer i
+  utlendingsloven …"). The wording and naming are read on the source and on the source
+  governed by the nearest intro before it in its part (``I lov … om endringer i … gjøres
+  følgende endringer:`` / ``I del I skal ny § 9 a lyde:``).
+  ``lov 2024-06-21-47`` V changes the § 9 a that ``lov 2022-04-29-26`` inserts. An ordinary
+  act that once amended the act in passing is not the act: an amendment of its own text is
+  not owed, nor an amendment of an amendment of another act it cites. The reason says
+  "amendment of the act" only for the first shape. Owed until amendments of amendments are
+  read; what the intermediate law applies is kept. #1097's debts and its silent-member
+  problem are unchanged.
 - A member that yields no operation for the act and none for no act, and owes nothing above.
 
 Each names its member, refid and (per node) the digest of the text read, never a target or a
@@ -33,12 +48,13 @@ from lovspor.legaltime.commencement import Event
 from lovspor.legaltime.document import Document, Frozen, Node
 from lovspor.legaltime.instructions import _SUBSTITUTE, _next_instruction, interpret
 from lovspor.legaltime.replay import ReplayState
-from lovspor.legaltime.silence_listing import global_names, is_global, mentions, names
+from lovspor.legaltime.silence_listing import _QUOTED, global_names, is_global, mentions, names
 from lovspor.legaltime.text import split_sentences
 
 GLOBAL_REPLACEMENT = "global word replacement across a list of acts is not supported"
 UNREAD = "an instruction in a member listing the act yields no operation"
 AMENDMENT = "an instruction amending an amendment of the act is not read"
+CHAINED = "an instruction amending a law that amends the act is not read"
 SILENT = "lists the act as amended but states no operation the engine reads for it"
 
 _HEADER_LIST = re.compile(r"^Endring\w*\s+i\s+(?:følgende|følgjande)\b", re.I)
@@ -61,8 +77,15 @@ _AMENDS_AMENDMENT = re.compile(
     r"|\bdel\s+\w+\s+om\s+endring\w*\s+i\s+lov\b|\bi\s+lov\s+[^:]*?\bom\s+endring\w*\s+i\b",
     re.I,
 )
+_PURE = re.compile(
+    r"^(?:midlertidig\s+)?lov\s+om\s+(?:\w+\s+)?endring\w*\s+i\b|\bendringslov\b", re.I
+)
+_SHORT = re.compile(r"\(([^()\s]+)\)\s*\.?\s*$")
 _OPENS_PAYLOAD = re.compile(r"\blyde(?:\s+slik)?:\s*$")
 _OPENS_PAYLOAD_IN = re.compile(r"\blyde(?:\s+slik)?:")
+_PAYLOAD_AT = re.compile(
+    r"\bly(?:de|da)(?:\s+slik|\s+som\s+føl(?:ger|gjer|gende))?:"
+)  # #1106's address ends at a payload in either written form (shapes seen in Lovtidend)
 _INLINE = re.compile(r"\blyde(?:\s+slik)?:(?P<tail>.+)$", re.S)
 _POSITION = re.compile(r"^(\d+):.*:(\d+)(?=[.\-]|$)")
 
@@ -159,11 +182,78 @@ class _Part:
         return found
 
 
+def _address(text: str) -> str:
+    """``text`` up to its first ``lyde:``/``lyda:`` payload."""
+    payload = _PAYLOAD_AT.search(text)
+    return text[: payload.start()] if payload else text
+
+
+def _amends_amendment_of(text: str, acts: set[str]) -> bool:
+    """Its address is worded as an amendment of an amendment of ``acts``, citing no other act."""
+    address = _address(text)
+    if _AMENDS_AMENDMENT.search(address) is None:
+        return False
+    return all(any(names({cited}, law) for law in acts) for cited in mentions(address))
+
+
+def _names_short(text: str, short: str, act: str) -> bool:
+    """``text`` names ``short`` (or its genitive), not followed by a year other than ``act``'s."""
+    year = act.rsplit("/", maxsplit=1)[-1][:4]
+    other_year = rf"(?!\s*\(?\s*(?!{re.escape(year)}\b)\d{{4}}\b)"
+    return re.search(rf"\b{re.escape(short)}s?\b{other_year}", text, re.I) is not None
+
+
+def _readings(nodes: list[Node], index: int) -> list[str]:
+    """A source's text, and, when it cites no act itself, that text governed by the nearest
+    intro before it in its part."""
+    text = nodes[index].text
+    if mentions(_address(text)):
+        return [text]
+    for earlier in range(index - 1, -1, -1):
+        prior = nodes[earlier].text
+        if _intro(prior):
+            return [text, f"{prior} {text}"]
+    return [text]
+
+
+class Chain(Frozen):
+    """What ties an operation of another law to the act (#1106).
+
+    ``amending``: the laws that themselves amend the act; ``pure``: those of them whose title
+    is an amending law's naming the act.
+    """
+
+    act: str
+    short: str | None
+    amending: frozenset[str]
+    pure: frozenset[str]
+
+    def names_act(self, text: str) -> bool:
+        """``text`` cites the act or names it by short title, before any payload, outside quotes."""
+        text = _QUOTED.sub("", _address(text))
+        if names(mentions(text), self.act):
+            return True
+        return self.short is not None and _names_short(text, self.short, self.act)
+
+    def owes(self, text: str, acts: set[str]) -> bool:
+        """A source of operations of ``acts`` amends an amendment of the act."""
+        if not any(names(acts, law) for law in self.amending):
+            return False
+        pure = any(names(acts, law) for law in self.pure)
+        return pure or self.names_act(text) or _amends_amendment_of(text, acts)
+
+
+def short_title(title: str) -> str | None:
+    """The one-word short title closing an act's title: ``… (utlendingsloven)``."""
+    match = _SHORT.search(title)
+    return match.group(1) if match else None
+
+
 class _Member:
     """One member's debts to the act."""
 
-    def __init__(self, document: Document, act: str) -> None:
-        self.document, self.act = document, act
+    def __init__(self, document: Document, act: str, chain: Chain) -> None:
+        self.document, self.act, self.chain = document, act, chain
         self.sources, self.unattributed = _sources(document)
         published = document.header.published_at
         self.known = published.date() if published else None
@@ -175,17 +265,32 @@ class _Member:
         problem = f"{refid}#{label}:{at[1]}: {reason} ({member}; quote sha256 {digest})"
         return Silence(problem=problem, known_from=self.known)
 
-    def debts(self) -> list[Silence]:
+    def debts(self) -> tuple[list[Silence], list[Silence]]:
+        """(#1097's debts, the sources of operations of a law amending the act, #1106)."""
         found: list[Silence] = []
+        chained: list[Silence] = []
         for part, section in enumerate(self.document.parts):
             nodes = list(section.nodes)
             found.extend(self._global(part, nodes))
             read = {node: acts for (p, node), acts in self.sources.items() if p == part}
             unknown = {node for p, node in self.unattributed if p == part}
-            for index in _Part(nodes, read, unknown).unread(self.act):
+            unread = _Part(nodes, read, unknown).unread(self.act)
+            for index in unread:
                 amends = _AMENDS_AMENDMENT.search(nodes[index].text)
                 found.append(self.owed((part, index), AMENDMENT if amends else UNREAD))
-        return found
+            for index in sorted(self._chained(part, nodes) - set(unread)):
+                acts = self.sources[(part, index)]
+                worded = any(_amends_amendment_of(t, acts) for t in _readings(nodes, index))
+                chained.append(self.owed((part, index), AMENDMENT if worded else CHAINED))
+        return found, chained
+
+    def _chained(self, part: int, nodes: list[Node]) -> set[int]:
+        """The sources in ``part`` owed as amending an amendment of the act."""
+        return {
+            node
+            for (p, node), acts in self.sources.items()
+            if p == part and any(self.chain.owes(t, acts) for t in _readings(nodes, node))
+        }
 
     def _global(self, part: int, nodes: list[Node]) -> list[Silence]:
         parts, act = self.document.parts, self.act
@@ -213,20 +318,43 @@ def _sources(document: Document) -> tuple[dict[Position, set[str]], frozenset[Po
     return named, frozenset(unknown)
 
 
-def silences(act: str, amenders: tuple[Document, ...], read: list[Event]) -> list[Silence]:
+def amending_laws(act: str, amenders: tuple[Document, ...], read: list[Event]) -> frozenset[str]:
+    """The laws that themselves amend ``act``: a header listing it, or an operation read for it."""
+    listed = {d.header.refid for d in amenders if act in d.header.changes_to_documents}
+    return frozenset(listed | {e.law for e in read if e.operation.act == act})
+
+
+def chain(act: str, title: str, amenders: tuple[Document, ...], read: list[Event]) -> Chain:
+    """The laws amending ``act`` (titled ``title``), and the pure amending acts naming it."""
+    short, amending = short_title(title), amending_laws(act, amenders, read)
+    partial = Chain(act=act, short=short, amending=amending, pure=frozenset())
+    pure = {
+        d.header.refid
+        for d in amenders
+        if d.header.refid in amending
+        and _PURE.search(d.header.title)
+        and partial.names_act(d.header.title)
+    }
+    return partial.model_copy(update={"pure": frozenset(pure)})
+
+
+def silences(
+    act: str, amenders: tuple[Document, ...], read: list[Event], title: str = ""
+) -> list[Silence]:
     """Every act-level problem owed by members that list ``act`` for what is not read for it.
 
     ``read`` is every event the engine took from the amenders: those aimed at ``act`` and
     those naming no act.
     """
     speaking = {event.member for event in read}
+    ties = chain(act, title, amenders, read)
     found: list[Silence] = []
     for document in amenders:
-        member = _Member(document, act)
-        debts = member.debts()
+        member = _Member(document, act, ties)
+        debts, chained = member.debts()
         if not debts and document.member not in speaking:
             debts = [member.silent()]
-        found.extend(debts)
+        found.extend([*debts, *chained])
     return found
 
 
