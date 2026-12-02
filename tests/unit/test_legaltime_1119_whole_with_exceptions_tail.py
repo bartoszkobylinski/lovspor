@@ -65,6 +65,11 @@ def test_text_around_the_date_or_after_the_exceptions_is_foreign(sentence: str) 
             date(2018, 7, 1),
             (Unit(section="§7"),),
         ),
+        (
+            "Lova trer i kraft frå 1. juli 2018, med unntak av § 7.",
+            date(2018, 7, 1),
+            (Unit(section="§7"),),
+        ),
     ],
 )
 def test_the_supported_sentences_still_read(sentence: str, when: date, excluded: tuple) -> None:

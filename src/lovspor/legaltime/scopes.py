@@ -96,9 +96,10 @@ _OWN_SECTIONS = re.compile(
 )
 
 
-_ONE_WHEN = rf"(?:fra\s+|frå\s+)?(?:{DATE.pattern}|{_STRAKS.pattern})"  # nothing beside it (#1119)
+# The date of a whole-law-with-exceptions sentence; nothing else may stand beside it (#1119).
+_WHOLE_WHEN = rf"(?:fra\s+|frå\s+)?(?:{DATE.pattern}|{_STRAKS.pattern})"
 _WHOLE_WITH_EXCEPTIONS = re.compile(
-    rf"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>{_ONE_WHEN}),?\s+med\s+unntak\s+av\s+"
+    rf"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>{_WHOLE_WHEN}),?\s+med\s+unntak\s+av\s+"
     r"(?P<units>.+?)\.?$",
     re.I,
 )
