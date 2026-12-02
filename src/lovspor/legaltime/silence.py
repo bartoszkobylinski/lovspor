@@ -117,7 +117,7 @@ def position(op_id: str) -> Position | None:
 Shape = re.Pattern[str]
 
 
-def _instruction(sentence: str, shape: Shape = _SHAPED) -> bool:
+def _instruction(sentence: str, shape: Shape) -> bool:
     return bool(shape.match(sentence)) and _VERB.search(sentence) is not None
 
 

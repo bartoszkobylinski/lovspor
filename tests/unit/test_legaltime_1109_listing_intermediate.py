@@ -23,8 +23,8 @@ from lovspor.legaltime import archive
 from lovspor.legaltime.archive import Evidence, collect
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.run import build_report, events_for, state_at
-from lovspor.legaltime.silence import AMENDMENT, CHAINED
-from tests.unit.test_legaltime_893_nested_timing import _bytes_of, _p
+from lovspor.legaltime.silence import AMENDMENT, CHAINED, UNREAD
+from tests.unit.test_legaltime_893_nested_timing import _bytes_of, _doc, _header, _ledd, _p
 from tests.unit.test_legaltime_1106_amending_law import (
     ACT,
     AMENDED_9A,
@@ -42,6 +42,7 @@ from tests.unit.test_legaltime_1106_amending_law import (
     OTHER_CHANGE,
     PASSING,
     REPEAL,
+    TITLE,
     UNRELATED,
     WORDED,
     _later,
@@ -129,6 +130,18 @@ def test_its_unread_instructions_and_silence_are_not_owed() -> None:
     assert _state((INTERMEDIATE_LAW,), (_listing(opener),))[0] == ()  # #1110's, not owed here
 
 
+HIDDEN_AFTER_PAYLOAD = (
+    "I lov 29. april 2022 nr. 26 om endringer i grenseloven skal endringen i del I lyde: "
+    "Ny tekst. I § 2 skal annet ledd oppheves."
+)
+
+
+def test_an_accepted_source_hiding_an_instruction_after_its_payload_stays_owed() -> None:
+    """No #1100-unread source is skipped: a chained member owes no unread debt to skip for."""
+    problems, _ = _state((ETIAS_LAW,), (_listing((_p(HIDDEN_AFTER_PAYLOAD),)),))
+    assert problems == (_owed(HIDDEN_AFTER_PAYLOAD, "I", 0, AMENDMENT),)
+
+
 def test_its_operations_of_unknown_act_are_not_owed() -> None:
     unknown = (_p("§ 3 skal lyde:"), AMENDED_9A)
     assert _state((INTERMEDIATE_LAW,), (_listing(unknown),))[0] == ()
@@ -149,16 +162,41 @@ def test_a_listed_law_that_does_not_amend_the_act_owes_nothing() -> None:
     assert _state((), (_listing(CHAINED_PART),))[0] == ()
 
 
+# --------------------------------------------------------------------------- known gap
+
+
+@pytest.mark.xfail(strict=True, reason="#1115 S1: chained member's own op for A not owed")
+def test_an_operation_it_states_for_the_act_itself_is_owed() -> None:
+    """The engine reads this source as an operation of the act itself, yet the member lists only
+    the intermediate act: it is neither applied nor owed (fail-open, tracked in #1115)."""
+    problems, applied = _state((INTERMEDIATE_LAW,), (_listing(DIRECT),))
+    assert not any(op.startswith(f"{LATER}#") for op in applied)
+    assert problems != ()
+
+
+# --------------------------------------------------------------------------- amender skip (#1107)
+
+UNREAD_PURE = "I lov 29. april 2022 nr. 26 skal § 3 lyde: Ny tekst. I § 2 skal annet ledd oppheves."
+
+
+def test_an_amenders_chained_source_unread_by_1100_openers_is_owed_as_unread_only() -> None:
+    """#1107: a source #1100's openers already owe as unread is not owed again as chained."""
+    titled = "Lov om endringer i grenseloven, utlendingsloven og politiregisterloven (ETIAS)"
+    pure = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    later = _later(DIRECT, (_p(UNREAD_PURE), _ledd("Ny tekst.")))
+    assert _state((pure, later), ())[0] == (_owed(UNREAD_PURE, "II", 0, UNREAD),)
+
+
 # --------------------------------------------------------------------------- collect
 
 NOT_AMENDING = "lov/2019-01-01-1"
 
 
-def _archive(tmp_path: Path, *documents: Document) -> Path:
+def _archive(tmp_path: Path, *documents: Document, base: Document = BASE) -> Path:
     return make_archive(
         tmp_path / "lovtidend-avd1-2001-2025.tar.bz2",
         layout={},
-        extra={d.member: _bytes_of(d) for d in (BASE, *documents)},
+        extra={d.member: _bytes_of(d) for d in (base, *documents)},
     )
 
 
@@ -210,3 +248,33 @@ def test_collect_reads_the_listing_member_in_the_same_pass(
     passes.clear()
     collect(ACT, [_archive(tmp_path, INTERMEDIATE_LAW, LISTS_INTERMEDIATE)], cache_dir=tmp_path)
     assert len(passes) == without
+
+
+BASE_LISTS_INTERMEDIATE = _doc(
+    BASE.member,
+    _header(ACT, "2010-01-01", "2000-01-01 12:00", TITLE, ONLY_INTERMEDIATE),
+    '<article class="legalArticle" data-name="§1"><span class="legalArticleHeader">§ 1.</span>'
+    f"{_ledd('Loven gjelder.')}</article>",
+)
+
+
+def test_collect_never_reads_the_acts_own_member_as_chained(tmp_path: Path) -> None:
+    """The act's own law member listing the intermediate act is the act, not a chained member."""
+    archives = [
+        _archive(tmp_path, INTERMEDIATE_LAW, LISTS_INTERMEDIATE, base=BASE_LISTS_INTERMEDIATE)
+    ]
+    evidence = collect(ACT, archives, cache_dir=tmp_path)
+    assert [d.header.refid for d in evidence.chained] == [LATER]
+
+
+REGULATION = _law(
+    "forskrift/2024-06-24-52", "lti/2024/sf-20240624-052.xml", ONLY_INTERMEDIATE, CHAINED_PART
+)
+
+
+def test_collect_never_reads_a_regulation_listing_the_intermediate_act_as_chained(
+    tmp_path: Path,
+) -> None:
+    documents = (INTERMEDIATE_LAW, LISTS_INTERMEDIATE, REGULATION)
+    evidence = collect(ACT, [_archive(tmp_path, *documents)], cache_dir=tmp_path)
+    assert [d.header.refid for d in evidence.chained] == [LATER]
