@@ -15,7 +15,14 @@ from pydantic import model_validator
 
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
-from lovspor.legaltime.text import act_refid, chapter_key, parse_date, section_key, section_key_of
+from lovspor.legaltime.text import (
+    DATE,
+    act_refid,
+    chapter_key,
+    parse_date,
+    section_key,
+    section_key_of,
+)
 from lovspor.legaltime.units import ChapterOf, Relation, Unit, parse_units, relation
 
 _STRAKS = re.compile(r"\b(?:straks|med\s+en\s+gang|omgående)\b", re.I)
@@ -89,8 +96,10 @@ _OWN_SECTIONS = re.compile(
 )
 
 
+_ONE_WHEN = rf"(?:fra\s+|frå\s+)?(?:{DATE.pattern}|{_STRAKS.pattern})"  # nothing beside it (#1119)
 _WHOLE_WITH_EXCEPTIONS = re.compile(
-    r"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>.+?),?\s+med\s+unntak\s+av\s+(?P<units>.+?)\.?$",
+    rf"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>{_ONE_WHEN}),?\s+med\s+unntak\s+av\s+"
+    r"(?P<units>.+?)\.?$",
     re.I,
 )
 _UNITS_OF_THE_ACT = re.compile(
