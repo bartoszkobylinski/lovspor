@@ -1,9 +1,13 @@
 """#1069, #1074: Besl. O. discovery records what each hint listing proposed, per Innst. O.
 
-The proposals of one saker listing are, for each distinct Innst. O. of the act's
-header in (session, number) order, the sorted cases whose `henvisning` names that
-exact Innst. O.; None when the listing's bytes do not parse. They are what a
-decision_hint's parsed identity is made of (`besl-o-discovery-3`).
+For every saker listing it read, the discovery (`besl-o-discovery-3`) records one
+proposal per distinct Innst. O. of the act's header: the cases whose `henvisning`
+names exactly that Innst. O. The order is deterministic: proposals in (session,
+number) order, the cases in each sorted and distinct, whatever the order or
+repetition of the listing's items. A listing whose bytes do not parse has no
+proposals (None) and leaves the discovery incomplete, never a seeming match.
+This module builds no decision_hint evidence; that, and its parsed identity, is
+the downstream research build's (#1065).
 """
 
 from pathlib import Path
