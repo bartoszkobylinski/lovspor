@@ -65,11 +65,23 @@ def ordinal(word: str) -> int | None:
 
 
 def parse_date(text: str) -> date | None:
-    """The first ``D. måned YYYY`` in ``text``, or None when there is none."""
+    """The first ``D. måned YYYY`` in ``text``; None when there is none or it is no calendar day.
+
+    None does not mean "no date": ``31. februar 2025`` is written but unreadable (#1120), so
+    a caller asking whether a sentence states a date asks ``names_date``.
+    """
     match = DATE.search(text)
     if match is None:
         return None
-    return date(int(match.group(3)), MONTHS[match.group(2).lower()], int(match.group(1)))
+    try:
+        return date(int(match.group(3)), MONTHS[match.group(2).lower()], int(match.group(1)))
+    except ValueError:
+        return None
+
+
+def names_date(text: str) -> bool:
+    """Whether ``text`` writes a ``D. måned YYYY`` at all, readable as a calendar day or not."""
+    return DATE.search(text) is not None
 
 
 def act_refid(text: str) -> str | None:
