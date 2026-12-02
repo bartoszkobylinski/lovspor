@@ -2,10 +2,9 @@
 
 The state at a legal date D is the enacting text plus every operation whose
 proven effective date is ≤ D, applied in (effective date, publication time,
-document order). An operation the pilot cannot apply, or one whose date is
-unresolved, leaves its target provisions ``unresolved``; nothing is ever
-guessed. Pending (delegated, undecided) and future operations are listed,
-not applied.
+document order). An operation the pilot cannot apply, or one whose date is unresolved,
+leaves its target provisions ``unresolved``; nothing is ever guessed. Pending (delegated,
+undecided) and future operations are listed, not applied.
 """
 
 import re
@@ -27,6 +26,7 @@ from lovspor.legaltime.baseline import (
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
 from lovspor.legaltime.instructions import Address, Operation, _shift
+from lovspor.legaltime.reach import single_section
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -515,7 +515,7 @@ def _insert_position(order: list[str], key: str) -> int:
 
 def _targets(op: Operation, working: _Working) -> list[_Provision]:
     keys = (
-        [op.address.section, op.destination]
+        [op.address.section or single_section(op), op.destination]  # owner ruling 2026-12-01
         if op.kind != "substitute_term"
         else [k for k, _ in _locations(op.locations)]
     )
@@ -639,7 +639,7 @@ class _Run:
             self.unresolved.append((op.id, reason))
             for target in _targets(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
-            if not _named(op) and _known_by(event.timing, self.at):  # #858: may be in effect at D
+            if not (_named(op) or _targets(op, self.working)) and _known_by(event.timing, self.at):
                 self.act_problems.append(f"{op.id}: target unknown, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)
