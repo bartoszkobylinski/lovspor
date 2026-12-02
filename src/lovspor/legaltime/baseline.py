@@ -18,6 +18,7 @@ from datetime import date, datetime
 from hashlib import sha256
 from typing import Literal
 
+from lovspor.legaltime.applicability import Shape, applicability
 from lovspor.legaltime.commencement import (
     _DEFAULT_CLAUSE,
     _PENDING_WORDS,
@@ -31,6 +32,7 @@ from lovspor.legaltime.commencement import (
     _conditional,
     _Decision,
     _decisions,
+    _proof,
     _settle,
     _unsettled,
     header_timing,
@@ -61,11 +63,20 @@ class UnitTiming(Frozen):
     timing: Timing
 
 
+class Applicability(Frozen):
+    """A condition on whom or what a unit applies to (#171): a fact on the unit, never a date."""
+
+    unit: Unit
+    shape: Shape
+    proof: Proof  # the decision and the digest of the sentence
+
+
 class Commencement(Frozen):
-    """The act's default commencement and every unit dated apart from it."""
+    """The act's default commencement, every unit dated apart from it, and the facts kept apart."""
 
     default: Timing
     units: tuple[UnitTiming, ...] = ()
+    applicability: tuple[Applicability, ...] = ()
 
     def section_timing(self, key: str, chapter: str | None, parts: tuple[str, ...]) -> Timing:
         """The timing of one section: its own unit, else its chapter's, else the default.
@@ -249,6 +260,7 @@ class _Fold:
         self.default: Timing = header_timing(act)
         self.units: dict[tuple[Unit, str | None], Timing] = {}
         self.excluded: set[tuple[Unit, str | None]] = set()
+        self.facts: list[Applicability] = []
 
     def result(self) -> Commencement:
         units = [
@@ -256,7 +268,9 @@ class _Fold:
             for key, timing in self.units.items()
             for unit, part in (key,)
         ]
-        return Commencement(default=self.default, units=tuple(units))
+        return Commencement(
+            default=self.default, units=tuple(units), applicability=tuple(self.facts)
+        )
 
     def _reconciled(self, key: tuple[Unit, str | None], timing: Timing) -> Timing:
         """A unit every wider statement also reaches must agree with each (Decision 6).
@@ -287,6 +301,7 @@ class _Fold:
             self.units[key] = _unsettled(timing, decision, reason)
 
     def decision(self, read: _Decision) -> None:
+        self._facts(read)
         if read.partial:
             self._partial(read)
         elif read.unreadable is not None:
@@ -296,10 +311,23 @@ class _Fold:
         else:
             self.default = _settle(self.default, read.full_date, read.document, read.title)
 
+    def _facts(self, read: _Decision) -> None:
+        """Every applicability statement of the decision, on each unit it names; no timing moves."""
+        for sentence in read.applicability:
+            found = applicability(sentence)
+            if found is None:
+                continue
+            proof = _proof(read.document, sentence)
+            self.facts.extend(
+                Applicability(unit=u, shape=found.shape, proof=proof) for u in found.units
+            )
+
     def _partial(self, read: _Decision) -> None:
         scopes = read.scopes or ()
         if read.unreadable is not None and read.unreadable != NAMES_NOTHING:
             return self.unsettle_all(read.document, read.unreadable)
+        if not scopes and read.applicability:
+            return None  # only applicability statements (#171): they date no unit
         if any(_part_only(scope) for scope in scopes):
             return self.unsettle_all(read.document, PART_UNPLACED)
         if not any(self._names_act(scope) for scope in scopes):  # no scope at all names nothing
