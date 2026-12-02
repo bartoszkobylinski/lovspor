@@ -11,8 +11,16 @@ from datetime import date
 
 import pytest
 
+from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
 from lovspor.legaltime.scopes import ORPHAN, UNPLACED, _scopes_of
-from tests.unit.test_legaltime_861_act_named_lists import LIST, PART_III, REST, _law, _timings
+from tests.unit.test_legaltime_861_act_named_lists import (
+    LIST,
+    PART_III,
+    REST,
+    _decided,
+    _law,
+    _timings,
+)
 
 LAW = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves."))
 OUTSIDE = "partial decision outside the grammar"
@@ -111,3 +119,11 @@ def test_without_a_remainder_the_rest_waits() -> None:
 
 def test_a_remainder_alone_is_no_decision() -> None:
     assert set(_states(REST).values()) == {("unresolved", None, OUTSIDE)}
+
+
+def test_the_remainder_never_commences_the_amending_law_itself() -> None:
+    """Replayed as an act, the amending law's own commencement is not the remainder's date:
+    the items date other acts' sections in its parts, which no unit of its own can hold."""
+    commencement = baseline_commencement(LAW, (_decided(),), [])
+    assert (commencement.default.status, commencement.default.effective) == ("unresolved", None)
+    assert commencement.default.reason == PART_UNPLACED
