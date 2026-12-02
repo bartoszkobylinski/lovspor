@@ -499,8 +499,9 @@ def _impossible_date(sentence: str) -> bool:
     sentence = _NUMBERED.sub("", sentence)
     phrase = _COMMENCEMENT_PHRASE.search(sentence)
     whole = _INFORMATIONAL.match(sentence) or _date_decides(sentence, _REFERENCE.sub("", sentence))
-    stated = _CITED.sub("", sentence if whole else (sentence[phrase.end() :] if phrase else ""))
-    return names_date(stated) and parse_date(stated) is None
+    texts = (sentence[phrase.end() :] if phrase else "", sentence if whole else "")
+    stated = [_CITED.sub("", text) for text in texts]
+    return any(names_date(text) and parse_date(text) is None for text in stated)
 
 
 def _decision_dated(timing: Timing, law: str) -> bool:

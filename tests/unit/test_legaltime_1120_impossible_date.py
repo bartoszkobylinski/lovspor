@@ -120,6 +120,11 @@ def _decision(body: str) -> Document:
         "Fra 31. februar 2025 gjelder loven.",  # the date before any phrase
         "Loven gjelder også fra 31. februar 2025 og trer i kraft straks.",  # _TRANSITIONAL
         "Dersom 31. februar 2025 er passert, trer loven i kraft.",  # _INFORMATIONAL opening
+        # a valid first date must not hide an impossible one after the phrase
+        "Loven gjelder også fra 1. mars 2025 og trer i kraft 31. februar 2025.",
+        "Loven fortsetter å gjelde til 1. mars 2025 og trer i kraft 31. februar 2025.",
+        "Dersom søknaden er levert 1. januar 2025, trer loven i kraft 31. februar 2025.",
+        "Loven gjelder for saker innkomne etter 1. januar 2025 og trer i kraft 31. februar 2025.",
     ],
 )
 def test_a_decision_sentence_dated_only_by_an_impossible_date_is_refused(body: str) -> None:
