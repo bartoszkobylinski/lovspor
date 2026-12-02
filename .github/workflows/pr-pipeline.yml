@@ -6,7 +6,8 @@ name: PR Pipeline
 on:
   pull_request:
     # ready_for_review: a draft gets fast-ci only; marking it ready is what
-    # starts the independent test author (the `author_lane` condition below).
+    # starts the independent test author (the `author_lane` condition below),
+    # unless the pull request changes nothing outside tests/ (`diff-scope`).
     types: [opened, synchronize, reopened, ready_for_review]
   # Post-merge check: fast-ci on every commit that lands on main catches the
   # combined breakage of two PRs that were each green alone. Only fast-ci and
@@ -28,6 +29,11 @@ permissions:
 jobs:
   fast-ci:
     runs-on: ubuntu-latest
+    # pull-requests: read lets the pin-file step list the pull request's files
+    # and commits. Nothing in this job writes.
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       UV_PYTHON: "3.12"
     steps:
@@ -89,11 +95,119 @@ jobs:
         # docs/decisions.md §9j).
         run: uv run python scripts/quality/check_dependency_policy.py
 
+      - name: Owner-change pin file follows the grammar
+        # ops/lovverk-owner-changes names lovverk commits the sync may later
+        # merge into lokale-forskrifter/ (docs/owner-changes.md). A malformed
+        # file is refused here, on every pull request and on main. A step in
+        # fast-ci, not a job, because the ruleset requires fast-ci by name.
+        run: uv run lovspor ops owner-changes check --file ops/lovverk-owner-changes
+
+      - name: Owner-change pin file is changed alone
+        # A pull request that changes the pin file changes nothing else and
+        # carries no automated agent commit (scripts/ci/check_owner_change_pr.py).
+        # Whether the file changed is read from git, so a pull request that
+        # does not touch it makes no API call and keeps its old behaviour; one
+        # that does is checked from the API listing and fails closed.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- ops/lovverk-owner-changes; then
+            echo "ops/lovverk-owner-changes: not changed"
+            exit 0
+          fi
+          # Creating the file with no pin carries no authority (the pull request
+          # that introduced it): the grammar step above has already parsed it.
+          if ! git cat-file -e "$BASE_SHA:ops/lovverk-owner-changes" 2>/dev/null &&
+            uv run lovspor ops owner-changes check --file ops/lovverk-owner-changes |
+              grep -qx 'ok ops/lovverk-owner-changes: 0 pins'; then
+            echo "ops/lovverk-owner-changes: created with no pin"
+            exit 0
+          fi
+          if [ -x scripts/ci/check_owner_change_pr.py ]; then :; else
+            echo "::error::the pin file changed but scripts/ci/check_owner_change_pr.py is missing"
+            exit 1
+          fi
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+            --jq '.[] | {filename, previous_filename}' > "$RUNNER_TEMP/pin-files.jsonl"
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" \
+            --jq '.[].commit.message | split("\n")[0]' > "$RUNNER_TEMP/pin-subjects.txt"
+          scripts/ci/check_owner_change_pr.py --changed-files "$CHANGED_FILES" \
+            --commits "$COMMITS" --files "$RUNNER_TEMP/pin-files.jsonl" \
+            --subjects "$RUNNER_TEMP/pin-subjects.txt"
+
       - name: Unit tests
         # -n auto (pytest-xdist): ~20 000 tests ran serially for ~22 min. The
         # suite was checked parallel-safe before this was enabled: the same
         # pass/skip/xfail counts under xdist as serially (docs/agentic-ci.md).
         run: uv run pytest tests/unit/ -n auto
+
+  # Owner decision 2026-11-21 (#986): a pull request made only of tests does not
+  # start the independent test author. The author writes tests for the code a
+  # pull request changes; a tests-only one holds no such code, and its round
+  # would still cost a session of the agent's quota and a place in the one
+  # runner's queue. Survivors of the nightly mutation lane are killed in exactly
+  # such pull requests, by the dozen (#984).
+  # The answer is read from the diff, never from a label. It runs on the same
+  # events as the author and nowhere else, hosted, with a read-only token.
+  diff-scope:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event.action == 'ready_for_review' ||
+       (github.event.action == 'opened' && github.event.pull_request.draft == false))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tests_only: ${{ steps.scope.outputs.tests_only }}
+      pin_only: ${{ steps.scope.outputs.pin_only }}
+    steps:
+      # The PR head, as `ready` takes it: the pull request that changes the
+      # helper must be able to call the version it ships.
+      - name: Check out the scope helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Does the pull request change anything outside tests/?
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          # The `[ -x ]` guard is the repo rule for new scripts/ci calls (#381).
+          # Without the helper nothing can earn the skip, so the author runs.
+          if [ -x scripts/ci/pr_diff_scope.py ]; then
+            # A failure here fails the job with no output, and `codex-author`
+            # reads a missing answer as "not tests-only".
+            gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+              --jq '.[] | {filename, previous_filename}' > "$RUNNER_TEMP/changed-files.jsonl"
+            python3 scripts/ci/pr_diff_scope.py --changed-files "$CHANGED_FILES" \
+              < "$RUNNER_TEMP/changed-files.jsonl" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "::warning::scripts/ci/pr_diff_scope.py is not on this head; the test author runs"
+            echo "tests_only=false" >> "$GITHUB_OUTPUT"
+            echo "pin_only=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'tests_only=true' "$GITHUB_OUTPUT"; then
+            echo "Every changed file is under \`tests/\`: the independent test author is not started (#986)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # The agent lane runs on two machines on purpose. `codex-author` stays on the
   # self-hosted Mac mini runner because the Codex session's `auth.json` is a long-lived
@@ -127,12 +241,23 @@ jobs:
     # or on `opened` when the PR was opened ready. Never on a draft, never on
     # `synchronize` (a later push, the author's own push included) and never on
     # `reopened`. A skipped author is not a failure: `ready` accepts it.
+    # Nor on a pull request that changes only ops/lovverk-owner-changes: that
+    # file must be changed alone with no agent commit, and the round would add
+    # one (scripts/ci/check_owner_change_pr.py).
+    # Nor on a pull request that changes nothing outside tests/ (#986). Only
+    # the answer `true` skips: when `diff-scope` failed or said nothing, the
+    # author runs. `!cancelled()` is what lets this job judge a `diff-scope`
+    # that failed, instead of being skipped with it.
+    needs: [diff-scope]
     if: >-
+      !cancelled() &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]' &&
       (github.event.action == 'ready_for_review' ||
-       (github.event.action == 'opened' && github.event.pull_request.draft == false))
+       (github.event.action == 'opened' && github.event.pull_request.draft == false)) &&
+      needs.diff-scope.outputs.tests_only != 'true' &&
+      needs.diff-scope.outputs.pin_only != 'true'
     # No push token and no write scopes on this lane: the box produces a
     # patch, the hosted verifier is the only leg that can reach the branch.
     permissions:
@@ -408,13 +533,23 @@ jobs:
     # author is `failure`, never `skipped`, and still reaches the escalation.
     if: ${{ !cancelled() && needs.codex-author.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A backstop, not the verdict's clock (#854): each suite run below has its
+    # own budget and ends in an explicit pipeline error. Two full runs (the
+    # advisory recheck is the second), each with its 60 s kill grace, plus 15
+    # minutes for set-up, the verdict and the push fit under it, so the budget
+    # always fires first. A job GitHub cancels at this limit runs none of its
+    # own escalation steps; codex-tests-report speaks for it then.
+    timeout-minutes: 100
     permissions:
       contents: read
       pull-requests: write
       issues: write
     env:
       UV_PYTHON: "3.12"
+      # Measured (#854): fast-ci's xdist `Unit tests`, same suite and runner
+      # class, took 573-1387 s over 52 green runs to 2026-11-30. Serially the
+      # suite reached 33 % of 24 640 tests in 30 minutes (run 46506444383).
+      CODEX_SUITE_BUDGET_SECONDS: "2400"
       # The authoring lane's HEAD. Every scope check, diff and squash below is
       # anchored to it, and it was recorded on another machine.
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
@@ -485,11 +620,23 @@ jobs:
         if: needs.codex-author.outputs.skip != 'true'
         # Never fails on its own: a red suite here is evidence, not a verdict.
         # The convergence step below decides whether the failures block (#248).
+        # -n auto as in fast-ci, which runs the same suite parallel-safe; serially
+        # it no longer fits any job limit (#854). The script stops the run at its
+        # budget with status 124, which the verdict reads as a pipeline error.
+        # Guarded for one release cycle (#381): this job checks out the PR head,
+        # and a head that predates the script runs the same bounded command inline.
         run: |
           set +e
-          uv run pytest tests/unit/ --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
-            | tee "$RUNNER_TEMP/codex-pytest.log"
-          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          if [ -x scripts/ci/codex_suite.sh ]; then
+            scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-pytest.log" \
+              tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
+          else
+            timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+              uv run pytest tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
+              | tee "$RUNNER_TEMP/codex-pytest.log"
+            (exit "${PIPESTATUS[0]}")
+          fi
+          echo "status=$?" >> "$GITHUB_OUTPUT"
 
       # Issue #248: the author has no notion of diminishing returns, so this
       # step supplies one. A pre-existing test broken by the PR always blocks.
@@ -524,17 +671,57 @@ jobs:
             --apply
           blocks=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["blocks"]).lower())' "$RUNNER_TEMP/verdict.json")
           advisory=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["advisory"]))' "$RUNNER_TEMP/verdict.json")
+          perror=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["pipeline_error"] is not None).lower())' "$RUNNER_TEMP/verdict.json")
           echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
           echo "advisory=$advisory" >> "$GITHUB_OUTPUT"
+          echo "pipeline_error=$perror" >> "$GITHUB_OUTPUT"
           if [ "$blocks" = "true" ]; then
             echo "codex-tests BLOCKED — see the verdict" >&2
             exit 1
           fi
           # Advisory tests were just marked xfail in place; prove the tree is green
           # before it is committed, and normalize the one line the marker added.
+          # The same full suite, under the same budget: a recheck that fails or
+          # runs out is no verdict on the round, so it is a pipeline error (#854).
           if [ "$advisory" -gt 0 ]; then
+            set +e
+            recheck_stage="formatting the marked tests"
             uv run ruff format tests/
-            uv run pytest tests/unit/ -q
+            recheck=$?
+            if [ "$recheck" -eq 0 ]; then
+              recheck_stage="the recheck of the full unit suite"
+              if [ -x scripts/ci/codex_suite.sh ]; then
+                scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
+                  tests/unit/ -q -n auto
+              else
+                timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+                  uv run pytest tests/unit/ -q -n auto
+              fi
+              recheck=$?
+            fi
+            set -e
+            if [ "$recheck" -ne 0 ]; then
+              echo "recheck_error=true" >> "$GITHUB_OUTPUT"
+              case "$recheck_stage:$recheck" in
+                formatting*) why="ruff could not format them" ;;
+                *:124) why="it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget" ;;
+                *:137) why="it was killed, after its budget or out of memory" ;;
+                *:1) why="a test failed after the proposals were marked xfail" ;;
+                *) why="pytest did not reach a verdict" ;;
+              esac
+              {
+                echo "codex-tests PIPELINE ERROR — no test verdict (#854)."
+                echo ""
+                echo "The advisory proposals below were marked \`xfail(strict=True)\`, and $recheck_stage"
+                echo "exited $recheck: $why. Nothing was pushed."
+                echo ""
+                python3 -c 'import json,sys; [print(f"- `{n}`") for n in json.load(open(sys.argv[1]))["advisory"]]' "$RUNNER_TEMP/verdict.json"
+                echo ""
+                echo "Recheck log: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`."
+                echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              } > "$RUNNER_TEMP/escalation.md"
+              exit 1
+            fi
           fi
 
       # Contract (docs/agentic-ci.md, Failure escalation): a Codex test failing
@@ -555,13 +742,29 @@ jobs:
           path: |
             ${{ runner.temp }}/codex-tests.patch
             ${{ runner.temp }}/codex-pytest.log
+            ${{ runner.temp }}/codex-recheck.log
 
       - name: Escalate — Codex test exposed an implementation defect
         if: failure() && steps.verdict.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A run that ended without a test verdict (a budget, a crash, no
+          # report, a failed recheck) is the pipeline's, never the
+          # implementation's (#854). Only a verdict that blocked AND found no
+          # pipeline error blames the head; a verdict step that died before
+          # writing either, or failed after a green verdict, is the pipeline's.
+          PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}
+          BLOCKS: ${{ steps.verdict.outputs.blocks }}
         run: |
-          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          if [ "$BLOCKS" = "true" ] && [ "$PIPELINE_ERROR" = "false" ]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          else
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          fi
+          [ -s "$RUNNER_TEMP/escalation.md" ] || {
+            echo "codex-tests PIPELINE ERROR — the convergence verdict did not complete, so there"
+            echo "is no test verdict. Nothing was pushed."
+          } >> "$RUNNER_TEMP/escalation.md"
           # The verdict already wrote the escalation body, carrying the round
           # number and the exact phrase the round counter reads. Append the
           # evidence pointer — append, never overwrite.
@@ -693,6 +896,28 @@ jobs:
           fi
           scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/pipeline-escalation.md"
 
+      # #854: GitHub cancels a job at its `timeout-minutes`, and a cancelled job
+      # runs none of the `failure()` steps above: on PR #1062 that left no
+      # verdict, no label and no comment. An `always()` step still runs on a
+      # cancel (the runner re-evaluates step conditions; post-steps ran in run
+      # 46506444383), so the lane speaks for itself. A hand-cancelled round is
+      # reported the same way; the label is retracted by the next green run.
+      - name: Report a round cancelled before its verdict
+        if: always() && job.status == 'cancelled' && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            echo "codex-tests PIPELINE ERROR — no test verdict: the job was cancelled (#854)."
+            echo ""
+            echo "GitHub stopped the job before its verdict: its time limit, or a manual cancel."
+            echo "Nothing here is evidence about the implementation, and nothing was pushed."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/cancel-escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/cancel-escalation.md"
+
   # Issue #193. Both escalations in `codex-tests` are steps of that job, and a
   # step cannot run on a runner that no longer exists — so no in-job condition
   # can report a job that died with its runner. On #192 five steps ran, the
@@ -707,7 +932,15 @@ jobs:
     # cancelled by the next push is not a blocked PR. `!cancelled()` still runs
     # after a failed dependency, without claiming a cancelled one. A skipped
     # lane (fork PRs) is not a failure either, and `== 'failure'` excludes it.
-    if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-author.result == 'failure') }}
+    # #854: a job stopped at its own `timeout-minutes` ends `cancelled`, not
+    # `failure`, and none of its `failure()` steps run. `codex-tests` reports
+    # that itself in its last step (`job.status == 'cancelled'`); this job is
+    # the second line, for a lane whose own step could not run. Whether
+    # `!cancelled()` holds after a job timeout is not verified (the run itself
+    # concluded `cancelled` in 46506444383), and `always()` is ruled out here
+    # (#101). The classifier needs GitHub's time-limit annotation to call a
+    # cancelled lane a timeout; a manual or concurrency cancel labels nothing.
+    if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-tests.result == 'cancelled' || needs.codex-author.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       # Job logs (#270): the refusal of a credential is only in the failed
@@ -756,7 +989,8 @@ jobs:
           # Issue #270: an expired push token kills `actions/checkout`, and only
           # the failed job's log says so. A log that cannot be fetched stays
           # empty — no evidence, so the verdict falls back to the old wording.
-          job="$(classify | sed -n 's/^job=//p')"
+          first="$(classify)"
+          job="$(printf '%s\n' "$first" | sed -n 's/^job=//p')"
           : > "$RUNNER_TEMP/lane.log"
           if [ -n "$job" ]; then
             id="$(jq -rn --arg name "$job" \
@@ -769,7 +1003,17 @@ jobs:
               || gh api "$logs" > "$RUNNER_TEMP/lane.log" \
               || { : > "$RUNNER_TEMP/lane.log"; echo "::warning::could not fetch the $job log; classifying without it"; }
           fi
-          classify --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+          # #854: GitHub's time-limit annotation is in the check run, not the log.
+          # An older head's classifier (#381) never says kind=cancelled, so it
+          # never gets --annotations it cannot parse.
+          # Only a cancelled lane needs them, so a failed lane's calls are unchanged.
+          if printf '%s\n' "$first" | grep -qx 'kind=cancelled'; then
+            gh api "repos/${{ github.repository }}/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json" \
+              || echo "[]" > "$RUNNER_TEMP/annotations.json"
+            classify --log "$RUNNER_TEMP/lane.log" --annotations "$RUNNER_TEMP/annotations.json" >> "$GITHUB_OUTPUT"
+          else
+            classify --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Report a codex-tests job that never reached its own escalation
         # always(): the classifier above is best-effort, and a skipped reporting
@@ -785,6 +1029,12 @@ jobs:
           SIGNATURE: ${{ steps.classify.outputs.signature }}
         run: |
           set -euo pipefail
+          # #854: under `always()` this job also sees a lane cancelled by hand or
+          # by a newer run. That is not a blocked PR: say nothing, label nothing.
+          if [ "${{ steps.classify.outputs.kind }}" = "cancelled" ]; then
+            echo "lane cancelled without GitHub's time-limit annotation; not a blocked PR"
+            exit 0
+          fi
           # The in-job escalation runs before `codex-tests` completes, so its
           # label is already visible here. Two labels and two comments for one
           # failure trains a reader to ignore both.
@@ -796,7 +1046,17 @@ jobs:
             fi
           done
           gh pr edit "$PR" --add-label "needs-human:pipeline"
-          if [ "${{ steps.classify.outputs.kind }}" = "infrastructure" ]; then
+          if [ "${{ steps.classify.outputs.kind }}" = "timeout" ]; then
+            {
+              echo "codex-tests PIPELINE ERROR — no test verdict: the job hit its time limit (#854)."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` was cancelled at its \`timeout-minutes\` in step"
+              echo "\`${{ steps.classify.outputs.step }}\`, before its own verdict and escalation. Nothing here"
+              echo "is evidence about the implementation, and nothing was pushed."
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "infrastructure" ]; then
             {
               echo "codex-tests BLOCKED by an INFRASTRUCTURE failure — the machine, not the diff."
               echo ""

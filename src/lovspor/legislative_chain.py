@@ -87,20 +87,28 @@ def _read_member(tar: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     return handle.read()
 
 
+def _declares_another_kind(body: bytes) -> bool:
+    """A readable header naming a document that is not an act (#1059).
+
+    The member prefix does not say which kind a document is: `sf-20080111-0002` is
+    FOR-2008-01-11-2, while some acts are published as `sf-` members. Only another
+    kind is dropped: a member naming another LOV id stays, so the identity check
+    still reports the mismatch, and an unreadable header stays a candidate.
+    """
+    try:
+        root = etree.fromstring(body, parser=safe_parser())
+    except etree.XMLSyntaxError:
+        return False
+    declared = _header_value(root, "legacyID")
+    return bool(declared) and not declared.startswith("LOV-")
+
+
 def read_lovtidend_member(archive: Path, law_id: str) -> LovtidendMember | None:
     """Stream one act from the archive; nothing is extracted to disk."""
-    pattern = _member_pattern(law_id)
-    try:
-        with tarfile.open(archive, "r:bz2") as tar:
-            found = [m for m in tar if m.isfile() and pattern.fullmatch(m.name)]
-            if len(found) > 1:
-                raise ExtractionError(f"Several Lovtidend members claim {law_id}")
-            if not found:
-                return None
-            body = _read_member(tar, found[0])
-    except tarfile.TarError as exc:
-        raise ExtractionError(f"Unreadable Lovtidend archive: {archive.name}") from exc
-    return LovtidendMember(law_id, found[0].name, body, sha256(body).hexdigest())
+    found = read_lovtidend_members(archive, [law_id])[law_id]
+    if len(found) > 1:
+        raise ExtractionError(f"Several Lovtidend members claim {law_id}")
+    return found[0] if found else None
 
 
 def _claimants(member: tarfile.TarInfo, patterns: dict[str, re.Pattern[str]]) -> list[str]:
@@ -133,6 +141,7 @@ def read_lovtidend_members(
         law_id: tuple(
             LovtidendMember(law_id, name, body, sha256(body).hexdigest())
             for name, body in found[law_id]
+            if not _declares_another_kind(body)
         )
         for law_id in patterns
     }

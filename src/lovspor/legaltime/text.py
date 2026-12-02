@@ -51,6 +51,7 @@ _ABBREVIATIONS = frozenset(
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-ZÆØÅ«§(\d])")
 _ITEM_NUMBER = re.compile(r"\d{1,3}\.")  # ``23.`` opening a numbered intro is not a sentence
+_DOTS_ONLY = re.compile(r"\.+")  # a form's fill-in line has no word to end a sentence (#937)
 _WHITESPACE = re.compile(r"\s+")
 
 
@@ -133,11 +134,18 @@ def _ends_with_abbreviation(sentence: str) -> bool:
     return last in _ABBREVIATIONS
 
 
+def _joins_next(piece: str) -> bool:
+    """A leading dots-only piece or item number, or an abbreviation, proves no boundary."""
+    if _DOTS_ONLY.fullmatch(piece) or _ITEM_NUMBER.fullmatch(piece):
+        return True
+    return _ends_with_abbreviation(piece)
+
+
 def split_sentences(text: str) -> list[str]:
-    """Split a ledd into punktum; abbreviations, ordinals and a leading item number never split."""
+    """Split a ledd into punktum; abbreviations, ordinals, item numbers and dots never split."""
     parts: list[str] = []
     for piece in _SENTENCE_END.split(collapse(text)):
-        if parts and (_ends_with_abbreviation(parts[-1]) or _ITEM_NUMBER.fullmatch(parts[-1])):
+        if parts and _joins_next(parts[-1]):
             parts[-1] = f"{parts[-1]} {piece}"
         else:
             parts.append(piece)

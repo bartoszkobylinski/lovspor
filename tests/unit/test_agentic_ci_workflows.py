@@ -492,19 +492,27 @@ def test_remediation_fallback_hands_claude_the_same_prompt_as_codex() -> None:
 
 
 def test_codex_test_failure_is_not_hidden_by_tee() -> None:
-    """The pytest step records its own exit status through the tee (PIPESTATUS)
-    and hands it to the verdict as junit; it no longer fails the job itself,
-    because a red suite is evidence and the convergence verdict is the judge
-    (issue #248)."""
+    """The pytest step records pytest's own exit status through the tee
+    (PIPESTATUS, in scripts/ci/codex_suite.sh or the inline fallback for an
+    older head) and hands it to the verdict with the junit; it never fails the
+    job itself, because a red suite is evidence and the convergence verdict is
+    the judge (issue #248). The run is bounded since #854."""
     steps = _steps("pr-pipeline.yml", "codex-tests")
     pytest_step = _named_step(steps, "Run tests on Codex additions")
+    run = pytest_step["run"]
+    script = (_WORKFLOWS.parents[1] / "scripts" / "ci" / "codex_suite.sh").read_text(
+        encoding="utf-8"
+    )
 
     assert pytest_step["id"] == "codex-pytest"
-    lines = pytest_step["run"].splitlines()
+    lines = run.splitlines()
     assert lines[0] == "set +e"
-    assert '--junitxml="$RUNNER_TEMP/codex-junit.xml"' in lines[1]
-    assert '| tee "$RUNNER_TEMP/codex-pytest.log"' in lines[2]
-    assert lines[3] == 'echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"'
+    assert lines[-1] == 'echo "status=$?" >> "$GITHUB_OUTPUT"'
+    assert run.count('--junitxml="$RUNNER_TEMP/codex-junit.xml"') == 2
+    assert '| tee "$RUNNER_TEMP/codex-pytest.log"' in run
+    assert '(exit "${PIPESTATUS[0]}")' in run
+    assert '| tee "$log"' in script
+    assert "status=${PIPESTATUS[0]}" in script
     assert not any(line.startswith("exit") for line in lines)
 
 
@@ -557,7 +565,8 @@ def test_codex_test_failure_preserves_untracked_tests_and_log() -> None:
     assert upload["if"] == condition
     assert upload["with"] == {
         "name": "codex-tests-${{ github.event.pull_request.head.sha }}",
-        "path": "${{ runner.temp }}/codex-tests.patch\n${{ runner.temp }}/codex-pytest.log\n",
+        "path": "${{ runner.temp }}/codex-tests.patch\n${{ runner.temp }}/codex-pytest.log\n"
+        "${{ runner.temp }}/codex-recheck.log\n",
     }
 
 
@@ -585,7 +594,13 @@ def test_codex_test_failure_escalates_on_the_current_pr() -> None:
         "issues": "write",
     }
     assert escalation["if"] == "failure() && steps.verdict.outcome == 'failure'"
-    assert escalation["env"] == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert escalation["env"] == {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "PIPELINE_ERROR": (
+            "${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}"
+        ),
+        "BLOCKS": "${{ steps.verdict.outputs.blocks }}",
+    }
     assert (
         'gh pr edit "${{ github.event.pull_request.number }}" '
         '--add-label "needs-implementation-fix"' in command
@@ -911,13 +926,15 @@ class TestEscalationCoversEveryFailure:
         order, so a failure in step N cannot trigger a step at N-1. Placed
         before the push, this escalation could never report a push that
         failed — and a rejected non-fast-forward push is a real mode, seen in
-        issue #67. It must sit last."""
+        issue #67. It must sit last of the failure reports; only the report of a
+        cancelled round (#854), which never runs on a failure, follows it."""
         names = [step.get("name") for step in _steps("pr-pipeline.yml", "codex-tests")]
 
         assert names.index("Escalate — the pipeline failed before the tests ran") > names.index(
             "Commit and push test additions"
         )
-        assert names[-1] == "Escalate — the pipeline failed before the tests ran"
+        assert names[-2] == "Escalate — the pipeline failed before the tests ran"
+        assert names[-1] == "Report a round cancelled before its verdict"
 
     def test_the_pipeline_escalation_names_the_pr_and_the_preserved_artifact(self) -> None:
         """Also the author's: a comment that does not say where the work went
@@ -1134,6 +1151,7 @@ class TestAJobThatDiesWithItsRunnerStillReports:
         survives a failed dependency without claiming a cancelled one."""
         assert self._job()["if"] == (
             "${{ !cancelled() && (needs.codex-tests.result == 'failure'"
+            " || needs.codex-tests.result == 'cancelled'"
             " || needs.codex-author.result == 'failure') }}"
         )
 
@@ -1294,7 +1312,7 @@ def test_convergence_verdict_cannot_ignore_a_nonzero_pytest_status() -> None:
     pytest_step = _named_step(steps, "Run tests on Codex additions")
     verdict = _named_step(steps, "Convergence verdict")
 
-    assert 'echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"' in pytest_step["run"]
+    assert 'echo "status=$?" >> "$GITHUB_OUTPUT"' in pytest_step["run"]
     assert any(
         "steps.codex-pytest.outputs.status" in value for value in verdict["env"].values()
     ) or ("steps.codex-pytest.outputs.status" in verdict["run"])
@@ -1907,7 +1925,8 @@ def test_dependabot_prs_skip_the_codex_lanes_and_still_reach_ready() -> None:
     every dependency bump landed in `needs-human:pipeline`. The lanes are
     skipped for that actor, and `ready` — behind fast-ci — accepts a skipped
     lane for a same-repo PR (mutation is nightly now, see the ready test).
-    The author also runs only once, when the PR becomes ready."""
+    The author also runs only once, when the PR becomes ready, and not at all
+    for a pull request that changes nothing outside tests/ (#986)."""
     jobs = _workflow("pr-pipeline.yml")["jobs"]
     same_repo_non_dependabot = (
         "github.event.pull_request.head.repo.full_name == github.repository "
@@ -1916,9 +1935,11 @@ def test_dependabot_prs_skip_the_codex_lanes_and_still_reach_ready() -> None:
 
     author = " ".join(jobs["codex-author"]["if"].split())
     assert author == (
-        f"github.event_name == 'pull_request' && {same_repo_non_dependabot} && "
+        f"!cancelled() && github.event_name == 'pull_request' && {same_repo_non_dependabot} && "
         "(github.event.action == 'ready_for_review' || "
-        "(github.event.action == 'opened' && github.event.pull_request.draft == false))"
+        "(github.event.action == 'opened' && github.event.pull_request.draft == false)) && "
+        "needs.diff-scope.outputs.tests_only != 'true' && "
+        "needs.diff-scope.outputs.pin_only != 'true'"
     )
     assert jobs["codex-tests"]["if"] == (
         f"${{{{ !cancelled() && needs.codex-author.result != 'skipped' && "
