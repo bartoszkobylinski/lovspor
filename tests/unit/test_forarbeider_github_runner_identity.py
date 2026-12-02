@@ -21,7 +21,10 @@ from lovspor.forarbeider.github_observation_models import EVIDENCE_VERSION
 from lovspor.forarbeider.github_protection_models import Requirement
 from lovspor.forarbeider.github_runner_identity import (
     RunnerRead,
+    SignedRunnerReport,
     load_runner_approval,
+    report_bytes,
+    runner_challenge,
     runner_identity,
 )
 from lovspor.forarbeider.github_runner_identity_models import (
@@ -467,3 +470,43 @@ def test_every_signed_verdict_names_what_the_runner_authorities_cannot_prove(
     assert verdict.status == "verified"
     assert set(RUNNER_BEYOND) <= set(verdict.beyond_github_api)
     assert "no_rest_endpoint_shows_another_apps_installation_on_a_personal_account" in RUNNER_BEYOND
+
+
+# --- AR7c-5: a report answers one attempt's challenge -----------------------------------------
+
+
+def test_a_report_answering_the_attempt_challenge_passes(rig: ObserverRig) -> None:
+    challenge = runner_challenge("a" * 64, "b" * 64)
+    report = report_of(None, END, nonce=challenge)
+    read = RunnerRead(signed_report(rig.runner_keys["runner"], report), approval())
+
+    assert judge(rig, read._replace(challenge=challenge)).status == "pass"
+
+
+def test_a_genuine_report_for_another_attempt_is_unknown(rig: ObserverRig) -> None:
+    """The RED: a fresh, signed, matching report made for attempt A, offered for attempt B."""
+    made_for = runner_challenge("a" * 64, "b" * 64)
+    report = report_of(None, END, nonce=made_for)
+    read = RunnerRead(signed_report(rig.runner_keys["runner"], report), approval())
+
+    found = judge(rig, read._replace(challenge=runner_challenge("c" * 64, "b" * 64)))
+
+    assert outcome(found) == (
+        "unknown",
+        "the runner report does not answer this attempt's challenge",
+    )
+
+
+def test_the_challenge_is_checked_only_after_the_signature(rig: ObserverRig) -> None:
+    """An unsigned report is refused for its signature, never judged by its nonce."""
+    challenge = runner_challenge("a" * 64, "b" * 64)
+    report = report_of(None, END, nonce=challenge)
+    unsigned = RunnerRead(SignedRunnerReport(report_bytes(report), b""), approval(), "", challenge)
+
+    assert outcome(judge(rig, unsigned))[1].startswith("runner report signature")
+
+
+def test_the_challenge_is_domain_separated_and_ordered() -> None:
+    assert runner_challenge("a" * 64, "b" * 64) != runner_challenge("b" * 64, "a" * 64)
+    assert runner_challenge("a" * 64, "b" * 64) == runner_challenge("a" * 64, "b" * 64)
+    assert len(runner_challenge("a", "b")) == 64

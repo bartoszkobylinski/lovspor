@@ -33,6 +33,7 @@ with its own installation token, which cannot read the runner's
 installation.
 """
 
+import json
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -79,6 +80,8 @@ MAX_APPROVAL_BYTES: Final = 64 * 1024
 #: The pinned digest of ``trust/runner-installation``; ``None`` while none is approved.
 ENGINE_RUNNER_APPROVAL_SHA256: str | None = None
 _DIRECTORY: Final = TRUST_DIRECTORY
+#: Domain separation for :func:`runner_challenge`; never a digest of anything else.
+CHALLENGE_DOMAIN: Final = "lovspor-forarbeider-runner-challenge/1"
 #: The reviewed binding of a runner-identity key to one runner App.
 RUNNER_PRINCIPAL: Final = re.compile(r"^runner-app-([1-9][0-9]{0,18})(?:\.[a-z0-9-]{1,32})?$")
 
@@ -91,11 +94,18 @@ class SignedRunnerReport(NamedTuple):
 
 
 class RunnerRead(NamedTuple):
-    """The runner's signed report and the engine's own approval, or why one is absent."""
+    """The runner's signed report and the engine's own approval, or why one is absent.
+
+    ``challenge`` is what the report's ``nonce`` must be: the engine's
+    :func:`runner_challenge` for one publication attempt (AR7c-5). ``None``
+    binds the report to no attempt, and then only the freshness window limits
+    a replay; the publication path always sets it.
+    """
 
     signed: SignedRunnerReport | None
     approval: RunnerInstallationApproval | None
     refused: str = ""
+    challenge: str | None = None
 
 
 Read = Callable[[str, TokenType], tuple[int, Any]]
@@ -144,6 +154,17 @@ def capture_report(
 def report_bytes(report: RunnerIdentityReport) -> bytes:
     """The canonical bytes the runner signs."""
     return canonical_text(report).encode()
+
+
+def runner_challenge(attempt_id: str, transaction_id: str) -> str:
+    """The nonce a runner report must carry to count for one publication attempt (AR7c-5).
+
+    The engine derives it from the attempt and the transaction it authorizes,
+    so a genuine, fresh report made for one attempt never counts for another.
+    The runner learns both ids from the attempt it is executing.
+    """
+    framed = json.dumps([CHALLENGE_DOMAIN, attempt_id, transaction_id], separators=(",", ":"))
+    return sha256(framed.encode()).hexdigest()
 
 
 def _refused(detail: str) -> ForarbeiderRefusedError:
@@ -214,6 +235,8 @@ def _approved(
     report = _signed(root, read.signed, pin)
     if isinstance(report, Requirement):
         return report
+    if read.challenge is not None and report.nonce != read.challenge:
+        return _not("unknown", "the runner report does not answer this attempt's challenge")
     return _reported(report, approval, now)
 
 
