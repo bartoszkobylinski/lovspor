@@ -15,7 +15,9 @@ such operations is still owed, with its own reason.
   payload means inside the payload range the reader gives an instruction ending ``lyde:``
   (``instructions._next_instruction``). An intro (``… gjøres følgende endringer:``) is read when
   an operation comes from a node after it before the next intro, one for the act when the
-  intro names it.
+  intro names it. A sentence opening "Endringen i lov …" ("Endring… i|av lov(a|en|ene|ane)") is
+  instruction-shaped too (#1110), with no wider family of openers; what it owes is added beside
+  #1097's silent-member problem and #1106's chained problems, never in their place.
 - An instruction stated after an inline ``lyde:`` payload in a node that is a source.
 - A source of an operation attributed to a law that itself amends the act (#1106: its header
   lists the act, or the engine reads an operation of it for the act), when the source is
@@ -58,10 +60,14 @@ CHAINED = "an instruction amending a law that amends the act is not read"
 SILENT = "lists the act as amended but states no operation the engine reads for it"
 
 _HEADER_LIST = re.compile(r"^Endring\w*\s+i\s+(?:følgende|følgjande)\b", re.I)
+_OPENERS = (
+    r"I\s+(?:lov|§|kapit|del|følgende|følgjande)|§§?\s*\d|[Ll]ov\s+\d|Ny(?:tt|e)?\s|Nåværende"
+    r"|Noverande|Tidligere|Tidlegare|Overskrift"
+)
+_SHAPED_1100 = re.compile(rf"^(?:\d{{1,3}}\s?[a-z]?[.)]\s*)?(?:{_OPENERS})")
 _SHAPED = re.compile(
-    r"^(?:\d{1,3}\s?[a-z]?[.)]\s*)?(?:I\s+(?:lov|§|kapit|del|følgende|følgjande)|§§?\s*\d"
-    r"|[Ll]ov\s+\d|Ny(?:tt|e)?\s|Nåværende|Noverande|Tidligere|Tidlegare|Overskrift)",
-)  # how an instruction sentence opens
+    rf"^(?:\d{{1,3}}\s?[a-z]?[.)]\s*)?(?:{_OPENERS}|Endring\w*\s+(?:i|av)\s+lov(?:a|en|ene|ane)?\b)"
+)  # how an instruction sentence opens: #1100's openers and #1110's "Endringen i lov …"
 _VERB = re.compile(
     r"\b(?:lyde|lyda|oppheves|opphevast|oppheva|endres|endrast|endra|erstattes|erstattast"
     r"|byttes|byttast|strykes|utgår|sletta|gjøres|gjerast|gjer|blir|vert|innsettes|innsetjast"
@@ -105,36 +111,39 @@ def position(op_id: str) -> Position | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
-def _instruction(sentence: str) -> bool:
-    return bool(_SHAPED.match(sentence)) and _VERB.search(sentence) is not None
+Shape = re.Pattern[str]
 
 
-def _shaped(node: Node) -> bool:
+def _instruction(sentence: str, shape: Shape = _SHAPED) -> bool:
+    return bool(shape.match(sentence)) and _VERB.search(sentence) is not None
+
+
+def _shaped(node: Node, shape: Shape) -> bool:
     """A node whose own text states an instruction (a header list of acts never does)."""
     text = node.text
     if is_global(text) or _HEADER_LIST.match(text):
         return False
-    return any(_instruction(s) for s in split_sentences(text))
+    return any(_instruction(s, shape) for s in split_sentences(text))
 
 
 def _intro(text: str) -> bool:
     return is_intro(text) or bool(_INTRO.search(text)) or _SUBSTITUTE.match(text) is not None
 
 
-def _hidden_after_payload(text: str) -> bool:
+def _hidden_after_payload(text: str, shape: Shape) -> bool:
     """An instruction stated after an inline ``lyde:`` payload, inside the payload's node."""
     match = _INLINE.search(text)
     if match is None:
         return False
-    return any(_instruction(s) for s in split_sentences(match.group("tail")))
+    return any(_instruction(s, shape) for s in split_sentences(match.group("tail")))
 
 
-def _addresses(text: str, act: str) -> bool:
+def _addresses(text: str, act: str, shape: Shape) -> bool:
     """A sentence of ``text`` instructs and names ``act``, outside quotes and before ``lyde:``."""
     for sentence in split_sentences(text):
         payload = _OPENS_PAYLOAD_IN.search(sentence)
         stated = sentence[: payload.end()] if payload else sentence
-        if _instruction(stated) and names(mentions(stated), act):
+        if _instruction(stated, shape) and names(mentions(stated), act):
             return True
     return False
 
@@ -143,10 +152,14 @@ Sources = dict[int, set[str]]  # node index → the acts of the operations that 
 
 
 class _Part:
-    """One part: its nodes, the acts of the attributed operations per source, the unattributed."""
+    """One part: its nodes, the acts of the attributed operations per source, the unattributed,
+    and the sentence openers read as instruction-shaped."""
 
-    def __init__(self, nodes: list[Node], sources: Sources, unattributed: set[int]) -> None:
+    def __init__(
+        self, nodes: list[Node], sources: Sources, unattributed: set[int], shape: Shape
+    ) -> None:
         self.nodes, self.sources, self.unattributed = nodes, sources, unattributed
+        self.shape = shape
         self.payload = {
             i
             for s in sources
@@ -167,8 +180,8 @@ class _Part:
     def _source_unread(self, index: int, act: str) -> bool:
         """A source that names ``act`` but states nothing for it, or hides a second instruction."""
         text = self.nodes[index].text
-        misread = act not in self.sources[index] and _addresses(text, act)
-        return misread or _hidden_after_payload(text)
+        misread = act not in self.sources[index] and _addresses(text, act, self.shape)
+        return misread or _hidden_after_payload(text, self.shape)
 
     def unread(self, act: str) -> list[int]:
         """Every instruction-shaped node no operation came from, read nowhere else either."""
@@ -176,8 +189,8 @@ class _Part:
         for index, node in enumerate(self.nodes):
             if index in self.sources:
                 found += [index] if self._source_unread(index, act) else []
-            elif index not in self.payload | self.unattributed and _shaped(node):
-                named = act if _addresses(node.text, act) else None
+            elif index not in self.payload | self.unattributed and _shaped(node, self.shape):
+                named = act if _addresses(node.text, act, self.shape) else None
                 found += [] if _intro(node.text) and self._intro_read(index, named) else [index]
         return found
 
@@ -265,24 +278,38 @@ class _Member:
         problem = f"{refid}#{label}:{at[1]}: {reason} ({member}; quote sha256 {digest})"
         return Silence(problem=problem, known_from=self.known)
 
+    def _unread(self, part: int, nodes: list[Node], shape: Shape) -> list[int]:
+        read = {node: acts for (p, node), acts in self.sources.items() if p == part}
+        unknown = {node for p, node in self.unattributed if p == part}
+        return _Part(nodes, read, unknown, shape).unread(self.act)
+
     def debts(self) -> tuple[list[Silence], list[Silence]]:
-        """(#1097's debts, the sources of operations of a law amending the act, #1106)."""
+        """(#1097's debts, the sources of operations of a law amending the act, #1106).
+
+        A source #1110's opener makes unread keeps its #1106 problem beside the new one; the
+        same problem is stated once."""
         found: list[Silence] = []
         chained: list[Silence] = []
         for part, section in enumerate(self.document.parts):
             nodes = list(section.nodes)
             found.extend(self._global(part, nodes))
-            read = {node: acts for (p, node), acts in self.sources.items() if p == part}
-            unknown = {node for p, node in self.unattributed if p == part}
-            unread = _Part(nodes, read, unknown).unread(self.act)
-            for index in unread:
+            for index in self._unread(part, nodes, _SHAPED):
                 amends = _AMENDS_AMENDMENT.search(nodes[index].text)
                 found.append(self.owed((part, index), AMENDMENT if amends else UNREAD))
-            for index in sorted(self._chained(part, nodes) - set(unread)):
+            before = set(self._unread(part, nodes, _SHAPED_1100))
+            for index in sorted(self._chained(part, nodes) - before):
                 acts = self.sources[(part, index)]
                 worded = any(_amends_amendment_of(t, acts) for t in _readings(nodes, index))
                 chained.append(self.owed((part, index), AMENDMENT if worded else CHAINED))
-        return found, chained
+        return found, [debt for debt in chained if debt not in found]
+
+    def quiet(self) -> bool:
+        """It owes nothing by #1100's openers: #1110's opener owes beside SILENT, not instead."""
+        for part, section in enumerate(self.document.parts):
+            nodes = list(section.nodes)
+            if self._global(part, nodes) or self._unread(part, nodes, _SHAPED_1100):
+                return False
+        return True
 
     def _chained(self, part: int, nodes: list[Node]) -> set[int]:
         """The sources in ``part`` owed as amending an amendment of the act."""
@@ -352,8 +379,8 @@ def silences(
     for document in amenders:
         member = _Member(document, act, ties)
         debts, chained = member.debts()
-        if not debts and document.member not in speaking:
-            debts = [member.silent()]
+        if document.member not in speaking and member.quiet():
+            debts = [member.silent(), *debts]
         found.extend([*debts, *chained])
     return found
 
