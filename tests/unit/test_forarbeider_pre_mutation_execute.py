@@ -25,9 +25,9 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from lovspor.forarbeider import publication_attempts, publication_path_b
+from lovspor.forarbeider import github_recheck, publication_attempts, publication_path_b
 from lovspor.forarbeider.github_observation import SignedEvidence
-from lovspor.forarbeider.github_runner_identity import SignedRunnerReport, runner_challenge
+from lovspor.forarbeider.github_runner_identity import runner_challenge
 from lovspor.forarbeider.publication_authorize import AdapterFacts, AuthorizationContext, authorize
 from lovspor.forarbeider.publication_execute import (
     Production,
@@ -42,9 +42,17 @@ from lovspor.forarbeider.publication_sandbox import SimulatedGitHub
 from tests.unit.forarbeider_execution_support import APP, NOW, KeySigner, Rig, make_rig
 from tests.unit.forarbeider_publication_support import git
 from tests.unit.forarbeider_release_control_support import BOT
+from tests.unit.test_forarbeider_pre_mutation_freshness import Clock, verified
 
 JUDGED = "lovspor.forarbeider.publication_repository_settings.judged"
 REFUSED = "pre_mutation_recheck_refused"
+#: The engine clock, held still: a passing spy's verdict stays fresh through the send.
+CLOCK = Clock()
+
+
+@pytest.fixture(autouse=True)
+def engine_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github_recheck, "_CLOCK", CLOCK)
 
 
 @pytest.fixture
@@ -71,7 +79,7 @@ def simulation_b(rig: Rig) -> Simulation:
 
 def offered(rig: Rig) -> Rig:
     """The rig with an AR7 offer: untrusted bytes, judged only by the engine."""
-    offer = ProtectionOffer(SignedEvidence(b"{}", b"x"), None, SignedRunnerReport(b"{}", b""))
+    offer = ProtectionOffer(SignedEvidence(b"{}", b"x"), None, None)
     return dataclasses.replace(rig, inputs=rig.inputs._replace(protection=offer))
 
 
@@ -107,7 +115,8 @@ class Judge:
 
     def __call__(self, offer: ProtectionOffer | None, claim: SettingsClaim) -> Any:
         self.calls.append(Call(claim, tuple(states(self.rig)), self.sent()))
-        return self.answers[len(self.calls) - 1], None
+        answer = self.answers[len(self.calls) - 1]
+        return answer, verified(CLOCK) if answer.status == "passed" else None
 
 
 def install(

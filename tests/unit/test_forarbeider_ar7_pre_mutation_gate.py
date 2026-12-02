@@ -23,12 +23,18 @@ import pytest
 from lovspor.forarbeider import github_reader_config, github_runner_identity
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.github_observation_models import SIGNED_BEYOND
-from lovspor.forarbeider.github_runner_identity_models import installation_repositories_path
+from lovspor.forarbeider.github_protection_models import OBSERVATION_FRESH_SECONDS
+from lovspor.forarbeider.github_runner_identity_models import (
+    RunnerIdentityReport,
+    installation_repositories_path,
+)
 from lovspor.forarbeider.publication_pre_mutation import (
+    EXPIRED,
     FOLDER,
     REFUSED,
     BeforeSend,
     PreMutationRecheck,
+    expired_at_send,
     recheck_before_send,
 )
 from lovspor.forarbeider.publication_repository_settings import (
@@ -86,6 +92,11 @@ def authorized(held: ProtectionOffer) -> None:
     assert check.status == "passed", check.reasons
 
 
+def rechecked(held: BeforeSend) -> tuple[str, ...]:
+    """Why the recheck refuses; empty when it passed (its bound is the freshness tests')."""
+    return recheck_before_send(held).refused
+
+
 def kept(workspace: Path) -> PreMutationRecheck:
     return PreMutationRecheck.model_validate_json(
         (workspace / FOLDER / f"{ATTEMPT}.json").read_bytes()
@@ -107,7 +118,7 @@ def test_a_verified_new_read_lets_the_send_go_ahead_and_is_kept_apart(
     authorized(held)
     mints = world.api.requests.count(MINTS)
 
-    found = recheck_before_send(before(tmp_path / "w", held))
+    found = rechecked(before(tmp_path / "w", held))
 
     assert found == ()
     assert world.api.requests.count(MINTS) == mints + 1  # one new read of its own
@@ -119,16 +130,38 @@ def test_a_verified_new_read_lets_the_send_go_ahead_and_is_kept_apart(
     assert record.verdict.checked_at > AT - timedelta(days=1)
 
 
+def test_a_verified_pass_is_bounded_by_its_reads_and_expires_on_the_engine_clock(
+    world: World, tmp_path: Path
+) -> None:
+    """The real engine's pass: bounded by the evidence and the runner report, never longer."""
+    held = offer(world)
+    gate = recheck_before_send(before(tmp_path / "w", held))
+    record = kept(tmp_path / "w")
+    assert gate.refused == ()
+    assert record.verdict is not None and record.verdict.valid_until is not None
+    assert held.runner_report is not None
+    ran = RunnerIdentityReport.model_validate_json(held.runner_report.data).ended_at
+    bound = min(record.verdict.valid_until, ran + timedelta(seconds=OBSERVATION_FRESH_SECONDS))
+    assert (gate.checked_at, gate.valid_until) == (record.verdict.checked_at, bound)
+    assert record.valid_until == bound  # kept with the record, before anything is sent
+
+    assert expired_at_send(gate) == ()
+    world.clock.now = bound - timedelta(milliseconds=500)  # the clock steps 0.5 s per read
+    assert expired_at_send(gate) == ()
+    found = expired_at_send(gate)
+    assert found[0] == EXPIRED and bound.isoformat() in found[1]
+
+
 def test_an_attempt_is_rechecked_once(world: World, tmp_path: Path) -> None:
     held = offer(world)
-    assert recheck_before_send(before(tmp_path / "w", held)) == ()
+    assert rechecked(before(tmp_path / "w", held)) == ()
 
     with pytest.raises(ForarbeiderRefusedError, match="corpus_tree_mismatch"):
-        recheck_before_send(before(tmp_path / "w", held))
+        rechecked(before(tmp_path / "w", held))
 
 
 def test_a_refusal_is_kept_with_its_reasons(world: World, tmp_path: Path) -> None:
-    found = recheck_before_send(before(tmp_path / "w", None))
+    found = rechecked(before(tmp_path / "w", None))
 
     refused(found, "unavailable", "repository_settings_unverified_ar7_pending")
     record = kept(tmp_path / "w")
@@ -146,7 +179,7 @@ def test_a_ruleset_changed_after_authorization_refuses(world: World, tmp_path: P
     tag["rules"] = [r for r in tag["rules"] if r["type"] != "deletion"]
     tag["updated_at"] = "2026-11-29T12:00:10.000+00:00"
 
-    found = recheck_before_send(before(tmp_path / "w", held))
+    found = rechecked(before(tmp_path / "w", held))
 
     refused(found, "unavailable", "send_recheck")
 
@@ -156,7 +189,7 @@ def test_a_new_write_deploy_key_after_authorization_refuses(world: World, tmp_pa
     authorized(held)
     world.api.config["keys"] = [{"id": 9, "read_only": False, "title": "added"}]
 
-    refused(recheck_before_send(before(tmp_path / "w", held)), "unavailable", "send_recheck")
+    refused(rechecked(before(tmp_path / "w", held)), "unavailable", "send_recheck")
 
 
 def test_a_bypass_only_change_stays_invisible_and_named(world: World, tmp_path: Path) -> None:
@@ -168,7 +201,7 @@ def test_a_bypass_only_change_stays_invisible_and_named(world: World, tmp_path: 
     ruleset(administered, TAGS)["bypass_actors"] = [intruder]
     world.api.config = read_only(administered)
 
-    found = recheck_before_send(before(tmp_path / "w", held))
+    found = rechecked(before(tmp_path / "w", held))
 
     assert found == ()
     verdict = kept(tmp_path / "w").verdict
@@ -193,7 +226,7 @@ def test_a_runner_installation_changed_after_authorization_fails(
     github = RunnerGitHub()
     github.installation |= change
 
-    found = recheck_before_send(before(tmp_path / "w", offer(world, report(world, github=github))))
+    found = rechecked(before(tmp_path / "w", offer(world, report(world, github=github))))
 
     refused(found, "failed", text)
 
@@ -207,7 +240,7 @@ def test_an_incomplete_listing_before_the_send_fails(world: World, tmp_path: Pat
     }
     github.overrides[installation_repositories_path()] = (200, page)
 
-    found = recheck_before_send(before(tmp_path / "w", offer(world, report(world, github=github))))
+    found = rechecked(before(tmp_path / "w", offer(world, report(world, github=github))))
 
     refused(found, "failed", "repositories")
 
@@ -220,7 +253,7 @@ def test_an_engine_read_that_is_no_longer_fresh_refuses(world: World, tmp_path: 
     authorized(held)
     world.clock.now += timedelta(seconds=400)
 
-    found = recheck_before_send(before(tmp_path / "w", held))
+    found = rechecked(before(tmp_path / "w", held))
 
     assert found and found[0] == REFUSED
 
@@ -232,7 +265,7 @@ def test_a_runner_report_altered_after_authorization_refuses(world: World, tmp_p
     assert good is not None
     altered = good._replace(data=good.data.replace(b'"metadata"', b'"metadatx"'))
 
-    found = recheck_before_send(before(tmp_path / "w", held._replace(runner_report=altered)))
+    found = rechecked(before(tmp_path / "w", held._replace(runner_report=altered)))
 
     refused(found, "unavailable", "runner_identity")
 
@@ -243,13 +276,13 @@ def test_a_report_answering_another_attempt_refuses(world: World, tmp_path: Path
     authorized(held)
     later = claim(attempt_id=sha256(b"attempt-2").hexdigest())
 
-    found = recheck_before_send(before(tmp_path / "w", held, later))
+    found = rechecked(before(tmp_path / "w", held, later))
 
     refused(found, "unavailable", "does not answer this attempt")
 
 
 def test_a_report_with_an_arbitrary_nonce_refuses(world: World, tmp_path: Path) -> None:
-    found = recheck_before_send(before(tmp_path / "w", offer(world, report(world, nonce="a" * 64))))
+    found = rechecked(before(tmp_path / "w", offer(world, report(world, nonce="a" * 64))))
 
     refused(found, "unavailable", "does not answer this attempt")
 
@@ -260,9 +293,7 @@ def test_a_report_with_an_arbitrary_nonce_refuses(world: World, tmp_path: Path) 
 def test_settings_for_another_runner_app_refuse(world: World, tmp_path: Path) -> None:
     other = RUNNER.model_copy(update={"app_id": RUNNER.app_id + 7})
 
-    found = recheck_before_send(
-        before(tmp_path / "w", offer(world), claim(settings=settings(app=other)))
-    )
+    found = rechecked(before(tmp_path / "w", offer(world), claim(settings=settings(app=other))))
 
     refused(found, "failed", "settings_not_the_engine_pinned_expectation")
 
@@ -271,7 +302,7 @@ def test_path_b_never_passes(world: World, tmp_path: Path) -> None:
     """Its publisher is not a GitHub App: never weakened to get a positive result."""
     path_b = claim(settings=settings(path="B", app=None))
 
-    found = recheck_before_send(before(tmp_path / "w", offer(world), path_b))
+    found = rechecked(before(tmp_path / "w", offer(world), path_b))
 
     assert found and found[0] == REFUSED
     assert kept(tmp_path / "w").path == "B"
@@ -288,7 +319,7 @@ def test_path_b_with_its_own_reader_pin_still_never_passes(world: World, tmp_pat
     )
     path_b = claim(settings=settings(path="B", app=None))
 
-    found = recheck_before_send(before(tmp_path / "w", offer(world), path_b))
+    found = rechecked(before(tmp_path / "w", offer(world), path_b))
 
     assert found and found[0] == REFUSED
     verdict = kept(tmp_path / "w").verdict
@@ -303,7 +334,7 @@ def test_no_reader_pin_refuses(world: World, tmp_path: Path) -> None:
     authorized(held)
     world.monkeypatch.setattr(github_reader_config, "ENGINE_READER_CONFIG_SHA256", None)
 
-    refused(recheck_before_send(before(tmp_path / "w", held)), "unavailable", "reader_unconfigured")
+    refused(rechecked(before(tmp_path / "w", held)), "unavailable", "reader_unconfigured")
 
 
 def test_no_runner_approval_pin_refuses(world: World, tmp_path: Path) -> None:
@@ -311,9 +342,7 @@ def test_no_runner_approval_pin_refuses(world: World, tmp_path: Path) -> None:
     authorized(held)
     world.monkeypatch.setattr(github_runner_identity, "ENGINE_RUNNER_APPROVAL_SHA256", None)
 
-    refused(
-        recheck_before_send(before(tmp_path / "w", held)), "unavailable", "runner_approval_absent"
-    )
+    refused(rechecked(before(tmp_path / "w", held)), "unavailable", "runner_approval_absent")
 
 
 def test_a_missing_reader_key_refuses(world: World, tmp_path: Path) -> None:
@@ -322,7 +351,7 @@ def test_a_missing_reader_key_refuses(world: World, tmp_path: Path) -> None:
     missing = world.config.model_copy(update={"private_key_file": str(tmp_path / "absent.pem")})
     world.wire(missing)
 
-    found = recheck_before_send(before(tmp_path / "w", held))
+    found = rechecked(before(tmp_path / "w", held))
 
     assert found and found[0] == REFUSED
 
@@ -332,4 +361,4 @@ def test_github_unavailable_before_the_send_refuses(world: World, tmp_path: Path
     authorized(held)
     world.servers[0].close()
 
-    refused(recheck_before_send(before(tmp_path / "w", held)), "unavailable", "send_recheck")
+    refused(rechecked(before(tmp_path / "w", held)), "unavailable", "send_recheck")

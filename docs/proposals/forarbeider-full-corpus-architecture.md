@@ -2082,6 +2082,11 @@ Remaining gaps, classified:
   - The engine mints its own reader token, reads GitHub over its pinned TLS reader with its own clock, and judges the offered signed evidence and the runner's signed report against the owner approval it loads.
   - It uses the same challenge as at authorization: `runner_challenge(attempt_id, transaction_id)` of this attempt.
   - The attempt's settings must be the engine-pinned expectation.
+- **Fresh at the mutation itself.** A passed recheck is a read valid for at most `OBSERVATION_FRESH_SECONDS` (120 s). After it the engine still keeps the record (fsync), proves the sandbox, re-hashes the clone and builds the payload and the transport, with no upper bound in time. A RED test on `d4ea20e5` moved the engine clock 121 s inside each of those steps, and A6/B9 still published.
+  - The pass now carries its bound (`Gate`): `checked_at`, and `valid_until`, the earlier of the verdict's `valid_until` (the evidence's window; the engine's own send read is never older, so its window ends no earlier) and, when a runner report was judged, its `ended_at` plus the same 120 s. The bound is kept in the recheck record. No new window is invented.
+  - `publication_pre_mutation.expired_at_send`, called inside `_send` after the payload and transport are built and immediately before `publication_path_a.send` / `publication_path_b.push`, reads `github_recheck._CLOCK` (the clock the read was judged by, never the caller's) and requires `checked_at <= now <= valid_until`, as when the read was judged.
+  - Expired: nothing is posted or pushed; the attempt is recorded `refused` with first reason `pre_mutation_recheck_expired` and the clock and bound; no latch, no `outcome_unknown`, and the next `execute` is a new attempt, read and judged again.
+  - A pass without a bound (no verdict, or a runner report the bound cannot be read from) refuses before the send.
 - **Never waived.** Only `passed` lets the send go ahead. `failed` and `unavailable` refuse, in a simulation too. So the shipped engine (no reader configuration) never sends, and path B, whose runner identity stays `unknown`, never sends.
 - **The refusal.**
   - Nothing is sent: tests spy on the post and on the push.
@@ -2094,7 +2099,7 @@ Remaining gaps, classified:
   - the STOP latch, the workspace lock, the budget reservation check in `_still_current` and the hash-linked attempt records;
   - A7/B10 after-send verification, which stays audit and recovery and never makes a sent mutation unpublished.
 - **Not closed:**
-  - No read is atomic with the push (TOCTOU). A change after this read and before the mutation is not seen. Every verdict still names `rules_changed_between_the_send_recheck_and_the_push`.
+  - No read is atomic with the push (TOCTOU). A change after this read and before the mutation is not seen. The freshness guard bounds how old the read is when the post or push starts; time spent inside the transport call itself (connect, upload) is not bounded. Every verdict still names `rules_changed_between_the_send_recheck_and_the_push`.
   - Bypass-list-only changes stay invisible to the read-only reader. A test shows such a change still passes, and names it.
   - Repository-list completeness stays an assumption (#1077).
 - **Tests:**
@@ -2110,7 +2115,8 @@ Remaining gaps, classified:
     - sealed evidence of a pass never reused;
     - production never reaching the gate;
     - an ambiguous send staying `outcome_unknown`.
-  - Earlier tests of other properties of a send ask for the `pre_mutation_recheck_passes` test double (`tests/unit/conftest.py`). It replaces only this gate, in the test that asks for it.
+  - `test_forarbeider_pre_mutation_freshness.py`, through `execute` with a held engine clock: a delay in the record's durable write, in path A's payload, in the transport or the remote, and the exact boundary (`valid_until` sends, 1 µs past refuses). Spies count zero posts and pushes when stale.
+  - Earlier tests of other properties of a send ask for the `pre_mutation_recheck_passes` test double (`tests/unit/conftest.py`). It replaces only this gate, in the test that asks for it, with an unbounded pass; the freshness guard still runs, and its tests never ask for the double.
 - **Production blockers:** those of AR7c-5, without the "final checks still to wire" item. Path B can only send once an independently approved identity contract exists.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
