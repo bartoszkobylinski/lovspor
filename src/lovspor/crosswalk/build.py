@@ -111,7 +111,7 @@ def _publications(
 def derive_records(cache: Path, manifest: Manifest, options: BuildOptions) -> list[Record]:
     """Revision-1 records of every act in scope, attested or not: no act is dropped."""
     law_ids, lovverk_commit = _scope(manifest, options)
-    laws = law_records(cache, manifest["lovdata"], law_ids)
+    laws = law_records(cache, manifest["lovdata"], law_ids, innst_o=options.besl_o)
     decisions = cited_decisions(laws)
     found = [discovery_record(cache, manifest, decision) for decision in decisions]
     attach_discovery(laws, found)
