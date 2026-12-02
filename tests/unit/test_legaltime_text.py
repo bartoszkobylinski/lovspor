@@ -74,5 +74,51 @@ def test_split_sentences_keeps_nr_and_quotes_together() -> None:
     ]
 
 
+def test_split_sentences_never_lets_a_dots_only_piece_stand_alone() -> None:
+    """#937: a dots-only piece (a form's fill-in line) crashed the abbreviation check.
+
+    ``"....".rstrip(".")`` is empty, so ``_ends_with_abbreviation`` indexed an empty
+    list. The piece has no word that could end a sentence, so it proves no boundary:
+    it stays joined to the text after it. That fails closed for the replay: a
+    placeholder never becomes a punktum of its own, so it can neither shift a punktum
+    count a ``N. punktum`` operation is checked against nor surface as a bare ``"...."``
+    sentence that a payload or clause comparison could match.
+    """
+    assert split_sentences(".... (Navn)") == [".... (Navn)"]
+    assert split_sentences(
+        "........................................................................ "
+        "(Signatur til offentlig veterinær) ............"
+    ) == [
+        "........................................................................ "
+        "(Signatur til offentlig veterinær) ............"
+    ]
+    assert split_sentences(".............................. (gjeldende avgrensning og ordlyd)") == [
+        ".............................. (gjeldende avgrensning og ordlyd)"
+    ]
+
+
+def test_split_sentences_joins_a_dots_only_piece_but_keeps_later_boundaries() -> None:
+    assert split_sentences(".... Første punktum. Andre punktum.") == [
+        ".... Første punktum.",
+        "Andre punktum.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("", [""]),
+        ("...", ["..."]),
+        (". .", [". ."]),
+        (".... x", [".... x"]),
+        ("Tekst .... (Navn)", ["Tekst ....", "(Navn)"]),
+        ("Første. Andre.", ["Første.", "Andre."]),
+    ],
+)
+def test_split_sentences_degenerate_and_control_inputs(text: str, sentences: list[str]) -> None:
+    """Controls: a word before the dots still ends a sentence; whole-text inputs are one piece."""
+    assert split_sentences(text) == sentences
+
+
 def test_collapse_normalises_whitespace() -> None:
     assert collapse("  a \n b\t c ") == "a b c"
