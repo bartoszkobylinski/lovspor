@@ -93,6 +93,13 @@ _WHOLE_WITH_EXCEPTIONS = re.compile(
     r"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>.+?),?\s+med\s+unntak\s+av\s+(?P<units>.+?)\.?$",
     re.I,
 )
+_WHOLE_LESS_PARTS = re.compile(
+    r"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>\d{1,2}\.\s*[a-zæøå]+\s+\d{4}),?\s+"
+    r"med\s+unntak\s+av\s+(?:(?:endringene|endringane)\s+(?:under|i)\s+)?(?:del|romertall)\s+"
+    r"(?-i:(?P<parts>[IVXLC]+(?:\s*,\s*[IVXLC]+)*(?:\s+og\s+[IVXLC]+)?))\.?$",
+    re.I,
+)  # #861: ``Loven trer i kraft 1. desember 2024, med unntak av endringene under del V.``
+_PART_LABEL = re.compile(r"[IVXLC]+")
 _UNITS_OF_THE_ACT = re.compile(
     r"^(?:Loven|Lova)\s+(?P<units>(?:ny\s+|nytt\s+)?§.+?)\s+trer\s+i\s+kraft\s+(?P<when>.+?)\.?$",
     re.I,
@@ -155,6 +162,7 @@ class Scope(Frozen):
     whole: bool = False  # "Loven trer i kraft D, med unntak av …": the act, less the exceptions
     units: tuple[Unit, ...] = ()  # narrowed to these units of the act
     excluded: tuple[Unit, ...] = ()  # these units are not reached by this scope
+    excluded_parts: tuple[str, ...] = ()  # #861: whole parts of the amending law left out
     act: str | None = None  # the act an item cites inline before its units; must be the target's
     act_name: str | None = None  # #861: the act an item names by short title; bound to ``act``
     when: date
@@ -170,6 +178,8 @@ class Scope(Frozen):
             )
         if self.units and self.excluded:
             raise ValueError("a scope narrows to units or excludes units, never both")
+        if self.excluded_parts and not self.whole:
+            raise ValueError("only a scope of the whole act excludes parts")
         return self
 
     @property
@@ -197,6 +207,11 @@ class Scope(Frozen):
             return "unknown"  # a name never bound to one act, or an operation without a section
         if self.units:
             return _narrowed(self.units, operation, chapter_of)
+        return self._less_exceptions(operation, chapter_of)
+
+    def _less_exceptions(self, operation: Operation, chapter_of: ChapterOf | None) -> Reach:
+        if self.excluded_parts:
+            return _part_reach(self.excluded_parts, operation)
         found = {relation(unit, operation, chapter_of) for unit in self.excluded}
         if "spans" in found or "unknown" in found:
             return "spans" if "spans" in found else "unknown"
@@ -211,6 +226,14 @@ def _narrowed(
         if answer in found:
             return answer
     return "disjoint"
+
+
+def _part_reach(excluded_parts: tuple[str, ...], operation: Operation) -> Reach:
+    """#861: an operation of an excepted part is excluded; one outside any part is unplaced."""
+    part = operation.part.upper()
+    if _PART_LABEL.fullmatch(part) is None:
+        return "unknown"  # the lead part, or a label that is no part numeral
+    return "excluded" if part in excluded_parts else "covers"
 
 
 def _own_sections(listing: str) -> frozenset[str] | None:
@@ -338,6 +361,18 @@ def _listed_item(sentence: str, own: date | None) -> list[Scope] | None:
     ]
 
 
+def _whole_less_parts(sentence: str, own: date | None) -> list[Scope] | None:
+    """#861: the whole law on one explicit date, less the whole parts listed, and nothing else."""
+    match = _WHOLE_LESS_PARTS.match(sentence)
+    if match is None:
+        return None
+    when = _when(match.group("when"), own)
+    parts = tuple(_PART_LABEL.findall(match.group("parts")))
+    if when is None or len(set(parts)) != len(parts):
+        return []
+    return [Scope(whole=True, excluded_parts=parts, when=when, quote=sentence)]
+
+
 def _act_scopes(sentence: str, own: date | None) -> list[Scope] | None:
     """Scopes naming the act itself: a date with exceptions, a unit, or a chapter under a part."""
     whole = _WHOLE_WITH_EXCEPTIONS.match(sentence)
@@ -438,7 +473,7 @@ def _bound(scope: Scope, operations: tuple[Operation, ...], short_titles: dict[s
 
 def _scopes_of(sentence: str, own: date | None) -> list[Scope] | None:
     """Every scope one sentence of a partial decision states; None when outside the grammar."""
-    for reader in (_listed_item, _act_scopes, _act_named_list):
+    for reader in (_listed_item, _whole_less_parts, _act_scopes, _act_named_list):
         found = reader(sentence, own)
         if found is not None:
             return found or None  # [] is a sentence of the shape whose units or date failed
@@ -546,6 +581,13 @@ def _named_in(law: Document, scope: Scope) -> bool:
     """
     if scope.own_sections:
         return any(p.key in scope.own_sections for p in law.provisions)
+    labels = {part.label.upper() for part in law.parts}
     if scope.whole:
-        return True
-    return scope.part is not None and scope.part in {part.label.upper() for part in law.parts}
+        return all(part in labels for part in scope.excluded_parts)
+    return scope.part is not None and scope.part in labels
+
+
+def names_the_law(law: Document, scopes: list[Scope]) -> bool:
+    """Some scope names the law, and every part a whole scope excepts is one of its parts."""
+    excepting = [scope for scope in scopes if scope.excluded_parts]
+    return all(_named_in(law, s) for s in excepting) and any(_named_in(law, s) for s in scopes)

@@ -27,11 +27,11 @@ from lovspor.legaltime.scopes import (
     _ROMAN,
     _SEC,
     _STRAKS,
-    _named_in,
     _part_labels,
     _partial_scopes,
     _scopes_for,
     bind_names,
+    names_the_law,
 )
 from lovspor.legaltime.text import (
     act_refid,
@@ -580,7 +580,7 @@ class _Decision:
     def _partial_unreadable(self, law: Document) -> str | None:
         if not self.scopes:
             return "partial decision outside the grammar"
-        if not any(_named_in(law, scope) for scope in self.scopes):
+        if not names_the_law(law, self.scopes):
             return "partial decision names no part or section of the law"
         return None
 
