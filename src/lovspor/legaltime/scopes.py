@@ -576,8 +576,9 @@ def _scopes_for(
 def _named_in(law: Document, scope: Scope) -> bool:
     """Whether the law has the part or own sections the scope names; a remainder names none.
 
-    A scope of the whole act names the law. A bare unit or chapter scope without a part is
-    a statement about an enacted act's own structure, which only the baseline reading checks.
+    A scope of the whole act names the law when every part it excepts is one of its parts.
+    A bare unit or chapter scope without a part is a statement about an enacted act's own
+    structure, which only the baseline reading checks.
     """
     if scope.own_sections:
         return any(p.key in scope.own_sections for p in law.provisions)

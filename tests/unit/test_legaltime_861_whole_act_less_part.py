@@ -176,6 +176,9 @@ def test_explicit_part_lists_read(sentence: str, parts: tuple[str, ...]) -> None
         "Loven trer likevel i kraft 1. desember 2024, med unntak av del V.",
         "Endringsloven trer i kraft 1. desember 2024, med unntak av del V.",
         "Loven trer i kraft 1. desember 2024, unntatt del V.",
+        # the same part twice
+        "Loven trer i kraft 1. desember 2024, med unntak av del V, V.",
+        "Loven trer i kraft 1. desember 2024, med unntak av del V og V.",
     ],
 )
 def test_sentences_outside_the_shape_are_refused(sentence: str) -> None:
@@ -196,6 +199,33 @@ def test_excepting_a_part_the_law_does_not_have_dates_nothing() -> None:
         assert (timing.status, timing.reason) == (
             "unresolved", "partial decision names no part or section of the law",
         )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "other",
+    ["Loven del III trer i kraft 1. desember 2024.", WHOLE],
+)
+def test_an_absent_excepted_part_is_not_rescued_by_another_scope(other: str) -> None:
+    """Another sentence naming a real part never lets the whole-law date pass an absent part."""
+    body = f"{WHOLE.replace('del V.', 'del IX.')} {other}"
+    for op, timing in _timings(_law(), body).values():
+        assert (timing.status, timing.reason) == (
+            "unresolved", "partial decision names no part or section of the law",
+        ), op.instruction  # fmt: skip
+
+
+@pytest.mark.parametrize("label", ["IVA", "IV A", "VI A", "V.", "V A"])
+def test_a_label_that_only_begins_with_a_numeral_is_unplaced(label: str) -> None:
+    (op,) = [o for o in interpret(_law()).operations if o.part == "V"]
+    scope = Scope(whole=True, excluded_parts=("V",), when=DAY, quote=WHOLE)
+    assert scope.reach(op.model_copy(update={"part": label})) == "unknown"
+
+
+def test_a_lower_case_part_label_is_read_as_its_numeral() -> None:
+    (op,) = [o for o in interpret(_law()).operations if o.part == "V"]
+    scope = Scope(whole=True, excluded_parts=("V",), when=DAY, quote=WHOLE)
+    assert scope.reach(op.model_copy(update={"part": "v"})) == "excluded"
+    assert scope.reach(op.model_copy(update={"part": "iii"})) == "covers"
 
 
 def test_an_operation_outside_any_part_cannot_be_placed() -> None:
