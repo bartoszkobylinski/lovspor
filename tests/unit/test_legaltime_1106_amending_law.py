@@ -22,7 +22,7 @@ from hashlib import sha256
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.run import build_report, events_for, state_at
-from lovspor.legaltime.silence import AMENDMENT, CHAINED, SILENT, amending_laws
+from lovspor.legaltime.silence import AMENDMENT, CHAINED, SILENT, amending_laws, chain
 from tests.unit.test_legaltime_893_nested_timing import (
     _act,
     _doc,
@@ -239,10 +239,165 @@ def test_an_amending_law_of_another_act_only_owes_nothing() -> None:
     """The intermediate act is not evidence for the act: not an amender, no operation for it."""
     problems, _ = _state(_later(DIRECT, CHAINED_PART, changes=(ACT,)))
     assert problems == ()
-    assert INTERMEDIATE not in amending_laws(ACT, (), [])
+    later = _later(DIRECT, CHAINED_PART, changes=(ACT,))
+    evidence = Evidence(act=ACT, archives=(), baseline=BASE, amenders=(later,), decisions=())
+    assert amending_laws(ACT, (later,), events_for(evidence)) == frozenset({LATER})
 
 
 def test_an_ordinary_direct_amendment_is_unaffected() -> None:
     problems, applied = _state(INTERMEDIATE_LAW, _later(DIRECT))
     assert problems == ()
     assert f"{LATER}#0:I:0.0" in applied
+
+
+# --------------------------------------------------------------------------- review of #1107
+
+ETIAS = "Lov om endringer i grenseloven (ETIAS)"  # pure, but its title does not name the act
+ETIAS_LAW = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=ETIAS)
+PASSING = _law(UNRELATED, "lti/2018/nl-20180420-008.xml", (ACT,), INSERTS, title=PASSING_TITLE)
+WORDED_INTRO = "I lov 29. april 2022 nr. 26 om endringer i grenseloven gjøres følgende endringer:"
+SUB_NODE = "I del I skal ny § 9 a lyde:"
+
+
+def test_an_intro_worded_as_amending_an_amendment_governs_its_sub_nodes() -> None:
+    """The wording sits on the intro; the source (``I del I skal …``) carries none of it."""
+    later = _later(DIRECT, (_p(WORDED_INTRO), _p(SUB_NODE), AMENDED_9A))
+    assert _state(ETIAS_LAW, later)[0] == (_owed(SUB_NODE, "II", 1),)
+
+
+NAMING_INTRO = (
+    "I lov 20. april 2018 nr. 8 om grensetilsyn gjøres følgende endringer om utlendingsloven:"
+)
+OWN_SUB = "§ 8 skal lyde:"
+
+
+def test_an_intro_naming_the_act_by_short_title_governs_its_sub_nodes() -> None:
+    later = _later(
+        DIRECT, (_p(NAMING_INTRO), _p(OWN_SUB), _ledd("Ny tekst.")), changes=(ACT, UNRELATED)
+    )
+    intro, sub = _owed(NAMING_INTRO, "II", 0, CHAINED), _owed(OWN_SUB, "II", 1, CHAINED)
+    assert _state(PASSING, later)[0] == (intro, sub)  # the intro was owed already
+
+
+ORDINARY_INTRO = "I lov 20. april 2018 nr. 8 om grensetilsyn gjøres følgende endringer:"
+
+
+def test_an_ordinary_intro_of_an_act_that_once_amended_the_act_owes_nothing() -> None:
+    later = _later(
+        DIRECT, (_p(ORDINARY_INTRO), _p(OWN_SUB), _ledd("Ny tekst.")), changes=(ACT, UNRELATED)
+    )
+    assert _state(PASSING, later)[0] == ()
+
+
+QUOTED = (
+    "I lov 20. april 2018 nr. 8 om grensetilsyn § 8 skal «utlendingsloven» erstattes med "
+    "«utlendingslova»."
+)
+
+
+def test_a_quoted_short_title_is_a_word_not_the_act() -> None:
+    later = _later(DIRECT, (_p(QUOTED),), changes=(ACT, UNRELATED))
+    assert _state(PASSING, later)[0] == ()
+
+
+GENITIVE = "I lov 29. april 2022 nr. 26 del I skal utlendingslovens § 9 a lyde:"
+
+
+def test_the_short_title_in_the_genitive_names_the_act() -> None:
+    later = _later(DIRECT, (_p(GENITIVE), AMENDED_9A))
+    assert _state(ETIAS_LAW, later)[0] == (_owed(GENITIVE, "II", 0, CHAINED),)
+
+
+def test_a_short_title_with_another_year_is_another_act() -> None:
+    """Straffeloven 1902 is not straffeloven (2005); straffeprosessloven is neither."""
+    act = chain("lov/2005-05-20-28", "Lov om straff (straffeloven)", (), [])
+    assert act.names_act("I lov 20. mai 2005 nr. 28 om straff (straffeloven) § 1 skal lyde:")
+    assert act.names_act("I straffeloven 2005 skal § 1 lyde:")
+    assert act.names_act("I straffeloven § 1 skal ordet oppheves.")
+    assert not act.names_act("I straffeloven 1902 skal § 1 lyde:")
+    assert not act.names_act("I straffeloven (1902) skal § 1 lyde:")
+    assert not act.names_act("I straffeprosessloven skal § 1 lyde:")
+
+
+NYNORSK = "I lov 20. april 2018 nr. 8 om grensetilsyn skal § 8 lyda: Utlendingsloven gjeld."
+
+
+def test_a_nynorsk_payload_naming_the_act_does_not_tie_an_own_text_amendment_to_it() -> None:
+    later = _later(DIRECT, (_p(NYNORSK),), changes=(ACT, UNRELATED))
+    assert _state(PASSING, later)[0] == ()
+
+
+NYNORSK_CHAIN = (
+    "I lov 29. april 2022 nr. 26 om endringar i grenseloven skal endringa i del I lyda: "
+    "Forordninga gjeld, jf. lov 20. april 2018 nr. 8 om grensetilsyn."
+)
+
+
+def test_a_nynorsk_payload_citing_another_act_does_not_hide_the_amendment_wording() -> None:
+    later = _later(DIRECT, (_p(NYNORSK_CHAIN),))
+    assert _state(ETIAS_LAW, later)[0] == (_owed(NYNORSK_CHAIN, "II", 0),)
+
+
+PAYLOAD_WORDED = "I lov 29. april 2022 nr. 26 skal § 3 lyde: Endringen i lov om X gjelder."
+
+
+def test_amendment_wording_in_the_payload_only_is_not_the_address() -> None:
+    later = _later(DIRECT, (_p(PAYLOAD_WORDED),))
+    assert _state(ETIAS_LAW, later)[0] == ()
+
+
+HIDDEN = (
+    "I lov 29. april 2022 nr. 26 om endringer i grenseloven skal endringen i del I lyde: "
+    "Ny tekst. I § 2 skal annet ledd oppheves."
+)
+
+
+def test_a_source_owed_by_both_rules_is_owed_once() -> None:
+    """#1097 owes it (an instruction after its payload); the chain does not owe it again."""
+    problems, _ = _state(ETIAS_LAW, _later(DIRECT, (_p(HIDDEN),)))
+    assert problems == (_owed(HIDDEN, "II", 0),)
+
+
+def test_a_temporary_amending_act_naming_the_act_is_pure() -> None:
+    titled = "Midlertidig lov om endringer i utlendingsloven (tilstrømning)"
+    pure = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    later = _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst.")))
+    assert _state(pure, later)[0] == (_owed(REPEAL, "II", 0, CHAINED),)
+
+
+SKATT = "4. I lov 27. mai 2016 nr. 14 om skatteforvaltning skal § 7-2 lyde:"
+ACT_ITEM = f"3. {OWN_INTRO} skal § 1 første ledd lyde:"
+
+
+def test_an_instruction_citing_its_own_act_is_not_governed_by_an_earlier_item() -> None:
+    """Integreringsloven shape (lov 2020-11-06-127 kap. 9): item 3 changes the act, item 4 a
+    law that once amended it; item 3 is no intro of item 4."""
+    skatt = _law("lov/2016-05-27-14", "lti/2016/nl-20160527-014.xml", (ACT,), INSERTS)
+    later = _later(
+        (_p(ACT_ITEM), _ledd("Loven gjelder fortsatt."), _p(SKATT), _ledd("Ny tekst.")),
+        changes=(ACT, "lov/2016-05-27-14"),
+    )
+    assert _state(skatt, later)[0] == ()
+
+
+SOM_FOLGJER = (
+    "I lov 20. april 2018 nr. 8 om grensetilsyn skal § 8 lyda som følgjer: Utlendingsloven gjeld."
+)
+
+
+def test_a_payload_opened_as_som_folgjer_is_not_the_address() -> None:
+    later = _later(DIRECT, (_p(SOM_FOLGJER),), changes=(ACT, UNRELATED))
+    assert _state(PASSING, later)[0] == ()
+
+
+def test_a_title_that_is_an_endringslov_naming_the_act_is_pure() -> None:
+    titled = "Endringslov til utlendingsloven (tilstrømning)"
+    pure = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    later = _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst.")))
+    assert _state(pure, later)[0] == (_owed(REPEAL, "II", 0, CHAINED),)
+
+
+def test_a_title_merely_containing_endringslov_in_a_word_is_not_pure() -> None:
+    titled = "Lov om endringslovgivningens virkning for utlendingsloven"
+    other = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
+    assert _state(other, _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst."))))[0] == ()
