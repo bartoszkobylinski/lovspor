@@ -42,6 +42,21 @@ def test_real_calendar_days_still_parse() -> None:
     assert text.names_date("Loven gjelder fra den tid Kongen bestemmer.") is False
 
 
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("31. februar 2025 og 1. mars 2025", None),
+        ("1. mars 2025 og 31. februar 2025", date(2025, 3, 1)),
+        ("29. februar 2000", date(2000, 2, 29)),
+        ("29. februar 1900", None),
+        ("1. januar 0000", None),
+    ],
+)
+def test_only_the_first_written_date_is_read(written: str, expected: date | None) -> None:
+    assert text.names_date(written) is True
+    assert text.parse_date(written) == expected
+
+
 def test_the_issue_sentence_leaves_every_op_unresolved() -> None:
     ops, timings = _timings(_law("lov/2022-06-22-81", "2022-06-22", IMPOSSIBLE))
     assert {timings[op.id].status for op in ops} == {"unresolved"}
@@ -98,6 +113,16 @@ def test_an_instrument_statement_with_an_impossible_date_has_a_problem() -> None
         read = _statement(event, sentence)
         assert read is not None and read.when is None
         assert read.problem == "commencement statement without a readable date"
+
+
+def test_instrument_ignores_cited_act_date_when_reading_straks() -> None:
+    sentence = "Loven trer i kraft straks etter lov 22. mai 1902 nr. 10."
+    event = _event("replace_ledd", sentence)
+    read = _statement(event, sentence)
+    assert read is not None
+    assert read.when == event.timing.effective
+    assert read.when is not None
+    assert read.problem is None
 
 
 def _decision(body: str) -> Document:
