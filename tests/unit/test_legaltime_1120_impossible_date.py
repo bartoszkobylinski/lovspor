@@ -1,9 +1,14 @@
 """#1120: an impossible calendar date is an unreadable sentence, never a crash or no date.
 
 ``31. februar 2025`` is written like a date, so a sentence that carries it states a
-date the grammar cannot read. Every reader refuses it (the op stays unresolved); none
-reads it as a sentence without a date, which would let ``straks`` or the header date
-it, or let the sentence pass as informational prose.
+date the grammar cannot read. Every reader that crashed on it before refuses it (the op
+stays unresolved); none reads it as a sentence without a date, which would let ``straks``
+or the header date it, or let the sentence pass as informational prose.
+
+Out of scope, and unchanged here: a decision sentence whose phrase is dated by ``straks``
+or by nothing while a date stands before the phrase never crashed, and is dated as its
+valid-date twin is (#1125). Only the first ``D. måned YYYY`` is read, so an impossible
+second date is no more read than a valid one.
 """
 
 from datetime import date
@@ -13,6 +18,7 @@ import pytest
 from lovspor.legaltime import commencement as c
 from lovspor.legaltime import text
 from lovspor.legaltime.baseline import _statement
+from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.scopes import _scopes_of, _when
 from tests.unit.test_legaltime_baseline_rules import _event
 from tests.unit.test_legaltime_commencement import _law, _timings
@@ -59,6 +65,11 @@ def test_a_valid_date_still_dates_the_ops() -> None:
 def test_an_impossible_date_without_a_phrase_is_not_informational() -> None:
     assert c._informational("Endringene får virkning 31. februar 2025.") is False
     assert c._informational("Bestemmelsen gjelder fortsatt til 31. februar 2025.") is False
+    assert c._informational("Loven gjelder også 31. februar 2025.") is False  # _TRANSITIONAL
+    assert (
+        c._informational("Dersom vilkårene er oppfylt, trer endringene i kraft 31. februar 2025.")
+        is False
+    )
     assert c._states_commencement("Fra samme tidspunkt trer § 2 i kraft 31. februar 2025.") is True
 
 
@@ -87,3 +98,39 @@ def test_an_instrument_statement_with_an_impossible_date_has_a_problem() -> None
         read = _statement(event, sentence)
         assert read is not None and read.when is None
         assert read.problem == "commencement statement without a readable date"
+
+
+def _decision(body: str) -> Document:
+    header = (
+        '<header><dl><dd class="refid">forskrift/2024-12-01-5</dd>'
+        '<dd class="dateInForce">2025-03-01</dd><dd class="dateOfPublication">2024-12-02 16:10</dd>'
+        '<dd class="title">Ikraftsetting av lov 18. desember 2020 nr. 999 om endringer</dd>'
+        "</dl></header>"
+    )
+    page = (
+        f'<html><body>{header}<main><article class="legalP">{body}</article></main></body></html>'
+    )
+    return parse_document(page.encode(), "lti/2024/sf-x.xml")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Endringene får virkning 31. februar 2025.",  # no commencement phrase
+        "Fra 31. februar 2025 gjelder loven.",  # the date before any phrase
+        "Loven gjelder også fra 31. februar 2025 og trer i kraft straks.",  # _TRANSITIONAL
+        "Dersom 31. februar 2025 er passert, trer loven i kraft.",  # _INFORMATIONAL opening
+    ],
+)
+def test_a_decision_sentence_dated_only_by_an_impossible_date_is_refused(body: str) -> None:
+    law = _law(
+        "lov/2020-12-18-999", "Kongen bestemmer", "Loven gjelder fra den tid Kongen bestemmer."
+    )
+    ops, timings = _timings(law, (_decision(body),))
+    read = {(timings[op.id].status, timings[op.id].effective, timings[op.id].reason) for op in ops}
+    assert read == {("unresolved", None, "commencement sentence with an impossible date")}
+
+
+def test_a_valid_date_is_never_impossible() -> None:
+    assert c._impossible_date("Endringene får virkning 1. april 2025.") is False
+    assert c._impossible_date("Fra 1. april 2025 gjelder loven.") is False
