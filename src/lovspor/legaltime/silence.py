@@ -35,6 +35,9 @@ such operations is still owed, with its own reason.
   read; what the intermediate law applies is kept. #1097's debts and its silent-member
   problem are unchanged.
 - A member that yields no operation for the act and none for no act, and owes nothing above.
+- A law member that does not list the act but lists a law whose header lists it (#1109:
+  ``lov 2004-01-09-1`` lists only ``lov 2002-12-20-88``): only its sources the rule above
+  accepts for that law. It never listed the act, so none of the other debts is its.
 
 Each names its member, refid and (per node) the digest of the text read, never a target or a
 date. From the member's publication on (from the start when that is unknown) no section of
@@ -114,7 +117,7 @@ def position(op_id: str) -> Position | None:
 Shape = re.Pattern[str]
 
 
-def _instruction(sentence: str, shape: Shape = _SHAPED) -> bool:
+def _instruction(sentence: str, shape: Shape) -> bool:
     return bool(shape.match(sentence)) and _VERB.search(sentence) is not None
 
 
@@ -296,12 +299,17 @@ class _Member:
             for index in self._unread(part, nodes, _SHAPED):
                 amends = _AMENDS_AMENDMENT.search(nodes[index].text)
                 found.append(self.owed((part, index), AMENDMENT if amends else UNREAD))
-            before = set(self._unread(part, nodes, _SHAPED_1100))
-            for index in sorted(self._chained(part, nodes) - before):
-                acts = self.sources[(part, index)]
-                worded = any(_amends_amendment_of(t, acts) for t in _readings(nodes, index))
-                chained.append(self.owed((part, index), AMENDMENT if worded else CHAINED))
+            chained += self.chained(part, nodes, set(self._unread(part, nodes, _SHAPED_1100)))
         return found, [debt for debt in chained if debt not in found]
+
+    def chained(self, part: int, nodes: list[Node], skip: set[int]) -> list[Silence]:
+        """The debts of the sources in ``part`` (but ``skip``) of a law amending the act."""
+        owed = []
+        for index in sorted(self._chained(part, nodes) - skip):
+            acts = self.sources[(part, index)]
+            worded = any(_amends_amendment_of(t, acts) for t in _readings(nodes, index))
+            owed.append(self.owed((part, index), AMENDMENT if worded else CHAINED))
+        return owed
 
     def quiet(self) -> bool:
         """It owes nothing by #1100's openers: #1110's opener owes beside SILENT, not instead."""
@@ -365,23 +373,30 @@ def chain(act: str, title: str, amenders: tuple[Document, ...], read: list[Event
     return partial.model_copy(update={"pure": frozenset(pure)})
 
 
-def silences(
-    act: str, amenders: tuple[Document, ...], read: list[Event], title: str = ""
-) -> list[Silence]:
-    """Every act-level problem owed by members that list ``act`` for what is not read for it.
+def silences(amenders: tuple[Document, ...], read: list[Event], ties: Chain) -> list[Silence]:
+    """Every act-level problem owed by members that list ``ties.act`` for what is not read for it.
 
-    ``read`` is every event the engine took from the amenders: those aimed at ``act`` and
+    ``read`` is every event the engine took from the amenders: those aimed at the act and
     those naming no act.
     """
     speaking = {event.member for event in read}
-    ties = chain(act, title, amenders, read)
     found: list[Silence] = []
     for document in amenders:
-        member = _Member(document, act, ties)
+        member = _Member(document, ties.act, ties)
         debts, chained = member.debts()
         if document.member not in speaking and member.quiet():
             debts = [member.silent(), *debts]
         found.extend([*debts, *chained])
+    return found
+
+
+def chained_silences(members: tuple[Document, ...], ties: Chain) -> list[Silence]:
+    """#1109: what members listing only a law that lists ``ties.act`` owe it."""
+    found: list[Silence] = []
+    for document in members:
+        member = _Member(document, ties.act, ties)
+        for part, section in enumerate(document.parts):
+            found += member.chained(part, list(section.nodes), set())
     return found
 
 

@@ -389,7 +389,7 @@ def test_an_unattributed_operation_does_not_read_its_intro() -> None:
     ],
 )
 def test_nynorsk_and_insertion_verbs_make_an_instruction(text: str) -> None:
-    assert silence._instruction(text)
+    assert silence._instruction(text, silence._SHAPED)
 
 
 @pytest.mark.parametrize(

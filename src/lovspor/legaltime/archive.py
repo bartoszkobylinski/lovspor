@@ -5,14 +5,16 @@ One pass over each archive builds a small header index (refid, title,
 beside the archive under the archive's own sha256, so a second run opens
 nothing it does not need. The act's enacting member, every announcing law
 whose header lists the act under ``Endrer``, and every commencement decision
-whose title cites one of those laws are then read in a second pass. Bytes
-never leave the gitignored cache.
+whose title cites one of those laws are then read in a second pass. So is every
+law member that does not list the act but lists a law whose header lists it (#1109), in
+the same pass. Bytes never leave the gitignored cache.
 """
 
 import hashlib
 import json
 from collections.abc import Iterable
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 
 from lovspor.errors import ExtractionError
@@ -58,9 +60,11 @@ class Evidence(Frozen):
     decisions: tuple[Document, ...]
     hosts: tuple[Document, ...] = ()  # #893: enacting announcements of nested-amendment hosts
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, apart
+    chained: tuple[Document, ...] = ()  # #1109: law members listing only a law that lists the act
 
 
 Indexed = list[tuple[Path, ArchiveIndex]]
+Wanted = dict[Path, tuple[list[str], list[str], list[str]]]  # amenders, decisions, chained
 
 
 def file_sha256(path: Path) -> str:
@@ -155,6 +159,18 @@ def _amender_names(index: ArchiveIndex, act: str) -> list[str]:
     ]
 
 
+def _chained_names(index: ArchiveIndex, act: str, laws: set[str]) -> list[str]:
+    """#1109: law members not listing ``act`` that list one of ``laws`` (the laws listing it)."""
+    return [
+        m.name
+        for m in index.members
+        if _is_law(m)
+        and m.refid != act
+        and act not in m.changes_to_documents
+        and laws.intersection(m.changes_to_documents)
+    ]
+
+
 def _title_document(record: MemberRecord) -> Document:
     """A header-only stand-in so the decision test runs on the index, not the bytes."""
     title = record.title.replace("&", "&amp;").replace("<", "&lt;")
@@ -197,46 +213,52 @@ def _ordered(documents: Iterable[Document]) -> tuple[Document, ...]:
     return tuple(sorted(documents, key=lambda d: (d.header.published_at or datetime.min, d.member)))
 
 
-def _wanted(indexed: Indexed, act: str) -> dict[Path, tuple[list[str], list[str]]]:
-    """Per archive: the amender member names and the decision member names."""
+def _wanted(indexed: Indexed, act: str) -> Wanted:
+    """Per archive: the amender, decision and chained (#1109) member names."""
     amenders = {path: _amender_names(index, act) for path, index in indexed}
-    laws = {act} | {
+    listing = {
         m.refid for path, index in indexed for m in index.members if m.name in amenders[path]
     }
-    return {path: (amenders[path], _decision_names(index, laws)) for path, index in indexed}
+    return {
+        path: (
+            amenders[path],
+            _decision_names(index, {act} | listing),
+            _chained_names(index, act, listing),
+        )
+        for path, index in indexed
+    }
 
 
 def _read_evidence(
-    wanted: dict[Path, tuple[list[str], list[str]]], baseline: tuple[Path, str]
-) -> tuple[list[Document], list[Document], Document]:
-    """Read every wanted member archive by archive; the act's text only from its own archive.
+    wanted: Wanted, baseline: tuple[Path, str]
+) -> tuple[tuple[list[Document], ...], Document]:
+    """Read every wanted member archive by archive, one pass each; the act's text only from its
+    own archive. Returns the amenders, the decisions and the chained members.
 
     Member paths are archive-local, so the enacting member is read from the
     archive that claims it and never looked up across the others.
     """
-    amenders: list[Document] = []
-    decisions: list[Document] = []
-    base_amenders, base_decisions = wanted[baseline[0]]
-    base = read_members(baseline[0], {*base_amenders, *base_decisions, baseline[1]})
-    for path, (amender_names, decision_names) in wanted.items():
-        documents = (
-            base if path == baseline[0] else read_members(path, {*amender_names, *decision_names})
-        )
-        amenders.extend(documents[n] for n in amender_names)
-        decisions.extend(documents[n] for n in decision_names)
-    return amenders, decisions, base[baseline[1]]
+    found: tuple[list[Document], ...] = ([], [], [])
+    base = read_members(baseline[0], {*chain.from_iterable(wanted[baseline[0]]), baseline[1]})
+    for path, groups in wanted.items():
+        names = set(chain.from_iterable(groups))
+        documents = base if path == baseline[0] else read_members(path, names)
+        for into, group in zip(found, groups, strict=True):
+            into.extend(documents[n] for n in group)
+    return found, base[baseline[1]]
 
 
 def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Evidence:
     """Everything the archives hold about ``act``: its text, its amenders, their decisions."""
     indexed: Indexed = [(path, index_archive(path, cache_dir)) for path in archives]
     baseline = _baseline(indexed, act)
-    amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
+    (amenders, decisions, chained), enacting = _read_evidence(_wanted(indexed, act), baseline)
     hosts, host_decisions = _host_evidence(indexed, amenders)
     return Evidence(
         act=act, archives=tuple(i for _, i in indexed), baseline=enacting,
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
+        chained=_ordered(chained),
     )  # fmt: skip
 
 
