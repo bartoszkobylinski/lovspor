@@ -29,6 +29,9 @@ ISSUE = "Loven trer i kraft 1. desember 2024 for saker, med unntak av § 5."
         "Loven trer i kraft fra 1. januar 2023 for saker, med unntak av § 2.",
         "Loven trer i kraft for saker 1. januar 2023, med unntak av § 2.",
         "Loven trer i kraft 1. desember 2024, med unntak av § 5 for saker.",
+        "Loven trer i kraft 1. desember 2024, med unntak av § 5, som trer i kraft 1. juli 2025.",
+        "Loven trer i kraft fra og med 1. januar 2023, med unntak av § 2.",
+        "Loven trer i kraft den 1. januar 2023, med unntak av § 2.",
     ],
 )
 def test_text_around_the_date_or_after_the_exceptions_is_foreign(sentence: str) -> None:
@@ -72,7 +75,9 @@ def test_text_around_the_date_or_after_the_exceptions_is_foreign(sentence: str) 
         ),
     ],
 )
-def test_the_supported_sentences_still_read(sentence: str, when: date, excluded: tuple) -> None:
+def test_the_supported_sentences_still_read(
+    sentence: str, when: date, excluded: tuple[Unit, ...]
+) -> None:
     found = _scopes_of(sentence, OWN)
     assert found is not None and len(found) == 1
     assert (found[0].whole, found[0].when, found[0].excluded) == (True, when, excluded)
