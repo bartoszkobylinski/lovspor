@@ -11,8 +11,10 @@ from datetime import date
 
 import pytest
 
+from lovspor.legaltime.commencement import resolve_timings
 from lovspor.legaltime.scopes import _act_scopes, _partial_scopes, _scopes_of
 from lovspor.legaltime.units import Unit
+from tests.unit.test_legaltime_decisions import _act_delt, _embedded
 
 OWN = date(2020, 11, 27)
 ISSUE = "Loven trer i kraft 1. desember 2024 for saker, med unntak av § 5."
@@ -81,3 +83,18 @@ def test_the_supported_sentences_still_read(
     found = _scopes_of(sentence, OWN)
     assert found is not None and len(found) == 1
     assert (found[0].whole, found[0].when, found[0].excluded) == (True, when, excluded)
+
+
+def test_qualified_exception_makes_the_entire_partial_decision_unreadable() -> None:
+    act, ops, clauses = _embedded()
+    body = (
+        "Paragrafane 1 til 10 gjeld frå 1. januar 2026. "
+        "Loven trer i kraft 1. januar 2026 for saker, med unntak av § 11."
+    )
+    timings = resolve_timings(act, clauses, ops, (_act_delt(body),))
+    assert timings
+    assert {timing.status for timing in timings.values()} == {"unresolved"}
+    assert {timing.reason for timing in timings.values()} == {
+        "partial decision outside the grammar"
+    }
+    assert all(timing.effective is None for timing in timings.values())
