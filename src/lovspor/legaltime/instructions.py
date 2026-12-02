@@ -10,7 +10,7 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, payload_list
+from lovspor.legaltime import attribution, move_part, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.text import (
@@ -70,10 +70,6 @@ _ACT_WORD = re.compile(
     r"\b[\wæøå-]+(?:loven|lova|lov)\b|\blov\b|\bforskrift\w*|\blovgiv\w*|\blovgjev\w*", re.I
 )
 _AMENDS = re.compile(r"\bendring\w*|\bendr(?:es|ast|a|et|ede)\b", re.I)
-_COMMENCEMENT_SHAPED = re.compile(
-    r"\bi\s+kraft\b|\bgjeld(?:er)?\s+fr[aå]\b|\bte[kr]\s+til\s+å\s+gjelde\b|\btar\s+til\s+å\s+gjelde\b",
-    re.I,
-)
 _INTRO_ONLY = re.compile(
     r"^(?:det\s+gjort\s+|ein\s+)?(?:følgende|følgjande|desse)\s+endring(?:er|ar|ane|a)?"
     r"(?:\s+gjerast|\s+gjorde)?:$"
@@ -282,8 +278,9 @@ def _unbound_intro(text: str) -> bool:
     if is_intro(text) or _SUBSTITUTE.match(text):
         return False
     names_act = act_refid(text) is not None or _ACT_WORD.search(text) is not None
-    instructs = _OPENS_PAYLOAD.search(text) is not None  # ``… slik § 52 a lyder etter endringer
-    # ved lov …, skal … lyde:`` cites an earlier amendment, it does not open a block
+    # ``… slik § 52 a lyder etter endringer ved lov …, skal … lyde:`` cites an earlier
+    # amendment, it does not open a block
+    instructs = attribution.OPENS_PAYLOAD.search(text) is not None
     amends = text.endswith(":") and _AMENDS.search(text) is not None and names_act
     amends = amends and not instructs
     if _UNBOUND_INTRO.search(text) is None and not amends:
@@ -377,7 +374,7 @@ class _Reader:
         """A proven intro is no operation; what precedes it in a paragraph is read as before."""
         if not _instruction_like(node):
             return node  # a ledd intro reads as loose text, exactly as Phase 4A read it
-        if _clause_like(binding.intro):
+        if attribution.clause_like(binding.intro):
             self.clauses.append(binding.intro)
         return node.model_copy(update={"text": binding.head}) if binding.head else None
 
@@ -406,10 +403,17 @@ class _Reader:
         quoted = self._open_block(text)
         if quoted is None:
             return False
-        where = (part[0], f"{part[1]}:{index}", node.host_section)
+        where, start = (part[0], f"{part[1]}:{index}", node.host_section), len(self.operations)
         self._instruction(where, quoted, node.change_part, payload)
+        self._moved(start, node.move_part)
         self.listing.open(payload)
         return True
+
+    def _moved(self, start: int, moves: tuple[str, ...]) -> None:
+        """A renumbering from ``start`` on may take its section from ``data-move-part``."""
+        for index in range(start, len(self.operations)):
+            op = self.operations[index]
+            self.operations[index] = move_part.supplied(op, _shift(op.instruction), moves)
 
     def _open_block(self, text: str) -> str | tuple[str, str] | None:
         """Name the act an intro opens; the sentence(s) to classify, or None for an intro alone."""
@@ -496,24 +500,12 @@ class _Reader:
             self.operations.append(self._substitute(where, context[0], text, terms))
         elif payload and _STRUCTURE.match(read) and any(n.provision for n in payload):
             self.operations.extend(_structure(op_id, quote, context, payload))
-        elif kind == "unsupported" and _clause_like(read):
+        elif kind == "unsupported" and attribution.clause_like(read):
             self.clauses.append(read)  # a commencement sentence among instructions
         elif kind == "unsupported" and context[0] is None and not self.unbound:
             return  # prose outside any act's amendment block: not an operation
         else:
             self.operations.append(_operation(op_id, (kind, groups, quote), context, payload))
-
-
-_OPENS_PAYLOAD = re.compile(r"lyde(?:\s+slik)?:$")
-
-
-def _clause_like(sentence: str) -> bool:
-    """A commencement-shaped sentence that opens no payload.
-
-    ``De delene av § 102 … som ikke allerede er satt i kraft, blir § 402, og skal lyde slik:``
-    instructs, whatever it says about being in force; it is an unsupported operation.
-    """
-    return bool(_COMMENCEMENT_SHAPED.search(sentence)) and _OPENS_PAYLOAD.search(sentence) is None
 
 
 def _structure_part(sentence: str) -> str | None:
@@ -673,12 +665,22 @@ def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
     return current.model_copy(update={"address": address, "absorbed_by": previous.id})
 
 
+def _conflicts(current: Operation, previous: Operation, shift: Shift) -> bool:
+    """A ``data-move-part`` section that absorption would overrule: neither wins (fail closed)."""
+    supplied = current.address.section if shift.section is None else None
+    stated = supplied not in (None, previous.address.section)
+    return stated and _absorbed(_as_insertion(previous, shift) or previous, shift)
+
+
 def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, ...]:
     result = list(operations)
     for index in range(1, len(result)):
         current, previous = result[index], result[index - 1]
         shift = _shift(current.instruction)  # only a renumbering sentence matches
         if shift is None or current.act != previous.act:
+            continue
+        if _conflicts(current, previous, shift):
+            result[index] = current.model_copy(update={"address": Address()})
             continue
         converted = _as_insertion(previous, shift)
         if converted is not None:
