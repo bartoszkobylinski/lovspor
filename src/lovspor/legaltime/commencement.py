@@ -27,6 +27,7 @@ from lovspor.legaltime.scopes import (
     _ROMAN,
     _SEC,
     _STRAKS,
+    ORPHAN,
     _named_in,
     _part_labels,
     _partial_scopes,
@@ -596,8 +597,9 @@ class _Decision:
         return None
 
     def bind(self, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> None:
-        if self.scopes:
+        if self.scopes and self.unreadable is None:
             self.scopes = bind_names(self.scopes, operations, short_titles)
+            self.unreadable = None if self.scopes else ORPHAN
 
     def answer(self, op: Operation) -> tuple[date | None, str] | str:
         """(date, quote) for the operation; (None, title) when not reached; a reason on conflict."""

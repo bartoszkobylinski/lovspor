@@ -215,7 +215,8 @@ def test_binding_needs_the_declared_name_and_a_single_act_in_the_part() -> None:
                   when=date(2020, 12, 4), quote=LIST)  # fmt: skip
     assert bind_names([scope], operations, OWN)[0].act == STRL
     assert bind_names([scope], operations, {STRL: "straffelova"})[0].act is None
-    assert bind_names([scope.model_copy(update={"part": "II"})], operations, OWN)[0].act is None
+    # #1086: an item naming the act in a part with no operation unreads the decision
+    assert bind_names([scope.model_copy(update={"part": "II"})], operations, OWN) == []
     plain = Scope(part="III", when=date(2020, 12, 4), quote=LIST)
     assert bind_names([plain], operations, OWN) == [plain]
     assert {op.act for op in operations if op.part == "I"} == {STRPL}
