@@ -11,6 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from lovspor.legaltime import amended
 from lovspor.legaltime.archive import Evidence, pins
 from lovspor.legaltime.baseline import Commencement, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
@@ -19,7 +20,7 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
-from lovspor.legaltime.silence import Silence, blanket, silences
+from lovspor.legaltime.silence import Silence, amending_laws, blanket, chain, silences
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
@@ -108,10 +109,45 @@ def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
     return silences(evidence.act, evidence.amenders, every, evidence.baseline.header.title)
 
 
+def chained_for(evidence: Evidence, every: list[Event]) -> list[Event]:
+    """Every operation a member attributes to a law that itself amends the act (#1106)."""
+    laws = amending_laws(evidence.act, evidence.amenders, every) - {evidence.act}
+    decisions = decisions_for(evidence)
+    found: list[Event] = []
+    for amender in evidence.amenders:
+        acts = {op.act for op in interpret(amender).operations if op.act in laws}
+        for law in sorted(a for a in acts if a is not None):
+            found.extend(_events_of(amender, law, decisions, len(found)))
+    return found
+
+
+Prepared = tuple[list[Event], list[Silence], amended.Outcome | None]
+
+
+def _experiment(
+    evidence: Evidence, events: list[Event], every: list[Event], owed: list[Silence]
+) -> Prepared:
+    """Unchanged unless the #1106 option-B experiment is switched on (``amended.enabled``)."""
+    if not amended.enabled():
+        return events, owed, None
+    ties = chain(evidence.act, evidence.baseline.header.title, evidence.amenders, every)
+    chained = chained_for(evidence, every)
+    outcome = amended.rewrite(ties, events, chained, evidence.amenders)
+    return list(outcome.events), amended.release(owed, outcome), outcome
+
+
+def _prepared(evidence: Evidence, events: list[Event]) -> tuple[Prepared, list[Event]]:
+    """(the act's events, the debts, the experiment's outcome), and every event replayed."""
+    unattributed = unattributed_for(evidence)
+    every = [*events, *unattributed]
+    prepared = _experiment(evidence, events, every, silences_for(evidence, every))
+    return prepared, [*prepared[0], *unattributed]
+
+
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
-    every = [*events, *unattributed_for(evidence)]
+    (events, owed, _), every = _prepared(evidence, events)
     state = replay(evidence.baseline, commencement_for(evidence, events), every, at)
-    return blanket(state, silences_for(evidence, every))
+    return blanket(state, owed)
 
 
 def _operation_record(op: Operation) -> dict[str, Any]:
@@ -228,14 +264,50 @@ def _states(
     ]
 
 
+def _experimental_states(
+    evidence: Evidence, dates: list[date]
+) -> tuple[list[Event], list[ReplayState], amended.Outcome | None]:
+    """The act's events and its states, through the experiment when it is switched on."""
+    (events, owed, outcome), every = _prepared(evidence, events_for(evidence))
+    commencement = commencement_for(evidence, events)
+    states = [
+        blanket(replay(evidence.baseline, commencement, every, at), owed) for at in sorted(dates)
+    ]
+    return events, states, outcome
+
+
 def build_report(
     evidence: Evidence, dates: list[date], oracle: Document | None, archives: list[Path]
 ) -> dict[str, Any]:
     """Deterministic report: same archives, same act, same dates → identical JSON."""
+    if amended.enabled():
+        return _experiment_report(evidence, dates, oracle, archives)
     events, unattributed = events_for(evidence), unattributed_for(evidence)
     commencement = commencement_for(evidence, events)
     every = [*events, *unattributed]
     states = _states(evidence, commencement, every, dates)
+    return _report(evidence, (events, unattributed, commencement, states), oracle, archives)
+
+
+def _experiment_report(
+    evidence: Evidence, dates: list[date], oracle: Document | None, archives: list[Path]
+) -> dict[str, Any]:
+    """The #1106 option-B experiment's report: its own version and the verdict per candidate."""
+    events, states, outcome = _experimental_states(evidence, dates)
+    read = (events, unattributed_for(evidence), commencement_for(evidence, events), states)
+    report = _report(evidence, read, oracle, archives)
+    report["replay_version"] = REPLAY_VERSION + amended.VERSION_SUFFIX
+    report["amended_amendments"] = outcome.record() if outcome else {}
+    return report
+
+
+_Read = tuple[list[Event], list[Event], Commencement, list[ReplayState]]
+
+
+def _report(
+    evidence: Evidence, read: _Read, oracle: Document | None, archives: list[Path]
+) -> dict[str, Any]:
+    events, unattributed, commencement, states = read
     report: dict[str, Any] = {
         "replay_version": REPLAY_VERSION,
         "act": evidence.act,
