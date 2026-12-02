@@ -19,6 +19,7 @@ from lovspor.legaltime.text import (
     DATE,
     act_refid,
     chapter_key,
+    names_date,
     parse_date,
     section_key,
     section_key_of,
@@ -227,7 +228,7 @@ def _when(text: str, own: date | None) -> date | None:
     """The date a scope sentence states; ``straks`` is the resolution's own day, never both."""
     stated = parse_date(text)
     if _STRAKS.search(text):
-        return None if stated is not None else own
+        return None if names_date(text) else own
     return stated
 
 
