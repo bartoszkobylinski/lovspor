@@ -34,6 +34,7 @@ from lovspor.legaltime.scopes import (
 )
 from lovspor.legaltime.text import (
     act_refid,
+    names_date,
     parse_date,
     section_key,
     section_key_of,
@@ -262,7 +263,7 @@ def _clause_date(document: Document, sentence: str) -> date | None:
     """``straks`` is the header's date and an explicit date is itself; both at once is neither."""
     explicit = parse_date(_CITED.sub("", sentence))
     if _STRAKS.search(sentence):
-        return None if explicit is not None else _header_date(document)
+        return None if names_date(_CITED.sub("", sentence)) else _header_date(document)
     return explicit
 
 
@@ -301,9 +302,9 @@ def _informational(sentence: str) -> bool:
     if _PENDING_WORDS.search(sentence) and _COMMENCEMENT_PHRASE.search(sentence):
         return False
     if _CONTINUES.search(sentence) or _TRANSITIONAL.search(sentence):
-        return parse_date(without_citations) is None
+        return not names_date(without_citations)
     stated = _REFERENCE.sub("", sentence)  # what is left once the references are gone
-    return _COMMENCEMENT_PHRASE.search(stated) is None and parse_date(without_citations) is None
+    return _COMMENCEMENT_PHRASE.search(stated) is None and not names_date(without_citations)
 
 
 def _states_commencement(sentence: str) -> bool:
@@ -317,7 +318,7 @@ def _states_commencement(sentence: str) -> bool:
     stated = _REFERENCE.sub("", sentence)
     if _COMMENCEMENT_PHRASE.search(stated) is None and _SPLIT_VERB.search(stated) is None:
         return False
-    dated = parse_date(_CITED.sub("", sentence)) is not None or bool(_STRAKS.search(sentence))
+    dated = names_date(_CITED.sub("", sentence)) or bool(_STRAKS.search(sentence))
     marked = bool(_RESERVATION.search(sentence)) or bool(_SAME_TIME.match(sentence))
     return dated or marked or _conditions_a_unit(stated)
 
@@ -474,6 +475,8 @@ def _block_date(decision: Document, sentences: list[str]) -> date | None | str:
     for sentence in sentences:
         if _RESERVATION.search(sentence):
             return "full decision body carries an exception"
+        if _impossible_date(sentence):
+            return "commencement sentence with an impossible date"  # ``31. februar`` (#1120)
         explicit = _stated_date(sentence)
         if _STRAKS.search(sentence) and explicit is not None:
             return "full decision body names several dates"
@@ -491,6 +494,13 @@ def _stated_date(sentence: str) -> date | None:
     if phrase is None:
         return None
     return parse_date(_CITED.sub("", sentence[phrase.end() :]))
+
+
+def _impossible_date(sentence: str) -> bool:
+    """A date after the commencement phrase that is no calendar day (``31. februar``, #1120)."""
+    phrase = _COMMENCEMENT_PHRASE.search(sentence)
+    stated = _CITED.sub("", sentence[phrase.end() :]) if phrase else ""
+    return names_date(stated) and parse_date(stated) is None
 
 
 def _decision_dated(timing: Timing, law: str) -> bool:
