@@ -21,8 +21,10 @@ from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.errors import LovsporError
 from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
+    INNST_O_PARSER_VERSION,
     ODELSTING_PARSER_VERSION,
     LovtidendMember,
+    cited_innst_o,
     cited_odelsting_decisions,
     parse_law_publication,
     read_lovtidend_members,
@@ -211,13 +213,21 @@ def _match(archive: Entry, member: LovtidendMember) -> Entry:
     }
 
 
-def law_header(member: LovtidendMember) -> Entry:
+def law_header(member: LovtidendMember, *, innst_o: bool = False) -> Entry:
+    """The header's decisions; its Innst. O. hints only on the Besl. O. research opt-in."""
     try:
         lovvedtak = parse_law_publication(member).lovvedtak
         besl_o = cited_odelsting_decisions(member)
+        innst = cited_innst_o(member) if innst_o and besl_o and not lovvedtak else ()
     except LovsporError as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
-    return {"lovvedtak": [asdict(d) for d in lovvedtak], "besl_o": [asdict(d) for d in besl_o]}
+    header: Entry = {
+        "lovvedtak": [asdict(d) for d in lovvedtak],
+        "besl_o": [asdict(d) for d in besl_o],
+    }
+    if innst:
+        header["innst_o"] = [asdict(d) for d in innst]
+    return header
 
 
 def law_edge(header: Entry) -> Entry:
@@ -235,8 +245,14 @@ def law_edge(header: Entry) -> Entry:
     return {"status": "unresolved", "kind": "none", "reason": "header cites no decision"}
 
 
-def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Entry:
-    """One act's identity and law -> decision edge, from exactly one archive member."""
+def law_record(
+    law_id: str, matches: list[tuple[Entry, LovtidendMember]], *, innst_o: bool = False
+) -> Entry:
+    """One act's identity and law -> decision edge, from exactly one archive member.
+
+    `innst_o` is the Besl. O. research opt-in: only then is the header's Innst. O.
+    read, and a serialized `innst_o` always comes with the parser that read it.
+    """
     record: Entry = {"amending_lov_id": law_id, "law_year": int(law_id[4:8])}
     record["lovdata_matches"] = [_match(archive, member) for archive, member in matches]
     record["parser_versions"] = dict(LAW_PARSER_VERSIONS)
@@ -246,7 +262,9 @@ def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Ent
         record["law_identity"] = {"status": status, "reason": reason}
         record["law_decision"] = {"status": status, "kind": "not_read", "reason": reason}
         return record
-    header = law_header(matches[0][1])
+    header = law_header(matches[0][1], innst_o=innst_o)
+    if "innst_o" in header:
+        record["parser_versions"]["lovtidend_innst_o"] = INNST_O_PARSER_VERSION
     identity = "unresolved" if "error" in header else "attested"
     record["law_identity"] = {"status": identity, "reason": header.get("error")}
     record["header"] = header
@@ -254,10 +272,12 @@ def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Ent
     return record
 
 
-def law_records(cache: Path, archives: list[Entry], law_ids: Iterable[str]) -> list[Entry]:
+def law_records(
+    cache: Path, archives: list[Entry], law_ids: Iterable[str], *, innst_o: bool = False
+) -> list[Entry]:
     ordered = sorted(set(law_ids))
     found = read_archives(cache, archives, ordered)
-    return [law_record(law_id, found[law_id]) for law_id in ordered]
+    return [law_record(law_id, found[law_id], innst_o=innst_o) for law_id in ordered]
 
 
 def cited_decisions(laws: Iterable[Entry]) -> list[LawDecision]:
