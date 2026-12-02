@@ -55,7 +55,9 @@ verdict (no passing state until D10, D11 and the lineage anchors),
 FC7b's pending blockers (D6, D10, D11, the missing integration and an
 unpinned trust root), in production the AR5 anchors of the control chain,
 the ledger and the quarantine (until AR7 provides a production witness), and
-the AR7 settings verification. Production needs
+the AR7 settings verification while no protection evidence is offered or the
+engine has no reader configuration (``ar7_repository_settings``, AR7c-5:
+:mod:`~lovspor.forarbeider.publication_repository_settings`). Production needs
 every check passed, so it is denied; a simulation may waive exactly those, by
 name (:mod:`lovspor.forarbeider.publication_execution_models`).
 
@@ -101,6 +103,11 @@ from lovspor.forarbeider.publication_quarantine import (
     WitnessedSource,
     quarantine_reasons,
 )
+from lovspor.forarbeider.publication_repository_settings import (
+    ProtectionOffer,
+    SettingsClaim,
+    repository_settings,
+)
 from lovspor.forarbeider.publication_source import SourceClaim, source_reasons
 from lovspor.forarbeider.publication_source_models import PublicationSourceBinding
 from lovspor.forarbeider.release_contract_models import (
@@ -123,7 +130,6 @@ from lovspor.forarbeider.witness_checkpoint import Witnessing
 #: What stays unavailable until its slice exists; each a separate, named check.
 _PENDING: tuple[tuple[CheckName, str], ...] = (
     ("ar1_gate_verdict", "ar1_gate_verdict_has_no_passing_state_before_d10_d11_and_anchors"),
-    ("ar7_repository_settings", "repository_settings_unverified_ar7_pending"),
 )
 
 
@@ -138,6 +144,8 @@ class AuthorizationInputs(NamedTuple):
     control: tuple[SignedRecord, ...]
     ledger: tuple[bytes, ...]
     settings: PublicationSettings
+    #: AR7c-5: the protection evidence, its anchor and the runner's report; judged, never believed.
+    protection: ProtectionOffer | None = None
 
 
 class AdapterFacts(NamedTuple):
@@ -551,10 +559,18 @@ def _bindings(context: AuthorizationContext, plan: ReleasePlan | None) -> list[A
     ]
 
 
+def _repository_settings(context: AuthorizationContext) -> AuthorizationCheck:
+    """AR7c-5: the engine's own recheck of GitHub, for this attempt; never the caller's verdict."""
+    transaction = context.inputs.transaction
+    claim = SettingsClaim(context.inputs.settings, context.attempt_id, transaction.transaction_id)
+    return repository_settings(context.inputs.protection, claim)
+
+
 def _execution(context: AuthorizationContext) -> list[AuthorizationCheck]:
     return [
         _path_identity(context),
         *_bot_signature(context),
+        _repository_settings(context),
         *(_unavailable(name, reason) for name, reason in _PENDING),
     ]
 
