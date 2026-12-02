@@ -16,6 +16,7 @@ from pydantic import model_validator
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
 from lovspor.legaltime.text import (
+    DATE,
     act_refid,
     chapter_key,
     names_date,
@@ -96,8 +97,11 @@ _OWN_SECTIONS = re.compile(
 )
 
 
+# The date of a whole-law-with-exceptions sentence; nothing else may stand beside it (#1119).
+_WHOLE_WHEN = rf"(?:fra\s+|frå\s+)?(?:{DATE.pattern}|{_STRAKS.pattern})"
 _WHOLE_WITH_EXCEPTIONS = re.compile(
-    r"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>.+?),?\s+med\s+unntak\s+av\s+(?P<units>.+?)\.?$",
+    rf"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>{_WHOLE_WHEN}),?\s+med\s+unntak\s+av\s+"
+    r"(?P<units>.+?)\.?$",
     re.I,
 )
 _UNITS_OF_THE_ACT = re.compile(
