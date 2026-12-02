@@ -34,6 +34,7 @@ from lovspor.legaltime.scopes import (
 )
 from lovspor.legaltime.text import (
     act_refid,
+    names_date,
     parse_date,
     section_key,
     section_key_of,
@@ -46,9 +47,7 @@ _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _PENDING_WORDS = re.compile(
     r"(?:Kongen|Departementet)\s+(?:bestemmer|fastset|fastsett|fastsetter|avgjer)", re.I
 )
-_PENDING_HEADER = re.compile(
-    r"(?:Kongen|Departementet)\s+(?:bestemmer|fastset|fastsett|fastsetter|avgjer)\.?", re.I
-)
+_PENDING_HEADER = re.compile(rf"{_PENDING_WORDS.pattern}\.?", re.I)
 _NUMBERED = re.compile(r"^\(\d+\)\s*")
 _DELEGATES = re.compile(r"^(?:Kongen|Departementet)\b", re.I)
 _CONDITIONAL = re.compile(
@@ -126,9 +125,8 @@ _NAMES_UNIT = re.compile(
 _LEADING_CONDITION = re.compile(
     r"^(?:Er|Dersom|Hvis|Når|Fra\s+den\s+tid|Frå\s+den\s+tid)\b[^,]*,\s*", re.I
 )
-_SPLIT_VERB = re.compile(
-    r"\b(?:tek|tar)\s.+?\btil\s+å\s+gjelde\b", re.I
-)  # ``tek § 3 til å gjelde``
+# ``tek § 3 til å gjelde``
+_SPLIT_VERB = re.compile(r"\b(?:tek|tar)\s.+?\btil\s+å\s+gjelde\b", re.I)
 _REFERENCE = re.compile(
     r"\b(?:etter\s+at|når|før|innen|fra\s+det\s+tidspunkt(?:et)?|på\s+det\s+tidspunkt(?:et)?|frå\s+det\s+tidspunktet)"
     r"\s+(?:denne\s+)?(?:loven|lova|lov|lovendringen|lovendringa|lovendringene|endringsloven|endringslova)"
@@ -151,6 +149,7 @@ class Decisions(Frozen):
 
 
 DecisionsLike = tuple[Document, ...] | Decisions
+_Exceptions = dict[tuple[str, str | None], "Timing"]  # scope key → the timing it is given
 
 
 def _decisions(decisions: DecisionsLike) -> Decisions:
@@ -262,7 +261,7 @@ def _clause_date(document: Document, sentence: str) -> date | None:
     """``straks`` is the header's date and an explicit date is itself; both at once is neither."""
     explicit = parse_date(_CITED.sub("", sentence))
     if _STRAKS.search(sentence):
-        return None if explicit is not None else _header_date(document)
+        return None if names_date(_CITED.sub("", sentence)) else _header_date(document)
     return explicit
 
 
@@ -296,14 +295,18 @@ def _informational(sentence: str) -> bool:
     without_citations = _CITED.sub("", sentence)
     if _INFORMATIONAL.match(sentence):
         return not _states_commencement(sentence)
-    if _DELEGATES.match(sentence) and _COMMENCEMENT_PHRASE.search(sentence):
-        return False  # "Kongen bestemmer når loven trer i kraft": a delegation, however phrased
-    if _PENDING_WORDS.search(sentence) and _COMMENCEMENT_PHRASE.search(sentence):
-        return False
-    if _CONTINUES.search(sentence) or _TRANSITIONAL.search(sentence):
-        return parse_date(without_citations) is None
     stated = _REFERENCE.sub("", sentence)  # what is left once the references are gone
-    return _COMMENCEMENT_PHRASE.search(stated) is None and parse_date(without_citations) is None
+    return _date_decides(sentence, stated) and not names_date(without_citations)
+
+
+def _date_decides(sentence: str, stated: str) -> bool:
+    """Whether only a date can make this sentence (``stated``: its references gone) commence."""
+    delegated = _DELEGATES.match(sentence) or _PENDING_WORDS.search(sentence)
+    if delegated and _COMMENCEMENT_PHRASE.search(sentence):
+        return False  # "Kongen bestemmer når loven trer i kraft": a delegation, however phrased
+    if _CONTINUES.search(sentence) or _TRANSITIONAL.search(sentence):
+        return True
+    return _COMMENCEMENT_PHRASE.search(stated) is None
 
 
 def _states_commencement(sentence: str) -> bool:
@@ -317,7 +320,7 @@ def _states_commencement(sentence: str) -> bool:
     stated = _REFERENCE.sub("", sentence)
     if _COMMENCEMENT_PHRASE.search(stated) is None and _SPLIT_VERB.search(stated) is None:
         return False
-    dated = parse_date(_CITED.sub("", sentence)) is not None or bool(_STRAKS.search(sentence))
+    dated = names_date(_CITED.sub("", sentence)) or bool(_STRAKS.search(sentence))
     marked = bool(_RESERVATION.search(sentence)) or bool(_SAME_TIME.match(sentence))
     return dated or marked or _conditions_a_unit(stated)
 
@@ -355,7 +358,7 @@ def _clause_scopes(sentence: str) -> list[tuple[str, str | None]] | None:
 class _ClauseReading:
     def __init__(self) -> None:
         self.default: Timing | None = None
-        self.exceptions: dict[tuple[str, str | None], Timing] = {}
+        self.exceptions: _Exceptions = {}
         self.failure: Timing | None = None
 
     def read(self, document: Document, sentence: str) -> None:
@@ -391,9 +394,7 @@ def clause_timings(
     return _assign(operations, reading.default or header_timing(document), reading.exceptions)
 
 
-def _scoped(
-    operation: Operation, exceptions: dict[tuple[str, str | None], Timing]
-) -> Timing | None:
+def _scoped(operation: Operation, exceptions: _Exceptions) -> Timing | None:
     section = ("section", operation.address.section)
     if operation.kind == "insert_section" and section in exceptions:
         return exceptions[section]
@@ -402,9 +403,7 @@ def _scoped(
 
 
 def _assign(
-    operations: tuple[Operation, ...],
-    default: Timing,
-    exceptions: dict[tuple[str, str | None], Timing],
+    operations: tuple[Operation, ...], default: Timing, exceptions: _Exceptions
 ) -> dict[str, Timing]:
     return {op.id: _scoped(op, exceptions) or default for op in operations}
 
@@ -474,6 +473,8 @@ def _block_date(decision: Document, sentences: list[str]) -> date | None | str:
     for sentence in sentences:
         if _RESERVATION.search(sentence):
             return "full decision body carries an exception"
+        if _impossible_date(sentence):
+            return "commencement sentence with an impossible date"  # ``31. februar`` (#1120)
         explicit = _stated_date(sentence)
         if _STRAKS.search(sentence) and explicit is not None:
             return "full decision body names several dates"
@@ -491,6 +492,16 @@ def _stated_date(sentence: str) -> date | None:
     if phrase is None:
         return None
     return parse_date(_CITED.sub("", sentence[phrase.end() :]))
+
+
+def _impossible_date(sentence: str) -> bool:
+    """``31. februar`` (#1120) after the phrase, or anywhere when only a date keeps the sentence."""
+    sentence = _NUMBERED.sub("", sentence)
+    phrase = _COMMENCEMENT_PHRASE.search(sentence)
+    whole = _INFORMATIONAL.match(sentence) or _date_decides(sentence, _REFERENCE.sub("", sentence))
+    texts = (sentence[phrase.end() :] if phrase else "", sentence if whole else "")
+    stated = [_CITED.sub("", text) for text in texts]
+    return any(names_date(text) and parse_date(text) is None for text in stated)
 
 
 def _decision_dated(timing: Timing, law: str) -> bool:

@@ -8,11 +8,13 @@ them proposes; it records the opt-in in the capture's scope.
 
 from pathlib import Path
 
+import pytest
 from pytest_httpx import HTTPXMock
 from typer.testing import CliRunner
 
 from lovspor.cli import app
 from lovspor.crosswalk import capture as cap
+from lovspor.crosswalk import commands
 from lovspor.crosswalk.cache import load_manifest
 from lovspor.crosswalk.commands import besl_o_capture_impl
 from tests.unit.cli_output import said
@@ -80,3 +82,67 @@ def test_the_capture_command_offers_the_opt_in() -> None:
         app, ["ops", "crosswalk", "capture", "--help"], env={"COLUMNS": "200"}
     )
     assert result.exit_code == 0 and said("--besl-o", result.output)
+
+
+@pytest.mark.parametrize(("flag", "expected"), [([], "default"), (["--besl-o"], "research")])
+def test_capture_command_selects_the_requested_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: list[str], expected: str
+) -> None:
+    calls = []
+
+    def default(cache: Path, laws: Path, commit: str) -> str:
+        calls.append(("default", cache, laws, commit))
+        return "default capture"
+
+    def research(cache: Path, laws: Path, commit: str) -> str:
+        calls.append(("research", cache, laws, commit))
+        return "research capture"
+
+    monkeypatch.setattr(commands, "capture_impl", default)
+    monkeypatch.setattr(commands, "besl_o_capture_impl", research)
+    cache, laws = tmp_path / "cache", tmp_path / "laws.txt"
+    result = CliRunner().invoke(
+        app,
+        [
+            "ops",
+            "crosswalk",
+            "capture",
+            "--cache",
+            str(cache),
+            "--laws",
+            str(laws),
+            "--lovverk-commit",
+            COMMIT,
+            *flag,
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert result.output.strip() == f"{expected} capture"
+    assert calls == [(expected, cache, laws, COMMIT)]
+    assert not cache.exists()
+
+
+def test_research_capture_refuses_an_unreadable_law_list_before_creating_cache(
+    tmp_path: Path, httpx_mock: HTTPXMock
+) -> None:
+    cache, laws = tmp_path / "cache", tmp_path / "missing.txt"
+    result = CliRunner().invoke(
+        app,
+        [
+            "ops",
+            "crosswalk",
+            "capture",
+            "--cache",
+            str(cache),
+            "--laws",
+            str(laws),
+            "--lovverk-commit",
+            COMMIT,
+            "--besl-o",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "refused: law list unreadable" in result.output
+    assert not cache.exists()
+    assert not httpx_mock.get_requests()

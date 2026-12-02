@@ -425,7 +425,8 @@ def test_a_restarted_engine_selects_from_its_build_not_from_the_caller(world: Wo
 
 
 def test_only_the_publication_source_gate_imports_the_selection() -> None:
-    """AR5 call sites are unchanged: only the AR7b-2 source gate imports the registry (#1037)."""
+    """AR5 call sites are unchanged: only the AR7b-2 source gate and the AR7c-2 observer
+    anchor import the registry (#1037, #1046)."""
     root = Path(lovspor.__file__).parent
     importers = [
         p.relative_to(root).as_posix()
@@ -434,7 +435,11 @@ def test_only_the_publication_source_gate_imports_the_selection() -> None:
         if line.lstrip().startswith(("import ", "from ")) and "witness_log_registry" in line
     ]
 
-    assert importers == ["forarbeider/publication_source.py"]
+    assert sorted(importers) == [
+        "forarbeider/github_observation.py",
+        "forarbeider/github_observer.py",
+        "forarbeider/publication_source.py",
+    ]
 
 
 def chain_of(world: World, count: int) -> list[Checkpoint]:
