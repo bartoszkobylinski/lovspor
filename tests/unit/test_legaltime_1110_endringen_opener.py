@@ -15,12 +15,18 @@ debts, never replaced by them. Nothing applied stops being applied. The markup i
 sentence shapes are the archive's.
 """
 
+from datetime import date
+
 import pytest
 
+from lovspor.legaltime.archive import Evidence
+from lovspor.legaltime.run import build_report
 from lovspor.legaltime.silence import AMENDMENT, CHAINED, SILENT, UNREAD
 from tests.unit.test_legaltime_893_nested_timing import _p
 from tests.unit.test_legaltime_1106_amending_law import (
+    ACT,
     AMENDED_9A,
+    BASE,
     CHAIN,
     DIRECT,
     INTERMEDIATE_LAW,
@@ -94,6 +100,20 @@ def test_a_member_owing_only_the_opener_keeps_its_silent_member_problem() -> Non
 def test_nothing_applied_stops_being_applied() -> None:
     _, applied = _state(INTERMEDIATE_LAW, _later(DIRECT, (_p(ENDRINGEN), AMENDED_9A)))
     assert applied == _state(INTERMEDIATE_LAW, _later(DIRECT))[1]
+
+
+def test_report_dates_each_opener_debt_from_publication() -> None:
+    later = _later(DIRECT, (_p(ENDRINGEN),), (_p(ENDRINGEN),))
+    evidence = Evidence(
+        act=ACT, archives=(), baseline=BASE, amenders=(INTERMEDIATE_LAW, later), decisions=()
+    )
+    report = build_report(evidence, [date(2024, 6, 21), date(2024, 6, 20)], None, [])
+
+    assert [state["at"] for state in report["states"]] == ["2024-06-20", "2024-06-21"]
+    assert [state["act_level_problems"] for state in report["states"]] == [
+        [],
+        [_owed(ENDRINGEN, "II", 0), _owed(ENDRINGEN, "III", 0)],
+    ]
 
 
 def test_a_chained_source_hiding_an_opener_after_its_payload_is_owed_once() -> None:
