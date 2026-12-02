@@ -8,7 +8,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from lovspor.forarbeider import policy_trust, witness_log_registry
+from lovspor.forarbeider import policy_trust, publication_execute, witness_log_registry
 
 NARROW_CONSOLE_COLUMNS = "20"
 
@@ -94,3 +94,23 @@ def live_child() -> Iterator[subprocess.Popen[bytes]]:
     finally:
         child.kill()
         child.wait()
+
+
+@pytest.fixture
+def pre_mutation_recheck_passes() -> Iterator[None]:
+    """AR7c-6 test double: the engine's recheck just before A6/B9 answers ``passed``.
+
+    For tests of *other* properties of a send (ledger, recovery, writer slot,
+    source binding, attestation, ...) that need a mutation to happen at all.
+    Since AR7c-6 nothing is sent without a verified engine read, which the
+    sandbox rigs cannot give (path B never can). This replaces only the
+    pre-mutation gate, in the test that asks for it; authorization is
+    untouched, and production code offers no way to supply a result.
+
+    What the real recheck refuses is ``test_forarbeider_ar7_pre_mutation_gate``;
+    where it runs and that nothing is sent after a refusal is
+    ``test_forarbeider_pre_mutation_execute``.
+    """
+    with pytest.MonkeyPatch.context() as patch:  # its own: a test's ``monkeypatch.undo`` keeps it
+        patch.setattr(publication_execute, "recheck_attempt", lambda *_: ())
+        yield

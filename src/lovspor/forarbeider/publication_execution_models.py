@@ -37,6 +37,7 @@ nothing after it, or an ``outcome_unknown``, means recovery is required:
 nothing is ever sent again blindly.
 """
 
+from hashlib import sha256
 from typing import Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -46,7 +47,7 @@ from lovspor.forarbeider.publication_models import CommitId, ProposedFile
 from lovspor.forarbeider.publication_source_models import PublicationSourceBinding
 from lovspor.forarbeider.release_contract_models import BudgetUsage
 from lovspor.forarbeider.release_provenance import Provenance
-from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
+from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank, canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
 
 AUTHORIZATION_VERSION: Final = "publication-authorization/1"
@@ -193,6 +194,11 @@ class AuthorizationEvidence(Frozen):
         if self.decision == "simulation_only" and self.quarantine_source is None:
             raise ValueError("a permitted simulation names its bound quarantine source (AR7b-2)")
         return self
+
+
+def evidence_digest(evidence: AuthorizationEvidence) -> str:
+    """The digest an attempt record and a pre-mutation recheck name the evidence by."""
+    return sha256(canonical_text(evidence).encode()).hexdigest()
 
 
 def decide(

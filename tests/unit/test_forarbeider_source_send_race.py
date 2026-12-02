@@ -31,6 +31,9 @@ from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, parse_boot
 from tests.unit.forarbeider_execution_support import WITNESS, KeySigner, Rig, make_rig
 from tests.unit.test_forarbeider_quarantine_integration import environment_of
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 #: Long enough for an unblocked writer to finish many times over.
 _WAIT = 3.0
 

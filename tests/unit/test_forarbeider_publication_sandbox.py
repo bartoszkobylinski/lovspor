@@ -36,6 +36,9 @@ from tests.unit.forarbeider_execution_support import APP, NOW, KeySigner, Rig, m
 from tests.unit.forarbeider_publication_support import git
 from tests.unit.forarbeider_release_control_support import BOT
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 NOT_SANDBOXED = "simulation_transport_not_sandboxed"
 NOT_DISPOSABLE = "simulation_remote_not_disposable"
 

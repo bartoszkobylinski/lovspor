@@ -51,6 +51,9 @@ from tests.unit.test_forarbeider_publication_stop_resume import (
 )
 from tests.unit.test_forarbeider_workspace_identity import cancel_reservation
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 IDENTITY = "workspace-identity.json"
 LEGACY = "workspace"
 #: When the pre-AR5d writer wrote its records: before any identity existed.
