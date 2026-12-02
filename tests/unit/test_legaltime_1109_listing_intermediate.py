@@ -176,6 +176,22 @@ def test_collect_reads_a_member_listing_a_law_that_lists_the_act(tmp_path: Path)
     assert {d.header.refid for d in evidence.amenders} == {INTERMEDIATE, "lov/2024-06-22-50"}
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_collect_finds_chained_member_across_archives(tmp_path: Path, reverse: bool) -> None:
+    first = _archive(tmp_path, INTERMEDIATE_LAW)
+    second = make_archive(
+        tmp_path / "later.tar.bz2", extra={LISTS_INTERMEDIATE.member: _bytes_of(LISTS_INTERMEDIATE)}
+    )
+    archives = [second, first] if reverse else [first, second]
+    evidence = collect(ACT, archives, cache_dir=tmp_path)
+
+    assert [d.header.refid for d in evidence.chained] == [LATER]
+    assert INTERMEDIATE in {d.header.refid for d in evidence.amenders}
+    assert state_at(evidence, events_for(evidence), date(2025, 1, 1)).act_level_problems == (
+        _owed(CHAIN, "I", 0),
+    )
+
+
 def test_collect_reads_the_listing_member_in_the_same_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
