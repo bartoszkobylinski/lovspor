@@ -98,3 +98,10 @@ def test_qualified_exception_makes_the_entire_partial_decision_unreadable() -> N
         "partial decision outside the grammar"
     }
     assert all(timing.effective is None for timing in timings.values())
+
+
+def test_an_impossible_date_in_the_whole_law_shape_is_refused() -> None:
+    """With #1120 merged, the one date this shape reads must also be a calendar day."""
+    sentence = "Loven trer i kraft 31. februar 2025, med unntak av § 2."
+    assert not _act_scopes(sentence, OWN)
+    assert _scopes_of(sentence, OWN) is None
