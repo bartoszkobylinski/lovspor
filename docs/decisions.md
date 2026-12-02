@@ -1155,6 +1155,24 @@ follows is unattributed. Fully numbered canonical citations bind as before. Of t
 unattributed (none was ever a coverage-act event). Unattributed 175 → 326 (96 → 147 distinct),
 act-level 570 → 720; events, applied operations and every verdict are unchanged; proven stays 0.
 
+#169 (owner ruling 2026-12-01, #861 item 3; `REPLAY_VERSION` `legaltime-replay-10`,
+`src/lovspor/legaltime/reservation.py`): a statement rewriting one ledd of the act's commencement
+section (straffeloven § 411 første ledd, lov 2015-06-19-65) does not reach a unit another ledd of
+the same section leaves to the King ("Kapittel 16 kan settes i kraft fra den tid Kongen bestemmer.")
+only when (i) that ledd is proven in the act's replayed text right before the statement's step
+(text existence, ADR-0020 D3a), (ii) the unit is placeable, else `commencement names no structure`,
+and (iii) the unit is then dated only by instruments naming it, `pending` if none (rule B). No
+precedence between instruments is asserted. Announced text alone never meets guard (i): the unit
+stays `unresolved` with `reserved unit dated apart; reservation text not proven` and every
+reserving sentence as proof (rule D); a reserved unit no instrument names whole gets its own entry
+(`pending` under B, that `unresolved` under D), so the default never dates the rest of it. The engine proves no section text across a renumbering yet (ADR-0023
+unwired; on the 2026-12-01 pins the 2009 rename §401→§411 is still refused, `rename source missing`),
+so the replay passes no text and only rule D applies. Audit on the 2026-12-01 pins, eight phase-2
+acts: straffeloven kap16/I changes reason (`conflicting commencement decisions` → the rule-D
+reason) and gains the lov 2009-06-19-74 proof, and a whole-chapter `kap16` unit is added with the
+rule-D reason; every section status, date and verdict is unchanged, and the
+other seven acts' reports are byte-identical apart from `replay_version`.
+
 ## How to use this document
 
 - **Before starting a session**: read this + `CLAUDE.md`. Those two together are the full context.
