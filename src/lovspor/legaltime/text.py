@@ -108,6 +108,18 @@ def chapter_key(text: str) -> str | None:
     return f"kap{number}{(letter or '').lower()}"
 
 
+_CHAPTER_RANGE = re.compile(r"\b(\d+)\s+til\s+(\d+)\b(?!\s*[A-Za-zÆØÅæøå]\b)")
+
+
+def chapter_in_range(sentence: str, chapter: str) -> bool:
+    """``kap22`` inside ``Nye kapitler 21 til 23``; a lettered or unread range proves nothing."""
+    match = _CHAPTER_RANGE.search(sentence)
+    number = chapter.removeprefix("kap")
+    if match is None or not number.isdigit():
+        return False
+    return int(match.group(1)) <= int(number) <= int(match.group(2))
+
+
 def section_sort_key(key: str) -> tuple[int, int, str]:
     """Order ``§88`` < ``§88a`` < ``§89``; chapter-numbered ``§8-7`` by both parts."""
     match = re.fullmatch(r"§(\d+)([A-Z]?)(?:-(\d+))?([a-zæøå]?)", key)

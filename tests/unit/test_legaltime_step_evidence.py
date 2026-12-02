@@ -467,7 +467,7 @@ def test_an_inherited_stamp_of_the_amending_member_is_never_a_placement() -> Non
     document = _member(_p(INTRO) + _p("Ny § 5 a skal lyde:") + _future("§5a"), wrap="kap13")
     (operation,) = _events(document, ACT)
     assert operation.operation.new_provision is not None
-    assert operation.operation.new_provision.chapter == "kap13"  # what _enclosing says
+    assert operation.operation.new_provision.chapter is None  # #935: not the member's kap13
     built = _one(document)
     assert isinstance(built, BuiltOperation) and isinstance(built.operation, Insertion)
     assert built.operation.placement is None
@@ -973,6 +973,15 @@ def test_a_title_contradicting_the_sentences_one_chapter_is_refused() -> None:
     built = _one(document)
     assert isinstance(built, Unbuilt) and built.reason == CHAPTER_CONFLICT
     assert built.placement is not None and built.placement.stated is None
+
+
+def test_a_title_outside_the_sentences_chapter_range_is_refused() -> None:
+    """``Nye kapitler 21 til 22`` with a ``Kapittel 40`` title: the title lies outside the range."""
+    sentence = "Nye kapitler 21 til 22 skal lyde:"
+    built = _one(_chapter_insertion(sentence, "Kapittel 40. Feil", "§40-1"))
+    assert isinstance(built, Unbuilt) and built.reason == CHAPTER_CONFLICT
+    inside = _one(_chapter_insertion(sentence, "Kapittel 22. Rett", "§22-1"))
+    assert not isinstance(inside, Unbuilt)
 
 
 def test_a_title_agreeing_with_the_sentences_chapter_is_built() -> None:
