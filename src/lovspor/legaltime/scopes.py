@@ -15,7 +15,15 @@ from pydantic import model_validator
 
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
-from lovspor.legaltime.text import act_refid, chapter_key, parse_date, section_key, section_key_of
+from lovspor.legaltime.text import (
+    DATE,
+    act_refid,
+    chapter_key,
+    names_date,
+    parse_date,
+    section_key,
+    section_key_of,
+)
 from lovspor.legaltime.units import ChapterOf, Relation, Unit, parse_units, relation
 
 _STRAKS = re.compile(r"\b(?:straks|med\s+en\s+gang|omgående)\b", re.I)
@@ -89,8 +97,11 @@ _OWN_SECTIONS = re.compile(
 )
 
 
+# The date of a whole-law-with-exceptions sentence; nothing else may stand beside it (#1119).
+_WHOLE_WHEN = rf"(?:fra\s+|frå\s+)?(?:{DATE.pattern}|{_STRAKS.pattern})"
 _WHOLE_WITH_EXCEPTIONS = re.compile(
-    r"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>.+?),?\s+med\s+unntak\s+av\s+(?P<units>.+?)\.?$",
+    rf"^(?:Loven|Lova)\s+trer\s+i\s+kraft\s+(?P<when>{_WHOLE_WHEN}),?\s+med\s+unntak\s+av\s+"
+    r"(?P<units>.+?)\.?$",
     re.I,
 )
 _WHOLE_LESS_PARTS = re.compile(
@@ -146,6 +157,7 @@ _LISTING_TOKEN = re.compile(
 Reach = Literal[Relation, "excluded"]
 SPANS = "operation spans a unit the decision excepts"
 UNPLACED = "a unit the decision names cannot be placed against the operation"
+ORPHAN = "a list item names an act in a part that holds no operation of the law"
 
 
 class Scope(Frozen):
@@ -258,7 +270,7 @@ def _when(text: str, own: date | None) -> date | None:
     """The date a scope sentence states; ``straks`` is the resolution's own day, never both."""
     stated = parse_date(text)
     if _STRAKS.search(text):
-        return None if stated is not None else own
+        return None if names_date(text) else own
     return stated
 
 
@@ -458,8 +470,12 @@ def bind_names(
 
     The act is the one every operation of the named part is attributed to, and its own title
     must declare the name the item uses. Anything else leaves the item unbound, and an unbound
-    item cannot be placed against any operation of its part.
+    item cannot be placed against any operation of its part. An item naming a known act in a
+    part that holds no operation names units the law cannot show: [], the decision unread (#1086).
     """
+    named = {s.part for s in scopes if s.act_name and s.act_name in short_titles.values()}
+    if not named <= {op.part.upper() for op in operations}:
+        return []
     return [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
 
 
@@ -487,7 +503,7 @@ def _scopes_of(sentence: str, own: date | None) -> list[Scope] | None:
         return _part_scopes(listed, sentence, own)
     remainder = _REMAINDER.match(sentence)
     if remainder is not None:
-        when = _when(remainder.group("when"), own)
+        when = _only_date(sentence, remainder.group("when"), own)  # #1086: one date, no tail
         return [Scope(remainder=True, when=when, quote=sentence)] if when else None
     return _own_section_scopes(sentence)
 

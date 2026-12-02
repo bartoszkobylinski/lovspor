@@ -8,6 +8,7 @@ reaches the network, a real repository or a production key.
 
 import ast
 import base64
+import dataclasses
 import json
 import subprocess
 from datetime import datetime, timedelta
@@ -21,6 +22,8 @@ import lovspor
 from lovspor import git_publish
 from lovspor.forarbeider import publication_attempts, publication_path_a, publication_path_b
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
+from lovspor.forarbeider.github_observation import SignedEvidence
+from lovspor.forarbeider.github_runner_identity import SignedRunnerReport
 from lovspor.forarbeider.policy_trust import RELEASE_NAMESPACE, SignedBytes, check_signature
 from lovspor.forarbeider.publication_authorize import (
     AdapterFacts,
@@ -43,6 +46,7 @@ from lovspor.forarbeider.publication_execution_models import (
     decide,
 )
 from lovspor.forarbeider.publication_prepare import recover_preparation
+from lovspor.forarbeider.publication_repository_settings import ProtectionOffer
 from lovspor.forarbeider.publication_sandbox import SimulatedCrash, SimulatedGitHub
 from lovspor.forarbeider.release_contract_models import BudgetUsage
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
@@ -191,6 +195,45 @@ def _authorized(rig: Rig, github: SimulatedGitHub, at: datetime, attempt: str | 
     evidence = authorize(context)
     assert evidence.decision == "simulation_only", evidence.denied_by
     return evidence
+
+
+def _ar7(evidence: Any) -> AuthorizationCheck:
+    return next(c for c in evidence.checks if c.name == "ar7_repository_settings")
+
+
+def _offered(rig: Rig) -> Rig:
+    """The rig with protection evidence and a runner report offered (AR7c-5), unread."""
+    offer = ProtectionOffer(SignedEvidence(b"{}", b"x"), None, SignedRunnerReport(b"{}", b""))
+    return dataclasses.replace(rig, inputs=rig.inputs._replace(protection=offer))
+
+
+def test_ar7_settings_without_an_offer_stay_pending_and_waived(rig_a: Rig) -> None:
+    evidence = _authorized(rig_a, stub(rig_a), NOW)
+
+    assert _ar7(evidence).status == "unavailable"
+    assert _ar7(evidence).reasons == ("repository_settings_unverified_ar7_pending",)
+    assert "ar7_repository_settings" in evidence.waived
+
+
+def test_an_offer_the_shipped_engine_cannot_read_stays_unavailable(rig_a: Rig) -> None:
+    """AR7c-5 through authorize: no engine reader ships, so an offer is judged and not read."""
+    rig = _offered(rig_a)
+
+    evidence = _authorized(rig, stub(rig), NOW)
+
+    assert _ar7(evidence).status == "unavailable"
+    assert _ar7(evidence).reasons[0].startswith("ar7_reader: reader_unconfigured")
+    assert "ar7_repository_settings" in evidence.waived
+
+
+def test_production_with_an_offer_is_still_denied(rig_a: Rig) -> None:
+    rig = _offered(rig_a)
+
+    outcome = execute(rig.request(), Production())
+
+    assert outcome.status == "denied"
+    assert outcome.evidence is not None
+    assert "ar7_repository_settings" in outcome.evidence.denied_by
 
 
 def test_genuine_evidence_for_the_next_attempt_publishes(rig_a: Rig) -> None:

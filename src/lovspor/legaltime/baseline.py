@@ -38,7 +38,7 @@ from lovspor.legaltime.commencement import (
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
 from lovspor.legaltime.scopes import _RESERVATION, _STRAKS, Scope
-from lovspor.legaltime.text import parse_date, split_sentences
+from lovspor.legaltime.text import names_date, parse_date, split_sentences
 from lovspor.legaltime.units import Unit
 
 INSTRUMENT_UNDATED = "commencement instrument's own commencement is not proven"
@@ -178,8 +178,11 @@ def _statement(event: Event, sentence: str) -> _Statement | None:
     if proof is None:
         return None
     known = event.published_at.date() if event.published_at else None
-    explicit = parse_date(_CITED.sub("", sentence))
-    when = event.timing.effective if _STRAKS.search(sentence) and explicit is None else explicit
+    stated = _CITED.sub("", sentence)
+    explicit = parse_date(stated)
+    when = (
+        event.timing.effective if _STRAKS.search(sentence) and not names_date(stated) else explicit
+    )
     problem = None if when is not None else "commencement statement without a readable date"
     if event.timing.status != "dated":
         when, problem = None, INSTRUMENT_UNDATED

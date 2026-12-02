@@ -566,6 +566,40 @@ box free — the agent session was never the expensive half.
 Hosted minutes are free on this public repository, so the verdict lanes cost nothing and
 run on 4 cores / 16 GB.
 
+**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the unit suite
+as fast-ci does, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
+wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
+33 % of 24 640 tests in the old 30-minute job limit (PR #1062, run 46506444383). Under
+xdist, fast-ci's `Unit tests` took 573–1387 s over 52 green runs (to 2026-11-30).
+
+For tests that run, the junit report the verdict reads is the same under xdist: same
+testcases, same outcomes, same failures parsed. Two things are reported differently, and
+the verdict reads both as a pipeline error (pytest 9.0.3, xdist 3.8.0):
+* a collection error exits 1, not 2, as an `<error message="collection failure">`
+  testcase with an empty classname;
+* a dead worker exits 1, with "worker 'gwN' crashed".
+
+When the budget runs out, `timeout(1)` stops pytest and its workers as one process group.
+The step reports status 124, and the verdict calls it a **PIPELINE ERROR**: no test
+verdict, labelled `needs-human:pipeline`, never a pass and never a counted blocking round.
+
+The same applies to:
+* any status other than 0 or 1;
+* a missing junit report;
+* an advisory recheck that fails or runs out (the recheck is the same full suite under the
+  same budget);
+* a verdict step that dies before it writes its result. Only an explicit "no pipeline
+  error" labels `needs-implementation-fix`.
+
+The job limit (100 min) is only a backstop above two budgets with their kill grace, plus
+15 minutes. A job GitHub cancels at that limit runs none of its `failure()` steps. Its last
+step, `Report a round cancelled before its verdict`, runs on `job.status == 'cancelled'`
+and reports the PIPELINE ERROR itself.
+
+`codex-tests-report` is a second line: it also fires on a `cancelled` `codex-tests`.
+`classify_lane_failure.py` calls the lane a timeout only on GitHub's time-limit annotation.
+A plain cancel labels nothing.
+
 ## Convergence: when does `codex-tests` stop? (issue #248)
 
 The author treats "I can write a failing test" as "the implementation is wrong". On a
