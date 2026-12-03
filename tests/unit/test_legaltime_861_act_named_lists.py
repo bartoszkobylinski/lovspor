@@ -46,6 +46,19 @@ PART_IV = (
     "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet gjøres følgende endringer:"
 )
 LISTED = ("§ 67 oppheves.", "§ 332 oppheves.", "§ 337 oppheves.")  # the rest of the strl item
+# Synthetic readable stand-ins for every section the straffeprosessloven item lists (part I).
+STRPL_LISTED = tuple(
+    f"§ {s} oppheves."
+    for s in ("84", "94", "96", "157", "188", "196", "216 a", "216 m", "216 o", "251", "409", "459")
+)
+# Part IV verbatim from nl-20201204-135: the intro names the act and the unit in one sentence,
+# and the unit (a punktum inside a numbered item) is outside the instruction grammar.
+REAL_PART_IV = (
+    "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og påtalemyndigheten "
+    "skal § 12 annet ledd nr. 2 første punktum lyde:",
+    "på grunn av reglene i straffeloven § 20 ikke kan dømmes til straff for en handling som "
+    "kvalifiserer for registrering.",
+)
 OWN = {STRL: "straffeloven"}
 
 
@@ -55,7 +68,9 @@ def _section(label: str, *articles: str) -> str:
 
 
 def _law(
-    part_iii: tuple[str, ...], part_i: tuple[str, ...] = (PART_I, "§ 84 oppheves.")
+    part_iii: tuple[str, ...],
+    part_i: tuple[str, ...] = (PART_I, *STRPL_LISTED),
+    part_iv: tuple[str, ...] = (PART_IV, "§ 12 oppheves."),
 ) -> Document:
     xml = (
         '<html><body><header><dl><dd class="refid">lov/2020-12-04-135</dd>'
@@ -65,7 +80,7 @@ def _law(
         + _section("I", *part_i)
         + _section("II", PART_II, "§ 1 oppheves.")
         + _section("III", *part_iii)
-        + _section("IV", PART_IV, "§ 12 oppheves.")
+        + _section("IV", *part_iv)
         + _section("V", "Loven gjelder fra den tid Kongen bestemmer.")
         + "</main></body></html>"
     )
@@ -111,15 +126,20 @@ def test_a_named_section_is_dated_by_the_item_and_the_rest_by_the_remainder() ->
 
 
 def test_without_the_act_s_own_short_title_the_item_stays_unbound() -> None:
-    found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.")), titles={})
+    found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *LISTED)), titles={})
     for key in ("§27", "§77"):
         assert (found[key][1].status, found[key][1].reason) == ("unresolved", UNPLACED)
 
 
 def test_a_list_that_names_a_different_act_for_the_part_dates_nothing() -> None:
     other = LIST.replace("endringene i straffeloven § 27", "endringene i straffeprosessloven § 27")
-    found = _timings(_law((PART_III, "§ 27 oppheves.")), body=f"{other} {REST}")
-    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", UNPLACED)
+    found = _timings(_law((PART_III, "§ 27 oppheves.", *LISTED)), body=f"{other} {REST}")
+    # review round 3: part III amends straffeloven, whose title is known: the decision unreads
+    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", ORPHAN)
+    unknown = _timings(
+        _law((PART_III, "§ 27 oppheves.", *LISTED)), body=f"{other} {REST}", titles={}
+    )
+    assert (unknown["§27"][1].status, unknown["§27"][1].reason) == ("unresolved", UNPLACED)
 
 
 def test_a_part_amending_two_acts_leaves_the_name_ambiguous() -> None:
@@ -224,7 +244,9 @@ def test_binding_needs_the_declared_name_and_a_single_act_in_the_part() -> None:
     scope = Scope(part="III", units=(Unit(section="§27"),), act_name="straffeloven",
                   when=date(2020, 12, 4), quote=LIST)  # fmt: skip
     assert bind_names([scope], operations, OWN)[0].act == STRL
-    assert bind_names([scope], operations, {STRL: "straffelova"})[0].act is None
+    # review round 3: the part amends an act its own title calls otherwise: the decision unreads
+    assert bind_names([scope], operations, {STRL: "straffelova"}) == []
+    assert bind_names([scope], operations, {})[0].act is None  # no title known: unbound
     # #1086: an item naming the act in a part with no operation unreads the decision
     assert bind_names([scope.model_copy(update={"part": "II"})], operations, OWN) == []
     plain = Scope(part="III", when=date(2020, 12, 4), quote=LIST)

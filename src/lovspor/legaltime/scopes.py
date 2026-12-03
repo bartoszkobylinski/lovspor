@@ -473,23 +473,43 @@ def bind_names(
     The act is the one every operation of the named part is attributed to, and its own title
     must declare the name the item uses. Anything else leaves the item unbound, and an unbound
     item cannot be placed against any operation of its part. An item naming a part that holds
-    no operation, whatever act it names, or naming a known act whose units its part does not
-    amend, states a scope the law cannot show: [], the decision unread (#1086).
+    no operation, listing a section no readable operation of its part amends, or naming a part
+    that amends a known act under another name, whatever act it names, states a scope the law
+    cannot show: [], the decision unread (#1086). So does an item naming the known act that
+    cannot bind to it.
     """
     named = {s.part for s in scopes if s.act_name}
     if not named <= {op.part.upper() for op in operations}:
         return []
+    items = [s for s in scopes if s.act_name]
+    if any(_misnamed(s, operations, short_titles) or not _held(s, operations) for s in items):
+        return []
     bound = [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
     known = set(short_titles.values())
-    if any(s.act_name in known and not _held(s, operations) for s in bound):
+    if any(s.act_name in known and s.act is None for s in bound):
         return []
     return bound
 
 
+def _misnamed(scope: Scope, operations: tuple[Operation, ...], titles: dict[str, str]) -> bool:
+    """The item's part amends an act whose own title declares a name other than the item's."""
+    acts = {op.act for op in operations if op.part.upper() == scope.part}
+    return any(act in titles and titles[act] != scope.act_name for act in acts if act)
+
+
 def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
-    """The item is bound (its part amends that act alone), and its part amends every section."""
-    held = {op.address.section for op in operations if op.part.upper() == scope.part}
-    return scope.act is not None and all(unit.section in held for unit in scope.units)
+    """Every section the item lists is the read section of a readable operation of its part.
+
+    Whatever act the item names (owner ruling 2026-12-03, strict D6): an operation outside the
+    instruction grammar, or without a section, matches nothing, so the decision is complete or
+    unread the same way for every act the law amends.
+    """
+    held = {
+        op.address.section
+        for op in operations
+        if op.part.upper() == scope.part and op.kind != "unsupported"
+    }
+    return all(unit.section is not None and unit.section in held for unit in scope.units)
 
 
 def _bound(scope: Scope, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> Scope:

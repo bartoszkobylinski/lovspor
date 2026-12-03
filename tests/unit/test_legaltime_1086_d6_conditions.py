@@ -16,8 +16,12 @@ from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, UNPLACED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
     LISTED,
+    PART_I,
     PART_III,
+    REAL_PART_IV,
     REST,
+    STRL,
+    STRPL,
     _decided,
     _law,
     _timings,
@@ -34,10 +38,35 @@ def _states(body: str, law=LAW) -> dict[str, tuple[str, date | None, str]]:
 
 
 def test_the_pinned_shape_dates_the_item_and_the_remainder() -> None:
+    """Every part readable (synthetic part IV): the item dates § 27, the remainder § 77."""
     states = _states(f"{LIST} {REST}")
     assert states["§27"] == ("dated", date(2020, 12, 4), "")
     assert states["§77"] == ("dated", date(2021, 1, 1), "")
     assert states["§84"] == ("unresolved", None, UNPLACED)  # straffeprosessloven: not bound
+
+
+@pytest.mark.parametrize("titles", [{STRL: "straffeloven"}, {STRPL: "straffeprosessloven"}, {}])
+def test_the_pinned_law_s_unreadable_part_iv_unreads_the_decision(titles) -> None:
+    """Owner ruling 2026-12-03 (strict D6): part IV's only instruction, ``§ 12 annet ledd nr. 2
+    første punktum``, is outside the grammar, so ``politiregisterloven § 12`` matches no
+    operation and FOR-2020-12-04-2592 is unread for every act the law amends: no 4 + 22."""
+    law = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *LISTED), part_iv=REAL_PART_IV)
+    found = _timings(law, titles=titles)
+    assert {(t.status, t.effective, t.reason) for _, t in found.values()} == {
+        ("unresolved", None, ORPHAN)
+    }
+
+
+@pytest.mark.parametrize("titles", [{STRL: "straffeloven"}, {STRPL: "straffeprosessloven"}, {}])
+def test_a_listed_section_no_operation_of_its_part_amends_unreads_for_every_act(titles) -> None:
+    """``straffeprosessloven § 999`` is in no operation of part I: the list is incomplete for
+    every act the law amends, so the straffeloven replay dates nothing either."""
+    body = (
+        "Loven del I, endringene i straffeprosessloven § 999, og del III, endringene i "
+        f"straffeloven § 27, trer i kraft straks. {REST}"
+    )
+    found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.")), body=body, titles=titles)
+    assert {(t.status, t.reason) for _, t in found.values()} == {("unresolved", ORPHAN)}
 
 
 @pytest.mark.parametrize(
@@ -93,10 +122,10 @@ def test_a_whole_law_with_exceptions_tail_still_refuses_the_decision() -> None:
 
 def test_an_unattributed_operation_in_a_named_part_is_never_dated() -> None:
     """No intro names the act: the item naming straffeloven cannot bind, so nothing reads."""
-    states = _states(f"{LIST} {REST}", law=_law(("§ 27 oppheves.", "§ 77 oppheves.")))
+    states = _states(f"{LIST} {REST}", law=_law(("§ 27 oppheves.", "§ 77 oppheves.", *LISTED)))
     assert states["§27"] == ("unresolved", None, ORPHAN)
     assert states["§77"] == ("unresolved", None, ORPHAN)
-    unbound = _timings(_law(("§ 27 oppheves.", "§ 77 oppheves.")), titles={})
+    unbound = _timings(_law(("§ 27 oppheves.", "§ 77 oppheves.", *LISTED)), titles={})
     assert {t.reason for key, (_, t) in unbound.items() if key in {"§27", "§77"}} == {UNPLACED}
 
 
@@ -183,3 +212,25 @@ def test_a_reservation_word_in_the_date_slot_is_refused() -> None:
     """The only place an exception word fits the list's grammar is the month: it never dates."""
     sentence = "Loven del III, endringene i straffeloven § 27, trer i kraft 1. likevel 2021."
     assert _scopes_of(sentence, date(2020, 12, 4)) is None
+
+
+# Review round 3 (2026-12-03): the decision reads the same for every act the law amends.
+def _reasons(body: str, law, titles: dict[str, str]) -> set[tuple[str, str]]:
+    return {(t.status, t.reason) for _, (_, t) in _timings(law, body=body, titles=titles).items()}
+
+
+def test_an_item_misnaming_the_replayed_act_s_part_unreads_the_decision() -> None:
+    """Part I amends straffeprosessloven, the item calls it straffeloven: replayed as
+    straffeprosessloven, the remainder must not date § 96 in part III either."""
+    law = _law((PART_I, "§ 96 oppheves."), part_i=(PART_I, "§ 84 oppheves."))
+    body = f"Loven del I, endringene i straffeloven § 84, trer i kraft straks. {REST}"
+    assert _reasons(body, law, {STRPL: "straffeprosessloven"}) == {("unresolved", ORPHAN)}
+
+
+def test_an_item_naming_another_act_for_the_replayed_act_s_part_unreads_the_decision() -> None:
+    law = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves."))
+    body = (
+        "Loven del I, endringene i straffeprosessloven § 84, og del III, endringene i "
+        f"straffeprosesslova § 27, trer i kraft straks. {REST}"
+    )
+    assert _reasons(body, law, {STRL: "straffeloven"}) == {("unresolved", ORPHAN)}
