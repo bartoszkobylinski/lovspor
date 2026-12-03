@@ -161,6 +161,9 @@ def _paragraph_of(item: etree._Element, label: str) -> etree._Element | str:
         return f"item nr. {label} is not one paragraph of text"
     if len(paragraphs[0]):
         return f"item nr. {label} carries inline markup"
+    outside = (item.text, body[0].text, body[0].tail, paragraphs[0].tail)
+    if any((piece or "").strip() for piece in outside):
+        return f"item nr. {label} holds text outside its paragraph"
     return paragraphs[0]
 
 
@@ -172,7 +175,9 @@ def _edited(sentences: list[str], op: Operation) -> list[str] | str:
             return f"punktum {start}-{end} of item nr. {label} does not exist among {count}"
         kept = sentences[: start - 1] + sentences[end:]
         return kept or f"repealing punktum {start}-{end} leaves item nr. {label} without text"
-    supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
+    supplied = [s for s in split_sentences(" ".join(ledd.text for ledd in op.ledd)) if s]
+    if len(op.ledd) != 1 or not supplied:
+        return f"item punktum payload is {len(op.ledd)} paragraphs, not one paragraph of text"
     if not 1 <= start <= end <= count or len(supplied) != end - start + 1:
         return (
             f"punktum {start}-{end} of item nr. {label}: {count} existing, {len(supplied)} supplied"

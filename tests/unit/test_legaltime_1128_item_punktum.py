@@ -11,7 +11,7 @@ from datetime import date
 
 import pytest
 
-from lovspor.legaltime import replay
+from lovspor.legaltime import items, replay
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import Address, Operation, classify, interpret
@@ -30,6 +30,16 @@ def _li(label: str, text: str) -> str:
         f'<li data-li-identifier="{label}" data-name="{label}"><article class="listArticle">'
         f'<article class="legalP">{text}</article></article></li>'
     )
+
+
+_P = '<article class="legalP">{}</article>'
+_ARTICLE = '<article class="listArticle">' + _P + "</article>"
+
+
+def _raw(body: str) -> str:
+    """A numbered list whose item 2 is ``body`` as written: shapes ``_li`` never produces."""
+    one = _li("1.", "en.")
+    return f'<ul class="defaultList">{one}<li data-name="2.">{body}</li></ul>'
 
 
 def _list(*items: tuple[str, str]) -> str:
@@ -62,6 +72,13 @@ SECTIONS = (
     _section("16", "Nestet:" + _list(("1.", "ytre." + _list(("2.", "indre. To."))), ("3.", "x."))),
     _section("17", "Blandet:" + _list(("1.", "en."), ("2.", "to. Tre."), ("b)", "bokstav."))),
     _section("18", "Lenke:" + _list(("1.", "en."), ("2.", 'etter <a href="lov/x">§ 4</a>. To.'))),
+    _section("19", "Mellomrom:" + _list(("1.", "en."), ("2.", "to.\u00a0Tre. Fire."))),
+    _section("20", "Klasse:" + _raw(_ARTICLE.replace("legalP", "defaultP").format("to. Tre."))),
+    _section("21", "To deler:" + _raw(_ARTICLE.format("to. Tre.") + _ARTICLE.format("Fire."))),
+    _section(
+        "22",
+        "Hale:" + _raw('<article class="listArticle">' + _P.format("A. B.") + " C. D.</article>"),
+    ),
 )
 
 
@@ -325,3 +342,71 @@ def test_an_address_missing_a_level_is_refused_by_the_replay() -> None:
 def test_a_unit_reaches_the_item_before_its_punktum(unit: Unit, expected: str) -> None:
     (op,) = _ops(_p("§ 12 annet ledd nr. 2 første punktum lyde:"), _t("x."))
     assert relation(unit, op) == expected
+
+
+# ---------------------------------------------------------------- review of #1133
+
+
+@pytest.mark.parametrize(
+    "articles",
+    [
+        (_p("§ 12 annet ledd nr. 2 første punktum skal lyde:"),),
+        (
+            _p("§ 12 annet ledd nr. 2 første punktum skal lyde:"),
+            _p("§ 12 tredje ledd skal lyde:"),
+            _t("Ny."),
+        ),
+        (_p("§ 12 annet ledd nr. 2 første punktum skal lyde:"), _t("Ny del"), _t("fortsatt.")),
+    ],
+)
+def test_a_payload_that_is_not_one_paragraph_of_text_is_refused(articles: tuple[str, ...]) -> None:
+    state = _state(*articles)
+    item_problems = [p for p in _problems(state) if "item punktum payload" in p]
+    assert len(item_problems) == 1
+    assert _xml(state, "§12")[1] == _xml(BEFORE, "§12")[1]
+
+
+@pytest.mark.parametrize(
+    "instruction, problem",
+    [
+        (
+            "§ 19 første ledd nr. 2 tredje punktum skal lyde:",
+            "item nr. 2 text is not single-spaced: its punktum cannot be cut exactly",
+        ),
+        (
+            "§ 12 annet ledd nr. 2 annet og tredje punktum oppheves.",
+            "punktum 2-3 of item nr. 2 does not exist among 2",
+        ),
+        (
+            "§ 20 første ledd nr. 2 første punktum skal lyde:",
+            "item nr. 2 is not one paragraph of text",
+        ),
+        (
+            "§ 21 første ledd nr. 2 første punktum skal lyde:",
+            "item nr. 2 is not one paragraph of text",
+        ),
+        (
+            "§ 22 første ledd nr. 2 siste punktum skal lyde:",
+            "item nr. 2 holds text outside its paragraph",
+        ),
+    ],
+)
+def test_review_shapes_are_refused_and_leave_the_ledd_as_it_was(
+    instruction: str, problem: str
+) -> None:
+    state = _state(_p(instruction), _t("Erstatning."))
+    assert _problems(state) == [problem]
+    key = "§" + instruction.split()[1]
+    assert _xml(state, key) == _xml(BEFORE, key)
+    assert state.applied == ()
+
+
+def test_an_item_whose_markup_does_not_spell_its_text_is_refused() -> None:
+    xml = (
+        'Liste:<ul class="defaultList"><li data-name="1."><article class="listArticle">'
+        '<article class="legalP">en.</article></article></li><li data-name="2.">'
+        '<article class="listArticle"><article class="legalP">to &quot;x&quot;. Tre.</article>'
+        "</article></li></ul>"
+    )
+    (op,) = _ops(_p("§ 12 annet ledd nr. 2 første punktum skal lyde:"), _t("Ny."))
+    assert items.edit_item_punktum(xml, op) == "item punktum not located exactly in the ledd markup"
