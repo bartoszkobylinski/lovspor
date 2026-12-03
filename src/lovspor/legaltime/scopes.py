@@ -477,6 +477,8 @@ def bind_names(
     title: the replay knows only its own act's (``run.decisions_for``), and a name it cannot
     check could be a misnaming. [] is the decision unread (#1086).
     """
+    if not _beside_the_remainder_held(scopes, operations):
+        return []
     if not any(s.act_name for s in scopes):
         return scopes
     if not {op.act for op in operations} <= short_titles.keys():
@@ -487,6 +489,37 @@ def bind_names(
     return bound
 
 
+def _beside_the_remainder_held(scopes: list[Scope], operations: tuple[Operation, ...]) -> bool:
+    """ADR-0020 D6: beside a remainder, every part or section a scope names is the law's.
+
+    An unknown scope stays unresolved, so the remainder cannot tell what it leaves out: a part
+    no operation sits in, or a section no readable operation of the named part amends.
+    """
+    if not any(scope.remainder for scope in scopes):
+        return True
+    parts = {op.part.upper() for op in operations}
+    return all(
+        scope.part in parts and _sections_held(scope, operations)
+        for scope in scopes
+        if scope.part is not None
+    )
+
+
+def _sections_held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
+    named = [scope.section, *(unit.section for unit in scope.units)]
+    held = _readable_sections(scope.part, operations)
+    return all(section in held for section in named if section is not None)
+
+
+def _readable_sections(part: str | None, operations: tuple[Operation, ...]) -> set[str | None]:
+    """The sections the part's operations amend, leaving out those outside the grammar."""
+    return {
+        op.address.section
+        for op in operations
+        if op.part.upper() == part and op.kind != "unsupported"
+    }
+
+
 def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
     """Every section the item lists is the read section of a readable operation of its part.
 
@@ -494,11 +527,7 @@ def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
     instruction grammar, or without a section, matches nothing, so the decision is complete or
     unread the same way for every act the law amends.
     """
-    held = {
-        op.address.section
-        for op in operations
-        if op.part.upper() == scope.part and op.kind != "unsupported"
-    }
+    held = _readable_sections(scope.part, operations)
     return all(unit.section is not None and unit.section in held for unit in scope.units)
 
 
