@@ -119,6 +119,21 @@ _LISTED_ITEM = re.compile(
     rf"(?:Endringsloven|Endringslova|Loven|Lova)\s+del\s+(?P<part>{_ROMAN})(?P<rest>.*?)\.?$",
     re.I,
 )
+_ACT_NAMED_LIST = re.compile(
+    r"^(?:Loven|Lova|Endringsloven|Endringslova)\s+(?P<items>del\s+.+?),\s+trer\s+i\s+kraft\s+"
+    r"(?P<when>.+?)\.?$",
+    re.I,
+)  # #861: ``Loven del I, endringene i straffeprosessloven § 84, …, del III, endringene i …``
+_NAMED_ITEM = re.compile(
+    rf"del\s+(?P<part>{_ROMAN}),\s+(?:endringene|endringane)\s+i\s+"
+    rf"(?P<name>[a-zæøå-]+?(?:loven|lova))\s+(?P<secs>{_SEC}(?:\s*,\s*{_SEC})*(?:\s+og\s+{_SEC})?)",
+    re.I,
+)
+_ITEM_SEPARATOR = re.compile(r",\s+(?:og\s+)?", re.I)
+_ONE_WHEN = re.compile(
+    r"straks|(?:fra\s+|frå\s+)?\d{1,2}\.\s*[a-zæøå]+\s+\d{4}", re.I
+)  # exactly one date or ``straks``, nothing after it
+_SHORT_TITLE = re.compile(r"\((?P<name>[a-zæøå-]+)\)\.?\s*$", re.I)
 _EXCEPTIONS = re.compile(r"^med\s+unntak\s+av\s+(?P<units>.+)$", re.I)
 _UNIT_START = re.compile(
     r"^(?:ny\s+|nytt\s+|nye\s+)?(?:§|kapit(?:te)?l\b|overskriften\s+til\s+kapit)"
@@ -135,6 +150,8 @@ _LISTING_TOKEN = re.compile(
 Reach = Literal[Relation, "excluded"]
 SPANS = "operation spans a unit the decision excepts"
 UNPLACED = "a unit the decision names cannot be placed against the operation"
+ORPHAN = "a list item names a part, an act or a section that no operation of its part holds"
+UNATTRIBUTED = "operation not attributed to an act: the remainder cannot reach it"
 
 
 class Scope(Frozen):
@@ -152,6 +169,7 @@ class Scope(Frozen):
     units: tuple[Unit, ...] = ()  # narrowed to these units of the act
     excluded: tuple[Unit, ...] = ()  # these units are not reached by this scope
     act: str | None = None  # the act an item cites inline before its units; must be the target's
+    act_name: str | None = None  # #861: the act an item names by short title; bound to ``act``
     when: date
     quote: str  # the sentence the scope and date were read from
 
@@ -188,6 +206,8 @@ class Scope(Frozen):
             return "disjoint"
         if self.act is not None and operation.act != self.act:
             return "unknown"  # the item names another act's units: not placeable against this one
+        if self.act_name is not None and (self.act is None or operation.address.section is None):
+            return "unknown"  # a name never bound to one act, or an operation without a section
         if self.units:
             return _narrowed(self.units, operation, chapter_of)
         found = {relation(unit, operation, chapter_of) for unit in self.excluded}
@@ -355,9 +375,140 @@ def _act_scopes(sentence: str, own: date | None) -> list[Scope] | None:
     return None
 
 
+def _named_items(items: str) -> list[re.Match[str]] | None:
+    """Each ``del R, endringene i <name> § …`` item of a list; None unless they are all there is."""
+    found: list[re.Match[str]] = []
+    position = 0
+    while position < len(items):
+        if found:
+            separator = _ITEM_SEPARATOR.match(items, position)
+            if separator is None:
+                return None
+            position = separator.end()
+        item = _NAMED_ITEM.match(items, position)
+        if item is None:
+            return None
+        found.append(item)
+        position = item.end()
+    return found
+
+
+def _act_named_list(sentence: str, own: date | None) -> list[Scope] | None:
+    """#861: one scope per item, each a part narrowed to the sections of the act it names."""
+    match = _ACT_NAMED_LIST.match(sentence)
+    if match is None:
+        return None
+    items = _named_items(match.group("items"))
+    if items is None:
+        return None  # not a list of act-named items: the other readers below may know it
+    when = _only_date(sentence, match.group("when"), own)
+    if when is None:
+        return []
+    return [
+        Scope(
+            part=item.group("part").upper(),
+            units=tuple(Unit(section=section_key_of(s)) for s in re.findall(_SEC, item["secs"])),
+            act_name=item.group("name").lower(),
+            when=when,
+            quote=sentence,
+        )
+        for item in items
+    ]
+
+
+def _only_date(sentence: str, stated: str, own: date | None) -> date | None:
+    """The one date or ``straks`` a list states; None on an exception, a second date or a tail."""
+    if _RESERVATION.search(sentence) or _ONE_WHEN.fullmatch(stated) is None:
+        return None
+    return _when(stated, own)
+
+
+def short_title(title: str) -> str | None:
+    """The short title an act's own title declares: ``Lov om straff (straffeloven)``."""
+    match = _SHORT_TITLE.search(title)
+    return match.group("name").lower() if match else None
+
+
+def bind_names(
+    scopes: list[Scope], operations: tuple[Operation, ...], short_titles: dict[str, str]
+) -> list[Scope]:
+    """#861: a list of act-named items reads only when every item is verified; else [].
+
+    An item is verified when its part amends one act alone, that act's own title declares the
+    name the item uses, and every section it lists is amended by a readable operation of the
+    part. Whether the decision reads must not depend on the act replayed (owner ruling
+    2026-12-03, strict D6), so a list reads only when every act the law amends has a known
+    title: the replay knows only its own act's (``run.decisions_for``), and a name it cannot
+    check could be a misnaming. [] is the decision unread (#1086).
+    """
+    if not _beside_the_remainder_held(scopes, operations):
+        return []
+    if not any(s.act_name for s in scopes):
+        return scopes
+    if not {op.act for op in operations} <= short_titles.keys():
+        return []
+    bound = [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
+    if any(s.act_name and (s.act is None or not _held(s, operations)) for s in bound):
+        return []
+    return bound
+
+
+def _beside_the_remainder_held(scopes: list[Scope], operations: tuple[Operation, ...]) -> bool:
+    """ADR-0020 D6: beside a remainder, every part or section a scope names is the law's.
+
+    An unknown scope stays unresolved, so the remainder cannot tell what it leaves out: a part
+    no operation sits in, a section no readable operation of the named part amends, or any
+    chapter unit, whose placement only the replayed act's own map could give.
+    """
+    if not any(scope.remainder for scope in scopes):
+        return True
+    if any(unit.chapter is not None for s in scopes for unit in (*s.units, *s.excluded)):
+        return False  # #1130 (1): chapter placement is one act's map, never the law's ops
+    parts = {op.part.upper() for op in operations}
+    return all(
+        scope.part in parts and _sections_held(scope, operations)
+        for scope in scopes
+        if scope.part is not None
+    )
+
+
+def _sections_held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
+    named = [scope.section, *(unit.section for unit in scope.units)]
+    held = _readable_sections(scope.part, operations)
+    return all(section in held for section in named if section is not None)
+
+
+def _readable_sections(part: str | None, operations: tuple[Operation, ...]) -> set[str | None]:
+    """The sections the part's operations amend, leaving out those outside the grammar."""
+    return {
+        op.address.section
+        for op in operations
+        if op.part.upper() == part and op.kind != "unsupported"
+    }
+
+
+def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
+    """Every section the item lists is the read section of a readable operation of its part.
+
+    Whatever act the item names (owner ruling 2026-12-03, strict D6): an operation outside the
+    instruction grammar, or without a section, matches nothing, so the decision is complete or
+    unread the same way for every act the law amends.
+    """
+    held = _readable_sections(scope.part, operations)
+    return all(unit.section is not None and unit.section in held for unit in scope.units)
+
+
+def _bound(scope: Scope, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> Scope:
+    acts = {op.act for op in operations if op.part.upper() == scope.part}
+    act = next(iter(acts)) if len(acts) == 1 else None
+    if act is None or short_titles.get(act) != scope.act_name:
+        return scope
+    return scope.model_copy(update={"act": act})
+
+
 def _scopes_of(sentence: str, own: date | None) -> list[Scope] | None:
     """Every scope one sentence of a partial decision states; None when outside the grammar."""
-    for reader in (_listed_item, _act_scopes):
+    for reader in (_listed_item, _act_scopes, _act_named_list):
         found = reader(sentence, own)
         if found is not None:
             return found or None  # [] is a sentence of the shape whose units or date failed
@@ -371,7 +522,7 @@ def _scopes_of(sentence: str, own: date | None) -> list[Scope] | None:
         return _part_scopes(listed, sentence, own)
     remainder = _REMAINDER.match(sentence)
     if remainder is not None:
-        when = _when(remainder.group("when"), own)
+        when = _only_date(sentence, remainder.group("when"), own)  # #1086: one date, no tail
         return [Scope(remainder=True, when=when, quote=sentence)] if when else None
     return _own_section_scopes(sentence)
 
@@ -454,7 +605,8 @@ def _scopes_for(
     specific = [scope for scope in covering if scope.specific]
     if covering:
         return specific or covering
-    return [scope for scope in scopes if scope.remainder]
+    remainder = [scope for scope in scopes if scope.remainder]
+    return UNATTRIBUTED if remainder and operation.act is None else remainder
 
 
 def _named_in(law: Document, scope: Scope) -> bool:
