@@ -82,6 +82,8 @@ Review round 4 (2026-12-03) closed the last per-act difference. The replay knows
 
 Review round 5 (2026-12-03) applies D6's "unknown scopes remain unresolved" to every scope beside a remainder, act-named or not. When a remainder (either wording) is present, every scope that names a part, or a section in a part, must name a part an operation sits in, and a section a readable operation of that part amends. Otherwise the decision is unread for the law, and the remainder dates nothing. Examples are `Loven del VI …` and `Romertall I og VI …` for a law without part VI, or `del II … § 99` where no operation holds § 99. This predates #1086, but the remainder is what made it date operations.
 
+Round 6 (owner decision 2026-12-03, #1130 point 1) adds chapters to that rule. Beside a remainder, any scope that names a chapter unit, as a scope or as an exception, makes the decision unread for the law. Chapter placement comes from the replayed act's own `chapter_of`, which says nothing about other acts' operations. Using it would make the reading depend on the act being replayed. Points 2 and 3 of #1130 remain open.
+
 Code: `scopes.py` (`_act_named_list`, `bind_names`, `short_title`, `Scope.act_name`), `commencement.py` (`Decisions.short_titles`, `_Decision.bind`), `run.py` (`decisions_for` passes the replayed act's short title). Tests: `tests/unit/test_legaltime_861_act_named_lists.py`, with the verbatim sentences of `sf-20201204-2592` and instructions of `nl-20201204-135`.
 
 ## 3. Before and after, every changed operation

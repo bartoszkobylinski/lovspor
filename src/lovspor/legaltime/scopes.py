@@ -457,10 +457,13 @@ def _beside_the_remainder_held(scopes: list[Scope], operations: tuple[Operation,
     """ADR-0020 D6: beside a remainder, every part or section a scope names is the law's.
 
     An unknown scope stays unresolved, so the remainder cannot tell what it leaves out: a part
-    no operation sits in, or a section no readable operation of the named part amends.
+    no operation sits in, a section no readable operation of the named part amends, or any
+    chapter unit, whose placement only the replayed act's own map could give.
     """
     if not any(scope.remainder for scope in scopes):
         return True
+    if any(unit.chapter is not None for s in scopes for unit in (*s.units, *s.excluded)):
+        return False  # #1130 (1): chapter placement is one act's map, never the law's ops
     parts = {op.part.upper() for op in operations}
     return all(
         scope.part in parts and _sections_held(scope, operations)
