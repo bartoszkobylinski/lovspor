@@ -1,18 +1,25 @@
-"""Edits inside a ledd's list markup: an item inserted or removed, and a ledd's punktum range.
+"""Edits inside a ledd's list markup: an item inserted or removed, or a punktum of one item.
 
 An item is addressed by its ``data-name`` (``b)``, ``3.``). Every edit refuses, with a
 reason, whenever the item it names is not one exact unit of the ledd; nothing is guessed.
+A punktum of a numbered item (#1128) is spliced into the ledd's markup in place, so the
+lead-in, every other item and the item's other punktum keep their bytes.
 """
+
+import re
+from xml.sax.saxutils import escape
 
 from lxml import etree
 
 from lovspor.legaltime.document import Ledd, element_text
-from lovspor.legaltime.instructions import Address
+from lovspor.legaltime.instructions import Address, Operation
+from lovspor.legaltime.text import split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
 _LETTERS = "abcdefghijklmnopqrstuvwxyzæøå"
 # Item edits keep the space between two inline elements; the hashing default would fuse the words.
 _FRAGMENT_PARSER = safe_parser(remove_blank_text=False)
+_NUMBERED = re.compile(r"\d+[.)]?")
 
 
 def _previous_label(label: str) -> str | None:
@@ -94,3 +101,93 @@ def _sentence_slice(address: Address, count: int) -> tuple[int, int]:
         return count, count
     start = address.punktum or 1
     return start, address.punktum_end or start
+
+
+def address_problem(address: Address) -> str | None:
+    """``§ N <ledd> nr. N <punktum>`` names four levels; an address with fewer is refused."""
+    named = address.punktum is not None or address.last_punktum
+    if address.ledd is None or address.item is None or not named:
+        return "item punktum address lacks its ledd, item or punktum"
+    return None
+
+
+def edit_item_punktum(xml: str, op: Operation) -> Ledd | str:
+    """Replace or repeal punktum of item ``nr. N`` in the ledd's numbered list, exactly (#1128)."""
+    label = op.address.item or ""
+    if any("<" in ledd.xml for ledd in op.ledd):
+        return "item punktum payload carries markup"
+    paragraph = _item_paragraph(xml, label)
+    if isinstance(paragraph, str):
+        return paragraph
+    text = paragraph.text or ""
+    sentences = split_sentences(text)
+    if " ".join(sentences) != text:
+        return f"item nr. {label} text is not single-spaced: its punktum cannot be cut exactly"
+    edited = _edited(sentences, op)
+    if isinstance(edited, str):
+        return edited
+    name = next(paragraph.iterancestors("li")).get("data-name") or ""
+    return _spliced(xml, name, escape(text), escape(" ".join(edited)))
+
+
+def _item_paragraph(xml: str, label: str) -> etree._Element | str:
+    """The one text paragraph of numbered item ``label``, at the top of the ledd's list."""
+    root = _ledd_root(xml)
+    if root is None:
+        return "ledd markup does not parse"
+    if root.find(".//ol") is None and root.find(".//ul") is None:
+        return "the ledd carries no list"
+    found = _items(root, label)
+    if len(found) != 1:
+        return f"item nr. {label} is {f'in {len(found)} places' if found else 'not in the ledd'}"
+    item, parent = found[0], found[0].getparent()
+    if any(ancestor.tag == "li" for ancestor in item.iterancestors()):
+        return f"item nr. {label} sits in a nested list"
+    names = (
+        [li.get("data-name") or "" for li in parent.iterchildren("li")]
+        if parent is not None
+        else []
+    )
+    if not names or not all(_NUMBERED.fullmatch(name) for name in names):
+        return f"item nr. {label} is in a list not numbered"
+    return _paragraph_of(item, label)
+
+
+def _paragraph_of(item: etree._Element, label: str) -> etree._Element | str:
+    body = list(item)
+    paragraphs = list(body[0]) if len(body) == 1 else []
+    nested = item.find(".//ol") is not None or item.find(".//ul") is not None
+    if nested or len(paragraphs) != 1 or paragraphs[0].get("class") != "legalP":
+        return f"item nr. {label} is not one paragraph of text"
+    if len(paragraphs[0]):
+        return f"item nr. {label} carries inline markup"
+    return paragraphs[0]
+
+
+def _edited(sentences: list[str], op: Operation) -> list[str] | str:
+    start, end = _sentence_slice(op.address, len(sentences))
+    label, count = op.address.item, len(sentences)
+    if op.kind == "repeal_item_punktum":
+        if not 1 <= start <= end <= count:
+            return f"punktum {start}-{end} of item nr. {label} does not exist among {count}"
+        kept = sentences[: start - 1] + sentences[end:]
+        return kept or f"repealing punktum {start}-{end} leaves item nr. {label} without text"
+    supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
+    if not 1 <= start <= end <= count or len(supplied) != end - start + 1:
+        return (
+            f"punktum {start}-{end} of item nr. {label}: {count} existing, {len(supplied)} supplied"
+        )
+    return sentences[: start - 1] + supplied + sentences[end:]
+
+
+def _spliced(xml: str, name: str, old: str, new: str) -> Ledd | str:
+    """Swap the item paragraph's text inside the ledd's own markup; every other byte stays."""
+    head = (
+        rf'(<li\b[^>]*\sdata-name="{re.escape(name)}"[^>]*>\s*<article\b[^>]*>\s*<article\b[^>]*>)'
+    )
+    pattern = re.compile(head + re.escape(old) + r"(</article>)")
+    spliced, count = pattern.subn(lambda m: m.group(1) + new + m.group(2), xml)
+    root = _ledd_root(spliced) if count == 1 else None
+    if root is None:
+        return "item punktum not located exactly in the ledd markup"
+    return Ledd(xml=spliced, text=element_text(root))

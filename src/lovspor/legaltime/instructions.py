@@ -28,7 +28,7 @@ OpKind = Literal[
     "replace_section", "insert_section", "replace_ledd", "insert_ledd", "replace_punktum",
     "insert_punktum", "replace_bokstav", "insert_bokstav", "repeal_bokstav", "repeal_section",
     "repeal_ledd", "repeal_punktum", "move_ledd", "renumber", "replace_heading", "substitute_term",
-    "unsupported",
+    "replace_item_punktum", "repeal_item_punktum", "unsupported",
 ]  # fmt: skip
 
 _SEC = (  # "i" is the preposition, not a letter; ``§ 9 A-1`` carries a spaced chapter letter
@@ -44,6 +44,7 @@ _LEDD = (
 _PUNKT = rf"(?:(?P<p1>{_ORD})(?:\s+(?P<pj>og|til)\s+(?P<p2>{_ORD}))?|(?P<plast>siste))\s+punktum"
 _NEW = r"ny(?:tt|e)?"
 _ITEM = r"(?:bokstav\s+(?P<b>[a-zæøå])|nr\.\s+(?P<bn>\d+))"  # one list item, by letter or number
+_IN_ITEM = rf"^(?P<sec>{_SEC})\s+(?P<l1>{_ORD})\s+ledd\s+nr\.\s+(?P<nr>\d+)\s+{_PUNKT}\s+"  # #1128
 _STRUCTURE = re.compile(
     rf"^(?:{_NEW}\s+kapit(?:te)?l(?:er)?\s+(?:\d+(?:\s?[A-Za-z])?|\S+)(?:\s+til\s+\S+)?"
     r"(?:\s+plasseres\s+i\s+(?P<in>\w+)\s+del)?"
@@ -108,6 +109,8 @@ _RULES: list[tuple[OpKind, re.Pattern[str]]] = [
     ("repeal_punktum", re.compile(rf"^(?P<sec>{_SEC})\s+(?:{_LEDD}\s+)?{_PUNKT}\s+{_REPEAL}$")),
     ("repeal_ledd", re.compile(rf"^(?P<sec>{_SEC})\s+{_LEDD}\s+{_REPEAL}$")),
     ("repeal_section", re.compile(rf"^(?P<sec>{_SEC})\s+{_REPEAL}$")),
+    ("replace_item_punktum", re.compile(rf"{_IN_ITEM}{_LYDE}$")),
+    ("repeal_item_punktum", re.compile(rf"{_IN_ITEM}oppheves\.$")),
     (
         "move_ledd",
         re.compile(
@@ -130,6 +133,7 @@ class Address(Frozen):
     punktum: int | None = None
     punktum_end: int | None = None
     bokstav: str | None = None
+    item: str | None = None  # ``nr. 2`` holding the punktum: ledd, item, punktum (#1128)
     destination_ledd: int | None = None
     last_punktum: bool = False  # ``siste punktum``: the ledd's last sentence, whatever its number
 
@@ -189,7 +193,7 @@ def _address(groups: dict[str, str | None]) -> Address:
         section=section_key_of(section) if section is not None else None,
         ledd=ledd, ledd_end=ledd_end, punktum=punktum, punktum_end=punktum_end,
         bokstav=groups.get("b") or groups.get("bn"), destination_ledd=_ord(groups, "to"),
-        last_punktum=bool(groups.get("plast")),
+        last_punktum=bool(groups.get("plast")), item=groups.get("nr"),
     )  # fmt: skip
 
 

@@ -27,7 +27,13 @@ from lovspor.legaltime.baseline import (
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
 from lovspor.legaltime.instructions import Operation, _shift
-from lovspor.legaltime.items import _insert_item, _remove_item, _sentence_slice
+from lovspor.legaltime.items import (
+    _insert_item,
+    _remove_item,
+    _sentence_slice,
+    address_problem,
+    edit_item_punktum,
+)
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -324,6 +330,19 @@ class _Working:
             return "bokstav replacement leaves the ledd markup ill-formed"
         target.ledd[index - 1] = Ledd(xml=xml, text=text)
         return None
+
+    def _item_punktum(self, op: Operation) -> str | None:
+        found = address_problem(op.address) or self._ledd_at(op, "item punktum")
+        if isinstance(found, str):
+            return found
+        target, index = found
+        edited = edit_item_punktum(target.ledd[index - 1].xml, op)
+        if isinstance(edited, str):
+            return edited
+        target.ledd[index - 1] = edited
+        return None
+
+    apply_replace_item_punktum = apply_repeal_item_punktum = _item_punktum
 
     def apply_substitute_term(self, op: Operation) -> str | None:
         places = _locations(op.locations)

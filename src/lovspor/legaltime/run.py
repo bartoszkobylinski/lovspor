@@ -22,7 +22,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.scopes import short_title
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-12"  # #1118: the whole law less named parts dates the rest
+REPLAY_VERSION = "legaltime-replay-13"  # #1128: a punktum inside a numbered item inside a ledd
 
 
 def _stamp(value: datetime | None) -> str | None:
