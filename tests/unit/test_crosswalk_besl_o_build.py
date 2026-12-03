@@ -132,6 +132,59 @@ def test_the_build_research_command_writes_the_research_file(
     assert out.read_bytes() == _research(research_cache)
 
 
+def test_the_build_research_command_does_not_overwrite(
+    research_cache: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "research.jsonl"
+    out.write_bytes(b"existing data\n")
+    result = CliRunner().invoke(
+        app,
+        [
+            "ops",
+            "crosswalk",
+            "build-research",
+            "--cache",
+            str(research_cache),
+            "--output",
+            str(out),
+            "--producer-commit",
+            PRODUCER,
+        ],
+    )
+    assert result.exit_code == 1
+    assert said("refusing to overwrite", result.output)
+    assert out.read_bytes() == b"existing data\n"
+    assert not (tmp_path / ".research.jsonl.partial").exists()
+
+
+def test_the_build_research_command_refuses_a_default_capture_without_output(
+    tmp_path: Path, httpx_mock: HTTPXMock
+) -> None:
+    mock_besl_o_scenario(httpx_mock, stortinget=False)
+    clock = FakeClock()
+    pacer = cap.Pacer(tmp_path / "progress.log", clock=clock, sleep=clock.sleep)
+    cache, out = tmp_path / "capture", tmp_path / "research.jsonl"
+    cap.capture(cache, LAWS, COMMIT, cap.Sources(pacer=pacer))
+    result = CliRunner().invoke(
+        app,
+        [
+            "ops",
+            "crosswalk",
+            "build-research",
+            "--cache",
+            str(cache),
+            "--output",
+            str(out),
+            "--producer-commit",
+            PRODUCER,
+        ],
+    )
+    assert result.exit_code == 1
+    assert said("this capture holds no Besl. O. sources", result.output)
+    assert not out.exists()
+    assert not (tmp_path / ".research.jsonl.partial").exists()
+
+
 def test_the_default_build_command_has_no_research_switch() -> None:
     result = CliRunner().invoke(
         app, ["ops", "crosswalk", "build", "--help"], env={"COLUMNS": "200"}
