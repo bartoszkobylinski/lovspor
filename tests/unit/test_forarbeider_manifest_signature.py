@@ -58,6 +58,9 @@ from tests.unit.test_forarbeider_publication_stale_authorization import (
     refused,
 )
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 CHECK = "ar6_release_manifest_signature"
 T2 = NOW + timedelta(seconds=30)
 

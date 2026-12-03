@@ -2067,9 +2067,57 @@ Remaining gaps, classified:
 - **Production blockers** (unchanged by AR7c-5):
   - **Owner acts:** the reader App and `trust/github-reader` with its pin; the runner's identity key and its `runner-app-<id>` trust-root entry; a reviewed `trust/runner-installation` with its pin.
   - **Runner:** it learns to produce the report for the attempt's challenge.
-  - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired.
+  - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired. *(Wired by AR7c-6, below.)*
   - **Other gates:** `ar1_gate_verdict`, FC7b's blockers, the AR5 anchors and `ar7_quarantine_source` in production.
   - **Path B:** it stays `unknown`, because its publisher is not a GitHub App.
+
+**AR7c-6 status: a new engine recheck immediately before A6 and B9 (#1046, #738).** Simulation only. Production stays denied, and nothing ships that lets it run.
+
+- **What was missing.** AR7c-5 read GitHub at authorization (step 5) only. Protection changed between authorization and the mutation was never read, and a simulation with no offer published, the check waived. The RED test shows `published` for path A with no offer, for an offer the shipped engine cannot read, and for path B.
+- **Where it runs.** One place for both paths: `publication_execute._sent_held`.
+  - It runs after the `prepared_to_send` record (`_prepared`), the anchor, latch and writer-claim checks, `log_held` and `same_source`.
+  - It runs immediately before `_send`, which makes the A6 GraphQL `createCommitOnBranch` post (`publication_path_a.send`) or the B9 `git push` (`publication_path_b.push`).
+  - Nothing reads the network between it and the mutation. Only the sandbox re-proof and, on path A, the re-hash of the clone's files lie between them.
+- **What it is** (`publication_pre_mutation.recheck_before_send`): `publication_repository_settings.judged` called again, never the authorization's result.
+  - The engine mints its own reader token, reads GitHub over its pinned TLS reader with its own clock, and judges the offered signed evidence and the runner's signed report against the owner approval it loads.
+  - It uses the same challenge as at authorization: `runner_challenge(attempt_id, transaction_id)` of this attempt.
+  - The attempt's settings must be the engine-pinned expectation.
+- **Fresh at the mutation itself.** A passed recheck is a read valid for at most `OBSERVATION_FRESH_SECONDS` (120 s). After it the engine still keeps the record (fsync), proves the sandbox, re-hashes the clone and builds the payload and the transport, with no upper bound in time. A RED test on `d4ea20e5` moved the engine clock 121 s inside each of those steps, and A6/B9 still published.
+  - The pass now carries its bound (`Gate`): `checked_at`, and `valid_until`, the earlier of the verdict's `valid_until` (the evidence's window; the engine's own send read is never older, so its window ends no earlier) and, when a runner report was judged, its `ended_at` plus the same 120 s. The bound is kept in the recheck record. No new window is invented.
+  - `publication_pre_mutation.expired_at_send`, called inside `_send` after the payload and transport are built and immediately before `publication_path_a.send` / `publication_path_b.push`, reads `github_recheck._CLOCK` (the clock the read was judged by, never the caller's) and requires `checked_at <= now <= valid_until`, as when the read was judged.
+  - Expired: nothing is posted or pushed; the attempt is recorded `refused` with first reason `pre_mutation_recheck_expired` and the clock and bound; no latch, no `outcome_unknown`, and the next `execute` is a new attempt, read and judged again.
+  - A pass without a bound (no verdict, or a runner report the bound cannot be read from) refuses before the send.
+- **Never waived.** Only `passed` lets the send go ahead. `failed` and `unavailable` refuse, in a simulation too. So the shipped engine (no reader configuration) never sends, and path B, whose runner identity stays `unknown`, never sends.
+- **The refusal.**
+  - Nothing is sent: tests spy on the post and on the push.
+  - The attempt is recorded `refused` through the existing hash-linked `_after`, with first reason `pre_mutation_recheck_refused`, then `ar7_repository_settings:<status>` and the verdict's reasons.
+  - It is never `outcome_unknown`, and it sets no latch. Recovery is not required. A later `execute` is a new attempt, authorized and rechecked again; nothing retries on its own.
+  - Errors after the claim (an attempt already rechecked, an unsafe folder) release the writer claim and raise, as `same_source` does. The head stays `prepared_to_send`, and recovery closes it.
+- **Separate evidence.** Each recheck is kept once in `pre-mutation-rechecks/<attempt_id>.json`, beside, never inside, the authorization evidence in `source-evidence/`. The record holds the check, the verdict, the authorization digest it follows and the time. A second recheck of the same attempt is refused (`corpus_tree_mismatch: attempts`).
+- **Unchanged:**
+  - after a send, `outcome_unknown`, its latch and recovery;
+  - the STOP latch, the workspace lock, the budget reservation check in `_still_current` and the hash-linked attempt records;
+  - A7/B10 after-send verification, which stays audit and recovery and never makes a sent mutation unpublished.
+- **Not closed:**
+  - No read is atomic with the push (TOCTOU). A change after this read and before the mutation is not seen. The freshness guard bounds how old the read is when the post or push starts; time spent inside the transport call itself (connect, upload) is not bounded. Every verdict still names `rules_changed_between_the_send_recheck_and_the_push`.
+  - Bypass-list-only changes stay invisible to the read-only reader. A test shows such a change still passes, and names it.
+  - Repository-list completeness stays an assumption (#1077).
+- **Tests:**
+  - `test_forarbeider_ar7_pre_mutation_gate.py`, 22 cases through the real engine against AR7c-3's TLS fixture. They cover:
+    - a ruleset, deploy-key or runner-installation change after a passing authorization;
+    - a stale engine read, an altered report, a report for another attempt, an arbitrary nonce;
+    - another runner App, path B with and without its own reader pin;
+    - no reader pin, no approval pin, a missing reader key, GitHub unreachable;
+    - one new read per recheck, the kept record, and one recheck per attempt.
+  - `test_forarbeider_pre_mutation_execute.py`, 18 cases through `execute` with spies. They cover:
+    - exactly one recheck after `prepared_to_send` and before the post or push, for this attempt and transaction;
+    - no send after any refusal on either adapter;
+    - sealed evidence of a pass never reused;
+    - production never reaching the gate;
+    - an ambiguous send staying `outcome_unknown`.
+  - `test_forarbeider_pre_mutation_freshness.py`, through `execute` with a held engine clock: a delay in the record's durable write, in path A's payload, in the transport or the remote, and the exact boundary (`valid_until` sends, 1 µs past refuses). Spies count zero posts and pushes when stale.
+  - Earlier tests of other properties of a send ask for the `pre_mutation_recheck_passes` test double (`tests/unit/conftest.py`). It replaces only this gate, in the test that asks for it, with an unbounded pass; the freshness guard still runs, and its tests never ask for the double.
+- **Production blockers:** those of AR7c-5, without the "final checks still to wire" item. Path B can only send once an independently approved identity contract exists.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

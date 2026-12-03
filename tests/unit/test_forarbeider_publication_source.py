@@ -90,6 +90,9 @@ from tests.unit.test_forarbeider_quarantine_integration import (
 )
 from tests.unit.test_forarbeider_quarantine_source import authority_of, blocked, foreign_of
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 SOURCE = "ar7_quarantine_source"
 
 

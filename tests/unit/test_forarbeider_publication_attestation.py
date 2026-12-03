@@ -60,6 +60,9 @@ from tests.unit.forarbeider_publication_support import git
 from tests.unit.forarbeider_release_control_support import BOT
 from tests.unit.test_forarbeider_publication_stale_authorization import Adapters
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 CHECK = "ar6_release_manifest_signature"
 
 
