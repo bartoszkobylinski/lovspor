@@ -63,12 +63,13 @@ def test_package_cannot_reach_the_network() -> None:
 
 
 def test_only_the_trusted_recheck_imports_the_network_transport() -> None:
+    """The engine's recheck (AR7c-3) and the runner's own report reads (AR7c-7), nothing else."""
     importers = {
         path.name
         for path in PACKAGE.glob("*.py")
         if any(name.startswith("lovspor.forarbeider.github_transport") for name in _imports(path))
     }
-    assert importers == {"github_recheck.py"}
+    assert importers == {"github_recheck.py", "github_runner_report.py"}
 
 
 def test_no_existing_module_but_the_ops_mount_imports_the_package() -> None:

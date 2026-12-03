@@ -10,7 +10,8 @@ requirement passes only when all of these hold:
   has not expired;
 - **B**, the runner's report, is signed in
   :data:`~lovspor.forarbeider.policy_trust.RUNNER_IDENTITY_NAMESPACE` by a key
-  whose trust-root principal binds it to the pinned runner App. It holds
+  whose trust-root principal binds it to the pinned runner App and that holds
+  no other namespace (never also a bot key, #1129). The report holds
   exactly the reads of
   :func:`~lovspor.forarbeider.github_runner_identity_models.runner_reads`, each
   with the token type GitHub requires, and it was read after C was approved
@@ -66,6 +67,7 @@ from lovspor.forarbeider.github_runner_identity_models import (
 from lovspor.forarbeider.policy_trust import (
     RUNNER_IDENTITY_NAMESPACE,
     TRUST_DIRECTORY,
+    SignatureCheck,
     SignedBytes,
     TrustRoot,
     check_signature,
@@ -228,11 +230,25 @@ def _approved(
     wanted = (expectation.repository, expectation.repository_id, pin)
     if (approval.repository, approval.repository_id, approval.runner) != wanted:
         return _not("fail", "the owner approval names another runner or repository than the pin")
+    return approved_report(root, read, now)
+
+
+def approved_report(root: TrustRoot, read: RunnerRead, now: datetime) -> Requirement:
+    """B judged against C alone, for the runner and repository C names.
+
+    The engine calls it once C matches its pin. The runner calls the same
+    judgement on the report it has just signed, before it hands it over
+    (AR7c-7, :mod:`~lovspor.forarbeider.github_runner_report`); it never
+    replaces the engine's.
+    """
+    approval = read.approval
+    if approval is None:
+        return _not("unknown", f"no owner approval of the runner installation: {read.refused}")
     if not approval.approved_at <= now < approval.valid_until:
         return _not("unknown", f"the owner approval is not current (until {approval.valid_until})")
     if read.signed is None:
         return _not("unknown", "no runner report")
-    report = _signed(root, read.signed, pin)
+    report = _signed(root, read.signed, approval.runner)
     if isinstance(report, Requirement):
         return report
     if read.challenge is not None and report.nonce != read.challenge:
@@ -252,13 +268,23 @@ def _signed(
     check = check_signature(
         root, SignedBytes(signed.data, signed.signature), RUNNER_IDENTITY_NAMESPACE, report.ended_at
     )
+    refused = _signer_refusal(check, pin)
+    if refused is not None:
+        return refused
+    if report.runner != pin:
+        return _not("fail", "the runner report names another runner than the pin")
+    return report
+
+
+def _signer_refusal(check: SignatureCheck, pin: AppIdentity) -> Requirement | None:
+    """Why the signature is not the runner's own key's: unverified, unbound, or shared (#1129)."""
     if not check.verified or check.entry is None:
         return _not("unknown", f"runner report signature: {check.reason}")
     if bound_runner(check.entry.principal) != pin.app_id:
         return _not("unknown", "runner report signed by a key not bound to the runner App")
-    if report.runner != pin:
-        return _not("fail", "the runner report names another runner than the pin")
-    return report
+    if check.entry.namespaces != {RUNNER_IDENTITY_NAMESPACE}:
+        return _not("unknown", "runner report signed by a key that holds other namespaces")
+    return None
 
 
 def _reported(
