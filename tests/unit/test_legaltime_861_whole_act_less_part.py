@@ -21,7 +21,13 @@ from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.scopes import UNPLACED, Scope, _scopes_of
+from lovspor.legaltime.scopes import (
+    EXCEPTED_REST,
+    UNPLACED,
+    Scope,
+    _partial_scopes,
+    _scopes_of,
+)
 from tests.unit.test_legaltime_baseline import ACT, _act, _article, _decision
 
 STRL = "lov/2005-05-20-28"
@@ -202,16 +208,20 @@ def test_excepting_a_part_the_law_does_not_have_dates_nothing() -> None:
 
 
 @pytest.mark.parametrize(
-    "other",
-    ["Loven del III trer i kraft 1. desember 2024.", WHOLE],
+    ("other", "reason"),
+    [
+        (
+            "Loven del III trer i kraft 1. desember 2024.",
+            "partial decision names no part or section of the law",
+        ),
+        (WHOLE, "partial decision outside the grammar"),  # review round 2: two whole sentences
+    ],
 )
-def test_an_absent_excepted_part_is_not_rescued_by_another_scope(other: str) -> None:
+def test_an_absent_excepted_part_is_not_rescued_by_another_scope(other: str, reason: str) -> None:
     """Another sentence naming a real part never lets the whole-law date pass an absent part."""
     body = f"{WHOLE.replace('del V.', 'del IX.')} {other}"
     for op, timing in _timings(_law(), body).values():
-        assert (timing.status, timing.reason) == (
-            "unresolved", "partial decision names no part or section of the law",
-        ), op.instruction  # fmt: skip
+        assert (timing.status, timing.reason) == ("unresolved", reason), op.instruction
 
 
 @pytest.mark.parametrize("label", ["IVA", "IV A", "VI A", "V.", "V A"])
@@ -267,3 +277,46 @@ def test_the_act_s_own_commencement_is_not_placed_by_a_part_exception(label: str
     assert (commencement.default.status, commencement.default.reason) == (
         "unresolved", PART_UNPLACED,
     )  # fmt: skip
+
+
+# Review round 2 (2026-12-03): a remainder or a second whole sentence beside a part exception.
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "Loven for øvrig trer i kraft 1. januar 2025.",
+        "De andre bestemmelsene i loven trer i kraft 1. januar 2025.",
+    ],
+)
+def test_a_remainder_beside_a_part_exception_never_dates_the_excepted_part(rest: str) -> None:
+    """Whether "for øvrig" means the excepted part V or nothing at all, the decision does not
+    say (ADR-0020 D6: an ambiguous attribution stays unresolved). The other parts keep the date."""
+    found = _timings(_law(), body=f"{WHOLE} {rest}")
+    ((_, excepted),) = _in_part(found, "V")
+    assert (excepted.status, excepted.effective, excepted.reason) == (
+        "unresolved", None, EXCEPTED_REST,
+    )  # fmt: skip
+    for _, timing in [*_in_part(found, "I"), *_in_part(found, "III")]:
+        assert (timing.status, timing.effective) == ("dated", DAY)
+
+
+def test_a_remainder_beside_a_unit_exception_never_dates_the_excepted_unit() -> None:
+    """#1123's whole-law sentence excepting a unit is the same shape: "for øvrig" is unstated."""
+    whole = "Loven trer i kraft 1. desember 2024, med unntak av § 60."
+    found = _timings(_law(), body=f"{whole} Loven for øvrig trer i kraft 1. januar 2025.")
+    ((_, excepted),) = _in_part(found, "V")
+    assert (excepted.status, excepted.reason) == ("unresolved", EXCEPTED_REST)
+
+
+def test_two_whole_law_sentences_refuse_the_decision() -> None:
+    second = "Loven trer i kraft 1. januar 2025, med unntak av del III."
+    assert _scopes_of(second, OWN) is not None  # each sentence alone is read
+    assert _partial_scopes([WHOLE, second], OWN) is None
+    found = _timings(_law(), body=f"{WHOLE} {second}")
+    assert {(t.status, t.reason) for _, t in found.values()} == {
+        ("unresolved", "partial decision outside the grammar")
+    }
+
+
+def test_excepting_one_real_and_one_absent_part_dates_nothing() -> None:
+    found = _timings(_law(), body=WHOLE.replace("del V.", "del V og IX."))
+    assert {(t.status, t.effective) for _, t in found.values()} == {("unresolved", None)}
