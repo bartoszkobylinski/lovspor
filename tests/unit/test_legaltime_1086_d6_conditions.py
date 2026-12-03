@@ -11,7 +11,10 @@ from datetime import date
 
 import pytest
 
+from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
+from lovspor.legaltime.document import parse_document
+from lovspor.legaltime.run import decisions_for, events_for
 from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
@@ -256,3 +259,61 @@ def test_a_misnamed_item_unreads_the_decision_whichever_act_is_replayed(named, t
 def test_a_list_naming_an_act_the_replay_cannot_verify_is_unread(titles) -> None:
     """The pinned list's four names, all correct: only one title is ever known, so it is unread."""
     assert _reasons(f"{LIST} {REST}", LAW, titles) == {("unresolved", ORPHAN)}
+
+
+# Review round 5 (2026-12-03): beside a remainder, every scope must name what the law holds.
+UNKNOWN_BESIDE_REST = [
+    "Loven del I trer i kraft straks. Loven del VI trer i kraft 1. mars 2021.",
+    "Romertall I og VI trer i kraft straks.",
+    "Loven del I trer i kraft straks. Loven del II, endringene i lov 20. april 2001 nr. 13 om "
+    "erstatning fra staten for personskade § 99, trer i kraft 1. mars 2021.",
+    "Loven del I trer i kraft straks. Følgende endringer trer i kraft 1. mars 2021: Loven del II "
+    "lov 20. april 2001 nr. 13 om erstatning fra staten for personskade § 99.",
+]
+
+
+@pytest.mark.parametrize("titles", REPLAYS)
+@pytest.mark.parametrize("scopes", UNKNOWN_BESIDE_REST)
+def test_an_unknown_scope_beside_a_remainder_unreads_the_decision(scopes, titles) -> None:
+    """ADR-0020 D6: an unknown scope (part VI the law lacks, part II § 99 no operation holds)
+    stays unresolved, so the remainder must not date the rest, whatever act is replayed."""
+    assert _reasons(f"{scopes} {REST}", LAW, titles) == {("unresolved", ORPHAN)}
+
+
+def _single_act_evidence(body: str) -> Evidence:
+    """Straffeloven's own enacting title, and an amending law whose parts amend it alone."""
+    baseline = parse_document(
+        f'<html><body><header><dl><dd class="refid">{STRL}</dd><dd class="dateInForce">2015-10-01'
+        '</dd><dd class="dateOfPublication">2005-05-20 12:00</dd><dd class="title">Lov om straff '
+        "(straffeloven)</dd></dl></header><main></main></body></html>".encode(),
+        "lti/2005/nl-20050520-028.xml",
+    )
+    law = _law(
+        (PART_III, "§ 27 oppheves.", "§ 77 oppheves."),
+        part_i=(PART_III, "§ 84 oppheves."),
+        part_iv=(PART_III, "§ 12 oppheves."),
+        part_ii=(PART_III, "§ 1 oppheves."),
+    )
+    return Evidence(act=STRL, archives=(), baseline=baseline, amenders=(law,),
+                    decisions=(_decided(body),))  # fmt: skip
+
+
+def test_the_replay_s_own_title_dates_a_single_act_law_s_list() -> None:
+    """Through ``run.decisions_for`` (only the replayed act's title): a list naming straffeloven
+    for a law that amends straffeloven alone dates its items and the remainder."""
+    item = "Loven del I, endringene i straffeloven § 84, og del III, endringene i straffeloven § 27"
+    evidence = _single_act_evidence(f"{item}, trer i kraft straks. {REST}")
+    assert decisions_for(evidence).short_titles == {STRL: "straffeloven"}
+    found = {e.operation.address.section: e.timing for e in events_for(evidence)}
+    assert (found["§84"].status, found["§84"].effective) == ("dated", date(2020, 12, 4))
+    assert (found["§27"].status, found["§27"].effective) == ("dated", date(2020, 12, 4))
+    assert (found["§77"].status, found["§77"].effective) == ("dated", date(2021, 1, 1))
+
+
+def test_known_plain_scopes_beside_a_remainder_still_date() -> None:
+    states = _states(
+        f"Loven del I trer i kraft straks. Loven del III trer i kraft 1. mars 2021. {REST}"
+    )
+    assert states["§84"] == ("dated", date(2020, 12, 4), "")
+    assert states["§27"] == ("dated", date(2021, 3, 1), "")
+    assert states["§1"] == ("dated", date(2021, 1, 1), "")

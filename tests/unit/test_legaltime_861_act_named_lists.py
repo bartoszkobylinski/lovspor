@@ -79,6 +79,7 @@ def _law(
     part_iii: tuple[str, ...],
     part_i: tuple[str, ...] = (PART_I, *STRPL_LISTED),
     part_iv: tuple[str, ...] = (PART_IV, "§ 12 oppheves."),
+    part_ii: tuple[str, ...] = (PART_II, "§ 1 oppheves."),
 ) -> Document:
     xml = (
         '<html><body><header><dl><dd class="refid">lov/2020-12-04-135</dd>'
@@ -86,7 +87,7 @@ def _law(
         '<dd class="dateOfPublication">2020-12-04 15:00</dd>'
         '<dd class="title">Lov om endringer i straffeloven mv.</dd></dl></header><main>'
         + _section("I", *part_i)
-        + _section("II", PART_II, "§ 1 oppheves.")
+        + _section("II", *part_ii)
         + _section("III", *part_iii)
         + _section("IV", *part_iv)
         + _section("V", "Loven gjelder fra den tid Kongen bestemmer.")

@@ -80,6 +80,8 @@ On the pinned archive this refuses FOR-2020-12-04-2592 for every act. Part IV of
 
 Review round 4 (2026-12-03) closed the last per-act difference. The replay knows one short title, its own act's (`run.decisions_for` reads it from the replayed act's enacting member). So it cannot tell an item naming another act from a misnamed item. An act-named list therefore reads only when **every act the law amends** has a known title and every item binds and is held. Otherwise the decision is unread for every act alike. No new title source was added. In practice a multi-act list is unread in every replay, and a list reads only for a law whose operations all amend the replayed act.
 
+Review round 5 (2026-12-03) applies D6's "unknown scopes remain unresolved" to every scope beside a remainder, act-named or not. When a remainder (either wording) is present, every scope that names a part, or a section in a part, must name a part an operation sits in, and a section a readable operation of that part amends. Otherwise the decision is unread for the law, and the remainder dates nothing. Examples are `Loven del VI …` and `Romertall I og VI …` for a law without part VI, or `del II … § 99` where no operation holds § 99. This predates #1086, but the remainder is what made it date operations.
+
 Code: `scopes.py` (`_act_named_list`, `bind_names`, `short_title`, `Scope.act_name`), `commencement.py` (`Decisions.short_titles`, `_Decision.bind`), `run.py` (`decisions_for` passes the replayed act's short title). Tests: `tests/unit/test_legaltime_861_act_named_lists.py`, with the verbatim sentences of `sf-20201204-2592` and instructions of `nl-20201204-135`.
 
 ## 3. Before and after, every changed operation
