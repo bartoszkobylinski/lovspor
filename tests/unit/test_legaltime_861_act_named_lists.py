@@ -119,7 +119,10 @@ def test_without_the_act_s_own_short_title_the_item_stays_unbound() -> None:
 def test_a_list_that_names_a_different_act_for_the_part_dates_nothing() -> None:
     other = LIST.replace("endringene i straffeloven § 27", "endringene i straffeprosessloven § 27")
     found = _timings(_law((PART_III, "§ 27 oppheves.")), body=f"{other} {REST}")
-    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", UNPLACED)
+    # review round 3: part III amends straffeloven, whose title is known: the decision unreads
+    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", ORPHAN)
+    unknown = _timings(_law((PART_III, "§ 27 oppheves.")), body=f"{other} {REST}", titles={})
+    assert (unknown["§27"][1].status, unknown["§27"][1].reason) == ("unresolved", UNPLACED)
 
 
 def test_a_part_amending_two_acts_leaves_the_name_ambiguous() -> None:
@@ -224,7 +227,9 @@ def test_binding_needs_the_declared_name_and_a_single_act_in_the_part() -> None:
     scope = Scope(part="III", units=(Unit(section="§27"),), act_name="straffeloven",
                   when=date(2020, 12, 4), quote=LIST)  # fmt: skip
     assert bind_names([scope], operations, OWN)[0].act == STRL
-    assert bind_names([scope], operations, {STRL: "straffelova"})[0].act is None
+    # review round 3: the part amends an act its own title calls otherwise: the decision unreads
+    assert bind_names([scope], operations, {STRL: "straffelova"}) == []
+    assert bind_names([scope], operations, {})[0].act is None  # no title known: unbound
     # #1086: an item naming the act in a part with no operation unreads the decision
     assert bind_names([scope.model_copy(update={"part": "II"})], operations, OWN) == []
     plain = Scope(part="III", when=date(2020, 12, 4), quote=LIST)

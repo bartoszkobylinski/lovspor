@@ -438,16 +438,25 @@ def bind_names(
     must declare the name the item uses. Anything else leaves the item unbound, and an unbound
     item cannot be placed against any operation of its part. An item naming a part that holds
     no operation, whatever act it names, or naming a known act whose units its part does not
-    amend, states a scope the law cannot show: [], the decision unread (#1086).
+    amend, states a scope the law cannot show: [], the decision unread (#1086). So does an
+    item whose part amends a known act under another name than the item's.
     """
     named = {s.part for s in scopes if s.act_name}
     if not named <= {op.part.upper() for op in operations}:
+        return []
+    if any(_misnamed(s, operations, short_titles) for s in scopes if s.act_name):
         return []
     bound = [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
     known = set(short_titles.values())
     if any(s.act_name in known and not _held(s, operations) for s in bound):
         return []
     return bound
+
+
+def _misnamed(scope: Scope, operations: tuple[Operation, ...], titles: dict[str, str]) -> bool:
+    """The item's part amends an act whose own title declares a name other than the item's."""
+    acts = {op.act for op in operations if op.part.upper() == scope.part}
+    return any(act in titles and titles[act] != scope.act_name for act in acts if act)
 
 
 def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:

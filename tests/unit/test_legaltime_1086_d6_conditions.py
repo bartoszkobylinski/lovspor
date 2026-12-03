@@ -16,8 +16,11 @@ from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, UNPLACED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
     LISTED,
+    PART_I,
     PART_III,
     REST,
+    STRL,
+    STRPL,
     _decided,
     _law,
     _timings,
@@ -183,3 +186,25 @@ def test_a_reservation_word_in_the_date_slot_is_refused() -> None:
     """The only place an exception word fits the list's grammar is the month: it never dates."""
     sentence = "Loven del III, endringene i straffeloven § 27, trer i kraft 1. likevel 2021."
     assert _scopes_of(sentence, date(2020, 12, 4)) is None
+
+
+# Review round 3 (2026-12-03): the decision reads the same for every act the law amends.
+def _reasons(body: str, law, titles: dict[str, str]) -> set[tuple[str, str]]:
+    return {(t.status, t.reason) for _, (_, t) in _timings(law, body=body, titles=titles).items()}
+
+
+def test_an_item_misnaming_the_replayed_act_s_part_unreads_the_decision() -> None:
+    """Part I amends straffeprosessloven, the item calls it straffeloven: replayed as
+    straffeprosessloven, the remainder must not date § 96 in part III either."""
+    law = _law((PART_I, "§ 96 oppheves."), part_i=(PART_I, "§ 84 oppheves."))
+    body = f"Loven del I, endringene i straffeloven § 84, trer i kraft straks. {REST}"
+    assert _reasons(body, law, {STRPL: "straffeprosessloven"}) == {("unresolved", ORPHAN)}
+
+
+def test_an_item_naming_another_act_for_the_replayed_act_s_part_unreads_the_decision() -> None:
+    law = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves."))
+    body = (
+        "Loven del I, endringene i straffeprosessloven § 84, og del III, endringene i "
+        f"straffeprosesslova § 27, trer i kraft straks. {REST}"
+    )
+    assert _reasons(body, law, {STRL: "straffeloven"}) == {("unresolved", ORPHAN)}
