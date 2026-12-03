@@ -1,6 +1,6 @@
 """#1069, #1074: Besl. O. discovery records what each hint listing proposed, per Innst. O.
 
-For every saker listing it read, the discovery (`besl-o-discovery-3`) records one
+For every saker listing it read, the discovery (`besl-o-discovery-4`) records one
 proposal per distinct Innst. O. of the act's header: the cases whose `henvisning`
 names exactly that Innst. O. The order is deterministic: proposals in (session,
 number) order, the cases in each sorted and distinct, whatever the order or
@@ -70,7 +70,7 @@ def test_each_listing_carries_its_own_proposal_per_innst_o(
         "2001-2002": [{"innst_o": INNST_30, "sak_ids": [23063]}],
         "2000-2001": [{"innst_o": INNST_30, "sak_ids": []}],
     }
-    assert found["parser_version"] == BESL_O_DISCOVERY_PARSER_VERSION == "besl-o-discovery-3"
+    assert found["parser_version"] == BESL_O_DISCOVERY_PARSER_VERSION == "besl-o-discovery-4"
     assert found["outcome"] == "discovered"
 
 

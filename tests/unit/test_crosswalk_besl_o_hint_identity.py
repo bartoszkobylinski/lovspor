@@ -1,8 +1,9 @@
 """#1069, #1074: a decision_hint's parsed identity is what the listing proposed, per Innst. O.
 
 Each `decision_hint` evidence item names a saker listing of the decision session or
-the one before. Its `parsed_identity_sha256` (`besl-o-discovery-3`) is the hash of
-`{session_id, proposals}`: for each distinct Innst. O. of the act's header, the
+the one before. Its `parsed_identity_sha256` (`besl-o-discovery-4`) is the hash of
+`{session_id, innst_o_parser_version, proposals}`: for each distinct Innst. O. of the
+act's header (read by the named Innst. O. parser), the
 cases that listing's own `henvisning` items propose for it. Two listings that
 propose the same cases for different Innst. O. get different identities;
 reordering or repeating an item, or the order of the header's references, keeps
@@ -21,6 +22,7 @@ from lovspor.crosswalk.build import BuildOptions, build
 from lovspor.crosswalk.canonical import parse_records
 from lovspor.crosswalk.check import check, require_reproduced
 from lovspor.crosswalk.identity import besl_o_hint_identity, identity_sha256
+from lovspor.legislative_chain import INNST_O_PARSER_VERSION
 from tests.unit.crosswalk_besl_o_support import (
     ACTS,
     EXPECTED,
@@ -100,7 +102,10 @@ def _outcomes(records: dict[str, dict[str, Any]]) -> dict[str, tuple[object, ...
 
 def _identity(session: str, *proposals: tuple[dict[str, Any], list[int]]) -> str:
     found = [{"innst_o": innst, "sak_ids": sak_ids} for innst, sak_ids in proposals]
-    return identity_sha256({"session_id": session, "proposals": found})
+    version = INNST_O_PARSER_VERSION
+    return identity_sha256(
+        {"session_id": session, "innst_o_parser_version": version, "proposals": found}
+    )
 
 
 def test_listings_proposing_other_cases_get_other_hint_identities(
@@ -195,7 +200,7 @@ def test_the_hint_keeps_its_provenance_under_the_new_parser_version(
     hint = _hints(_records(cache)[ACT])["saker/2001-2002"]
     assert hint["source_url"] == f"{SAKER}2001-2002"
     assert hint["upstream_id"] == "saker/2001-2002"
-    assert hint["parser_version"] == "besl-o-discovery-3"
+    assert hint["parser_version"] == "besl-o-discovery-4"
     assert hint["capture_level"] == "raw_body_captured"
     assert len(hint["body_sha256"]) == 64 and hint["retrieved_at"]
     report = check(build(cache, BuildOptions(PRODUCER, besl_o=True)), cache=cache)
@@ -221,8 +226,9 @@ def test_the_identity_merges_a_repeated_innst_o_and_ignores_every_order() -> Non
         {"innst_o": INNST_30, "sak_ids": [23065]},
         {"innst_o": INNST_30, "sak_ids": [23063, 23065]},
     ]
-    assert besl_o_hint_identity("2001-2002", messy) == {
+    assert besl_o_hint_identity("2001-2002", messy, INNST_O_PARSER_VERSION) == {
         "session_id": "2001-2002",
+        "innst_o_parser_version": INNST_O_PARSER_VERSION,
         "proposals": [
             {"innst_o": INNST_30, "sak_ids": [23063, 23065]},
             {"innst_o": INNST_31, "sak_ids": [23064]},
@@ -235,7 +241,8 @@ def test_the_same_union_under_another_mapping_is_another_identity() -> None:
     swapped = [{"innst_o": INNST_30, "sak_ids": [2]}, {"innst_o": INNST_31, "sak_ids": [1]}]
     shared = [{"innst_o": INNST_30, "sak_ids": [1, 2]}, {"innst_o": INNST_31, "sak_ids": [1, 2]}]
     found = {
-        identity_sha256(besl_o_hint_identity("2001-2002", p)) for p in (straight, swapped, shared)
+        identity_sha256(besl_o_hint_identity("2001-2002", p, INNST_O_PARSER_VERSION))
+        for p in (straight, swapped, shared)
     }
     assert len(found) == 3
 
@@ -245,6 +252,7 @@ def test_the_same_innst_o_number_in_another_session_is_another_proposal() -> Non
     found = besl_o_hint_identity(
         "2001-2002",
         [{"innst_o": INNST_30, "sak_ids": [1]}, {"innst_o": earlier, "sak_ids": [2]}],
+        INNST_O_PARSER_VERSION,
     )
     assert found["proposals"] == [
         {"innst_o": earlier, "sak_ids": [2]},

@@ -19,7 +19,11 @@ from lovspor.crosswalk import capture as cap
 from lovspor.crosswalk import identity
 from lovspor.crosswalk.build import BuildOptions, build
 from lovspor.crosswalk.canonical import parse_records
-from lovspor.legislative_chain import CHAIN_PARSER_VERSION, ODELSTING_PARSER_VERSION
+from lovspor.legislative_chain import (
+    CHAIN_PARSER_VERSION,
+    INNST_O_PARSER_VERSION,
+    ODELSTING_PARSER_VERSION,
+)
 from lovspor.stortinget_besl_o import BESL_O_CASE_PARSER_VERSION, BESL_O_DISCOVERY_PARSER_VERSION
 from lovspor.stortinget_case_source import SAK_PARSER_VERSION
 from lovspor.stortinget_discovery import DISCOVERY_PARSER_VERSION
@@ -33,7 +37,9 @@ BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     ODELSTING_PARSER_VERSION: lambda: identity.besl_o_identity("LOV-x", []),
     SAK_PARSER_VERSION: lambda: identity.case_identity(1, "2001-2002", []),
     DISCOVERY_PARSER_VERSION: lambda: identity.publication_identity("2001-2002", []),
-    BESL_O_DISCOVERY_PARSER_VERSION: lambda: identity.besl_o_hint_identity("2001-2002", []),
+    BESL_O_DISCOVERY_PARSER_VERSION: lambda: identity.besl_o_hint_identity(
+        "2001-2002", [], INNST_O_PARSER_VERSION
+    ),
     BESL_O_CASE_PARSER_VERSION: lambda: identity.besl_o_case_identity(1, []),
 }
 

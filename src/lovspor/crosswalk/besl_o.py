@@ -11,8 +11,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lovspor.crosswalk.cache import Entry, Manifest, case_snapshot, latest, parsed_listing, parses
+from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.identity import besl_o_case_identity, besl_o_hint_identity, identity_sha256
-from lovspor.legislative_chain import INNST_O_PARSER_VERSION
 from lovspor.stortinget_besl_o import (
     BESL_O_CASE_PARSER_VERSION,
     BESL_O_DISCOVERY_PARSER_VERSION,
@@ -101,11 +101,24 @@ def _case_summary(snapshot: CaseSnapshot) -> Entry:
     }
 
 
+def innst_o_version(law: Entry) -> str:
+    """The parser that read the act's Innst. O.; refused when it never ran (F2).
+
+    A law record built without the research opt-in has no Innst. O. reading, and
+    discovery over it would report a `no_hint` that no parser established.
+    """
+    version = law.get("parser_versions", {}).get("lovtidend_innst_o")
+    if version is None or "innst_o" not in law.get("header", {}):
+        law_id = law.get("amending_lov_id")
+        raise CrosswalkError(f"{law_id}: its Innst. O. was not read (no Besl. O. opt-in)")
+    return str(version)
+
+
 def _base(cache: Path, manifest: Manifest, law: Entry, decision: LawDecision) -> Entry:
     return {
         "decision": asdict(decision),
         "innst_o": [asdict(i) for i in _innst(law)],
-        "innst_o_parser_version": INNST_O_PARSER_VERSION,
+        "innst_o_parser_version": innst_o_version(law),
         "listings": _listings(cache, manifest, law, decision),
         "parser_version": BESL_O_DISCOVERY_PARSER_VERSION,
     }
@@ -220,7 +233,7 @@ def besl_o_evidence(found: Entry | None, case_attested: bool) -> list[Entry]:
             "decision_hint",
             {**x, "parser_version": found["parser_version"]},
             f"saker/{x['key']}",
-            besl_o_hint_identity(x["key"], x["proposals"]),
+            besl_o_hint_identity(x["key"], x["proposals"], found["innst_o_parser_version"]),
         )
         for x in found["listings"]
         if x["error"] is None
