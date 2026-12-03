@@ -276,12 +276,16 @@ release step, and nothing here asks for publication.
 - **Build: `lovspor ops crosswalk build-research`.** Offline, from a `--besl-o`
   capture only; any other capture is refused ("this capture holds no Besl. O.
   sources"). Every record is `2.0.0-research` and `research_only`. The law
-  records are read with the Innst. O. opt-in: each act whose header cites a
-  single Besl. O. and no Lovvedtak names the Innst. O. parser that read it, also
+  records are read with the Innst. O. opt-in (`innst_o=True`): the header's
+  Innst. O. are read for every act whose header cites at least one Besl. O. and
+  no Lovvedtak, and such a record names the Innst. O. parser that read it, also
   when the header cites none, so a true `no_hint` is told apart from a header
-  that was never read. Discovery over a law record without that reading is
-  refused, never reported as `no_hint`. `lovspor ops crosswalk build` has no research
-  switch and its output is unchanged.
+  that was never read. Reading the header is not yet a chain: only an act whose
+  header cites exactly one Besl. O. gets a Besl. O. decision edge and a
+  discovery; one citing several is `ambiguous` and nothing is chosen. Discovery
+  over a law record without that reading is refused, never reported as
+  `no_hint`. `lovspor ops crosswalk build` has no research switch and its output
+  is unchanged.
 - **Chain.** One confirming case (its typed Besl. O. matches the header's
   session and number exactly, and its link, when present, agrees) gives
   `attested` with that `sak_id`. A contradicting case gives `contradicted`;

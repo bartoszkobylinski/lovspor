@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from lovspor.crosswalk import cache
-from lovspor.crosswalk.besl_o import besl_o_discovery, besl_o_evidence
+from lovspor.crosswalk.besl_o import besl_o_discovery, besl_o_evidence, innst_o_version
 from lovspor.crosswalk.build import BuildOptions, build
 from lovspor.crosswalk.cache import law_records, load_manifest
 from lovspor.crosswalk.errors import CrosswalkError
@@ -70,6 +70,32 @@ def test_a_discovery_over_a_record_built_without_the_opt_in_refuses(tmp_path: Pa
         law = _record(misc)
         with pytest.raises(CrosswalkError, match="Innst. O. was not read"):
             besl_o_discovery(tmp_path, {"stortinget": []}, law)
+
+
+def test_innst_o_without_the_parser_version_is_refused(tmp_path: Path) -> None:
+    law = _record(WITH_INNST, innst_o=True)
+    del law["parser_versions"]["lovtidend_innst_o"]
+    assert law["header"]["innst_o"]
+    with pytest.raises(CrosswalkError, match="Innst. O. was not read"):
+        innst_o_version(law)
+    with pytest.raises(CrosswalkError, match="Innst. O. was not read"):
+        besl_o_discovery(tmp_path, {"stortinget": []}, law)
+
+
+def test_the_parser_version_without_innst_o_is_refused(tmp_path: Path) -> None:
+    law = _record(WITH_INNST, innst_o=True)
+    del law["header"]["innst_o"]
+    assert law["parser_versions"]["lovtidend_innst_o"] == INNST_O_PARSER_VERSION
+    with pytest.raises(CrosswalkError, match="Innst. O. was not read"):
+        innst_o_version(law)
+    with pytest.raises(CrosswalkError, match="Innst. O. was not read"):
+        besl_o_discovery(tmp_path, {"stortinget": []}, law)
+
+
+def test_an_empty_innst_o_read_with_its_version_is_accepted() -> None:
+    law = _record(NO_INNST, innst_o=True)
+    assert law["header"]["innst_o"] == []
+    assert innst_o_version(law) == INNST_O_PARSER_VERSION
 
 
 def test_a_true_no_hint_still_resolves_to_no_hint(research_cache: Path) -> None:  # noqa: F811
