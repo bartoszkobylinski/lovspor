@@ -13,7 +13,9 @@ import pytest
 
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
+from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import parse_document
+from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.run import decisions_for, events_for
 from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
@@ -317,3 +319,23 @@ def test_known_plain_scopes_beside_a_remainder_still_date() -> None:
     assert states["§84"] == ("dated", date(2020, 12, 4), "")
     assert states["§27"] == ("dated", date(2021, 3, 1), "")
     assert states["§1"] == ("dated", date(2021, 1, 1), "")
+
+
+# Round 6, #1130 point 1 (owner decision 2026-12-03): a chapter scope beside a remainder.
+CHAPTER_REST = (
+    "Loven del III kapittel 9 trer i kraft 1. januar 2025. "
+    "Loven for øvrig trer i kraft 1. desember 2024."
+)
+
+
+@pytest.mark.parametrize("titles", REPLAYS)
+@pytest.mark.parametrize("chapter_of", [{}, {"§27": "kap9"}, {"§27": "kap3", "§77": "kap3"}])
+def test_a_chapter_scope_beside_a_remainder_unreads_the_decision(chapter_of, titles) -> None:
+    """Which chapter an operation sits in is the replayed act's own map, never the other acts':
+    beside a remainder the decision is unread, whatever the map says and whatever act replays."""
+    reading = interpret(LAW)
+    decisions = Decisions(
+        documents=(_decided(CHAPTER_REST),), chapter_of=chapter_of, short_titles=titles
+    )
+    timings = resolve_timings(LAW, reading.clauses, reading.operations, decisions)
+    assert {(t.status, t.reason) for t in timings.values()} == {("unresolved", ORPHAN)}
