@@ -19,7 +19,7 @@ import pytest
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.scopes import UNPLACED, Scope, _scopes_of, bind_names, short_title
+from lovspor.legaltime.scopes import ORPHAN, UNPLACED, Scope, _scopes_of, bind_names, short_title
 from lovspor.legaltime.units import Unit
 from tests.unit.test_legaltime_baseline import _decision
 
@@ -40,6 +40,12 @@ TITLE = (
 )
 PART_I = "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker gjøres følgende endringer:"
 PART_III = "I lov 20. mai 2005 nr. 28 om straff gjøres følgende endringer:"
+# Synthetic stand-ins for parts II and IV: every part the list names must hold an operation.
+PART_II = "I lov 20. april 2001 nr. 13 om erstatning fra staten for personskade gjøres følgende endringer:"  # noqa: E501
+PART_IV = (
+    "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet gjøres følgende endringer:"
+)
+LISTED = ("§ 67 oppheves.", "§ 332 oppheves.", "§ 337 oppheves.")  # the rest of the strl item
 OWN = {STRL: "straffeloven"}
 
 
@@ -57,7 +63,9 @@ def _law(
         '<dd class="dateOfPublication">2020-12-04 15:00</dd>'
         '<dd class="title">Lov om endringer i straffeloven mv.</dd></dl></header><main>'
         + _section("I", *part_i)
+        + _section("II", PART_II, "§ 1 oppheves.")
         + _section("III", *part_iii)
+        + _section("IV", PART_IV, "§ 12 oppheves.")
         + _section("V", "Loven gjelder fra den tid Kongen bestemmer.")
         + "</main></body></html>"
     )
@@ -92,7 +100,7 @@ def test_the_list_reads_one_scope_per_item_each_naming_its_act() -> None:
 
 
 def test_a_named_section_is_dated_by_the_item_and_the_rest_by_the_remainder() -> None:
-    found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.")))
+    found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *LISTED)))
     act, named = found["§27"]
     assert (act, named.status, named.effective) == (STRL, "dated", date(2020, 12, 4))
     assert named.proofs[-1].quote_sha256 == sha256(LIST.encode()).hexdigest()
@@ -118,7 +126,9 @@ def test_a_part_amending_two_acts_leaves_the_name_ambiguous() -> None:
     two = (PART_III, "§ 27 oppheves.", PART_I, "§ 96 oppheves.")
     found = _timings(_law(two))
     assert found["§27"][0] == STRL
-    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", UNPLACED)
+    # review round 2: the known act's item cannot bind, so the whole decision is unread
+    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", ORPHAN)
+    assert found["§96"][1].reason == ORPHAN
 
 
 def test_an_item_that_names_no_act_is_outside_the_grammar() -> None:
