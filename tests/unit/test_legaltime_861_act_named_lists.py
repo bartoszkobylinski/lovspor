@@ -19,7 +19,7 @@ import pytest
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.scopes import ORPHAN, UNPLACED, Scope, _scopes_of, bind_names, short_title
+from lovspor.legaltime.scopes import ORPHAN, Scope, _scopes_of, bind_names, short_title
 from lovspor.legaltime.units import Unit
 from tests.unit.test_legaltime_baseline import _decision
 
@@ -59,7 +59,15 @@ REAL_PART_IV = (
     "på grunn av reglene i straffeloven § 20 ikke kan dømmes til straff for en handling som "
     "kvalifiserer for registrering.",
 )
-OWN = {STRL: "straffeloven"}
+OWN = {STRL: "straffeloven"}  # what the replay of straffeloven knows (run.decisions_for)
+# Every amended act's own title: the engine reads a list only with all of them (review round 4).
+# The replay never supplies more than one, so these tests exercise the item mechanics alone.
+ALL = {
+    **OWN,
+    STRPL: "straffeprosessloven",
+    "lov/2001-04-20-13": "voldsoffererstatningsloven",
+    "lov/2010-05-28-16": "politiregisterloven",
+}
 
 
 def _section(label: str, *articles: str) -> str:
@@ -92,7 +100,7 @@ def _decided(body: str = f"{LIST} {REST}") -> Document:
                      "2020-12-04 15:30")  # fmt: skip
 
 
-def _timings(law: Document, body: str = f"{LIST} {REST}", titles: dict[str, str] = OWN) -> dict:
+def _timings(law: Document, body: str = f"{LIST} {REST}", titles: dict[str, str] = ALL) -> dict:
     reading = interpret(law)
     decisions = Decisions(documents=(_decided(body),), short_titles=titles)
     timings = resolve_timings(law, reading.clauses, reading.operations, decisions)
@@ -126,20 +134,18 @@ def test_a_named_section_is_dated_by_the_item_and_the_rest_by_the_remainder() ->
 
 
 def test_without_the_act_s_own_short_title_the_item_stays_unbound() -> None:
+    """Review round 4: an item no title verifies unreads the decision, not only its part."""
     found = _timings(_law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *LISTED)), titles={})
     for key in ("§27", "§77"):
-        assert (found[key][1].status, found[key][1].reason) == ("unresolved", UNPLACED)
+        assert (found[key][1].status, found[key][1].reason) == ("unresolved", ORPHAN)
 
 
 def test_a_list_that_names_a_different_act_for_the_part_dates_nothing() -> None:
     other = LIST.replace("endringene i straffeloven § 27", "endringene i straffeprosessloven § 27")
-    found = _timings(_law((PART_III, "§ 27 oppheves.", *LISTED)), body=f"{other} {REST}")
-    # review round 3: part III amends straffeloven, whose title is known: the decision unreads
-    assert (found["§27"][1].status, found["§27"][1].reason) == ("unresolved", ORPHAN)
-    unknown = _timings(
-        _law((PART_III, "§ 27 oppheves.", *LISTED)), body=f"{other} {REST}", titles={}
-    )
-    assert (unknown["§27"][1].status, unknown["§27"][1].reason) == ("unresolved", UNPLACED)
+    # review round 4: the same unread decision, whatever titles the replay holds
+    for titles in (ALL, OWN, {STRPL: "straffeprosessloven"}, {}):
+        found = _timings(_law((PART_III, "§ 27 oppheves.", *LISTED)), f"{other} {REST}", titles)
+        assert {(t.status, t.reason) for _, t in found.values()} == {("unresolved", ORPHAN)}
 
 
 def test_a_part_amending_two_acts_leaves_the_name_ambiguous() -> None:
@@ -243,12 +249,14 @@ def test_binding_needs_the_declared_name_and_a_single_act_in_the_part() -> None:
     operations = interpret(law).operations
     scope = Scope(part="III", units=(Unit(section="§27"),), act_name="straffeloven",
                   when=date(2020, 12, 4), quote=LIST)  # fmt: skip
-    assert bind_names([scope], operations, OWN)[0].act == STRL
+    assert bind_names([scope], operations, ALL)[0].act == STRL
     # review round 3: the part amends an act its own title calls otherwise: the decision unreads
-    assert bind_names([scope], operations, {STRL: "straffelova"}) == []
-    assert bind_names([scope], operations, {})[0].act is None  # no title known: unbound
+    assert bind_names([scope], operations, {**ALL, STRL: "straffelova"}) == []
+    # review round 4: any amended act without a known title, and the decision unreads
+    assert bind_names([scope], operations, OWN) == []
+    assert bind_names([scope], operations, {}) == []
     # #1086: an item naming the act in a part with no operation unreads the decision
-    assert bind_names([scope.model_copy(update={"part": "II"})], operations, OWN) == []
+    assert bind_names([scope.model_copy(update={"part": "II"})], operations, ALL) == []
     plain = Scope(part="III", when=date(2020, 12, 4), quote=LIST)
     assert bind_names([plain], operations, OWN) == [plain]
     assert {op.act for op in operations if op.part == "I"} == {STRPL}

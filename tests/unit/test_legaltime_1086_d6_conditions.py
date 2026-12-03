@@ -12,7 +12,7 @@ from datetime import date
 import pytest
 
 from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
-from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, UNPLACED, _scopes_of
+from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
     LISTED,
@@ -38,11 +38,12 @@ def _states(body: str, law=LAW) -> dict[str, tuple[str, date | None, str]]:
 
 
 def test_the_pinned_shape_dates_the_item_and_the_remainder() -> None:
-    """Every part readable (synthetic part IV): the item dates § 27, the remainder § 77."""
+    """Every part readable (synthetic part IV) and every amended act's title known: the items
+    date § 27 and § 84, the remainder § 77. The replay never knows more than one title."""
     states = _states(f"{LIST} {REST}")
     assert states["§27"] == ("dated", date(2020, 12, 4), "")
     assert states["§77"] == ("dated", date(2021, 1, 1), "")
-    assert states["§84"] == ("unresolved", None, UNPLACED)  # straffeprosessloven: not bound
+    assert states["§84"] == ("dated", date(2020, 12, 4), "")  # straffeprosessloven's item
 
 
 @pytest.mark.parametrize("titles", [{STRL: "straffeloven"}, {STRPL: "straffeprosessloven"}, {}])
@@ -126,7 +127,7 @@ def test_an_unattributed_operation_in_a_named_part_is_never_dated() -> None:
     assert states["§27"] == ("unresolved", None, ORPHAN)
     assert states["§77"] == ("unresolved", None, ORPHAN)
     unbound = _timings(_law(("§ 27 oppheves.", "§ 77 oppheves.", *LISTED)), titles={})
-    assert {t.reason for key, (_, t) in unbound.items() if key in {"§27", "§77"}} == {UNPLACED}
+    assert {t.reason for key, (_, t) in unbound.items() if key in {"§27", "§77"}} == {ORPHAN}
 
 
 def test_the_older_remainder_wording_dates_an_attributed_operation() -> None:
@@ -186,10 +187,11 @@ def test_an_unattributed_operation_never_takes_the_remainder_date() -> None:
     """Part I has no intro naming an act: its § 84 is not the remainder's, whatever the item."""
     law = _law((PART_III, "§ 27 oppheves."), part_i=("§ 84 oppheves.",))
     item = "Loven del III, endringene i straffeloven § 27, trer i kraft straks."
-    for body in (f"{item} {REST}", f"Loven del III trer i kraft straks. {REST}"):
-        states = _states(body, law=law)
-        assert states["§27"] == ("dated", date(2020, 12, 4), "")
-        assert states["§84"] == ("unresolved", None, UNATTRIBUTED)
+    states = _states(f"Loven del III trer i kraft straks. {REST}", law=law)
+    assert states["§27"] == ("dated", date(2020, 12, 4), "")
+    assert states["§84"] == ("unresolved", None, UNATTRIBUTED)
+    # review round 4: an act-named list cannot verify an act it cannot name: nothing reads
+    assert set(_states(f"{item} {REST}", law=law).values()) == {("unresolved", None, ORPHAN)}
 
 
 def test_an_unknown_part_unreads_the_decision_whichever_act_it_names() -> None:
@@ -234,3 +236,23 @@ def test_an_item_naming_another_act_for_the_replayed_act_s_part_unreads_the_deci
         f"straffeprosesslova § 27, trer i kraft straks. {REST}"
     )
     assert _reasons(body, law, {STRL: "straffeloven"}) == {("unresolved", ORPHAN)}
+
+
+# Review round 4 (2026-12-03): the replay knows one title, its own act's (run.decisions_for), so an
+# item naming any other act cannot be verified: the decision is unread for every act alike.
+REPLAYS = [{STRL: "straffeloven"}, {STRPL: "straffeprosessloven"}, {}]
+
+
+@pytest.mark.parametrize("titles", REPLAYS)
+@pytest.mark.parametrize("named", ["endringene i straffeprosessloven", "endringene i straffeloven"])
+def test_a_misnamed_item_unreads_the_decision_whichever_act_is_replayed(named, titles) -> None:
+    """``fooloven`` for part I (straffeprosessloven) or for part III (straffeloven): no replay can
+    tell a misnamed act from an act whose title it does not hold, so none reads the list."""
+    body = LIST.replace(named, "endringene i fooloven") + f" {REST}"
+    assert _reasons(body, LAW, titles) == {("unresolved", ORPHAN)}
+
+
+@pytest.mark.parametrize("titles", REPLAYS)
+def test_a_list_naming_an_act_the_replay_cannot_verify_is_unread(titles) -> None:
+    """The pinned list's four names, all correct: only one title is ever known, so it is unread."""
+    assert _reasons(f"{LIST} {REST}", LAW, titles) == {("unresolved", ORPHAN)}
