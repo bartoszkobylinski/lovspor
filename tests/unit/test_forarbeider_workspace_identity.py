@@ -60,6 +60,9 @@ from tests.unit.forarbeider_execution_support import (
     record_cancel,
 )
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 IDENTITY = "workspace-identity.json"
 LEGACY = "workspace"
 

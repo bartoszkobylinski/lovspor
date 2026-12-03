@@ -108,19 +108,30 @@ def _reasons(verdict: SignedProtectionVerdict) -> tuple[str, ...]:
 
 def repository_settings(offer: ProtectionOffer | None, claim: SettingsClaim) -> AuthorizationCheck:
     """The ``ar7_repository_settings`` check for one attempt, from the engine's recheck alone."""
+    return judged(offer, claim)[0]
+
+
+def judged(
+    offer: ProtectionOffer | None, claim: SettingsClaim
+) -> tuple[AuthorizationCheck, SignedProtectionVerdict | None]:
+    """The check and the verdict it rests on; ``None`` when nothing was read.
+
+    Every call is a new read by the engine: AR7c-6 calls it again immediately
+    before the mutation and never reuses the authorization's verdict.
+    """
     if offer is None:
-        return _check("unavailable", PENDING_REASON)
+        return _check("unavailable", PENDING_REASON), None
     try:
         unbound = _unbound(claim.settings)
         if unbound is not None:
-            return _check("failed", unbound)
+            return _check("failed", unbound), None
         challenge = runner_challenge(claim.attempt_id, claim.transaction_id)
         verdict = github_recheck.recheck(
             offer.evidence, offer.anchor, offer.runner_report, challenge
         )
     except ForarbeiderRefusedError as error:
-        return _check("unavailable", f"ar7_reader: {error.detail}")
-    return _of(verdict, claim.settings)
+        return _check("unavailable", f"ar7_reader: {error.detail}"), None
+    return _of(verdict, claim.settings), verdict
 
 
 def _of(verdict: SignedProtectionVerdict, settings: PublicationSettings) -> AuthorizationCheck:

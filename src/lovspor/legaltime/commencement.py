@@ -27,10 +27,12 @@ from lovspor.legaltime.scopes import (
     _ROMAN,
     _SEC,
     _STRAKS,
+    ORPHAN,
     _named_in,
     _part_labels,
     _partial_scopes,
     _scopes_for,
+    bind_names,
 )
 from lovspor.legaltime.text import (
     act_refid,
@@ -125,8 +127,7 @@ _NAMES_UNIT = re.compile(
 _LEADING_CONDITION = re.compile(
     r"^(?:Er|Dersom|Hvis|Når|Fra\s+den\s+tid|Frå\s+den\s+tid)\b[^,]*,\s*", re.I
 )
-# ``tek § 3 til å gjelde``
-_SPLIT_VERB = re.compile(r"\b(?:tek|tar)\s.+?\btil\s+å\s+gjelde\b", re.I)
+_SPLIT_VERB = re.compile(r"\b(?:tek|tar)\s.+?\btil\s+å\s+gjelde\b", re.I)  # "tek § 3 til å gjelde"
 _REFERENCE = re.compile(
     r"\b(?:etter\s+at|når|før|innen|fra\s+det\s+tidspunkt(?:et)?|på\s+det\s+tidspunkt(?:et)?|frå\s+det\s+tidspunktet)"
     r"\s+(?:denne\s+)?(?:loven|lova|lov|lovendringen|lovendringa|lovendringene|endringsloven|endringslova)"
@@ -146,6 +147,7 @@ class Decisions(Frozen):
     chapter_of: dict[str, str] = Field(default_factory=dict)  # section key → chapter of the act
     host_acts: tuple[Document, ...] = ()  # #893: nested-amendment hosts' enacting announcements
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, kept apart
+    short_titles: dict[str, str] = Field(default_factory=dict)  # #861: act → its own short title
 
 
 DecisionsLike = tuple[Document, ...] | Decisions
@@ -209,12 +211,9 @@ def _known_from(document: Document) -> date | None:
 def _dated(document: Document, when: date, quote: str) -> Timing:
     known = _known_from(document)
     return Timing(
-        status="dated",
-        effective=when,
-        known_from=known,
-        retroactive=known is not None and when < known,
-        proofs=(_proof(document, quote),),
-    )
+        status="dated", effective=when, known_from=known,
+        retroactive=known is not None and when < known, proofs=(_proof(document, quote),),
+    )  # fmt: skip
 
 
 def _pending(document: Document, quote: str) -> Timing:
@@ -415,10 +414,8 @@ def is_decision_for(document: Document, law_refid: str) -> bool:
         return False
     if act_refid(title) == law_refid:
         return True
-    return any(
-        block_title is not None and act_refid(block_title) == law_refid
-        for block_title, _ in _blocks(document)
-    )
+    return any(block_title is not None and act_refid(block_title) == law_refid
+               for block_title, _ in _blocks(document))  # fmt: skip
 
 
 def _statements(node: Node) -> list[str]:
@@ -548,11 +545,8 @@ class _Decision:
         block = _block_for(decision, law.header.refid)
         scopes = _partial_scopes(list(block.sentences), _own_date(decision)) if block else None
         # A block is partial when its title says so, or when every sentence it has is a scope.
-        self.partial = block is not None and (
-            bool(_PARTIAL_TITLE.match(self.title))
-            or bool(_PARTIAL_TITLE.match(block.title))
-            or bool(scopes)
-        )
+        self.partial = block is not None and (bool(_PARTIAL_TITLE.match(self.title))
+            or bool(_PARTIAL_TITLE.match(block.title)) or bool(scopes))  # fmt: skip
         self.scopes = scopes if self.partial else None
         raw = decision.header.date_in_force
         self.conditional = not self.partial and bool(_CONDITIONAL.match(raw))
@@ -601,6 +595,11 @@ class _Decision:
         if self.full_date is None:
             return "full decision without a readable date"
         return None
+
+    def bind(self, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> None:
+        if self.scopes and self.unreadable is None:
+            self.scopes = bind_names(self.scopes, operations, short_titles)
+            self.unreadable = None if self.scopes else ORPHAN
 
     def answer(self, op: Operation) -> tuple[date | None, str] | str:
         """(date, quote) for the operation; (None, title) when not reached; a reason on conflict."""
@@ -662,6 +661,7 @@ def resolve_timings(
     """Every operation's timing from the law, its clause, and the decisions citing it."""
     timings = clause_timings(law, clauses, operations)
     for read in _citing(law, decisions):
+        read.bind(operations, _decisions(decisions).short_titles)
         _apply_decision(read, operations, timings, law.header.refid)
     return timings
 

@@ -105,18 +105,22 @@ def _checked_path(path: str) -> str:
     return path
 
 
-def read_private_key(location: str) -> bytes:
-    """The reader App's PEM key from the engine host: a regular file only its owner reads."""
+def read_private_key(location: str, app: str = "reader") -> bytes:
+    """An App's PEM key from its host: a regular file only its owner reads.
+
+    ``app`` names whose key it is in a refusal (the reader's on the engine
+    host, the runner's on the runner); it changes nothing else.
+    """
     path = Path(location)
     try:
         info = path.lstat()
     except OSError as error:
-        raise TransportRefused("reader private key not readable") from error
+        raise TransportRefused(f"{app} private key not readable") from error
     if not path.is_file() or path.is_symlink() or info.st_mode & 0o077:
-        raise TransportRefused("reader private key is not a private regular file")
+        raise TransportRefused(f"{app} private key is not a private regular file")
     data = path.read_bytes()[: MAX_KEY_BYTES + 1]
     if len(data) > MAX_KEY_BYTES or b"PRIVATE KEY-----" not in data:
-        raise TransportRefused("reader private key is not a PEM private key")
+        raise TransportRefused(f"{app} private key is not a PEM private key")
     return data
 
 
@@ -130,16 +134,21 @@ def _granted(grant: dict[str, Any], repository_id: int) -> str:
     return str(grant["token"])
 
 
-class GitHubReader:
-    """One recheck's read: a JWT, a down-scoped token, then GETs, all over verified TLS."""
+class AppClient:
+    """One App's requests: its RS256 JWT, then requests over verified TLS, checked as above.
 
-    def __init__(self, config: ReaderConfig, clock: Callable[[], datetime], key: bytes) -> None:
-        self._config, self._clock, self._key = config, clock, key
+    It builds no URL a caller names: subclasses decide which paths they request.
+    """
+
+    _AGENT: str = "lovspor-forarbeider"
+
+    def __init__(self, app_id: int, clock: Callable[[], datetime], key: bytes) -> None:
+        self._app_id, self._clock, self._key = app_id, clock, key
         self._token: str | None = None
 
     def _jwt(self) -> str:
         now = int(self._clock().timestamp())
-        claims = {"iat": now - 30, "exp": now + 300, "iss": str(self._config.reader.app_id)}
+        claims = {"iat": now - 30, "exp": now + 300, "iss": str(self._app_id)}
         return jwt.encode(claims, self._key, algorithm="RS256")
 
     def _request(
@@ -148,7 +157,7 @@ class GitHubReader:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": API_VERSION,
-            "User-Agent": "lovspor-forarbeider-recheck",
+            "User-Agent": self._AGENT,
             "Authorization": authorization,
         }
         body = None if payload is None else json.dumps(payload).encode()
@@ -194,6 +203,16 @@ class GitHubReader:
         sent = sent if sent.tzinfo is not None else sent.replace(tzinfo=UTC)
         if abs(sent - self._clock()) > timedelta(seconds=MAX_SKEW_SECONDS):
             raise TransportRefused(f"{path}: response dated {date}, not now")
+
+
+class GitHubReader(AppClient):
+    """One recheck's read: a JWT, a down-scoped token, then GETs, all over verified TLS."""
+
+    _AGENT = "lovspor-forarbeider-recheck"
+
+    def __init__(self, config: ReaderConfig, clock: Callable[[], datetime], key: bytes) -> None:
+        super().__init__(config.reader.app_id, clock, key)
+        self._config = config
 
     def mint(self) -> dict[str, Any]:
         """A token down-scoped to the reader scope on the one repository; its grant, tokenless."""

@@ -70,6 +70,9 @@ from tests.unit.forarbeider_authorization_support import (
 from tests.unit.forarbeider_execution_support import APP, NOW, KeySigner, make_rig
 from tests.unit.forarbeider_release_control_support import control, operation, signed_by
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 REPOSITORY = "bartoszkobylinski/lovverk-forarbeider"
 TID = "1" * 64
 WITNESS = "test-witness"

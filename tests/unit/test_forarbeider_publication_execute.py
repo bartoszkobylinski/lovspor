@@ -70,6 +70,9 @@ from tests.unit.forarbeider_execution_support import (
 from tests.unit.forarbeider_publication_support import commit_files, git
 from tests.unit.forarbeider_release_control_support import BOT, OWNER, policy, policy_bytes
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 
 @pytest.fixture
 def rig_a(tmp_path: Path) -> Rig:

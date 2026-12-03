@@ -77,6 +77,9 @@ from tests.unit.forarbeider_execution_support import (
 )
 from tests.unit.forarbeider_release_control_support import BOT
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 ONE = BudgetUsage(documents=1, files=1, bytes=1, commits=1)
 
 

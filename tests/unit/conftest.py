@@ -5,10 +5,12 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 
-from lovspor.forarbeider import policy_trust, witness_log_registry
+from lovspor.forarbeider import policy_trust, publication_execute, witness_log_registry
+from lovspor.forarbeider.publication_pre_mutation import Gate
 
 NARROW_CONSOLE_COLUMNS = "20"
 
@@ -94,3 +96,29 @@ def live_child() -> Iterator[subprocess.Popen[bytes]]:
     finally:
         child.kill()
         child.wait()
+
+
+@pytest.fixture
+def pre_mutation_recheck_passes() -> Iterator[None]:
+    """AR7c-6 test double: the engine's recheck just before A6/B9 answers ``passed``.
+
+    For tests of *other* properties of a send (ledger, recovery, writer slot,
+    source binding, attestation, ...) that need a mutation to happen at all.
+    Since AR7c-6 nothing is sent without a verified engine read, which the
+    sandbox rigs cannot give (path B never can). This replaces only the
+    pre-mutation gate, in the test that asks for it; authorization is
+    untouched, and production code offers no way to supply a result.
+
+    Its pass has no time bound, so these tests never meet the guard that
+    refuses a read expired before the send (the guard itself still runs).
+    That guard is ``test_forarbeider_pre_mutation_freshness``, which never asks
+    for this double.
+
+    What the real recheck refuses is ``test_forarbeider_ar7_pre_mutation_gate``;
+    where it runs and that nothing is sent after a refusal is
+    ``test_forarbeider_pre_mutation_execute``.
+    """
+    unbounded = Gate((), datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UTC))
+    with pytest.MonkeyPatch.context() as patch:  # its own: a test's ``monkeypatch.undo`` keeps it
+        patch.setattr(publication_execute, "recheck_attempt", lambda *_: unbounded)
+        yield

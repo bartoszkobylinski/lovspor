@@ -235,8 +235,11 @@ def _part_only(scope: Scope) -> bool:
     section of that part, and no unit of the act. Whose part — the act's own or the amending
     law's — the sentence does not say, so the fold cannot place it on any unit. ``Scope._one_kind``
     keeps a part apart from ``whole``, ``remainder`` and ``own_sections``; only ``units`` can
-    narrow it."""
-    return scope.part is not None and not scope.units
+    narrow it. A whole scope less parts (#861) names parts the same way: whose, it does not say.
+    An act-named item (#1086) narrows its part to another act's sections, which no unit of the
+    act being commenced holds."""
+    named = scope.act_name is not None or bool(scope.excluded_parts)
+    return named or (scope.part is not None and not scope.units)
 
 
 class _Fold:

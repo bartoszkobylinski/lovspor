@@ -12,22 +12,20 @@ immediately before sending; a caller cannot hand it a decision:
 3. :func:`~lovspor.forarbeider.publication_authorize.authorize` runs every check now.
    ``denied`` is recorded and returned; a STOP, a revocation or an unknown
    outcome sets the persistent stop latch.
-4. :func:`publish_authorized` requires the authorizing verifier's seal, the
-   ``simulation_only`` decision, this transaction and attempt and a fresh
-   check time; re-reads, under the lock, the STOP state the evidence was
-   issued against (latch, latch transitions, owner control records, the
-   witness), so sealed evidence never outlives a later STOP (AR5b);
-   claims the workspace identity's one writer slot at the witness (AR5d-1,
-   :mod:`~lovspor.forarbeider.workspace_writer`), so a copy of the workspace
-   never sends as a second writer; records ``prepared_to_send`` durably
-   **before** the mutation; proves the claim still current; sends once;
-   records ``published``, ``refused`` or ``outcome_unknown``; and releases
-   the claim.
+4. :func:`publish_authorized` requires the authorizing verifier's seal, the ``simulation_only``
+   decision, this transaction and attempt and a fresh check time; re-reads, under the lock, the
+   STOP state the evidence was issued against (latch, latch transitions, owner control records, the
+   witness), so sealed evidence never outlives a later STOP (AR5b); claims the workspace identity's
+   one writer slot at the witness (AR5d-1, :mod:`~lovspor.forarbeider.workspace_writer`), so a copy
+   of the workspace never sends as a second writer; records ``prepared_to_send`` durably **before**
+   the mutation; proves the claim still current; reads GitHub again, never waived (AR7c-6,
+   :mod:`.publication_pre_mutation`); sends once, only while that read is fresh; records
+   ``published``, ``refused`` or ``outcome_unknown``; and releases the claim.
 
 **Production is disabled.** :class:`Production` carries no transport, no
 remote and no signer: its authorization is always denied (every AR5-AR7 check
 is unavailable) and nothing can be sent. A :class:`Simulation` waives the
-AR1, FC7b and AR5-AR7 checks, so its label is no boundary: it sends only
+AR1, FC7b and AR5-AR7 checks (not AR7c-6's), so its label is no boundary: it sends only
 through :mod:`~lovspor.forarbeider.publication_sandbox` adapters, proved before
 authorization, before ``prepared_to_send`` is recorded and again right before
 the mutation. Path A: exactly the in-memory
@@ -77,6 +75,7 @@ from lovspor.forarbeider.publication_execution_models import (
     AttemptRecord,
     AttemptState,
     AuthorizationEvidence,
+    evidence_digest,
 )
 from lovspor.forarbeider.publication_ledger import BudgetLedger
 from lovspor.forarbeider.publication_manifest_signature import (
@@ -85,6 +84,7 @@ from lovspor.forarbeider.publication_manifest_signature import (
     verify_proposed,
 )
 from lovspor.forarbeider.publication_path_b import Signer
+from lovspor.forarbeider.publication_pre_mutation import Gate, recheck_attempt, unsent_if_expired
 from lovspor.forarbeider.publication_quarantine import (
     QuarantineClaim,
     WitnessedSource,
@@ -151,10 +151,6 @@ class _Step(NamedTuple):
 
 def _not_eligible(detail: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.RELEASE_NOT_ELIGIBLE, detail)
-
-
-def evidence_digest(evidence: AuthorizationEvidence) -> str:
-    return sha256(canonical_text(evidence).encode()).hexdigest()
 
 
 def attempt_id_of(transaction_id: str, sequence: int) -> str:
@@ -521,16 +517,19 @@ def _sent_held(
     environment: Simulation,
     held: tuple[AuthorizationEvidence, bytes, WriterEvent],
 ) -> tuple[publication_path_a.Sent | publication_path_b.Sent, tuple[str, ...]]:
-    """AR7b-2: the final check, the send, and the source proved again, the log held still."""
+    """AR7b-2/AR7c-6: the final checks, GitHub read last, the send, the source proved again."""
     evidence, signature, claim = held
     with ExitStack() as still:
         try:
             still.enter_context(log_held(request.source_log))
             same_source(request, evidence, environment.clock())
+            gate = recheck_attempt(request, evidence, environment.clock())
         except ForarbeiderRefusedError:
             workspace_writer.release(request, claim, environment.clock())
             raise
-        sent = _send(request, environment, (evidence, signature))
+        if gate.refused:
+            return publication_path_a.Sent("refused", None, gate.refused), ()
+        sent = _send(request, environment, (evidence, signature, gate))
         unproven = unproven_at_send(lambda: same_source(request, evidence, environment.clock()))
     return sent, unproven
 
@@ -679,10 +678,10 @@ def _after(
 def _send(
     request: ExecutionRequest,
     environment: Simulation,
-    sealed: tuple[AuthorizationEvidence, bytes],
+    sealed: tuple[AuthorizationEvidence, bytes, Gate],
 ) -> publication_path_a.Sent | publication_path_b.Sent:
-    """Send once; ``sealed`` is the evidence and the manifest signature it sealed (AR6b)."""
-    evidence, signature = sealed
+    """Send once, only while the recheck's read is fresh; ``sealed`` adds the signature (AR6b)."""
+    evidence, signature, gate = sealed
     if evidence.path == "A":
         if environment.transport is None:
             raise _not_eligible("adapter")
@@ -690,8 +689,11 @@ def _send(
         payload = publication_path_a.payload_of(
             request.inputs.transaction, _files(request), request.inputs.settings, signature
         )
-        return publication_path_a.send(transport, payload, request.inputs.settings)
+        return unsent_if_expired(gate) or publication_path_a.send(
+            transport, payload, request.inputs.settings
+        )
     if environment.remote is None or evidence.local_commit is None:
         raise _not_eligible("adapter")
     bare = publication_sandbox.verified_remote(environment.remote)
-    return publication_path_b.push(request.clone, bare, evidence.local_commit, environment.clock())
+    commit, at = evidence.local_commit, environment.clock()
+    return unsent_if_expired(gate) or publication_path_b.push(request.clone, bare, commit, at)
