@@ -2066,7 +2066,7 @@ Remaining gaps, classified:
   - `test_forarbeider_publication_execute.py` adds three through `authorize` and `execute`.
 - **Production blockers** (unchanged by AR7c-5):
   - **Owner acts:** the reader App and `trust/github-reader` with its pin; the runner's identity key and its `runner-app-<id>` trust-root entry; a reviewed `trust/runner-installation` with its pin.
-  - **Runner:** it learns to produce the report for the attempt's challenge. *(The producer is AR7c-7, below; calling it from the runner is still to wire.)*
+  - **Runner:** it learns to produce the report for the attempt's challenge. *(The producer is AR7c-7 and `execute` calls it since AR7c-8, both below; no production runner exists.)*
   - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired. *(Wired by AR7c-6, below.)*
   - **Other gates:** `ar1_gate_verdict`, FC7b's blockers, the AR5 anchors and `ar7_quarantine_source` in production.
   - **Path B:** it stays `unknown`, because its publisher is not a GitHub App.
@@ -2162,7 +2162,43 @@ Remaining gaps, classified:
 - **Unchanged:** AR7c-6's freshness guard and refusal semantics, the append-only attempt and evidence records, the STOP latch and recovery, the TOCTOU limits, and `production_execution_disabled`.
 - **Production blockers:**
   - the owner acts in the provisioning document;
-  - a reviewed change that calls the producer from the publication runner;
+  - a reviewed change that calls the producer from the publication runner *(AR7c-8, below, in simulation)*;
+  - the other gates AR7c-5 lists;
+  - path B's own identity contract.
+
+**AR7c-8 status: `execute` makes the runner's report for the attempt it runs (#1071, #738).** Simulation only. `Production` carries no runner credentials, no workflow or command runs `execute`, and production stays denied.
+
+- **What was missing.** Nothing on the publication path called AR7c-7's `produce_report`. An attempt's `ProtectionOffer` held only what its caller put there, and the attempt id is derived inside `execute`, under the workspace lock, so a runner could not reliably answer the challenge of the attempt that would run. RED on `cbe0bfca` (main after #1131, with the tests and the unwired module): 20 of 25 integration tests fail with `Simulation.__new__() got an unexpected keyword argument 'runner'`.
+- **The real entry point.** `publication_execute.execute(request, environment)` is the only way to send. No CLI, workflow or other module calls it today, so there is no production runner process to wire, and none is invented here.
+- **The seam** (`publication_runner_report.with_runner_report`): `execute` calls it under the workspace lock, after `_step` derives the attempt (`attempt_id_of(transaction_id, sequence)`), and before `authorize`.
+  - It takes the attempt id from `_step`, the transaction id from the transaction, and the credentials from `Simulation.runner`. The runner loads them on its own host with `github_runner_report.load_runner_credentials`, which reads a `0600` regular key file.
+  - It calls `produce_report(attempt_id, transaction_id, credentials)` and puts the report in the offer, beside the offered signed evidence and witness anchor. The runner's report replaces any report the caller offered.
+  - The request it returns is the one `execute` goes on with, so authorization (`ar7_repository_settings`) and AR7c-6's recheck before A6 judge the same report, for the same attempt and challenge. Each is a new engine judgement.
+  - It does nothing for path B (no runner App), without an offer (no evidence to pair), or without credentials (the offer is judged as offered). `Production` has no `runner` field.
+- **Failure by when it happens:**
+  - **Before authorization** (no approval, no pinned trust root, an unusable key file, another App's key, a foreign, unbound, revoked or shared signing key, an unread page, a suspension): `produce_report` raises out of `execute`. No attempt record, no writer claim, no read by the engine, no post. The attempt id is not consumed.
+  - **After `prepared_to_send`, before A6** (protection changed, GitHub unreachable, the report altered or answering another attempt, or the report or read expired at the boundary): AR7c-6 records `refused` with its reasons (`pre_mutation_recheck_refused` or `pre_mutation_recheck_expired`). No post, no latch, no `outcome_unknown`. The next `execute` is a new attempt with a new id, challenge and report.
+  - **After an ambiguous A6:** `outcome_unknown` and the latch, as before. The next `execute` is `recovery_required`: no new report, no read, no second post.
+- **Tests** (`test_forarbeider_ar7c8_runner_wiring.py`, 25 cases, offline). One engine build holds the execution rig and the AR7 world (`forarbeider_runner_wiring_support`): the union of both trust roots and both witness-log registries, pinned by `monkeypatch`. `judged` is wrapped only to observe it or to change GitHub or the offer at a named checkpoint; the engine's judgement is never replaced, and the `pre_mutation_recheck_passes` double is not used.
+  - **Positive, path A:**
+    - `execute` publishes once (`prepared_to_send`, `published`), with `ar7_repository_settings` `passed`;
+    - the engine judged the same producer-made report at authorization and at the recheck, for `next_attempt_id`'s attempt, with that attempt's challenge;
+    - the runner minted one token.
+  - **New attempt after refusal:** a protection change at the first recheck gives `refused`; the next `execute` has a new attempt id, a new nonce and a second runner read, and publishes; no latch.
+  - **Refused before authorization:** every case in the failure list above, plus a key file others can read and an expired approval.
+  - **Refused at the recheck:** every case in the failure list above.
+  - **Ambiguous:** `outcome_unknown`, then `recovery_required`, one post, one runner read.
+  - **Path B:** with credentials, nothing is read or signed and nothing is pushed.
+  - **Production:** denied, nothing read.
+  - **No credentials:** refused at the recheck, nothing sent.
+- **Unchanged:**
+  - AR7c-6's recheck and freshness guard, never waived;
+  - the append-only, hash-linked attempt records, the writer claim, the STOP latch and recovery;
+  - `production_execution_disabled`;
+  - the TOCTOU, bypass-list and repository-list-completeness limits.
+- **Production blockers:**
+  - the owner acts in [`docs/forarbeider-ar7-provisioning.md`](../forarbeider-ar7-provisioning.md);
+  - a production runner that loads its credentials and runs `execute`, once production is enabled;
   - the other gates AR7c-5 lists;
   - path B's own identity contract.
 

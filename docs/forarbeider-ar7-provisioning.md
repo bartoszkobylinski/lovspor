@@ -18,7 +18,8 @@ AR7c-3 to AR7c-7.
 | Engine reads GitHub itself (AR7c-3) | code ready, **unconfigured** |
 | Engine judges the runner report against the owner approval (AR7c-4A) | code ready, **no approval, no runner key** |
 | Authorization and the pre-mutation recheck call it (AR7c-5, AR7c-6) | code ready |
-| Runner produces its signed report (AR7c-7, `github_runner_report.produce_report`) | code ready, **not called by any workflow** |
+| Runner produces its signed report (AR7c-7, `github_runner_report.produce_report`) | code ready |
+| `execute` asks the runner for the attempt's report (AR7c-8, `publication_runner_report`) | code ready, **simulation only**: `Production` carries no runner credentials, and no workflow runs `execute` |
 | `trust/github-reader` and `ENGINE_READER_CONFIG_SHA256` | **absent** (`reader_unconfigured`) |
 | A `runner-app-<id>` key in `trust/policy-signers` | **absent** |
 | `trust/runner-installation` and `ENGINE_RUNNER_APPROVAL_SHA256` | **absent** (`runner_approval_absent`) |
@@ -173,11 +174,13 @@ before `approved_at` is never accepted.
 - It does not make path B publishable. Its publisher is not a GitHub App, so
   `runner_identity` stays `unknown` until an independently approved identity
   contract exists.
-- It does not wire the runner. No workflow calls `produce_report` yet. Calling
-  it from the publication runner is a reviewed change of its own. That change
-  passes the attempt's ids (`publication_execute.next_attempt_id` and the
-  transaction id) and puts the returned report in the attempt's
-  `ProtectionOffer`.
+- It does not create a production runner. Since AR7c-8, `execute` calls
+  `produce_report` itself for the attempt it derives, when its environment
+  carries the runner's credentials (`Simulation.runner`, loaded with
+  `load_runner_credentials` on the runner's host). `Production` carries no
+  credentials, and no workflow or command runs `execute`. A production runner
+  is a reviewed change of its own, after `production_execution_disabled` is
+  lifted by the owner.
 - It does not close AR7c-3's stated limits:
   - no read is atomic with the push;
   - a bypass-list-only change is invisible to a read-only reader;
