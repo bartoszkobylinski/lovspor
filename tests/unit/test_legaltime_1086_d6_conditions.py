@@ -12,9 +12,10 @@ from datetime import date
 import pytest
 
 from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
-from lovspor.legaltime.scopes import ORPHAN, UNPLACED, _scopes_of
+from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, UNPLACED, _scopes_of
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
+    LISTED,
     PART_III,
     REST,
     _decided,
@@ -22,7 +23,7 @@ from tests.unit.test_legaltime_861_act_named_lists import (
     _timings,
 )
 
-LAW = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves."))
+LAW = _law((PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *LISTED))
 OUTSIDE = "partial decision outside the grammar"
 CONFLICT = "conflicting commencement decisions"
 
@@ -91,10 +92,17 @@ def test_a_whole_law_with_exceptions_tail_still_refuses_the_decision() -> None:
 
 
 def test_an_unattributed_operation_in_a_named_part_is_never_dated() -> None:
-    """No intro names the act: the item cannot bind, and the remainder does not step in."""
+    """No intro names the act: the item naming straffeloven cannot bind, so nothing reads."""
     states = _states(f"{LIST} {REST}", law=_law(("§ 27 oppheves.", "§ 77 oppheves.")))
-    assert states["§27"] == ("unresolved", None, UNPLACED)
-    assert states["§77"] == ("unresolved", None, UNPLACED)
+    assert states["§27"] == ("unresolved", None, ORPHAN)
+    assert states["§77"] == ("unresolved", None, ORPHAN)
+    unbound = _timings(_law(("§ 27 oppheves.", "§ 77 oppheves.")), titles={})
+    assert {t.reason for key, (_, t) in unbound.items() if key in {"§27", "§77"}} == {UNPLACED}
+
+
+def test_the_older_remainder_wording_dates_an_attributed_operation() -> None:
+    rest = "De andre bestemmelsene i endringsloven trer i kraft 1. januar 2021."
+    assert _states(f"{LIST} {rest}")["§77"] == ("dated", date(2021, 1, 1), "")
 
 
 def test_two_remainders_with_different_dates_conflict() -> None:
@@ -127,3 +135,51 @@ def test_the_remainder_never_commences_the_amending_law_itself() -> None:
     commencement = baseline_commencement(LAW, (_decided(),), [])
     assert (commencement.default.status, commencement.default.effective) == ("unresolved", None)
     assert commencement.default.reason == PART_UNPLACED
+
+
+# Review round 2 (2026-12-03): an item binds to the operations of its own part, or nothing reads.
+ITEM_27 = "Loven del I, endringene i straffeloven § 27, trer i kraft straks."
+
+
+def test_an_item_naming_the_act_in_a_part_amending_another_act_unreads_the_decision() -> None:
+    """Part I amends straffeprosessloven: ``del I, endringene i straffeloven § 27`` names units
+    its part does not hold, so neither the item nor the remainder dates § 27 in part III."""
+    assert set(_states(f"{ITEM_27} {REST}").values()) == {("unresolved", None, ORPHAN)}
+
+
+def test_an_item_listing_a_section_its_part_does_not_amend_unreads_the_decision() -> None:
+    """Part I amends straffeloven § 84; § 27 sits in part III: the list is incomplete or wrong."""
+    law = _law((PART_III, "§ 27 oppheves."), part_i=(PART_III, "§ 84 oppheves."))
+    assert set(_states(f"{ITEM_27} {REST}", law=law).values()) == {("unresolved", None, ORPHAN)}
+
+
+def test_an_unattributed_operation_never_takes_the_remainder_date() -> None:
+    """Part I has no intro naming an act: its § 84 is not the remainder's, whatever the item."""
+    law = _law((PART_III, "§ 27 oppheves."), part_i=("§ 84 oppheves.",))
+    item = "Loven del III, endringene i straffeloven § 27, trer i kraft straks."
+    for body in (f"{item} {REST}", f"Loven del III trer i kraft straks. {REST}"):
+        states = _states(body, law=law)
+        assert states["§27"] == ("dated", date(2020, 12, 4), "")
+        assert states["§84"] == ("unresolved", None, UNATTRIBUTED)
+
+
+def test_an_unknown_part_unreads_the_decision_whichever_act_it_names() -> None:
+    """``del VI, endringene i straffeprosessloven § 1``: the law has no part VI. The replay of
+    straffeloven does not know straffeprosessloven's title, and the decision is still unread."""
+    body = (
+        "Loven del III, endringene i straffeloven § 27, og del VI, endringene i "
+        f"straffeprosessloven § 1, trer i kraft straks. {REST}"
+    )
+    assert set(_states(body).values()) == {("unresolved", None, ORPHAN)}
+
+
+def test_a_list_reads_fra_before_its_one_date() -> None:
+    sentence = "Loven del III, endringene i straffeloven § 27, trer i kraft fra 1. januar 2021."
+    (scope,) = _scopes_of(sentence, date(2020, 12, 4)) or []
+    assert (scope.part, scope.act_name, scope.when) == ("III", "straffeloven", date(2021, 1, 1))
+
+
+def test_a_reservation_word_in_the_date_slot_is_refused() -> None:
+    """The only place an exception word fits the list's grammar is the month: it never dates."""
+    sentence = "Loven del III, endringene i straffeloven § 27, trer i kraft 1. likevel 2021."
+    assert _scopes_of(sentence, date(2020, 12, 4)) is None

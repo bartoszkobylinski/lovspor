@@ -68,6 +68,12 @@ The binding rule is strict. An item dates an operation only when **all** of thes
 
 Otherwise the item is unbound, and every operation of its part is `a unit the decision names cannot be placed against the operation` (fail closed, D6: no default inheritance). An item for another part is disjoint, as any part scope is. No date is inferred from adjacency, numbering or Lovdata notes.
 
+Review round 2 (2026-12-03) made three of these refusals decision-wide, because an item that misses its part would otherwise leave the operations it meant to the remainder:
+
+- An item naming a part with no operation of the law refuses the decision, whatever act it names. The replay knows only its own act's short title, and an unknown scope is unknown for every act.
+- An item naming the replayed act must bind (rules 3 and 4), and every section it lists must be a section an operation of its part amends. Otherwise the decision is refused for the law: `a list item names a part, an act or a section that no operation of its part holds`. An item naming another act is not checked against sections, because the replay cannot tell that act's units. Its part stays unplaced (rule 5 and above).
+- The remainder never dates an operation attributed to no act: `operation not attributed to an act: the remainder cannot reach it`. This holds for every remainder wording, including `De andre bestemmelsene …`, which main already read.
+
 Code: `scopes.py` (`_act_named_list`, `bind_names`, `short_title`, `Scope.act_name`), `commencement.py` (`Decisions.short_titles`, `_Decision.bind`), `run.py` (`decisions_for` passes the replayed act's short title). Tests: `tests/unit/test_legaltime_861_act_named_lists.py`, with the verbatim sentences of `sf-20201204-2592` and instructions of `nl-20201204-135`.
 
 ## 3. Before and after, every changed operation

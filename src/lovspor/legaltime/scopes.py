@@ -150,7 +150,8 @@ _LISTING_TOKEN = re.compile(
 Reach = Literal[Relation, "excluded"]
 SPANS = "operation spans a unit the decision excepts"
 UNPLACED = "a unit the decision names cannot be placed against the operation"
-ORPHAN = "a list item names an act in a part that holds no operation of the law"
+ORPHAN = "a list item names a part, an act or a section that no operation of its part holds"
+UNATTRIBUTED = "operation not attributed to an act: the remainder cannot reach it"
 
 
 class Scope(Frozen):
@@ -435,13 +436,24 @@ def bind_names(
 
     The act is the one every operation of the named part is attributed to, and its own title
     must declare the name the item uses. Anything else leaves the item unbound, and an unbound
-    item cannot be placed against any operation of its part. An item naming a known act in a
-    part that holds no operation names units the law cannot show: [], the decision unread (#1086).
+    item cannot be placed against any operation of its part. An item naming a part that holds
+    no operation, whatever act it names, or naming a known act whose units its part does not
+    amend, states a scope the law cannot show: [], the decision unread (#1086).
     """
-    named = {s.part for s in scopes if s.act_name and s.act_name in short_titles.values()}
+    named = {s.part for s in scopes if s.act_name}
     if not named <= {op.part.upper() for op in operations}:
         return []
-    return [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
+    bound = [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
+    known = set(short_titles.values())
+    if any(s.act_name in known and not _held(s, operations) for s in bound):
+        return []
+    return bound
+
+
+def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
+    """The item is bound (its part amends that act alone), and its part amends every section."""
+    held = {op.address.section for op in operations if op.part.upper() == scope.part}
+    return scope.act is not None and all(unit.section in held for unit in scope.units)
 
 
 def _bound(scope: Scope, operations: tuple[Operation, ...], short_titles: dict[str, str]) -> Scope:
@@ -551,7 +563,8 @@ def _scopes_for(
     specific = [scope for scope in covering if scope.specific]
     if covering:
         return specific or covering
-    return [scope for scope in scopes if scope.remainder]
+    remainder = [scope for scope in scopes if scope.remainder]
+    return UNATTRIBUTED if remainder and operation.act is None else remainder
 
 
 def _named_in(law: Document, scope: Scope) -> bool:
