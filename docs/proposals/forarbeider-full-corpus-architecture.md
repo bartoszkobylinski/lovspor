@@ -2066,7 +2066,7 @@ Remaining gaps, classified:
   - `test_forarbeider_publication_execute.py` adds three through `authorize` and `execute`.
 - **Production blockers** (unchanged by AR7c-5):
   - **Owner acts:** the reader App and `trust/github-reader` with its pin; the runner's identity key and its `runner-app-<id>` trust-root entry; a reviewed `trust/runner-installation` with its pin.
-  - **Runner:** it learns to produce the report for the attempt's challenge.
+  - **Runner:** it learns to produce the report for the attempt's challenge. *(The producer is AR7c-7, below; calling it from the runner is still to wire.)*
   - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired. *(Wired by AR7c-6, below.)*
   - **Other gates:** `ar1_gate_verdict`, FC7b's blockers, the AR5 anchors and `ar7_quarantine_source` in production.
   - **Path B:** it stays `unknown`, because its publisher is not a GitHub App.
@@ -2118,6 +2118,53 @@ Remaining gaps, classified:
   - `test_forarbeider_pre_mutation_freshness.py`, through `execute` with a held engine clock: a delay in the record's durable write, in path A's payload, in the transport or the remote, and the exact boundary (`valid_until` sends, 1 µs past refuses). Spies count zero posts and pushes when stale.
   - Earlier tests of other properties of a send ask for the `pre_mutation_recheck_passes` test double (`tests/unit/conftest.py`). It replaces only this gate, in the test that asks for it, with an unbounded pass; the freshness guard still runs, and its tests never ask for the double.
 - **Production blockers:** those of AR7c-5, without the "final checks still to wire" item. Path B can only send once an independently approved identity contract exists.
+
+**AR7c-7 status: the runner produces its own signed report (#1071, #738).** Simulation only. No approval, runner key or reader configuration ships, no workflow calls the producer, and production stays denied.
+
+- **What was missing.** AR7c-4A defined the report and the engine's judgement of it, AR7c-5 bound it to an attempt's challenge, and AR7c-6 rechecks it before the send. No code outside the tests made one.
+  - `capture_report` was called only by test support, with a recorded-shape `read` function.
+  - The signature was a test helper's.
+  - No runner-side transport existed. `GitHubReader` mints only the reader's scope on one repository id.
+  - RED on `cf2b7650`: the end-to-end tests cannot import `github_runner_report`.
+- **The producer** (`github_runner_report.produce_report(attempt_id, transaction_id, credentials)`):
+  - The runner supplies the two ids, which must be 64-hex digests, and its two credentials: the runner App's PEM key and a `Signer` for its runner-identity key.
+  - The producer decides everything else from engine files:
+    - the App, the installation and the repository come from the engine-pinned `trust/runner-installation`;
+    - the nonce is `runner_challenge(attempt_id, transaction_id)`;
+    - the reads are exactly `runner_reads`, each with its token type;
+    - the token scope is `REPORT_SCOPE` with no repository list;
+    - the namespace is `RUNNER_IDENTITY_NAMESPACE`.
+  - It reads through `RunnerClient`, a subclass of AR7c-3's transport client, now `github_transport.AppClient` (extracted from `GitHubReader`, unchanged behaviour). That means verified TLS, no redirect, no unread next page, a fresh `Date` and a JSON body. A grant other than `REPORT_SCOPE`, or a path outside the plan, is refused. The package boundary test now names two importers of the network transport: `github_recheck` and `github_runner_report`.
+  - It builds the existing `RunnerIdentityReport` through `capture_report` and signs `report_bytes` (canonical).
+  - Before returning, it judges the signed report with the engine's own judgement, `github_runner_identity.approved_report`, split out of `_approved` without changing behaviour, over the engine-pinned trust root. Anything but `pass` refuses (`runner_report_refused: ...`, `runner_report_unread: ...`). The engine judges the report again, from scratch, at authorization and before the send.
+  - No approval or unpinned trust root: refused before any request. No verdict, endpoint, permission, App, installation, namespace or principal comes from the caller, and no token is held in or returned with the report.
+- **Finding, fixed (#1129).** A `bot_execution` trust-root entry may hold several bot namespaces. A `runner-app-<id>` key that also held the release or publication namespace was accepted as runner evidence, which made the runner and the bot one identity. RED: `approved_report` returned `pass`. The engine now refuses a runner report from a key whose entry holds any other namespace (`unknown`).
+- **Owner provisioning:** [`docs/forarbeider-ar7-provisioning.md`](../forarbeider-ar7-provisioning.md). It gives exact steps, their order, and rotation for:
+  - the reader App with `trust/github-reader` and its pin;
+  - the runner key and its `runner-app-<id>` entry with `ENGINE_TRUST_ROOT_SHA256`;
+  - `trust/runner-installation` with its pin.
+
+  It keeps code readiness apart from owner approval.
+- **Tests** (`test_forarbeider_ar7c7_runner_report.py`, offline): the runner App on AR7c-3's TLS fixture GitHub beside the engine's reader (`forarbeider_runner_report_support`), with throwaway keys.
+  - **Positive, path A.** The producer's report, never hand-built, verifies under the trust root as `runner-app-<id>`. The authorization check passes, and the pre-mutation recheck passes with a bound of at most `ended_at + 120 s`, which expires on the engine clock. The runner's requests are exactly the mint and the four planned reads.
+  - **Refused:**
+    - replay into another attempt's authorization or pre-mutation recheck, or an invalid attempt id;
+    - another installation, wider installation permissions, another repository, a wider token, a suspension;
+    - another App's key, a missing App key;
+    - a foreign, unbound, observer or revoked signing key, or a key shared with the bot;
+    - a report tampered after signing, or carrying another report's signature;
+    - a missing page, a stale `Date`, a GitHub error, a malformed body, GitHub unreachable;
+    - a report gone stale before authorization;
+    - protection changed, or the approval withdrawn, between authorization and the send;
+    - no approval, no trust-root pin, or the shipped engine.
+  - **Rotation:** a rotated `runner-app-<id>.<label>` key still passes.
+  - **Path B:** blocked with a genuine report.
+- **Unchanged:** AR7c-6's freshness guard and refusal semantics, the append-only attempt and evidence records, the STOP latch and recovery, the TOCTOU limits, and `production_execution_disabled`.
+- **Production blockers:**
+  - the owner acts in the provisioning document;
+  - a reviewed change that calls the producer from the publication runner;
+  - the other gates AR7c-5 lists;
+  - path B's own identity contract.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
