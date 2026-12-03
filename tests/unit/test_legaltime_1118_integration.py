@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 
-from lovspor.legaltime.scopes import ORPHAN, _scopes_of
+from lovspor.legaltime.scopes import _scopes_of
 from tests.unit import test_legaltime_861_act_named_lists as lists
 from tests.unit.test_legaltime_861_whole_act_less_part import OWN, WHOLE, _law, _timings
 
@@ -58,7 +58,8 @@ def test_a_misnamed_item_beside_a_whole_law_less_a_part_unreads_for_every_act(
     misnamed: str, titles: dict[str, str]
 ) -> None:
     """#1086 review round 4 with #1118's sentence: an item no replay can verify (``fooloven``
-    for part I or part III) leaves the decision unread whichever act is replayed."""
+    for part I or part III) leaves the decision unread whichever act is replayed. Since the
+    owner's narrowing (2026-12-03) the second sentence alone refuses it, before any binding."""
     part = "I" if "prosess" in misnamed else "III"
     item = (
         f"Loven del {part}, endringene i fooloven § {misnamed.split('§ ')[1]}, trer i kraft straks."
@@ -66,4 +67,4 @@ def test_a_misnamed_item_beside_a_whole_law_less_a_part_unreads_for_every_act(
     whole = "Loven trer i kraft 1. januar 2021, med unntak av endringene under del II."
     law = lists._law((lists.PART_III, "§ 27 oppheves.", "§ 77 oppheves.", *lists.LISTED))
     found = lists._timings(law, body=f"{item} {whole}", titles=titles)
-    assert {(t.status, t.reason) for _, (_, t) in found.items()} == {("unresolved", ORPHAN)}
+    assert {(t.status, t.reason) for _, (_, t) in found.items()} == {("unresolved", OUTSIDE)}

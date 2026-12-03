@@ -159,7 +159,6 @@ SPANS = "operation spans a unit the decision excepts"
 UNPLACED = "a unit the decision names cannot be placed against the operation"
 ORPHAN = "a list item names a part, an act or a section that no operation of its part holds"
 UNATTRIBUTED = "operation not attributed to an act: the remainder cannot reach it"
-EXCEPTED_REST = "a remainder beside a part exception: whether it reaches the part is unstated"
 
 
 class Scope(Frozen):
@@ -592,8 +591,8 @@ def _partial_scopes(sentences: list[str], own: date | None = None) -> list[Scope
         scopes.extend(found)
     if any(scope.remainder for scope in scopes) and all(scope.remainder for scope in scopes):
         return None  # a remainder of nothing
-    if sum(scope.whole for scope in scopes) > 1:
-        return None  # the whole law commenced twice: the sentences contradict (#1118 review)
+    if any(scope.excluded_parts for scope in scopes) and len(sentences) > 1:
+        return None  # owner 2026-12-03: the whole law less parts reads only alone (#1118)
     return scopes
 
 
@@ -641,24 +640,10 @@ def _scopes_for(
         return UNPLACED
     covering = [scope for scope, answer in reached if answer == "covers"]
     specific = [scope for scope in covering if scope.specific]
-    if any(scope.excluded_parts for scope in covering):
-        return covering  # #1118: the whole law less parts never yields; two dates conflict
     if covering:
         return specific or covering
-    excepted = any(answer == "excluded" and scope.whole for scope, answer in reached)
-    return _remainder_for(operation, scopes, excepted)
-
-
-def _remainder_for(operation: Operation, scopes: list[Scope], excepted: bool) -> list[Scope] | str:
-    """The remainder, for an operation no other scope reaches; a reason when it cannot say.
-
-    An operation the whole law's sentence excepts is not "the rest" beside it with any
-    certainty: "for øvrig" may name the exception or nothing (ADR-0020 D6, #1118 review).
-    """
     remainder = [scope for scope in scopes if scope.remainder]
-    if remainder and operation.act is None:
-        return UNATTRIBUTED
-    return EXCEPTED_REST if remainder and excepted else remainder
+    return UNATTRIBUTED if remainder and operation.act is None else remainder
 
 
 def _named_in(law: Document, scope: Scope) -> bool:
@@ -674,9 +659,3 @@ def _named_in(law: Document, scope: Scope) -> bool:
     if scope.whole:
         return all(part in labels for part in scope.excluded_parts)
     return scope.part is not None and scope.part in labels
-
-
-def names_the_law(law: Document, scopes: list[Scope]) -> bool:
-    """Some scope names the law, and every part a whole scope excepts is one of its parts."""
-    excepting = [scope for scope in scopes if scope.excluded_parts]
-    return all(_named_in(law, s) for s in excepting) and any(_named_in(law, s) for s in scopes)

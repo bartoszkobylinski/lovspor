@@ -21,13 +21,7 @@ from lovspor.legaltime.baseline import PART_UNPLACED, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.scopes import (
-    EXCEPTED_REST,
-    UNPLACED,
-    Scope,
-    _partial_scopes,
-    _scopes_of,
-)
+from lovspor.legaltime.scopes import UNPLACED, Scope, _partial_scopes, _scopes_of
 from tests.unit.test_legaltime_baseline import ACT, _act, _article, _decision
 
 STRL = "lov/2005-05-20-28"
@@ -210,11 +204,9 @@ def test_excepting_a_part_the_law_does_not_have_dates_nothing() -> None:
 @pytest.mark.parametrize(
     ("other", "reason"),
     [
-        (
-            "Loven del III trer i kraft 1. desember 2024.",
-            "partial decision names no part or section of the law",
-        ),
-        (WHOLE, "partial decision outside the grammar"),  # review round 2: two whole sentences
+        # owner decision 2026-12-03: any second sentence refuses the decision outright
+        ("Loven del III trer i kraft 1. desember 2024.", "partial decision outside the grammar"),
+        (WHOLE, "partial decision outside the grammar"),
     ],
 )
 def test_an_absent_excepted_part_is_not_rescued_by_another_scope(other: str, reason: str) -> None:
@@ -279,32 +271,48 @@ def test_the_act_s_own_commencement_is_not_placed_by_a_part_exception(label: str
     )  # fmt: skip
 
 
-# Review round 2 (2026-12-03): a remainder or a second whole sentence beside a part exception.
-@pytest.mark.parametrize(
-    "rest",
-    [
-        "Loven for øvrig trer i kraft 1. januar 2025.",
-        "De andre bestemmelsene i loven trer i kraft 1. januar 2025.",
-    ],
-)
-def test_a_remainder_beside_a_part_exception_never_dates_the_excepted_part(rest: str) -> None:
-    """Whether "for øvrig" means the excepted part V or nothing at all, the decision does not
-    say (ADR-0020 D6: an ambiguous attribution stays unresolved). The other parts keep the date."""
-    found = _timings(_law(), body=f"{WHOLE} {rest}")
-    ((_, excepted),) = _in_part(found, "V")
-    assert (excepted.status, excepted.effective, excepted.reason) == (
-        "unresolved", None, EXCEPTED_REST,
-    )  # fmt: skip
-    for _, timing in [*_in_part(found, "I"), *_in_part(found, "III")]:
-        assert (timing.status, timing.effective) == ("dated", DAY)
+# Owner decision 2026-12-03 (#1118 narrowed): the whole law less parts is read only when it is
+# the block's one commencement sentence. A block sentence is every sentence of the law's block in
+# ``commencement._blocks``: a law's own title sentence opens the block and is not one of them, and
+# ``_informational`` sentences (transitional or conditional prose) are dropped before. Any other
+# sentence beside it leaves the decision unread, as on main.
+OUTSIDE = "partial decision outside the grammar"
+BESIDE = {
+    "remainder": "Loven for øvrig trer i kraft 1. januar 2025.",
+    "remainder, older wording": "De andre bestemmelsene i loven trer i kraft 1. januar 2025.",
+    "part": "Loven del III trer i kraft 1. desember 2024.",
+    "romertall": "Romertall III trer i kraft 1. mars 2025.",
+    "section": "Loven del III, endringene i lov 20. mai 2005 nr. 28 om straff § 52 a, trer i kraft "
+    "1. mars 2025.",
+    "chapter": "Loven del III kapittel 9 trer i kraft 1. mars 2025.",
+    "listed item": "Følgende endringer trer i kraft 1. mars 2025: Loven del III § 52 a.",
+    "act-named list": "Loven del III, endringene i straffeloven § 52 a, trer i kraft 1. mars 2025.",
+    "second whole less parts": "Loven trer i kraft 1. januar 2025, med unntak av del III.",
+    "second whole less units (#1123)": "Loven trer i kraft 1. januar 2025, med unntak av § 60.",
+    "own sections": "Paragrafane 1 til 3 trer i kraft 1. mars 2025.",
+    "part inside the exception": "Loven del V trer i kraft 1. mars 2025.",
+    "unknown sentence": "Endringene i del III trer i kraft når forskriftene er klare.",
+}
 
 
-def test_a_remainder_beside_a_unit_exception_never_dates_the_excepted_unit() -> None:
-    """#1123's whole-law sentence excepting a unit is the same shape: "for øvrig" is unstated."""
-    whole = "Loven trer i kraft 1. desember 2024, med unntak av § 60."
-    found = _timings(_law(), body=f"{whole} Loven for øvrig trer i kraft 1. januar 2025.")
+@pytest.mark.parametrize("sentence", BESIDE.values(), ids=BESIDE.keys())
+def test_any_sentence_beside_the_whole_law_less_parts_unreads_the_decision(sentence: str) -> None:
+    """Whatever the second sentence says, the decision is read for no operation of the law."""
+    assert _partial_scopes([WHOLE, sentence], OWN) is None
+    for titles in ({STRL: "straffeloven"}, {}):
+        found = _timings(_law(), body=f"{WHOLE} {sentence}", titles=titles)
+        assert {(t.status, t.effective, t.reason) for _, t in found.values()} == {
+            ("unresolved", None, OUTSIDE)
+        }
+
+
+def test_an_informational_sentence_beside_it_is_no_block_sentence() -> None:
+    """``Kongen kan …`` is transitional prose (``_informational``): the sentence still reads."""
+    found = _timings(_law(), body=f"{WHOLE} Kongen kan gi overgangsregler.")
+    for op, timing in [*_in_part(found, "I"), *_in_part(found, "III")]:
+        assert (timing.status, timing.effective) == ("dated", DAY), op.instruction
     ((_, excepted),) = _in_part(found, "V")
-    assert (excepted.status, excepted.reason) == ("unresolved", EXCEPTED_REST)
+    assert excepted.status == "pending"
 
 
 def test_two_whole_law_sentences_refuse_the_decision() -> None:
@@ -312,9 +320,7 @@ def test_two_whole_law_sentences_refuse_the_decision() -> None:
     assert _scopes_of(second, OWN) is not None  # each sentence alone is read
     assert _partial_scopes([WHOLE, second], OWN) is None
     found = _timings(_law(), body=f"{WHOLE} {second}")
-    assert {(t.status, t.reason) for _, t in found.values()} == {
-        ("unresolved", "partial decision outside the grammar")
-    }
+    assert {(t.status, t.reason) for _, t in found.values()} == {("unresolved", OUTSIDE)}
 
 
 def test_excepting_one_real_and_one_absent_part_dates_nothing() -> None:
@@ -322,40 +328,27 @@ def test_excepting_one_real_and_one_absent_part_dates_nothing() -> None:
     assert {(t.status, t.effective) for _, t in found.values()} == {("unresolved", None)}
 
 
-# Review round 5 (2026-12-03): a second date for a part the whole-law sentence dates conflicts.
+# Round 5 reviewer's single-act law (all parts amend straffeloven): the round-5 combinations
+# with a specific sentence are now refused outright, not read as conflicts (owner, 2026-12-03).
 SINGLE = (
     ("II", (INTRO_STRL, "§ 27 oppheves.", "§ 28 oppheves.")),
     ("V", PART_V),
     ("VI", (CLAUSE,)),
 )
 JAN = "Loven trer i kraft 1. januar 2021, med unntak av endringene under del V."
-SECOND_FOR_27 = [
-    "Loven del II, endringene i straffeloven § 27, trer i kraft 1. mars 2021.",
-    "Følgende endringer trer i kraft 1. mars 2021: Loven del II § 27.",
-    "Loven del II, endringene i lov 20. mai 2005 nr. 28 om straff § 27, trer i kraft 1. mars 2021.",
-]
 
 
-def _by_section(body: str) -> dict[str | None, tuple[str, date | None, str]]:
-    found = _timings(_law(SINGLE), body=body, titles={STRL: "straffeloven"})
-    return {op.address.section: (t.status, t.effective, t.reason) for op, t in found.values()}
-
-
-@pytest.mark.parametrize("second", SECOND_FOR_27)
-def test_a_specific_date_beside_the_whole_law_less_a_part_conflicts(second: str) -> None:
-    """The whole-law sentence dates § 27 (part II is not excepted); another sentence gives it
-    another date. Neither is the more specific evidence: the operation stays unresolved."""
-    found = _by_section(f"{JAN} {second}")
-    assert found["§27"] == ("unresolved", None, "conflicting commencement decisions")
-    assert found["§28"] == ("dated", date(2021, 1, 1), "")
-
-
-def test_a_specific_scope_agreeing_with_the_whole_law_less_a_part_dates() -> None:
-    same = SECOND_FOR_27[0].replace("1. mars 2021", "1. januar 2021")
-    assert _by_section(f"{JAN} {same}")["§27"] == ("dated", date(2021, 1, 1), "")
-
-
-def test_a_scope_inside_the_excepted_part_dates_it() -> None:
-    found = _by_section(f"{JAN} Loven del V trer i kraft 1. mars 2021.")
-    assert found["§60"] == ("dated", date(2021, 3, 1), "")
-    assert found["§27"] == ("dated", date(2021, 1, 1), "")
+@pytest.mark.parametrize(
+    "second",
+    [
+        "Loven del II, endringene i straffeloven § 27, trer i kraft 1. mars 2021.",
+        "Loven del II, endringene i straffeloven § 27, trer i kraft 1. januar 2021.",  # same date
+        "Følgende endringer trer i kraft 1. mars 2021: Loven del II § 27.",
+        "Loven del II, endringene i lov 20. mai 2005 nr. 28 om straff § 27, trer i kraft "
+        "1. mars 2021.",
+        "Loven del V trer i kraft 1. mars 2021.",  # inside the excepted part
+    ],
+)
+def test_a_single_act_law_s_second_sentence_unreads_it_too(second: str) -> None:
+    found = _timings(_law(SINGLE), body=f"{JAN} {second}", titles={STRL: "straffeloven"})
+    assert {(t.status, t.reason) for _, t in found.values()} == {("unresolved", OUTSIDE)}
