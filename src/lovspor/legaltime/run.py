@@ -19,10 +19,9 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
-from lovspor.legaltime.scopes import short_title
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-12"  # #1118: the whole law less named parts dates the rest
+REPLAY_VERSION = "legaltime-replay-13"  # #1134: every amended act's pinned Lovtidend title
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -68,11 +67,11 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
 
 
 def decisions_for(evidence: Evidence) -> Decisions:
-    name = short_title(evidence.baseline.header.title)
+    """#1134: the short title of every amended act with a certain pinned Lovtidend title."""
     return Decisions(
         documents=evidence.decisions, chapter_of=chapter_map(evidence),
         host_acts=evidence.hosts, host_decisions=evidence.host_decisions,
-        short_titles={evidence.act: name} if name else {},
+        short_titles={t.act: t.name for t in evidence.titles if t.name is not None},
     )  # fmt: skip
 
 
@@ -213,6 +212,15 @@ def _archive_records(evidence: Evidence) -> list[dict[str, Any]]:
     ]
 
 
+def _sources(evidence: Evidence) -> dict[str, Any]:
+    """The archives, the members read, and each amended act's title with its digests (#1134)."""
+    return {
+        "archives": _archive_records(evidence),
+        "members": _members(evidence),
+        "short_titles": [t.model_dump(mode="json") for t in evidence.titles],
+    }
+
+
 def build_report(
     evidence: Evidence, dates: list[date], oracle: Document | None, archives: list[Path]
 ) -> dict[str, Any]:
@@ -225,8 +233,7 @@ def build_report(
         "replay_version": REPLAY_VERSION,
         "act": evidence.act,
         "inputs": pins(sorted(archives, key=lambda p: p.name)),
-        "archives": _archive_records(evidence),
-        "members": _members(evidence),
+        **_sources(evidence),
         "baseline_timing": commencement.default.model_dump(mode="json"),
         "commencement": _commencement_record(commencement),
         "events": [_event_record(e) for e in events],

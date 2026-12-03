@@ -22,8 +22,16 @@ from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
+from lovspor.legaltime.titles import (
+    Claim,
+    ShortTitle,
+    is_lovtidend_law,
+    mentions_retitling,
+    retitled_acts,
+    title_of,
+)
 
-INDEX_VERSION = "legaltime-index-2"
+INDEX_VERSION = "legaltime-index-3"  # #1134: members flag title-changing sentences
 
 
 class MemberRecord(Frozen):
@@ -34,6 +42,7 @@ class MemberRecord(Frozen):
     date_in_force: str
     published_at: str | None
     changes_to_documents: tuple[str, ...]
+    retitles: bool = False  # #1134: a sentence reads as changing an act's title
 
 
 class ArchiveIndex(Frozen):
@@ -58,6 +67,7 @@ class Evidence(Frozen):
     decisions: tuple[Document, ...]
     hosts: tuple[Document, ...] = ()  # #893: enacting announcements of nested-amendment hosts
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, apart
+    titles: tuple[ShortTitle, ...] = ()  # #1134: every amended act's short title, or why none
 
 
 Indexed = list[tuple[Path, ArchiveIndex]]
@@ -79,6 +89,7 @@ def _record(name: str, body: bytes) -> MemberRecord | None:
         date_in_force=header.date_in_force,
         published_at=header.published_at.isoformat() if header.published_at else None,
         changes_to_documents=header.changes_to_documents,
+        retitles=mentions_retitling(document),
     )  # fmt: skip
 
 
@@ -233,11 +244,48 @@ def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Ev
     baseline = _baseline(indexed, act)
     amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
     hosts, host_decisions = _host_evidence(indexed, amenders)
+    amended = {act} | {op.act for a in amenders for op in interpret(a).operations if op.act}
     return Evidence(
         act=act, archives=tuple(i for _, i in indexed), baseline=enacting,
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
+        titles=short_titles(indexed, amended),
     )  # fmt: skip
+
+
+def short_titles(indexed: Indexed, acts: set[str]) -> tuple[ShortTitle, ...]:
+    """#1134: each act's short title from the pinned Lovtidend archives alone, the same way for
+    every act, whichever act is replayed; an uncertain title is left out with its reason."""
+    retitled = _retitlings(indexed)
+    unreadable = [name for _, index in indexed for name in index.skipped]
+    return tuple(
+        title_of(act, _claims(indexed, act), unreadable, retitled.get(act, []))
+        for act in sorted(acts)
+    )
+
+
+def _claims(indexed: Indexed, act: str) -> list[Claim]:
+    """Every Lovtidend law member whose header is the act's; gjeldende-lover's never counts."""
+    return [
+        Claim(member=m.name, member_sha256=m.sha256, archive=i.archive, archive_sha256=i.sha256,
+              title=m.title)
+        for _, i in indexed
+        for m in i.members
+        if m.refid == act and _is_law(m) and is_lovtidend_law(m.name)
+    ]  # fmt: skip
+
+
+def _retitlings(indexed: Indexed) -> dict[str, list[str]]:
+    """Act → every pinned Lovtidend law member whose sentences change that act's title."""
+    found: dict[str, list[str]] = {}
+    for path, index in indexed:
+        names = [m.name for m in index.members if m.retitles and _is_law(m)]
+        names = [name for name in names if is_lovtidend_law(name)]
+        documents = read_members(path, names) if names else {}
+        for name in sorted(documents):
+            for act in retitled_acts(documents[name]):
+                found.setdefault(act, []).append(name)
+    return found
 
 
 def _host_evidence(
