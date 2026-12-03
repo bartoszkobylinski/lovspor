@@ -468,33 +468,23 @@ def short_title(title: str) -> str | None:
 def bind_names(
     scopes: list[Scope], operations: tuple[Operation, ...], short_titles: dict[str, str]
 ) -> list[Scope]:
-    """#861: an item naming an act binds to it only when its part amends that act alone.
+    """#861: a list of act-named items reads only when every item is verified; else [].
 
-    The act is the one every operation of the named part is attributed to, and its own title
-    must declare the name the item uses. Anything else leaves the item unbound, and an unbound
-    item cannot be placed against any operation of its part. An item naming a part that holds
-    no operation, listing a section no readable operation of its part amends, or naming a part
-    that amends a known act under another name, whatever act it names, states a scope the law
-    cannot show: [], the decision unread (#1086). So does an item naming the known act that
-    cannot bind to it.
+    An item is verified when its part amends one act alone, that act's own title declares the
+    name the item uses, and every section it lists is amended by a readable operation of the
+    part. Whether the decision reads must not depend on the act replayed (owner ruling
+    2026-12-03, strict D6), so a list reads only when every act the law amends has a known
+    title: the replay knows only its own act's (``run.decisions_for``), and a name it cannot
+    check could be a misnaming. [] is the decision unread (#1086).
     """
-    named = {s.part for s in scopes if s.act_name}
-    if not named <= {op.part.upper() for op in operations}:
-        return []
-    items = [s for s in scopes if s.act_name]
-    if any(_misnamed(s, operations, short_titles) or not _held(s, operations) for s in items):
+    if not any(s.act_name for s in scopes):
+        return scopes
+    if not {op.act for op in operations} <= short_titles.keys():
         return []
     bound = [_bound(s, operations, short_titles) if s.act_name else s for s in scopes]
-    known = set(short_titles.values())
-    if any(s.act_name in known and s.act is None for s in bound):
+    if any(s.act_name and (s.act is None or not _held(s, operations)) for s in bound):
         return []
     return bound
-
-
-def _misnamed(scope: Scope, operations: tuple[Operation, ...], titles: dict[str, str]) -> bool:
-    """The item's part amends an act whose own title declares a name other than the item's."""
-    acts = {op.act for op in operations if op.part.upper() == scope.part}
-    return any(act in titles and titles[act] != scope.act_name for act in acts if act)
 
 
 def _held(scope: Scope, operations: tuple[Operation, ...]) -> bool:
