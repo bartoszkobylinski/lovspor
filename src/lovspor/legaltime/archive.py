@@ -23,6 +23,7 @@ from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.titles import (
+    RETITLE_DIGEST,
     Claim,
     ShortTitle,
     is_lovtidend_law,
@@ -31,7 +32,7 @@ from lovspor.legaltime.titles import (
     title_of,
 )
 
-INDEX_VERSION = "legaltime-index-3"  # #1134: members flag title-changing sentences
+INDEX_VERSION = f"legaltime-index-4.{RETITLE_DIGEST[:12]}"  # #1134: the flag's detector
 
 
 class MemberRecord(Frozen):
@@ -42,7 +43,7 @@ class MemberRecord(Frozen):
     date_in_force: str
     published_at: str | None
     changes_to_documents: tuple[str, ...]
-    retitles: bool = False  # #1134: a sentence reads as changing an act's title
+    retitles: bool  # #1134: a sentence may change an act's title; required, never assumed
 
 
 class ArchiveIndex(Frozen):

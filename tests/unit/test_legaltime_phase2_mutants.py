@@ -143,7 +143,7 @@ def test_an_intro_or_instruction_inside_the_clause_is_skipped_even_when_dated() 
 def _record(title: str, changes: tuple[str, ...]) -> MemberRecord:
     return MemberRecord(
         name="lti/2021/sf-1.xml", sha256="0" * 64, refid="forskrift/2021-03-01-2", title=title,
-        date_in_force="2021-07-01", published_at=None, changes_to_documents=changes,
+        date_in_force="2021-07-01", published_at=None, changes_to_documents=changes, retitles=False,
     )  # fmt: skip
 
 

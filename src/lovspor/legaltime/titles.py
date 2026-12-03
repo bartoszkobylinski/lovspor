@@ -6,31 +6,40 @@ the amending law changes, whichever act is replayed. Never from gjeldende-lover 
 consolidation, a Lovdata note, or the amending law's "Endringer i følgende lover" list.
 
 A title is recorded only when it is certain; otherwise the act stays untitled with the reason
-(fail closed): no pinned Lovtidend enacting member (every act before 2001), several, one that
-could not be read, one whose title declares no short title, or any pinned amender changing the
-act's title. A retitling is never dated against the decision: any one leaves the act untitled.
+(fail closed): no pinned Lovtidend enacting member (every act before 2001), several, one at a
+path that is not the act's own, one that could not be read, one whose title declares no short
+title, or any pinned amender that may change the act's title. A retitling is never dated
+against the decision: any one leaves the act untitled.
+
+Retitlings are found broadly (review of PR #1137): any sentence touching a title (``tit+e?l``:
+"Tittelen til lova", "Lovtittelen", "korte tittel", section titles too) or a law's name ("Lovens
+navn skal endres til") untitles the acts its part amends, and every act the law changes when the
+part's operations name no act or one attributed to none. Section-title noise costs coverage only.
 """
 
+import hashlib
 import re
 from collections.abc import Iterable
 
-from lovspor.legaltime.document import Document, Frozen
-from lovspor.legaltime.errors import LegalTimeError
+from lovspor.legaltime.document import Document, Frozen, Part
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.scopes import short_title
 
 _LOVTIDEND = re.compile(r"lti/\d{4}/nl-\d{8}-\d{3,4}\.xml")
 _ACT = re.compile(r"lov/(\d{4})-(\d{2})-(\d{2})-(\d+)")
-_RETITLE = re.compile(
-    r"\b(?:lovens|lovas|lova\s+sin|loven\s+sin)\s+(?:kort)?tittel\b|\bkorttittel(?:en)?\b"
-    r"|\b(?:endres|endrast|endrer|endrar)\s+tittelen\b|\btittelen\s+(?:endres|endrast|skal\s+lyde)\b",
+RETITLE = re.compile(
+    r"tit+e?l|\b(?:lovens|lovas|loven\s+sin|lova\s+sin|lova\s+sitt)\s+n(?:av|am)n"
+    r"|\bn(?:av|am)net\s+(?:på|til)\s+lov",
     re.I,
 )
+# The index caches each member's flag: its version carries this digest (archive.INDEX_VERSION).
+RETITLE_DIGEST = hashlib.sha256(f"{RETITLE.pattern}\x1f{RETITLE.flags}".encode()).hexdigest()
 NO_MEMBER = "no pinned Lovtidend enacting member"
 SEVERAL = "several pinned Lovtidend members claim the act"
 UNREADABLE = "an unreadable pinned member may be the act's enacting member"
 NO_SHORT_TITLE = "the enacting title declares no short title"
 RETITLED = "a pinned amender changes the act's title: "
+MISPLACED = "the enacting member's path is not the act's own"
 
 
 class ShortTitle(Frozen):
@@ -71,33 +80,51 @@ def own_member(act: str) -> str | None:
 
 
 def mentions_retitling(document: Document) -> bool:
-    """Whether any sentence of the member reads as changing an act's title (index flag)."""
-    return any(_RETITLE.search(node.text) for part in document.parts for node in part.nodes)
+    """Whether any sentence of the member may change an act's title (the index flag)."""
+    return any(_touches_title(part) for part in document.parts)
+
+
+def _touches_title(part: Part) -> bool:
+    return any(RETITLE.search(node.text) for node in part.nodes)
 
 
 def retitled_acts(document: Document) -> set[str]:
-    """The acts the member retitles; every act it changes when a retitling is not attributed."""
-    try:
-        operations = interpret(document).operations
-    except LegalTimeError:
-        return set(document.header.changes_to_documents)
-    named = [op.act for op in operations if _RETITLE.search(op.instruction)]
-    sentences = sum(1 for p in document.parts for n in p.nodes if _RETITLE.search(n.text))
-    if None in named or sentences > len(named):
-        return {*(act for act in named if act), *document.header.changes_to_documents}
-    return {act for act in named if act}
+    """Every act a title-touching sentence of the member may retitle: the acts its part's
+    operations amend, or every act the law changes when the part names none or an unknown one."""
+    acts: dict[str, set[str | None]] = {}
+    for op in interpret(document).operations:
+        acts.setdefault(op.part, set()).add(op.act)
+    every = set(document.header.changes_to_documents)
+    found: set[str] = set()
+    for part in document.parts:
+        if _touches_title(part):
+            found |= _named(acts.get(part.label, set()), every)
+    return found
+
+
+def _named(acts: set[str | None], every: set[str]) -> set[str]:
+    named = {act for act in acts if act is not None}
+    return every | named if None in acts or not named else named
+
+
+def _member_refusal(act: str, claims: list[Claim], unreadable: Iterable[str]) -> str | None:
+    """Why no single pinned member at the act's own path can give its title; None when one can."""
+    if own_member(act) in set(unreadable):
+        return UNREADABLE
+    if not claims:
+        return NO_MEMBER
+    if len(claims) > 1:
+        return SEVERAL
+    return MISPLACED if claims[0].member != own_member(act) else None
 
 
 def title_of(
     act: str, claims: list[Claim], unreadable: Iterable[str], retitled: list[str]
 ) -> ShortTitle:
     """The act's short title from its one Lovtidend enacting member, or why it has none."""
-    if own_member(act) in set(unreadable):
-        return ShortTitle(act=act, refusal=UNREADABLE)
-    if not claims:
-        return ShortTitle(act=act, refusal=NO_MEMBER)
-    if len(claims) > 1:
-        return ShortTitle(act=act, refusal=SEVERAL)
+    refusal = _member_refusal(act, claims, unreadable)
+    if refusal is not None:
+        return ShortTitle(act=act, refusal=refusal)
     claim = claims[0]
     found = ShortTitle(
         act=act, member=claim.member, member_sha256=claim.member_sha256,

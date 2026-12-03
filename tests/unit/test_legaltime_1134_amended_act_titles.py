@@ -110,7 +110,7 @@ def _decision(body: str = f"{LIST} {REST}", acts: tuple[str, ...] = (LAW,)) -> b
 SKADE = "lov/1969-06-13-26"
 
 
-def _retitling(intro: str) -> bytes:
+def _retitling(intro: str, sentence: str = "Lovens tittel skal lyde:") -> bytes:
     """A later amender of voldsoffererstatningsloven and skadeserstatningsloven, marked up as
     lov/2017-06-21-91 is: part I changes the title of the act its intro names, part II amends
     voldsoffererstatningsloven § 2."""
@@ -119,7 +119,7 @@ def _retitling(intro: str) -> bytes:
     )
     part_i = (
         f'<section class="section"><h2>I</h2><article class="legalP">{intro}</article>'
-        '<article class="defaultP">Lovens tittel skal lyde:</article>'
+        f'<article class="defaultP">{sentence}</article>'
         '<article class="defaultP"><i>Lov om noe annet (annetloven)</i></article></section>'
     )
     part_ii = _section(
