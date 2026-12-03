@@ -91,9 +91,9 @@ def _decided(body: str) -> Document:
                      f"Delt ikraftsetting av loven. {body}", "2024-11-29 13:30")  # fmt: skip
 
 
-def _timings(law: Document, body: str = WHOLE) -> dict:
+def _timings(law: Document, body: str = WHOLE, titles: dict[str, str] | None = None) -> dict:
     reading = interpret(law)
-    decisions = Decisions(documents=(_decided(body),))
+    decisions = Decisions(documents=(_decided(body),), short_titles=titles or {})
     timings = resolve_timings(law, reading.clauses, reading.operations, decisions)
     return {op.id: (op, timings[op.id]) for op in reading.operations}
 
@@ -320,3 +320,42 @@ def test_two_whole_law_sentences_refuse_the_decision() -> None:
 def test_excepting_one_real_and_one_absent_part_dates_nothing() -> None:
     found = _timings(_law(), body=WHOLE.replace("del V.", "del V og IX."))
     assert {(t.status, t.effective) for _, t in found.values()} == {("unresolved", None)}
+
+
+# Review round 5 (2026-12-03): a second date for a part the whole-law sentence dates conflicts.
+SINGLE = (
+    ("II", (INTRO_STRL, "§ 27 oppheves.", "§ 28 oppheves.")),
+    ("V", PART_V),
+    ("VI", (CLAUSE,)),
+)
+JAN = "Loven trer i kraft 1. januar 2021, med unntak av endringene under del V."
+SECOND_FOR_27 = [
+    "Loven del II, endringene i straffeloven § 27, trer i kraft 1. mars 2021.",
+    "Følgende endringer trer i kraft 1. mars 2021: Loven del II § 27.",
+    "Loven del II, endringene i lov 20. mai 2005 nr. 28 om straff § 27, trer i kraft 1. mars 2021.",
+]
+
+
+def _by_section(body: str) -> dict[str | None, tuple[str, date | None, str]]:
+    found = _timings(_law(SINGLE), body=body, titles={STRL: "straffeloven"})
+    return {op.address.section: (t.status, t.effective, t.reason) for op, t in found.values()}
+
+
+@pytest.mark.parametrize("second", SECOND_FOR_27)
+def test_a_specific_date_beside_the_whole_law_less_a_part_conflicts(second: str) -> None:
+    """The whole-law sentence dates § 27 (part II is not excepted); another sentence gives it
+    another date. Neither is the more specific evidence: the operation stays unresolved."""
+    found = _by_section(f"{JAN} {second}")
+    assert found["§27"] == ("unresolved", None, "conflicting commencement decisions")
+    assert found["§28"] == ("dated", date(2021, 1, 1), "")
+
+
+def test_a_specific_scope_agreeing_with_the_whole_law_less_a_part_dates() -> None:
+    same = SECOND_FOR_27[0].replace("1. mars 2021", "1. januar 2021")
+    assert _by_section(f"{JAN} {same}")["§27"] == ("dated", date(2021, 1, 1), "")
+
+
+def test_a_scope_inside_the_excepted_part_dates_it() -> None:
+    found = _by_section(f"{JAN} Loven del V trer i kraft 1. mars 2021.")
+    assert found["§60"] == ("dated", date(2021, 3, 1), "")
+    assert found["§27"] == ("dated", date(2021, 1, 1), "")

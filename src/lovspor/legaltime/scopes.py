@@ -638,6 +638,8 @@ def _scopes_for(
         return UNPLACED
     covering = [scope for scope, answer in reached if answer == "covers"]
     specific = [scope for scope in covering if scope.specific]
+    if any(scope.excluded_parts for scope in covering):
+        return covering  # #1118: the whole law less parts never yields; two dates conflict
     if covering:
         return specific or covering
     excepted = any(answer == "excluded" and scope.whole for scope, answer in reached)
