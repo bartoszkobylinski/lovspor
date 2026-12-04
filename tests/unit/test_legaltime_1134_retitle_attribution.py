@@ -384,14 +384,22 @@ def test_a_title_no_unit_governs_is_never_a_heading(
     assert _under_vold(*articles) == expected
 
 
-def test_a_bare_title_deep_in_a_section_block_untitles_every_act() -> None:
-    """``Tittelen skal lyde:`` three nodes after ``§ 3 endres slik:``, its new title not led by
-    ``lov``: not that section's heading for certain, so fail closed."""
+@pytest.mark.parametrize(
+    ("new_title", "expected"),
+    [("Om erstatning fra staten", {SKADE, VOLD}), ("Midlertidig lov om erstatning", {VOLD})],
+    ids=["heading-text", "law-title"],
+)
+def test_a_bare_title_deep_in_a_section_block_is_never_that_section_s_heading(
+    new_title: str, expected: set[str]
+) -> None:
+    """``Tittelen skal lyde:`` three nodes after ``§ 3 endres slik:``: not that section's heading
+    for certain. A law title as its new text makes it the act's own title; otherwise it fails
+    closed."""
     articles = (
         _p("§ 3 endres slik:"), _p("Første ledd skal lyde:"), _l("Ny."),
-        _p("Tittelen skal lyde:"), _p("Midlertidig lov om erstatning fra staten"),
+        _p("Tittelen skal lyde:"), _p(new_title),
     )  # fmt: skip
-    assert _under_vold(*articles) == {SKADE, VOLD}
+    assert _under_vold(*articles) == expected
 
 
 def test_the_law_getting_a_title_inside_a_section_block_is_own_title() -> None:
@@ -436,3 +444,74 @@ def test_a_title_sentence_with_no_operation_beside_another_act_s_part_fails_clos
         + _l("§ 27 oppheves.")
     )
     assert retitle.retitled_acts(_doc(("I", part), changes=(VOLD, STRL))) == expected
+
+
+# Second review of #1141: every title word is classified on its own and untitles nothing only
+# when that is proven (allowlist); everything unproven fails closed.
+
+EVERY = {SKADE, VOLD}
+LAW_X = "Lov om X (xloven)."
+OTHER = "lov/2000-05-01-3"
+
+
+@pytest.mark.parametrize(
+    ("articles", "expected"),
+    [
+        ((_p("I lovtittelen endres «staten» til «Staten»."),), {VOLD}),
+        ((_p("Lovtittelen og § 1 skal lyde:"), _p(LAW_X)), {VOLD}),
+        ((_p("Lovens langtittel skal lyde:"), _p(LAW_X)), EVERY),
+        ((_p("§ 3 overskriften skal lyde: Formål. Lovens tittel skal lyde: Lov om X."),), EVERY),
+        ((_p("Overskrifta til § 2 skal lyde: «Formål». Tittelen til lova skal lyde: «Lov om X»."),),
+         EVERY),
+        ((_p("Titlene skal lyde:"), _p(LAW_X)), EVERY),
+        ((_p("Lovtitlene skal lyde:"), _p(LAW_X)), EVERY),
+        ((_p("I § 3 gjøres følgende endringer:"), _p("Overskriften skal lyde:"),
+          _p("Midlertidig lov om X.")), EVERY),
+    ],
+    ids=["lovtittelen-substitution", "lovtittelen-and-section", "langtittel", "own-in-tail",
+         "own-after-heading", "plural", "lovtitlene", "block-heading-with-law-title"],
+)  # fmt: skip
+def test_every_title_word_counts_on_its_own(articles: tuple[str, ...], expected: set[str]) -> None:
+    """Compounds, a second instruction inline, plurals with a law title as new text, and a block
+    heading whose new text is a law title: each word is either proven or fails closed."""
+    assert _under_vold(*articles) == expected
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        ("Tittelen på lov 13. juni 1969 nr. 26 og lov 1. mai 2000 nr. 3 skal lyde:",
+         {*EVERY, OTHER}),
+        ("Lovens tittel skal, som følge av lov 13. juni 1969 nr. 26, lyde:", EVERY),
+        ("Lovens tittel skal lyde (jf. lov 13. juni 1969 nr. 26):", EVERY),
+        ("Tittelen på skadeserstatningsloven skal lyde:", EVERY),
+        ("Tittelen på lov 13. juni 1969 nr. 26 skal lyde:", {SKADE}),
+    ],
+    ids=["two-citations", "incidental-citation", "jf-citation", "unresolved-short-name",
+         "one-cited-possessor"],
+)  # fmt: skip
+def test_a_cited_act_is_credited_only_as_the_sole_resolved_possessor(
+    sentence: str, expected: set[str]
+) -> None:
+    assert _under_vold(_p(sentence), _p(LAW_X)) == expected
+
+
+SUBSTITUTION = "I følgende lover skal «staten» endres til «Staten»:"
+
+
+@pytest.mark.parametrize(
+    "articles",
+    [
+        (_p(SUBSTITUTION), _p("1. Lov 13. juni 1969 nr. 26 om skadeserstatning tittelen og § 3"),
+         _p("2. Lov 20. april 2001 nr. 13 om erstatning fra staten § 4")),
+        (_p(SUBSTITUTION), _p("1. Lov 13. juni 1969 nr. 26 om skadeserstatning § 3 og tittelen")),
+        (_p(SUBSTITUTION), _p("1. Lov 13. juni 1969 nr. 26 om skadeserstatning: tittelen")),
+        (_p("I følgende bestemmelser endres «staten» til «Staten»:"), _p("tittelen, § 1 og § 3.")),
+        (_p("I følgende bestemmelser endres «staten» til «Staten»:"),
+         _p("lovtittelen, § 1 og § 3.")),
+    ],
+    ids=["item-title-and-section", "item-section-and-title", "item-title-only",
+         "locations-title", "locations-lovtittelen"],
+)  # fmt: skip
+def test_a_title_in_a_substitution_list_fails_closed(articles: tuple[str, ...]) -> None:
+    assert retitle.retitled_acts(_doc(("I", "".join(articles)), _skade_part())) == EVERY
