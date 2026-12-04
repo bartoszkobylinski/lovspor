@@ -329,3 +329,110 @@ def test_the_index_flag_stays_the_broad_detector() -> None:
     assert f"legaltime-index-4.{titles.RETITLE_DIGEST[:12]}" == INDEX_VERSION
     assert titles.RETITLE_DIGEST[:12] == "90da887272cf"
     assert re.search(titles.RETITLE, "paragrafoverskriftene") is not None
+
+
+# Review of #1141: latent fail-open paths (none occurs in the pins), each now fails closed.
+
+KLAGE_ITEM = (
+    "1. I lov 17. juni 2016 nr. 29 om godkjenning av klageorganer for forbrukersaker gjøres "
+    "følgende endringer:"
+)
+
+
+@pytest.mark.parametrize("number", ["2. ", ""])
+def test_a_title_change_citing_another_act_untitles_that_act_not_the_bound_one(number: str) -> None:
+    """Class 3: ``Tittelen på lov 25. mai 2012 nr. 27 … skal lyde:`` read while
+    lov/2016-06-17-29 is bound retitles tidspartloven; the bound act is a bystander."""
+    part = (
+        _p(KLAGE_ITEM) + _p("§ 1 skal lyde:") + _l("Ny.")
+        + _p(f"{number}Tittelen på lov 25. mai 2012 nr. 27 om avtaler om deltidsbruksrett skal "
+             "lyde:")
+        + _p("Lov om deltidsbruk (tidspartloven)")
+    )  # fmt: skip
+    document = _doc(("Kapittel 5", part), changes=(TIDSPART, KLAGE))
+    assert retitle.retitled_acts(document) == {TIDSPART}
+
+
+def test_an_act_named_title_change_inside_another_act_s_block_untitles_the_named_act() -> None:
+    sentence = "Lov 13. juni 1969 nr. 26 om skadeserstatning får tittelen: Lov om skade"
+    assert _under_vold(_p("§ 3 skal lyde:"), _l("Ny."), _p(sentence)) == {SKADE}
+
+
+def test_a_title_change_citing_an_act_it_cannot_resolve_untitles_every_act() -> None:
+    """A date alone (no number) names no act the header proves: fail closed."""
+    sentence = "Tittelen på lov 5. mai 1961 om noe skal lyde:"
+    assert _under_vold(_p(sentence), _p(NEW_TITLE)) == {SKADE, VOLD}
+
+
+@pytest.mark.parametrize(
+    ("articles", "expected"),
+    [
+        ((_p("Tittelen og § 1 skal lyde:"), _p(NEW_TITLE)), {VOLD}),
+        ((_p("§ 3 oppheves. Tittelen skal lyde:"), _p(NEW_TITLE)), {VOLD}),
+        ((_p("Ny tittel skal lyde: Lov om noe, jf. § 2."),), {VOLD}),
+        ((_p("I tittelen og i § 3 skal «erstatning» endres til «oppreisning»."),), {SKADE, VOLD}),
+        ((_p("Ordet «erstatning» endres til «oppreisning» i tittelen og § 3."),), {SKADE, VOLD}),
+    ],
+    ids=["title-and-section", "earlier-sentence", "payload-unit", "title-and-section-terms",
+         "substitution-locations"],
+)  # fmt: skip
+def test_a_title_no_unit_governs_is_never_a_heading(
+    articles: tuple[str, ...], expected: set[str]
+) -> None:
+    """A unit word elsewhere in the node (another location, an earlier sentence, the new title)
+    does not make ``tittelen`` a unit's heading: the act's title, or fail closed."""
+    assert _under_vold(*articles) == expected
+
+
+def test_a_bare_title_deep_in_a_section_block_untitles_every_act() -> None:
+    """``Tittelen skal lyde:`` three nodes after ``§ 3 endres slik:``, its new title not led by
+    ``lov``: not that section's heading for certain, so fail closed."""
+    articles = (
+        _p("§ 3 endres slik:"), _p("Første ledd skal lyde:"), _l("Ny."),
+        _p("Tittelen skal lyde:"), _p("Midlertidig lov om erstatning fra staten"),
+    )  # fmt: skip
+    assert _under_vold(*articles) == {SKADE, VOLD}
+
+
+def test_the_law_getting_a_title_inside_a_section_block_is_own_title() -> None:
+    articles = (
+        _p("§ 3 endres slik:"), _p("Første ledd skal lyde:"), _l("Ny."),
+        _p("Loven får tittelen: Midlertidig lov om erstatning"),
+    )  # fmt: skip
+    assert _under_vold(*articles) == {VOLD}
+
+
+def test_an_own_title_after_a_short_name_intro_never_leaves_its_act_titled() -> None:
+    part = (
+        _l(VOLD_INTRO) + _p("§ 3 skal lyde:") + _l("Ny.")
+        + _l("I skadeserstatningsloven gjøres følgende endringer:")
+        + _p("Lovens tittel skal lyde:") + _p("Lov om skadeserstatning (skl.)")
+    )  # fmt: skip
+    assert SKADE in retitle.retitled_acts(_doc(("I", part)))
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        (("1. I lov 20. april 2001 nr. 13 om erstatning fra staten skal tittelen lyde: "
+          f"{NEW_TITLE}.",), {VOLD}),
+        (("1. Tittelen i lov 20. april 2001 nr. 13 om erstatning fra staten skal lyde: "
+          f"{NEW_TITLE}.",), {VOLD, STRL}),
+        (("1. Lov 20. april 2001 nr. 13 om erstatning fra staten skal ha tittelen: "
+          f"{NEW_TITLE}.",), {VOLD, STRL}),
+        (("1. I voldsoffererstatningsloven gjøres følgende endringer:",
+          "Lovens tittel skal lyde:", NEW_TITLE), {VOLD, STRL}),
+    ],
+    ids=["inline-intro", "title-in-lov", "lov-har-tittelen", "short-name-intro"],
+)  # fmt: skip
+def test_a_title_sentence_with_no_operation_beside_another_act_s_part_fails_closed(
+    lines: tuple[str, ...], expected: set[str]
+) -> None:
+    """#1140 F1 (probe3): a title sentence yielding no operation, in a part whose operations
+    belong to straffeloven, never leaves voldsoffererstatningsloven titled."""
+    part = (
+        "".join(_l(line) for line in lines)
+        + _l("2. I lov 20. mai 2005 nr. 28 om straff gjøres følgende endringer:")
+        + _l("§ 27 oppheves.")
+    )
+    assert retitle.retitled_acts(_doc(("I", part), changes=(VOLD, STRL))) == expected

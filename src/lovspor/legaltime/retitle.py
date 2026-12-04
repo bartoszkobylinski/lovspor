@@ -3,14 +3,19 @@
 Owner ruling on #1134 (comment 7404792800), attribution per instruction node:
 
 1. an own-title instruction ("Lovens tittel skal lyde:", "Tittelen til lova", "Lovens navn
-   endres til", "Overskrifta til lova", a bare "Ny tittel skal lyde:" whose new title is a law's)
-   untitles exactly the act the reader attributes its node to;
-2. a section, chapter or part heading change never untitles;
-3. a change to another act's title, or to references to it, never untitles a bystander, and
-   neither does payload or the amending law's own text;
-4. fail closed: an own-title sentence the reader attributes to no single act, an unparsed
-   instruction-shaped title sentence, or one no class explains, untitles every act the law
-   changes.
+   endres til", "Overskrifta til lova", "Loven får tittelen", a bare "Ny tittel skal lyde:" whose
+   new title is a law's) untitles exactly the act the reader attributes its node to, or the act
+   the instruction itself cites when it names another (class 3: the bound act is a bystander);
+2. a section, chapter or part heading change never untitles. A "tittel" is a heading only when
+   a unit governs it ("§ 5 tittelen", "tittelen på kapittel 9", "Avsnittets tittel"); an
+   "overskrift" is one when the instruction's lead names a unit, or, bare, right after the
+   intro of a unit block ("I § 10-3 gjøres følgende endringer:");
+3. a change to references to another act's title never untitles, and neither does payload or
+   the amending law's own text;
+4. fail closed: an own-title sentence the reader attributes to no single act, one citing an act
+   it cannot resolve, an unparsed instruction-shaped title sentence, a title word in a
+   substitution's locations no unit governs, or one no class explains, untitles every act the
+   law changes (and the act it cites).
 
 The index flag (``titles.RETITLE``) stays broad. This only narrows what a flagged member
 retitles and is read afresh on every replay, so the cached flag never depends on it.
@@ -19,9 +24,10 @@ retitles and is read afresh on every replay, so the cached flag never depends on
 import re
 from typing import NamedTuple
 
+from lovspor.legaltime import attribution
 from lovspor.legaltime.document import Document, Node
 from lovspor.legaltime.instructions import Operation, _Reader
-from lovspor.legaltime.text import split_sentences
+from lovspor.legaltime.text import act_refid, split_sentences
 from lovspor.legaltime.titles import RETITLE
 
 _TITLE_WORD = r"(?:tit+e?l\w*|lovtit+e?l\w*|overskrift\w*|n(?:av|am)n(?:et)?)"
@@ -29,7 +35,9 @@ _OWN = re.compile(
     r"\b(?:lovens|lovas|lovens?\s+sin|lova\s+sin|lova\s+sitt|loven\s+sin)\s+"
     r"(?:tit+e?l\w*|n(?:av|am)n\w*|overskrift\w*)"
     rf"|\b(?:ny\s+)?{_TITLE_WORD}\s+(?:på|til|for|i)\s+(?:den(?:ne)?\s+)?(?:lov(?:en|a)?)\b"
-    r"|^(?:ny\s+)?lovtit+e?l\w*|\b(?:lovens|lovas)\s+korte\s+tit+e?l|\bkorttit+e?l\w*",
+    r"|^(?:ny\s+)?lovtit+e?l\w*|\b(?:lovens|lovas)\s+korte\s+tit+e?l|\bkorttit+e?l\w*"
+    r"|\blov(?:en|a)\s+(?:skal\s+)?(?:få|får|fær|ha)\s+(?:ny\s+|slik\s+|følgende\s+)?"
+    r"(?:tit+e?l|n(?:av|am)n)",
     re.I,
 )
 _UNIT = re.compile(
@@ -40,11 +48,30 @@ _UNIT = re.compile(
 )
 _HEADING_WORD = re.compile(
     r"kapit+e?l+overskrift|paragrafoverskrift|deloverskrift|avsnittsoverskrift|sideoverskrift"
-    r"|mellomoverskrift|kapitteltit+e?l|paragraftit+e?l|undertit+e?l",
+    r"|mellomoverskrift|kapitteltit+e?l|paragraftit+e?l|undertit+e?l"
+    r"|^\s*\d+(?:-\d+)?\s*[a-zæøå]?\.?\s+(?:overskrift|tit+e?l)"
+    r"|\bromertal+\b|^(?:overskrift\w*)\s+(?:[IVXL]+)\b",
     re.I,
 )
-_NUMBER_LED = re.compile(r"^\s*\d+(?:-\d+)?\s*[a-zæøå]?\.?\s+(?:overskrift|tit+e?l)", re.I)
-_ROMAN = re.compile(r"\bromertal+\b|^(?:overskrift\w*)\s+(?:[IVXL]+)\b", re.I)
+_TITTEL = re.compile(r"(?<![\wæøå])tit+e?l(?!er|ene|ane|ar\b)\w*", re.I)  # plurals name headings
+_ANY_TITTEL = re.compile(r"tit+e?l", re.I)
+_OVERSKRIFT = re.compile(r"overskrift", re.I)
+_UNIT_REF = (
+    r"(?:§§?\s*\d+[\w-]*(?:\s+[a-zæøå])?|kap(?:\.|it+e?l\w*)\s*[\w-]+(?:\s+[a-zæøå])?"
+    r"|\bdel(?:en|a)?(?:\s+[IVXLC\d]+\w*)?|avsnitt\w*\s+[\w-]+|artik(?:kel|l)\w*\s+[\w-]+"
+    r"|vedlegg\w*\s+[\w-]+|nr\.\s*\d+\w*)"
+)
+_GOVERNED_BEFORE = re.compile(
+    rf"(?:{_UNIT_REF}\s*\.?\s*(?:(?:som\s+)?(?:skal\s+)?(?:ha\s+|få\s+|f[åa]r\s+)?"
+    r"(?:slik\s+|nye?\s+|følgende\s+)*)"
+    r"|(?:avsnittets|kapitlets|kapittelets|paragrafens|delens|artikkelens)\s+)$",
+    re.I,
+)
+_GOVERNED_AFTER = re.compile(
+    r"^\s+(?:(?:til|på|i|for|over)\s+(?:\S+\s+){0,3}?)?"
+    r"(?:§|kap\b|kap\.|kapit+e?l|del\b|delen|avsnitt|artik|vedlegg|underkap|seksjon|nr\.)",
+    re.I,
+)
 _NOTE = re.compile(r"\bnot(?:en|ane|ene)?\s+(?:under|til|ved)\s+tit+e?l", re.I)
 _REFERENCE = re.compile(r"(?:tilvising\w*|henvisning\w*|vising\w*)\s+til\s+tit+e?l", re.I)
 _SHAPED = re.compile(
@@ -62,12 +89,12 @@ _HEAD = re.compile(
     r"(?P<tail>.*)$",
     re.S | re.I,
 )
+_PAYLOAD_HEAD = re.compile(r"(?:\blyde(?:\s+slik)?|\blyda):$", re.I)
 _UNIT_BLOCK = re.compile(
     r"^(?:\d+\.\s*)?(?:I\s+)?(?:§|kap\.|kapit+e?l|artik(?:kel|l)|vedlegg|(?:\w+\s+)?del\b|avsnitt)"
     r".*(?:endring\w*|endr(?:es|ast)|endra)\b.*:$",
     re.I,
 )
-_ACT_INTRO = re.compile(r"\blov(?:a|en)?\s+\d{1,2}\.\s+\w+\s+\d{4}", re.I)
 _LAW_TITLE = re.compile(r"^(?:«\s*)?(?:lov|lova)\b", re.I)
 _Read = dict[int, tuple[int, str | None]]
 
@@ -94,16 +121,18 @@ class _Seen(NamedTuple):
     text: str
     role: str | None  # "instruction", "payload", or None: a node the reader never parsed
     acts: frozenset[str | None]  # the acts of its operations, else the act bound after it
-    anchored: bool  # an instruction addressing a unit
+    anchored: bool  # an instruction whose operation addresses a section
     lead: str  # the new text: the instruction's inline tail or its first payload
-    block: bool  # inside a block a unit-led intro opened
+    block: bool  # right after the intro of a unit block (``I § 10-3 gjøres … endringer:``)
+    changes: tuple[str, ...]  # the member's changesToDocuments, to resolve a cited act
 
 
 def retitled_acts(document: Document) -> set[str]:
     """Every act a title-touching sentence of the member retitles under rule A."""
     reader = _Traced(document)
     operations = reader.run().operations
-    every = set(document.header.changes_to_documents) | {o.act for o in operations if o.act}
+    changes = document.header.changes_to_documents
+    every = set(changes) | {o.act for o in operations if o.act}
     by_node = _by_node(operations)
     found: set[str] = set()
     for number, part in enumerate(document.parts):
@@ -112,7 +141,7 @@ def retitled_acts(document: Document) -> set[str]:
         for index, node in enumerate(nodes):
             if RETITLE.search(node.text):
                 seen = _seen(nodes, index, roles.get(index), by_node.get((tag, index), []))
-                found |= _untitled(seen, every)
+                found |= _untitled(seen._replace(changes=changes), every)
     return found
 
 
@@ -141,13 +170,11 @@ def _seen(
     kind, bound = role or (None, None)
     if kind == "instruction" and not ops and bound is None:
         kind = None  # a paragraph the reader skipped: prose outside any act's block
-    text = nodes[index].text
-    units = any(op.address.section for op in ops)
-    units = units or (_UNIT.search(text) is not None and _OWN.search(text) is None)
+    before = next((n.text.strip() for n in reversed(nodes[:index]) if n.text.strip()), "")
     return _Seen(
-        text=text, role=kind, acts=frozenset({op.act for op in ops} or {bound}),
-        anchored=kind == "instruction" and units, lead=_lead(nodes, index),
-        block=_in_unit_block(nodes, index),
+        text=nodes[index].text, role=kind, acts=frozenset({op.act for op in ops} or {bound}),
+        anchored=kind == "instruction" and any(op.address.section for op in ops),
+        lead=_lead(nodes, index), block=_UNIT_BLOCK.match(before) is not None, changes=(),
     )  # fmt: skip
 
 
@@ -163,39 +190,68 @@ def _lead(nodes: list[Node], index: int) -> str:
     return tail or next((text for text in following if text), "")
 
 
-def _in_unit_block(nodes: list[Node], index: int) -> bool:
-    for node in reversed(nodes[:index]):
-        text = node.text.strip()
-        if _UNIT_BLOCK.match(text):
-            return True
-        if _ACT_INTRO.search(text) and text.endswith(":"):
-            return False
-    return False
-
-
 def _untitled(seen: _Seen, every: set[str]) -> set[str]:
-    in_head = seen.role == "instruction" and RETITLE.search(_head(seen.text)[0]) is not None
-    scope = _head(seen.text)[0] if in_head else seen.text
+    head = _head(seen.text)[0]
+    in_head = seen.role == "instruction" and RETITLE.search(head) is not None
+    scope = head if in_head else seen.text
     sentences = [s for s in split_sentences(scope) if RETITLE.search(s)] or [scope]
-    marks = set().union(*(_marks(seen, s) for s in sentences))
+    marks = set().union(*(_marks(seen, s, scope) for s in sentences))
     owned = "own" in marks or ("bare" in marks and _LAW_TITLE.match(seen.lead) is not None)
     if seen.role != "payload" and owned:
-        act = next(iter(seen.acts)) if len(seen.acts) == 1 else None
-        return {act} if in_head and act is not None else every  # class 1, else class 4
+        return _owner(seen, " ".join(sentences) if in_head else scope, every)
     if seen.role == "instruction" and not in_head:
-        return set()  # the title word is in the new text or a location list
+        return every if _ungoverned_location(head, seen.text) else set()
     if seen.role == "payload":
         return every if "own" in marks else set()
     return every if _unexplained(seen, marks) else set()
 
 
-def _marks(seen: _Seen, sentence: str) -> set[str]:
-    """What one title-touching sentence is: own title, unit-anchored, instruction-shaped, a note
+def _owner(seen: _Seen, cited_in: str, every: set[str]) -> set[str]:
+    """Class 1, or class 3 when the instruction cites another act than its own; class 4 when it
+    is attributed to no single act (the cited act included) or cites an act it cannot resolve."""
+    cited = act_refid(cited_in)
+    named = attribution.identified(cited, seen.changes)
+    if cited is not None and named is None:
+        return every
+    act = next(iter(seen.acts)) if len(seen.acts) == 1 else None
+    in_head = seen.role == "instruction" and RETITLE.search(_head(seen.text)[0]) is not None
+    if in_head and act is not None:
+        return {named or act}
+    return every | ({named} if named else set())
+
+
+def _ungoverned_location(head: str, text: str) -> bool:
+    """A substitution (``endres til «…» i tittelen og § 3``) whose locations hold a title no unit
+    governs; the text after ``lyde:`` is the new text, never a location."""
+    if _PAYLOAD_HEAD.search(head.rstrip()):
+        return False
+    tail = text[len(head) :]
+    return any(not _governed(tail, m) for m in _TITTEL.finditer(tail))
+
+
+def _governed(sentence: str, title: re.Match[str]) -> bool:
+    before = sentence[max(0, title.start() - 60) : title.start()]
+    after = sentence[title.end() : title.end() + 60]
+    return bool(_GOVERNED_BEFORE.search(before) or _GOVERNED_AFTER.match(after))
+
+
+def _heading(seen: _Seen, sentence: str, scope: str) -> bool:
+    """A unit's heading, never the act's title: every ``tittel`` governed by a unit, or an
+    ``overskrift`` whose instruction lead names a unit."""
+    if _HEADING_WORD.search(sentence):
+        return True
+    titles = list(_TITTEL.finditer(sentence))
+    if titles:
+        return all(_governed(sentence, m) for m in titles)
+    if _OVERSKRIFT.search(sentence) is None:
+        return _ANY_TITTEL.search(sentence) is not None  # only plural titles: headings
+    lead = scope[: scope.find(sentence) + len(sentence)] if sentence in scope else sentence
+    return seen.anchored or _UNIT.search(lead) is not None
+
+
+def _marks(seen: _Seen, sentence: str, scope: str) -> set[str]:
+    """What one title-touching sentence is: own title, a unit's heading, instruction-shaped, a note
     under a title, a reference to another act's title; ``bare`` is shaped and none of those."""
-    before = seen.text[: max(0, seen.text.find(sentence))]
-    unit = seen.anchored or any(
-        p.search(sentence) for p in (_UNIT, _HEADING_WORD, _NUMBER_LED, _ROMAN)
-    )
     shaped = _SHAPED.search(sentence) is not None
     shaped = shaped or (seen.role == "instruction" and sentence.rstrip().endswith(":"))
     marks = {
@@ -203,7 +259,7 @@ def _marks(seen: _Seen, sentence: str) -> set[str]:
         for name, pattern in (("own", _OWN), ("note", _NOTE), ("reference", _REFERENCE))
         if pattern.search(sentence)
     }
-    marks |= {"unit"} if unit or _UNIT.search(before) else set()
+    marks |= {"heading"} if _heading(seen, sentence, scope) else set()
     if shaped and not marks:
         marks.add("bare")
     return marks | ({"shaped"} if shaped else set())
@@ -211,12 +267,13 @@ def _marks(seen: _Seen, sentence: str) -> set[str]:
 
 def _unexplained(seen: _Seen, marks: set[str]) -> bool:
     """Class 4 for a sentence that is neither own title nor attributed: a bare title instruction
-    outside a unit block, an unparsed note or unit-anchored instruction."""
+    unless it is the heading of the unit block it opens, an unparsed note or heading
+    instruction."""
     bare = "bare" in marks
     if "note" in marks and not bare:
         return seen.role is None
     if "reference" in marks:
         return False
     if bare:
-        return not (seen.block and seen.role)
-    return "unit" in marks and seen.role is None and "shaped" in marks
+        return not (seen.block and seen.role and _TITTEL.search(seen.text) is None)
+    return "heading" in marks and seen.role is None and "shaped" in marks
