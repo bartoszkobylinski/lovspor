@@ -44,7 +44,7 @@ from lovspor.forarbeider.github_runner_identity_models import (
     RunnerIdentityReport,
     installation_repositories_path,
 )
-from lovspor.forarbeider.github_runner_report import load_runner_credentials
+from lovspor.forarbeider.github_runner_report import load_runner_credentials, produce_report
 from lovspor.forarbeider.publication_execute import (
     Production,
     attempt_id_of,
@@ -210,6 +210,77 @@ def test_a_report_the_caller_offered_is_replaced_by_the_runners_own(
 
     assert outcome.status == "published"
     assert [report is not None for _, report in checkpoints.judged] == [True, True]
+
+
+# --- a report the caller supplies never stands in for the producer -------------------------------
+
+
+def genuine_for_next_attempt(stage: Stage, request: Any) -> SignedRunnerReport:
+    """An authentic report, signed by the runner's own key, answering this exact attempt."""
+    tid = stage.rig.transaction.transaction_id
+    return produce_report(next_attempt_id(request), tid, stage.credentials())
+
+
+def test_a_genuine_caller_report_without_runner_credentials_never_sends(
+    stage: Stage, checkpoints: Checkpoints
+) -> None:
+    """``execute`` without the runner's credentials makes no report, so none is judged.
+
+    The caller's report is authentic and answers this attempt's challenge, and
+    the engine would accept it. It is still not the execution path's own, so
+    it is discarded: the observer's evidence and anchor stay, the recheck
+    refuses, and nothing is posted.
+    """
+    request = stage.request()
+    supplied = genuine_for_next_attempt(stage, request)
+    reads = len(stage.side.requests)
+    offer = request.inputs.protection._replace(runner_report=supplied)
+    held = request._replace(inputs=request.inputs._replace(protection=offer))
+
+    outcome = execute(held, stage.environment(runner=None))
+
+    assert outcome.status == "refused", outcome
+    assert stage.github.calls == []
+    assert states(stage) == ["prepared_to_send", "refused"]
+    assert records(stage)[-1].reasons[0] == "pre_mutation_recheck_refused"
+    assert [report for _, report in checkpoints.judged] == [None, None]
+    assert len(stage.side.requests) == reads  # execute read nothing as the runner
+    assert not publication_attempts.latched(stage.rig.workspace)
+
+
+def test_a_genuine_caller_report_with_runner_credentials_is_replaced(
+    stage: Stage, checkpoints: Checkpoints
+) -> None:
+    request = stage.request()
+    supplied = genuine_for_next_attempt(stage, request)
+    offer = request.inputs.protection._replace(runner_report=supplied)
+    held = request._replace(inputs=request.inputs._replace(protection=offer))
+    stage.world.clock.now += timedelta(seconds=1)  # the producer's own report reads later
+
+    outcome = execute(held, stage.environment())
+
+    assert outcome.status == "published", outcome
+    assert len(stage.github.calls) == 1
+    caller = RunnerIdentityReport.model_validate_json(supplied.data)
+    judged = [report for _, report in checkpoints.judged]
+    assert judged[0] is not None and judged[0] == judged[1]
+    assert judged[0] != caller  # the producer's own report, not the caller's
+    assert judged[0].nonce == caller.nonce  # the same attempt, the same challenge
+    assert mints(stage) == 2  # one for the caller's report, one by execute
+
+
+def test_without_an_offer_execute_invents_no_evidence(stage: Stage) -> None:
+    request = stage.request()
+    bare = request._replace(inputs=request.inputs._replace(protection=None))
+
+    outcome = execute(bare, stage.environment())
+
+    assert outcome.status == "refused", outcome
+    assert stage.github.calls == []
+    assert stage.side.requests == []
+    reasons = records(stage)[-1].reasons
+    assert reasons[0] == "pre_mutation_recheck_refused"
+    assert any("repository_settings_unverified_ar7_pending" in r for r in reasons), reasons
 
 
 # --- refused at the recheck, then a new attempt -------------------------------------------------

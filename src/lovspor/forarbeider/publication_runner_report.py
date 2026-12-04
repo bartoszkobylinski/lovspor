@@ -24,12 +24,18 @@ and signs again.
   loaded by the runner from its own host
   (:func:`~lovspor.forarbeider.github_runner_report.load_runner_credentials`),
   never from the publication inputs;
-- the offer's signed evidence and witness anchor, untouched. The runner's
-  report replaces any report the caller offered.
+- the offer's signed evidence and witness anchor, untouched.
 
-**When it does nothing.**
+**Only the execution path's own report counts.** On path A a runner report
+the caller put in the offer is never judged by ``execute``:
 
-- no credentials: the offer stays as offered (AR7c-5);
+- with credentials, the runner's own report replaces it;
+- without credentials, it is dropped. The offer keeps its evidence and anchor,
+  ``runner_identity`` stays ``unknown``, and AR7c-6's recheck refuses before
+  A6, however genuine the caller's report.
+
+**When it changes nothing.**
+
 - no offer: there is no evidence to pair a report with, and
   ``ar7_repository_settings`` stays ``unavailable``;
 - path B: its publisher is not a GitHub App, so there is no runner report,
@@ -72,8 +78,12 @@ def with_runner_report(
     runner = getattr(environment, "runner", None)
     inputs = request.inputs
     offer = inputs.protection
-    if runner is None or offer is None or inputs.settings.path != "A":
+    if offer is None or inputs.settings.path != "A":
         return request
-    report = produce_report(attempt_id, inputs.transaction.transaction_id, runner)
+    report = (
+        None
+        if runner is None
+        else produce_report(attempt_id, inputs.transaction.transaction_id, runner)
+    )
     reported = inputs._replace(protection=offer._replace(runner_report=report))
     return request._replace(inputs=reported)

@@ -2174,12 +2174,17 @@ Remaining gaps, classified:
   - It takes the attempt id from `_step`, the transaction id from the transaction, and the credentials from `Simulation.runner`. The runner loads them on its own host with `github_runner_report.load_runner_credentials`, which reads a `0600` regular key file.
   - It calls `produce_report(attempt_id, transaction_id, credentials)` and puts the report in the offer, beside the offered signed evidence and witness anchor. The runner's report replaces any report the caller offered.
   - The request it returns is the one `execute` goes on with, so authorization (`ar7_repository_settings`) and AR7c-6's recheck before A6 judge the same report, for the same attempt and challenge. Each is a new engine judgement.
-  - It does nothing for path B (no runner App), without an offer (no evidence to pair), or without credentials (the offer is judged as offered). `Production` has no `runner` field.
+  - **Only the execution path's own report is ever judged by `execute`** (review follow-up). On path A with an offer, a runner report the caller put there is never used:
+    - with credentials, the runner's own report replaces it;
+    - without credentials, it is dropped, keeping the evidence and anchor, so `runner_identity` stays `unknown` and AR7c-6 refuses before A6.
+
+    RED on `f10a2efe`: an authentic report for the exact attempt, placed in the offer with `Simulation.runner=None`, published with one A6 post.
+  - It changes nothing for path B (no runner App) or without an offer (no evidence to pair). `Production` has no `runner` field.
 - **Failure by when it happens:**
   - **Before authorization** (no approval, no pinned trust root, an unusable key file, another App's key, a foreign, unbound, revoked or shared signing key, an unread page, a suspension): `produce_report` raises out of `execute`. No attempt record, no writer claim, no read by the engine, no post. The attempt id is not consumed.
   - **After `prepared_to_send`, before A6** (protection changed, GitHub unreachable, the report altered or answering another attempt, or the report or read expired at the boundary): AR7c-6 records `refused` with its reasons (`pre_mutation_recheck_refused` or `pre_mutation_recheck_expired`). No post, no latch, no `outcome_unknown`. The next `execute` is a new attempt with a new id, challenge and report.
   - **After an ambiguous A6:** `outcome_unknown` and the latch, as before. The next `execute` is `recovery_required`: no new report, no read, no second post.
-- **Tests** (`test_forarbeider_ar7c8_runner_wiring.py`, 25 cases, offline). One engine build holds the execution rig and the AR7 world (`forarbeider_runner_wiring_support`): the union of both trust roots and both witness-log registries, pinned by `monkeypatch`. `judged` is wrapped only to observe it or to change GitHub or the offer at a named checkpoint; the engine's judgement is never replaced, and the `pre_mutation_recheck_passes` double is not used.
+- **Tests** (`test_forarbeider_ar7c8_runner_wiring.py`, 28 cases, offline). One engine build holds the execution rig and the AR7 world (`forarbeider_runner_wiring_support`): the union of both trust roots and both witness-log registries, pinned by `monkeypatch`. `judged` is wrapped only to observe it or to change GitHub or the offer at a named checkpoint; the engine's judgement is never replaced, and the `pre_mutation_recheck_passes` double is not used.
   - **Positive, path A:**
     - `execute` publishes once (`prepared_to_send`, `published`), with `ar7_repository_settings` `passed`;
     - the engine judged the same producer-made report at authorization and at the recheck, for `next_attempt_id`'s attempt, with that attempt's challenge;
@@ -2190,7 +2195,9 @@ Remaining gaps, classified:
   - **Ambiguous:** `outcome_unknown`, then `recovery_required`, one post, one runner read.
   - **Path B:** with credentials, nothing is read or signed and nothing is pushed.
   - **Production:** denied, nothing read.
-  - **No credentials:** refused at the recheck, nothing sent.
+  - **No credentials:** refused at the recheck, nothing sent, including when the caller supplied a genuine report for the exact attempt (dropped, never judged).
+  - **Credentials and a genuine caller report:** the caller's report is replaced by the producer's own, for the same challenge, and the attempt publishes.
+  - **No offer:** no evidence is invented; refused with `repository_settings_unverified_ar7_pending`, and nothing is read.
 - **Unchanged:**
   - AR7c-6's recheck and freshness guard, never waived;
   - the append-only, hash-linked attempt records, the writer claim, the STOP latch and recovery;
