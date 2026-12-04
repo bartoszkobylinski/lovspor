@@ -253,8 +253,10 @@ through this identity.
 
 Earlier versions are superseded:
 
-- `besl-o-discovery-1` hashed only the request key, so two different listings
-  got one identity (#1069).
+- `besl-o-discovery-1` hashed `session_id` and `innst_o`: the session of the
+  saker listing and the Innst. O. references of the act's header. It did not hash
+  the cases the listing actually proposed, so two different bodies of the same
+  listing got one identity (#1069).
 - `besl-o-discovery-2` (#1069) hashed `session_id`, `innst_o` and
   `proposed_sak_ids`. `session_id` was the session of the saker listing, `innst_o`
   the list of all Innst. O. references in the act's header, and `proposed_sak_ids`
