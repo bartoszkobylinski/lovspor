@@ -1,30 +1,21 @@
-"""#1134 rule A: which acts a pinned amender's title-touching words retitle (an allowlist).
+"""#1134 rule A: which acts a pinned amender's title-touching words retitle.
 
-Owner ruling on #1134 (comment 7404792800), attribution per instruction node. Every occurrence
-of a title word (any ``titles.RETITLE`` match, compounds included, in every sentence of every
-node, list items too) is classified on its own, and untitles nothing only when that is proven:
+Owner ruling on #1134 (comment 7404792800), attribution per instruction node, and owner decision
+2026-12-04 (recorded on #1134): a closed template list. Every occurrence of a title word (any
+``titles.RETITLE`` match, compounds included, in every sentence of every node, list items too)
+is classified on its own:
 
-a. a unit's heading: a ``tittel`` a unit governs ("§ 5 tittelen", "tittelen på kapittel 9",
-   "Avsnittets tittel"), a heading compound ("deloverskrift", "kapitteltittel"), a plural, an
-   ``overskrift`` whose instruction lead names a unit, or a bare ``overskrift`` right after the
-   intro of a unit block, none of them with a law title as its new text;
-b. new text: after a parsed instruction's ``lyde:`` (inline, in its payload, or in the
-   paragraphs right after it that instruct nothing), stating no instruction and no own title;
-c. the law's own prose: a node the reader never read as an instruction or a list item, with no
-   instruction verb and no own-title phrase;
-d. a reference: updating references to another act's title ("Tilvisinga til tittelen på …"),
-   or a note under a title, in a parsed instruction.
-
-Proven retitlings untitle one act: an own-title instruction ("Lovens tittel skal lyde:",
-"Tittelen til lova", "Loven får tittelen", a bare "Ny tittel skal lyde:" whose new text is a
-law title) the reader attributes to a single act and that cites no act untitles that act; a
-title whose possessor is exactly one cited act it resolves ("Tittelen på lov 25. mai 2012 nr.
-27 …", "I lov … skal lovens tittel lyde:") untitles that act, never the bound bystander.
-
-Everything else fails closed and untitles every act the law changes plus every act its clause
-cites that resolves: several or unresolved citations, an unclear possessor, unattributed or
-unparsed own titles, compounds such as "langtittel", plurals with a law title as new text,
-substitution list items and locations no unit governs.
+- it untitles nothing only when its whole clause matches one template of
+  ``retitle_templates`` (a unit's heading changed or repealed, a location list of units and
+  their headings, new text or the enacting law's prose about professional titles, or the
+  reference update of lti/2005/nl-20050527-031), each a shape seen in the pins;
+- it untitles one act when a retitling is proven: an own-title instruction ("Lovens tittel
+  skal lyde:", "Tittelen til lova", "Loven får tittelen", a bare "Ny tittel skal lyde:" whose
+  new text is a law title) the reader attributes to a single act and that cites no act untitles
+  that act; a title whose possessor is exactly one cited act it resolves ("Tittelen på lov 25.
+  mai 2012 nr. 27 …") untitles that act, never the bound bystander;
+- everything else fails closed and untitles every act the law changes plus every act its clause
+  cites that resolves.
 
 The index flag (``titles.RETITLE``) stays broad. This only narrows what a flagged member
 retitles and is read afresh on every replay, so the cached flag never depends on it.
@@ -34,6 +25,7 @@ import re
 from typing import NamedTuple
 
 from lovspor.legaltime import attribution
+from lovspor.legaltime import retitle_templates as templates
 from lovspor.legaltime.document import Document, Node
 from lovspor.legaltime.instructions import Operation, _Reader
 from lovspor.legaltime.text import ACT_CITATION, act_refid
@@ -50,51 +42,11 @@ _OWN = re.compile(
     r"|\b(?:og|eller)\s+(?:til|på|i|for)\s+(?:lova|loven|denne\s+lov(?:en|a)?)\b",
     re.I,
 )
-_UNIT = re.compile(
-    r"§|\bkap\.|\bkap(?:it(?:te)?l)\w*|\bavsnitt\w*|\bdel(?:en|ens|a)?\b|\bartik(?:kel|l)\w*"
-    r"|\bvedlegg\w*|\bparagraf\w*|\bpunkt\b|\bbokstav\b|(?<!\d{4} )\bnr\.|\bunderkapit\w*"
-    r"|\bseksjon\w*|\bkapit+e?l\w*|\bdel\s+[IVX\d]",
-    re.I,
-)
-_HEADING_TOKEN = re.compile(
-    r"^(?!lov)\w+overskrift\w*$"
-    r"|^(?:kapit+e?l+|paragraf|del|avsnitt|avsnitts|side|mellom|under|underkapit+e?l)tit+e?l\w*$",
-    re.I,
-)
 _TITLE_TOKEN = re.compile(  # Norwegian title words only: never "entitled" or "title"
     r"^\w*?tit+e?l(?:en|er|ene|ane|ar|a|ens|s)?$|overskrift|n(?:av|am)n", re.I
 )
-_INSTRUCTS = re.compile(
-    r"skal\s+lyd[ae]|\blyd[ae](?:\s+slik)?\s*:|\bendr(?:es|ast)\s+til|\boppheves|\bopphevast"
-    r"|\btilføy(?:es|ast)|\bstrykes|\butgår\b|\bvert\s+oppheva|\bblir\s+opphevet",
-    re.I,
-)
-_HEADING_LEAD = re.compile(
-    r"^\s*\d+(?:-\d+)?\s*[a-zæøå]?\.?\s+(?:overskrift|tit+e?l)|\bromertal+\b"
-    r"|^(?:overskrift\w*)\s+(?:[IVXL]+)\b",
-    re.I,
-)
 _PLURAL = re.compile(r"^(?:lov)?tit+e?l(?:er|ene|ane|ar)$", re.I)
 _TITTEL = re.compile(r"^(?:ny)?tit+e?l\w*$", re.I)
-_OVERSKRIFT = re.compile(r"^(?:ny)?overskrift\w*$", re.I)
-_UNIT_REF = (
-    r"(?:§§?\s*\d+[\w-]*(?:\s+[a-zæøå])?|kap(?:\.|it+e?l\w*)\s*[\w-]+(?:\s+[a-zæøå])?"
-    r"|\bdel(?:en|a)?(?:\s+[IVXLC\d]+\w*)?|avsnitt\w*\s+[\w-]+|artik(?:kel|l)\w*\s+[\w-]+"
-    r"|vedlegg\w*\s+[\w-]+|nr\.\s*\d+\w*)"
-)
-_GOVERNED_BEFORE = re.compile(
-    rf"(?:{_UNIT_REF}\s*\.?\s*(?:(?:som\s+)?(?:skal\s+)?(?:ha\s+|få\s+|f[åa]r\s+)?"
-    r"(?:slik\s+|nye?\s+|følgende\s+)*)"
-    r"|(?:avsnittets|kapitlets|kapittelets|paragrafens|delens|artikkelens)\s+)$",
-    re.I,
-)
-_GOVERNED_AFTER = re.compile(
-    r"^\s+(?:(?:til|på|i|for|over)\s+(?:\S+\s+){0,3}?)?"
-    r"(?:§|kap\b|kap\.|kapit+e?l|del\b|delen|avsnitt|artik|vedlegg|underkap|seksjon|nr\.)",
-    re.I,
-)
-_NOTE = re.compile(r"\bnot(?:en|ane|ene)?\s+(?:under|til|ved)\s+tit+e?l", re.I)
-_REFERENCE = re.compile(r"(?:tilvising\w*|henvisning\w*|vising\w*)\s+til\s+tit+e?l", re.I)
 _SHAPED = re.compile(
     r"skal\s+lyde|skal\s+lyda|\blyde(?:\s+slik)?\s*:|\bendr(?:es|ast|a)\s+til"
     r"|\bf[åa]r\s+(?:tit+e?l|overskrift|n(?:av|am)n)|\bskal\s+hei?te|\bhei?ter\s+heretter"
@@ -123,6 +75,7 @@ _UNIT_BLOCK = re.compile(
 _LAW_TITLE = re.compile(
     r"^[«»\"\s]*(?:\w+\s+){0,2}?lov(?:a|en)?\s+(?:om|for|\d)|\(\w*lov(?:a|en)?\)", re.I
 )
+_LABEL_END = re.compile(r"§\s*\d[\w-]*\.\s*$")  # ``§ 6-6. Overskriften``: one clause
 _CLAUSE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-ZÆØÅ«§(])")
 _LEADING_CITATION = re.compile(r"^\s*(?:\d+\.\s*)?(?:I\s+)?$", re.I)
 _OTHER_NAMED = re.compile(
@@ -130,7 +83,9 @@ _OTHER_NAMED = re.compile(
     re.I,
 )
 _POSSESSED = re.compile(r"^\s+(?:på|til|i|for)\s+(?:den\s+)?$", re.I)
-_LIST_HEAD = re.compile(r"(?:»|\bi)\s*:$", re.I)  # ``… endres til «b»:``, ``… til «b» i:``
+_LIST_HEAD = re.compile(  # ``… endres til «b»:``, ``… til «b» i:``, ``… i følgende bestemmelser:``
+    r"(?:»|\bi|\bf\w+g(?:ende|jande) (?:bestemmelser|paragrafer|steder|føresegner))\s*:$", re.I
+)
 _Read = dict[int, tuple[int, str | None, bool]]
 _Role = tuple[str, str | None, str]  # (kind, act bound after, the instruction's head)
 
@@ -216,7 +171,7 @@ def _by_node(operations: tuple[Operation, ...]) -> dict[tuple[str, int], list[Op
 def _roles(read: _Read, nodes: list[Node]) -> dict[int, tuple[_Role, bool]]:
     roles: dict[int, tuple[_Role, bool]] = {}
     for index, (span, act, substituting) in sorted(read.items()):
-        listed = substituting or _lists(roles.get(index - 1))
+        listed = substituting or _lists(roles.get(index - 1), nodes[index - 1].text)
         own = (("instruction", act, _head(nodes[index].text)[0]), listed)
         roles[index] = _new_text_of(roles.get(index - 1), nodes[index].text) or own
         head = roles[index][0][2]  # new text read as an instruction passes its head on
@@ -225,12 +180,12 @@ def _roles(read: _Read, nodes: list[Node]) -> dict[int, tuple[_Role, bool]]:
     return roles
 
 
-def _lists(previous: tuple[_Role, bool] | None) -> bool:
-    """Right after a substitution head ending in a colon (``I følgende bestemmelser endres «a»
-    til «b»:``): a location list item."""
+def _lists(previous: tuple[_Role, bool] | None, text: str) -> bool:
+    """Right after a substitution ending in a colon (``I følgende bestemmelser endres «a» til
+    «b»:``): a location list item."""
     if previous is None or previous[0][0] != "instruction":
         return False
-    return _LIST_HEAD.search(previous[0][2].rstrip()) is not None
+    return _LIST_HEAD.search(text.rstrip()) is not None
 
 
 def _new_text_of(previous: tuple[_Role, bool] | None, text: str) -> tuple[_Role, bool] | None:
@@ -314,7 +269,11 @@ def _token(text: str, start: int, end: int) -> tuple[int, int]:
 def _clause(scope: str, start: int, end: int, floor: int) -> str:
     """The sentence of ``scope`` around [start, end), never reaching back before ``floor``."""
     ends = (m.end() for m in _CLAUSE_END.finditer(scope, floor))
-    unquoted = (b for b in ends if scope.count("«", 0, b) <= scope.count("»", 0, b))
+    unquoted = (
+        b
+        for b in ends
+        if scope.count("«", 0, b) <= scope.count("»", 0, b) and not _LABEL_END.search(scope, 0, b)
+    )
     bounds = [floor, *unquoted, len(scope)]
     first = max(b for b in bounds if b <= start)
     last = min((b for b in bounds if b >= end), default=len(scope))
@@ -333,54 +292,33 @@ def _word_untitles(seen: _Seen, word: _Word, every: set[str]) -> set[str]:
 
 
 def _proven_none(seen: _Seen, word: _Word) -> bool:
-    if seen.role != "payload" and _REFERENCE.search(_head(seen.text)[0]):
-        return True  # (d) the whole instruction updates references to another act's title
-    if seen.role is None and not seen.listed:  # (c) unparsed: prose only if nothing instructs
-        return _SHAPED.search(seen.text) is None and not _own(word)
-    if _HEADING_TOKEN.match(word.token) or _HEADING_LEAD.search(word.clause):
+    """Proven by the closed template list (``retitle_templates``) and nothing else."""
+    if seen.role != "payload" and templates.REFERENCE.fullmatch(seen.text.strip()):
         return True
-    if seen.role == "payload" or word.in_tail:
-        return _new_text(seen, word)
-    note = seen.role == "instruction" and not seen.listed and _NOTE.search(word.clause)
-    return bool(note) or _heading(seen, word)
+    if seen.listed or _in_locations(seen, word):
+        return templates.locations(word.clause)
+    if seen.role != "instruction" or word.in_tail:
+        return templates.new_text(word.clause) and not _own(word)
+    if _LAW_TITLE.search(seen.lead) is not None or _own(word):
+        return False
+    block = seen.block and templates.BARE_BLOCK_HEADING.fullmatch(word.clause.strip())
+    clauses = (word.clause, _head(seen.text)[0])  # a template may span the head's sentences
+    return bool(block) or any(templates.instruction(c) or templates.locations(c) for c in clauses)
 
 
-def _new_text(seen: _Seen, word: _Word) -> bool:
-    """(b) new text, not a location list, stating no instruction and no own title."""
-    head = seen.governing if seen.role == "payload" else _head(seen.text)[0]
-    if _NEW_TEXT.search(head.rstrip()) is None:
-        return _heading(seen, word) and not _own(word)
-    return _INSTRUCTS.search(word.clause) is None and not _own(word)
+def _in_locations(seen: _Seen, word: _Word) -> bool:
+    """New text of a substitution (``… endres til «b» i:``): its locations, never new text."""
+    if seen.role == "payload":
+        head = seen.governing
+    elif word.in_tail:
+        head = _head(seen.text)[0]
+    else:
+        return False
+    return _NEW_TEXT.search(head.rstrip()) is None
 
 
 def _own(word: _Word) -> bool:
     return _OWN.search(word.clause) is not None or word.token.lower().startswith("lovtit")
-
-
-def _heading(seen: _Seen, word: _Word) -> bool:
-    """(a) a unit's heading, never the act's title, unless its new text is a law title."""
-    if _own(word):
-        return False
-    law = _LAW_TITLE.search(seen.lead) is not None
-    if _PLURAL.match(word.token):
-        return not law
-    if _TITTEL.match(word.token):
-        return _governed(word)
-    if _OVERSKRIFT.match(word.token) is None:
-        return False
-    if _governed(word):
-        return True
-    unit = seen.anchored or _UNIT.search(word.before[-120:] + word.clause) is not None
-    return not law and (unit or (seen.block and _bare_overskrift(word)))
-
-
-def _governed(word: _Word) -> bool:
-    before, after = word.before[-60:], word.after[:60]
-    return bool(_GOVERNED_BEFORE.search(before) or _GOVERNED_AFTER.match(after))
-
-
-def _bare_overskrift(word: _Word) -> bool:
-    return re.match(r"^\s*(?:ny\s+)?overskrift\w*\s+skal\s+lyde", word.clause, re.I) is not None
 
 
 def _proven_act(seen: _Seen, word: _Word) -> str | None:

@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.legaltime import retitle, titles
+from lovspor.legaltime import retitle_templates as templates
 from lovspor.legaltime.archive import INDEX_VERSION, collect, index_archive
 from lovspor.legaltime.document import Document, parse_document
 from tests.unit.test_legaltime_1134_amended_act_titles import (
@@ -515,3 +516,134 @@ SUBSTITUTION = "I følgende lover skal «staten» endres til «Staten»:"
 )  # fmt: skip
 def test_a_title_in_a_substitution_list_fails_closed(articles: tuple[str, ...]) -> None:
     assert retitle.retitled_acts(_doc(("I", "".join(articles)), _skade_part())) == EVERY
+
+
+# Owner decision 2026-12-04 (#1134): a closed template list. A title word untitles nothing only
+# when its whole clause matches one template; review of 64d4f2a2 (review-1141c) cases first.
+
+LAW = "Lov om X."
+
+
+@pytest.mark.parametrize(
+    ("articles", "expected"),
+    [
+        ((_p("Lovens navn skal lyde:"), _p(LAW)), {VOLD}),
+        ((_p("Lovens navn endres til «Lov om X»."),), {VOLD}),
+        ((_p("Lova sitt namn skal lyde:"), _p(LAW)), {VOLD}),
+        ((_p("Overskriften i loven skal lyde:"), _p(LAW)), {VOLD}),
+        ((_p("Overskrifta i lova skal lyde:"), _p(LAW)), {VOLD}),
+        ((_p("Overskriften i lov 13. juni 1969 nr. 26 skal lyde:"), _p(LAW)), {SKADE}),
+        ((_p("I lov 13. juni 1969 nr. 26 skal tittelen lyde:"), _p(LAW)), {SKADE}),
+        ((_p("I lov 13. juni 1969 nr. 26 får tittelen ny ordlyd:"), _p(LAW)), {SKADE}),
+        ((_p("Tilvisinga til tittelen i § 2 vert endra. Lovens tittel skal lyde: Lov om X."),),
+         {VOLD}),
+        ((_p("Henvisningen til tittelen i § 2 endres, og lovens tittel skal lyde: Lov om X."),),
+         {VOLD}),
+        ((_p("Overskriften og § 1 skal lyde:"), _p("Om erstatning fra staten"), _p("§ 1 Formål")),
+         EVERY),
+        ((_p("Overskriften til skadeserstatningsloven og § 3 skal lyde:"), _p("Om skade"),
+          _p("§ 3 Ny")), EVERY),
+        ((_p("Titlene til lovene skal lyde:"), _p("1. Lov om X."), _p("2. Lov om Y.")), EVERY),
+        ((_p("Titlane på lovene vert endra slik:"),
+          _p("1. Lov 13. juni 1969 nr. 26 skal hete Lov om X.")), EVERY),
+        ((_p("§ 3 skal lyde:"), _p("§ 3 Formål"), _p("Tittelen skal være «Lov om X».")), EVERY),
+        ((_p("§ 3 skal lyde:"), _p("§ 3 Formål"), _p("Ny tittel: Lov om X.")), EVERY),
+        ((_p("§ 3 skal lyde:"), _p("§ 3 Formål"), _p("Tittelen blir «Lov om X».")), EVERY),
+        ((_p("Tittelen skal være «Lov om X»."),), EVERY),
+        ((_p("Ny tittel: Lov om X."),), EVERY),
+        ((_p("9. tittelen skal lyde:"), _p(LAW)), {VOLD}),
+        ((_p("I lovens tittel og romertall I endres «a» til «b»."),), {VOLD}),
+        ((_p("Hovedoverskriften skal lyde:"), _p(LAW)), EVERY),
+        ((_p("Undertittelen skal lyde:"), _p(LAW)), EVERY),
+        ((_p("Tittelen i del II skal lyde:"), _p("Om X.")), set()),
+        ((_p("Kapittel 2 får ny tittel. Tittelen skal lyde: Lov om X."),), {VOLD}),
+        ((_p("I § 3 tittelen og tittelen på lova endres «a» til «b»."),), {VOLD}),
+        ((_p("Noten under tittelen og lovens tittel skal lyde:"), _p(LAW)), {VOLD}),
+    ],
+    ids=["navn", "navn-inline", "namn", "overskriften-i-loven", "overskrifta-i-lova",
+         "overskriften-i-cited-lov", "i-lov-skal-tittelen", "i-lov-far-tittelen",
+         "reference-and-own", "henvisning-and-own", "overskriften-og-section",
+         "short-name-overskrift", "titlene-numbered", "titlane-vert-endra",
+         "continuation-skal-vaere", "continuation-ny-tittel", "continuation-blir",
+         "prose-skal-vaere", "prose-ny-tittel", "item-lowercase", "romertall-and-own",
+         "hovedoverskrift", "undertittel", "tittelen-i-del", "chapter-then-own",
+         "section-and-law-title", "note-and-own"],
+)  # fmt: skip
+def test_a_title_word_outside_the_template_list_never_untitles_nothing(
+    articles: tuple[str, ...], expected: set[str]
+) -> None:
+    """review-1141c: each wording is either a proven own title (one act), a template, or fails
+    closed; none of them leaves the retitled act titled."""
+    assert _under_vold(*articles) == expected
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "§ 66 overskriften skal lyde:",  # lti/2021/nl-20210611-072
+        "Overskriften til § 2-3 skal lyde:",  # lti/2001/nl-20010615-043
+        "Overskriften til kapittel 5 skal lyde:",  # lti/2001/nl-20010601-028
+        "Kapittel 4 overskriften skal lyde:",  # lti/2006/nl-20060616-020
+        "§ 2a-3 ny overskrift skal lyde:",  # lti/2003/nl-20030620-043
+        "I § 5 skal overskriften lyde:",  # lti/2001/nl-20011221-117
+        "§ 2-6 får tittelen:",  # lti/2001/nl-20010615-048
+        "Nåværende § 2-2 blir ny § 2-7 som får tittelen:",  # lti/2001/nl-20010615-048
+        "I kapittel 3 får § 3-1 tittelen: Andelseiernes rådighet og ansvar",  # same
+        "§ 6-70 med deloverskrift skal lyde:",  # lti/2005/nl-20051209-113
+        "Ny avsnittoverskrift foran ny § 11a skal lyde:",  # lti/2005/nl-20050617-097
+        "Overskriften til fjerde kapittel skal lyde:",  # lti/2002/nl-20020830-067
+        "Overskrifta romertall I vert oppheva.",  # lti/2006/nl-20060630-060
+        "Avgiftsmyndigheten blir kapittel IV med samme overskrift.",  # lti/2005/nl-20050617-067
+        "§§ 14-1 til 14-6 samt overskriften Utlegg oppheves.",  # lti/2025/nl-20250425-012
+        "Overskriften til avsnitt IV i kapittel 14 flyttes til etter § 14-17.",  # 2026-040
+        "Underoverskriften til kapittel 15 I Omsetningsoppgaven oppheves.",  # 2016-014
+        "I kapittel 12 oppheves avsnittsoverskriften «I. Virksomhetskrav for regulerte markeder».",
+        "Avsnittets tittel skal lyde:",  # lti/2001/nl-20010615-041
+        "Noten under tittelen første punktum skal lyde:",  # lti/2004/nl-20041203-075
+        "5-8 overskriften skal lyde:",  # lti/2011/nl-20110624-030, the § left out
+        "I § 20 overskriften, § 20 tredje ledd første punktum, § 21 tredje ledd og § 22 nr. 1"
+        " første ledd skal ordet «uførepensjon» erstattes med ordet «uføretrygd».",  # 2014-024
+    ],
+)  # fmt: skip
+def test_every_heading_template_is_a_pinned_shape(clause: str) -> None:
+    assert templates.instruction(clause)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Tittelen i § 3 og lovens tittel skal lyde:",
+        "Hovedoverskriften skal lyde:",
+        "Overskriften og § 1 skal lyde:",
+        "§ 3 overskriften skal lyde: Formål. Lovens tittel skal lyde:",
+        "Overskriften til skadeserstatningsloven og § 3 skal lyde:",
+    ],
+)
+def test_a_clause_beside_a_template_matches_none(clause: str) -> None:
+    assert not templates.instruction(clause)
+
+
+def test_a_location_list_is_read_word_by_word_and_every_heading_is_governed() -> None:
+    """lti/2005/nl-20050617-094 and lti/2022/nl-20220218-005: long lists, linear time."""
+    pinned = (
+        "§§ 6-2 første ledd, 6-3 første ledd, 13-5 åttende ledd og niende ledd første punktum,"
+        " 14-9 overskriften og 14-9 tredje ledd."
+    )
+    assert templates.locations(pinned)
+    assert templates.locations(", ".join(["§ 3-5 overskriften, første ledd"] * 400))
+    assert not templates.locations("§ 3 og tittelen")
+    assert not templates.locations("tittelen og § 3")
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Bruk av beskyttet tittel",  # lti/2001/nl-20010615-075
+        "(1) Den som har juridisk embetseksamen eller mastergrad i rettsvitenskap, kan bruke"
+        " tittelen jurist.",  # lti/2022/nl-20220512-028
+        "Valgmyndighetene skal kunngjøre hva som er overskriftene på valglistene og hvor"
+        " listene er lagt ut.",  # lti/2023/nl-20230616-062
+    ],
+)
+def test_the_enacting_law_s_prose_about_professional_titles_is_a_template(clause: str) -> None:
+    assert templates.new_text(clause)

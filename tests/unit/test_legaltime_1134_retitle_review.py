@@ -121,11 +121,13 @@ def test_a_retitling_operation_attributed_to_no_act_untitles_every_act_the_law_c
     assert refusals[STRL] is None
 
 
-def test_a_section_title_sentence_keeps_the_act_of_its_part_titled(tmp_path: Path) -> None:
-    """Rule A class 2: a section heading change in voldsoffererstatningsloven's part retitles
-    no act (#1137 untitled the part's act)."""
+def test_a_section_title_set_to_a_law_title_fails_closed(tmp_path: Path) -> None:
+    """Closed template list (#1134, 2026-12-04): ``Tittelen i § 3 skal lyde:`` is a section
+    heading template, but its new text here is a law title (``Lov om noe annet``), so it is not
+    proven a heading and the act stays untitled. With ordinary heading text it keeps its title
+    (``test_legaltime_1134_retitle_attribution``)."""
     amender = _retitling(VOLD_INTRO, "Tittelen i § 3 skal lyde:")
-    assert _refusals(tmp_path, {AMENDER: amender})[VOLD] is None
+    assert _refusals(tmp_path, {AMENDER: amender})[VOLD] == RETITLED
 
 
 def test_a_retitling_in_a_forskrift_or_a_consolidated_member_is_not_a_pinned_amender(
