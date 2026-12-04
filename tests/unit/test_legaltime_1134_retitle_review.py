@@ -17,9 +17,12 @@ from pydantic import ValidationError
 
 from lovspor.legaltime import run, titles
 from lovspor.legaltime.archive import INDEX_VERSION, MemberRecord, collect, index_archive
+from lovspor.legaltime.document import parse_document
+from lovspor.legaltime.instructions import interpret
 from tests.unit.test_legaltime_1134_amended_act_titles import (
     ENACTING,
     POLREG,
+    SKADE,
     STRL,
     THREE,
     VOLD,
@@ -54,6 +57,8 @@ def _refusals(tmp_path: Path, extra: dict[str, bytes]) -> dict[str, str | None]:
         "Lovens navn endres til Lov om noe annet (annetloven)",
         "Lovens korte tittel skal lyde:",
         "Lovtittelen skal lyde:",
+        "Lovens overskrift skal lyde:",  # lti/2012/nl-20121214-094 part I
+        "Overskrifta til lova skal lyde:",  # lti/2001/nl-20010615-061 part I
     ],
 )
 def test_every_pinned_wording_of_a_retitling_untitles_the_act(
@@ -167,7 +172,7 @@ def test_the_index_version_names_the_retitle_detector() -> None:
     pattern = titles.RETITLE
     digest = hashlib.sha256(f"{pattern.pattern}\x1f{pattern.flags}".encode()).hexdigest()
     assert digest == titles.RETITLE_DIGEST
-    assert digest[:12] == "f9e4108df658"
+    assert digest[:12] == "90da887272cf"
     assert f"legaltime-index-4.{digest[:12]}" == INDEX_VERSION
     assert pattern.flags & re.I
 
@@ -185,3 +190,20 @@ def test_a_member_record_states_its_retitle_flag(tmp_path: Path) -> None:
     flags = {m.name: m.retitles for m in index_archive(archive).members}
     assert flags[AMENDER] is True
     assert flags[ENACTING[STRL][0]] is False
+
+
+def test_a_part_naming_an_act_beside_an_unattributed_operation_untitles_every_act() -> None:
+    """Part I names voldsoffererstatningsloven for its title sentence, but a later intro names no
+    act: which act that part retitles is not certain, so every act the law changes is untitled."""
+    head = _header("lov/2017-06-21-91", "Lov om endringer", "2017-06-21 15:00", (SKADE, VOLD))
+    part = (
+        f'<section class="section"><h2>I</h2><article class="legalP">{VOLD_INTRO}</article>'
+        '<article class="defaultP">Lovens tittel skal lyde:</article>'
+        '<article class="defaultP"><i>Lov om noe annet (annetloven)</i></article>'
+        '<article class="legalP">I lova gjøres følgende endringer:</article>'
+        '<article class="defaultP">§ 2 skal lyde:</article><article class="legalP">Ny.</article>'
+        "</section>"
+    )
+    document = parse_document((head + part + "</main></body></html>").encode(), AMENDER)
+    assert {op.act for op in interpret(document).operations} == {VOLD, None}
+    assert titles.retitled_acts(document) == {SKADE, VOLD}

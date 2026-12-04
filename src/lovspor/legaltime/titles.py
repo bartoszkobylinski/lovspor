@@ -12,8 +12,9 @@ title, or any pinned amender that may change the act's title. A retitling is nev
 against the decision: any one leaves the act untitled.
 
 Retitlings are found broadly (review of PR #1137): any sentence touching a title (``tit+e?l``:
-"Tittelen til lova", "Lovtittelen", "korte tittel", section titles too) or a law's name ("Lovens
-navn skal endres til") untitles the acts its part amends, and every act the law changes when the
+"Tittelen til lova", "Lovtittelen", "korte tittel", section titles too), any heading
+(``overskrift``: "Lovens overskrift", "Overskrifta til lova") or a law's name ("Lovens navn skal
+endres til") untitles the acts its part amends, and every act the law changes when the
 part's operations name no act or one attributed to none. Section-title noise costs coverage only.
 """
 
@@ -28,7 +29,7 @@ from lovspor.legaltime.scopes import short_title
 _LOVTIDEND = re.compile(r"lti/\d{4}/nl-\d{8}-\d{3,4}\.xml")
 _ACT = re.compile(r"lov/(\d{4})-(\d{2})-(\d{2})-(\d+)")
 RETITLE = re.compile(
-    r"tit+e?l|\b(?:lovens|lovas|loven\s+sin|lova\s+sin|lova\s+sitt)\s+n(?:av|am)n"
+    r"tit+e?l|overskrift|\b(?:lovens|lovas|loven\s+sin|lova\s+sin|lova\s+sitt)\s+n(?:av|am)n"
     r"|\bn(?:av|am)net\s+(?:på|til)\s+lov",
     re.I,
 )
