@@ -7,8 +7,8 @@ immediately before sending; a caller cannot hand it a decision:
    ``published``: ``unchanged``, nothing is sent again. A ``prepared_to_send``
    with nothing after it, or an ``outcome_unknown``: ``recovery_required``;
    nothing is ever sent blindly (§9.3a recovery is AR4b-2).
-2. The attempt id is derived from the transaction and the next sequence
-   number. Path B first builds and validates its local commit (B6, B7).
+2. The attempt id is derived from the transaction and the next sequence number; the path-A
+   runner reports for it (AR7c-8). Path B first builds and validates its local commit (B6, B7).
 3. :func:`~lovspor.forarbeider.publication_authorize.authorize` runs every check now.
    ``denied`` is recorded and returned; a STOP, a revocation or an unknown
    outcome sets the persistent stop latch.
@@ -22,20 +22,18 @@ immediately before sending; a caller cannot hand it a decision:
    :mod:`.publication_pre_mutation`); sends once, only while that read is fresh; records
    ``published``, ``refused`` or ``outcome_unknown``; and releases the claim.
 
-**Production is disabled.** :class:`Production` carries no transport, no
-remote and no signer: its authorization is always denied (every AR5-AR7 check
-is unavailable) and nothing can be sent. A :class:`Simulation` waives the
-AR1, FC7b and AR5-AR7 checks (not AR7c-6's), so its label is no boundary: it sends only
-through :mod:`~lovspor.forarbeider.publication_sandbox` adapters, proved before
-authorization, before ``prepared_to_send`` is recorded and again right before
-the mutation. Path A: exactly the in-memory
-:class:`~lovspor.forarbeider.publication_sandbox.SimulatedGitHub`, by type
-identity; any other transport is refused before it is read or posted to.
-Path B: a :class:`~lovspor.forarbeider.publication_sandbox.DisposableRemote`
-made fresh in a private sandbox and re-verified on disk (no symlink or ``..``,
-exactly its configuration, no hooks or alternates, its token); a signer over a
-throwaway key. :mod:`lovspor.git_publish` cannot reach a network remote or
-force a push.
+**Production is disabled.** :class:`Production` carries no transport, no remote, no signer and no
+runner credentials: its authorization is always denied (every AR5-AR7 check is unavailable) and
+nothing can be sent. A :class:`Simulation` waives the AR1, FC7b and AR5-AR7 checks (not AR7c-6's),
+so its label is no boundary: it sends only through :mod:`~lovspor.forarbeider.publication_sandbox`
+adapters, proved before authorization, before ``prepared_to_send`` is recorded and again right
+before the mutation. Path A: exactly the in-memory
+:class:`~lovspor.forarbeider.publication_sandbox.SimulatedGitHub`, by type identity; any other
+transport is refused before it is read or posted to. Path B: a
+:class:`~lovspor.forarbeider.publication_sandbox.DisposableRemote` made fresh in a private sandbox
+and re-verified on disk (no symlink or ``..``, exactly its configuration, no hooks or alternates,
+its token); a signer over a throwaway key. :mod:`lovspor.git_publish` cannot reach a network remote
+or force a push.
 
 A document-local failure never reaches here: AR4a returns it to AR3 before a
 proposal exists, and a clone without a ``prepared`` proposal is denied.
@@ -90,6 +88,7 @@ from lovspor.forarbeider.publication_quarantine import (
     WitnessedSource,
     quarantine_reasons,
 )
+from lovspor.forarbeider.publication_runner_report import RunnerCredentials, with_runner_report
 from lovspor.forarbeider.publication_sandbox import DisposableRemote, SimulatedGitHub
 from lovspor.forarbeider.publication_source import log_held, same_source, unproven_at_send
 from lovspor.forarbeider.release_control import ControlRequest, verify_control
@@ -126,6 +125,7 @@ class Simulation(NamedTuple):
     transport: SimulatedGitHub | None = None
     remote: DisposableRemote | None = None
     signer: Signer | None = None
+    runner: RunnerCredentials | None = None  # AR7c-8: the runner's own, loaded on its host
 
 
 class Production(NamedTuple):
@@ -373,6 +373,7 @@ def execute(request: ExecutionRequest, environment: Environment) -> ExecutionOut
         if settled is not None:
             return settled
         step = _step(request)
+        request = with_runner_report(request, environment, step.attempt_id)  # AR7c-8
         evidence = authorize(_context(request, environment, step))
         if evidence.decision == "denied":
             return _denied(request, step, evidence)
