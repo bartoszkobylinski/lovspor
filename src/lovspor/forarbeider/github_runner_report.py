@@ -71,7 +71,12 @@ from lovspor.forarbeider.github_runner_identity_models import (
     TokenType,
     runner_reads,
 )
-from lovspor.forarbeider.github_transport import CREATED, AppClient, TransportRefused
+from lovspor.forarbeider.github_transport import (
+    CREATED,
+    AppClient,
+    TransportRefused,
+    read_private_key,
+)
 from lovspor.forarbeider.policy_trust import (
     RUNNER_IDENTITY_NAMESPACE,
     TrustRoot,
@@ -104,6 +109,22 @@ class RunnerCredentials(NamedTuple):
 
 def _refused(detail: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.RELEASE_NOT_ELIGIBLE, detail)
+
+
+def load_runner_credentials(key_file: str, signer: Signer) -> RunnerCredentials:
+    """The runner's credentials from its own host: the App key file, and its signer.
+
+    The key file must be a regular file only its owner can read (AR7c-3's
+    rule for the reader's key). Where it lives is the runner's own
+    configuration, never a publication input.
+
+    Raises:
+        ForarbeiderRefusedError: ``runner_report_credentials: ...``.
+    """
+    try:
+        return RunnerCredentials(read_private_key(key_file, "runner"), signer)
+    except TransportRefused as error:
+        raise _refused(f"runner_report_credentials: {error}") from error
 
 
 class RunnerClient(AppClient):
