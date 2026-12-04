@@ -1,5 +1,5 @@
 [[equivalent]]
-file = "src/lovspor/legaltime/replay.py"
+file = "src/lovspor/legaltime/items.py"
 symbol = "_items"
 registered = "2026-11-07, PR #842, from the mutation artifact at commit 07cc6a24"
 mutation = """

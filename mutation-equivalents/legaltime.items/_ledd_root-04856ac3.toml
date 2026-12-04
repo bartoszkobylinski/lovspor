@@ -1,11 +1,11 @@
 [[equivalent]]
-file = "src/lovspor/legaltime/replay.py"
+file = "src/lovspor/legaltime/items.py"
 symbol = "_ledd_root"
 registered = "2026-11-07, PR #842, from the mutation artifact at commit ea4524b4"
 assumption_test = "tests/unit/test_mutation_equivalents_assumptions.py::test_lxml_fragment_without_a_doctype_resolves_no_entity_with_either_parser"
 mutation = """
 -        return etree.fromstring(f"<article>{xml}</article>", parser=_FRAGMENT_PARSER)
-+        return etree.fromstring(f"<article>{xml}</article>", )
++        return etree.fromstring(f"<article>{xml}</article>", parser=None)
 """
 justification = """
 The fragment is wrapped in ``<article>`` (or is one ``<li>``), so it cannot carry a

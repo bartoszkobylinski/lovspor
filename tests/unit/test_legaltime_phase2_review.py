@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.legaltime import commencement as cm
-from lovspor.legaltime import replay, scopes
+from lovspor.legaltime import items, replay, scopes
 from lovspor.legaltime.document import Ledd, parse_document
 from lovspor.legaltime.instructions import Address, classify, interpret
 from lovspor.legaltime.replay import _Working
@@ -138,8 +138,8 @@ def test_item_insertion_refuses_several_lists_without_an_anchor_and_duplicate_an
         'A<ol><li data-name="a."><article class="listArticle"><article class="legalP">a1</article></article></li></ol>'  # noqa: E501
         'B<ol><li data-name="a."><article class="listArticle"><article class="legalP">a2</article></article></li></ol>'  # noqa: E501
     )
-    assert replay._insert_item(two_lists, "b", "x") == "item a, the one before b, is in 2 places"
-    assert replay._insert_item(two_lists, "1", "x") == "the ledd carries 2 lists"
+    assert items._insert_item(two_lists, "b", "x") == "item a, the one before b, is in 2 places"
+    assert items._insert_item(two_lists, "1", "x") == "the ledd carries 2 lists"
 
 
 # 11. a remainder cannot carry a block whose explicit scopes name nothing in the law
@@ -207,10 +207,10 @@ def test_a_decision_word_without_a_citation_opens_no_block() -> None:
 # 18. an inserted item keeps the payload's markup
 def test_an_inserted_item_keeps_its_markup() -> None:
     working = _Working(parse_document((FIXTURES / "enacting.xml").read_bytes(), "x"))
-    edited = replay._insert_item(working.map["§2"].ledd[0].xml, "c", "bokstav <i>c</i>")
+    edited = items._insert_item(working.map["§2"].ledd[0].xml, "c", "bokstav <i>c</i>")
     assert isinstance(edited, Ledd) and "<i>c</i>" in edited.xml and "bokstav c" in edited.text
     assert (
-        replay._insert_item(working.map["§2"].ledd[0].xml, "c", "<b>broken")
+        items._insert_item(working.map["§2"].ledd[0].xml, "c", "<b>broken")
         == "item payload markup does not parse"
     )
 

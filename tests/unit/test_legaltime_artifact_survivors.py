@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from lxml import etree
 
-from lovspor.legaltime import archive, attribution, replay, scopes
+from lovspor.legaltime import archive, attribution, items, replay, scopes
 from lovspor.legaltime import commencement as c
 from lovspor.legaltime import instructions as ins
 from lovspor.legaltime.text import section_sort_key
@@ -247,27 +247,27 @@ def test_item_repeal_without_label_does_not_invent_one():
     "label,expected", [("1", None), ("2", "1"), ("3", "2"), ("a", None), ("b", "a"), ("", None)]
 )
 def test_item_predecessor(label, expected):
-    assert replay._previous_label(label) == expected
+    assert items._previous_label(label) == expected
 
 
 def test_item_selection_ignores_other_tags_and_preserves_x():
     root = etree.fromstring(
         '<article><span data-name="X.">No</span><li/><li data-name="X.">Yes</li></article>'
     )
-    assert [e.text for e in replay._items(root, "X")] == ["Yes"]
-    assert replay._items(root, "XXXX") == []
+    assert [e.text for e in items._items(root, "X")] == ["Yes"]
+    assert items._items(root, "XXXX") == []
 
 
 @pytest.mark.parametrize("tag", ["ul", "ol"])
 def test_first_item_inserted_before_existing_items(tag):
-    result = replay._insert_item(f'<{tag}><li data-name="b.">Second</li></{tag}>', "a", "First")
+    result = items._insert_item(f'<{tag}><li data-name="b.">Second</li></{tag}>', "a", "First")
     assert not isinstance(result, str)
     assert result.text == "First Second"
     assert result.xml.index('data-name="a."') < result.xml.index('data-name="b."')
 
 
 def test_numeric_item_inserted_after_predecessor():
-    result = replay._insert_item(
+    result = items._insert_item(
         '<ol><li data-name="1.">First</li><li data-name="3.">Third</li></ol>', "2", "Second"
     )
     assert not isinstance(result, str)
@@ -276,7 +276,7 @@ def test_numeric_item_inserted_after_predecessor():
 
 def test_item_parsers_keep_formatting_blanks():
     """The space between two inline elements is text ("A X", not "AX"): item edits keep it."""
-    inserted = replay._insert_item('<ul> <li data-name="b.">B</li> </ul>', "a", "<b>A</b> <i>X</i>")
+    inserted = items._insert_item('<ul> <li data-name="b.">B</li> </ul>', "a", "<b>A</b> <i>X</i>")
     assert not isinstance(inserted, str)
     assert inserted.xml == (
         '<ul> <li data-name="a."><article class="listArticle">'
@@ -284,12 +284,12 @@ def test_item_parsers_keep_formatting_blanks():
         '<li data-name="b.">B</li> </ul>'
     )
     assert inserted.text == "A X B"
-    removed = replay._remove_item(
+    removed = items._remove_item(
         '<ul> <li data-name="a.">A</li> <li data-name="b.">B</li> </ul>', "a"
     )
     assert not isinstance(removed, str)
     assert removed.xml == '<ul> <li data-name="b.">B</li> </ul>'
-    item = replay._item_element("a", "<b>A</b> <i>X</i>")
+    item = items._item_element("a", "<b>A</b> <i>X</i>")
     assert not isinstance(item, str)
     assert etree.tostring(item, encoding=str) == (
         '<li data-name="a."><article class="listArticle">'
@@ -299,7 +299,7 @@ def test_item_parsers_keep_formatting_blanks():
 
 @pytest.mark.parametrize("xml", ["Lead<b>A</b><i>B</i>", "<b>A</b><i>B</i>"])
 def test_edited_ledd_preserves_text_and_children(xml):
-    result = replay._ledd_from_root(etree.fromstring(f"<article>{xml}</article>"))
+    result = items._ledd_from_root(etree.fromstring(f"<article>{xml}</article>"))
     assert result.xml == xml
 
 

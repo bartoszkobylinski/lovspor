@@ -21,7 +21,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-13"  # #1134: every amended act's pinned Lovtidend title
+REPLAY_VERSION = "legaltime-replay-14"  # #1134: every amended act's pinned Lovtidend title
 
 
 def _stamp(value: datetime | None) -> str | None:
