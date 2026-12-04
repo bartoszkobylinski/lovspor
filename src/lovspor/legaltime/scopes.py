@@ -473,8 +473,9 @@ def bind_names(
     name the item uses, and every section it lists is amended by a readable operation of the
     part. Whether the decision reads must not depend on the act replayed (owner ruling
     2026-12-03, strict D6), so a list reads only when every act the law amends has a known
-    title: the replay knows only its own act's (``run.decisions_for``), and a name it cannot
-    check could be a misnaming. [] is the decision unread (#1086).
+    title: ``run.decisions_for`` passes every amended act's title that its pinned Lovtidend
+    enacting member makes certain (#1134), and a name it cannot check could be a misnaming.
+    [] is the decision unread (#1086).
     """
     if not _beside_the_remainder_held(scopes, operations):
         return []

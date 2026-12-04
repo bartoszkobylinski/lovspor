@@ -17,6 +17,7 @@ def test_standin_hash_matches_header_only_xml_without_inter_item_text() -> None:
         date_in_force="",
         published_at=None,
         changes_to_documents=("lov/2019-06-14-99", "lov/2020-01-01-1"),
+        retitles=False,
     )
     expected = (
         '<html><body><header><dl><dd class="refid">forskrift/2022-01-01-1</dd>'

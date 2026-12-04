@@ -59,9 +59,9 @@ REAL_PART_IV = (
     "på grunn av reglene i straffeloven § 20 ikke kan dømmes til straff for en handling som "
     "kvalifiserer for registrering.",
 )
-OWN = {STRL: "straffeloven"}  # what the replay of straffeloven knows (run.decisions_for)
+OWN = {STRL: "straffeloven"}  # one act's title alone
 # Every amended act's own title: the engine reads a list only with all of them (review round 4).
-# The replay never supplies more than one, so these tests exercise the item mechanics alone.
+# #1134: the pins give straffeprosessloven (1981) none, so these exercise the item mechanics alone.
 ALL = {
     **OWN,
     STRPL: "straffeprosessloven",

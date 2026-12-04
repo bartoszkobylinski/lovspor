@@ -22,6 +22,7 @@ def test_index_standin_preserves_changes():
         date_in_force="",
         published_at=None,
         changes_to_documents=(ACT, "lov/2020-01-01-1"),
+        retitles=False,
     )
     doc = archive._title_document(record)
     assert doc.header.changes_to_documents == record.changes_to_documents

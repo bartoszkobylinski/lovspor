@@ -147,7 +147,7 @@ class Decisions(Frozen):
     chapter_of: dict[str, str] = Field(default_factory=dict)  # section key → chapter of the act
     host_acts: tuple[Document, ...] = ()  # #893: nested-amendment hosts' enacting announcements
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, kept apart
-    short_titles: dict[str, str] = Field(default_factory=dict)  # #861: act → its own short title
+    short_titles: dict[str, str] = Field(default_factory=dict)  # #861/#1134: act → short title
 
 
 DecisionsLike = tuple[Document, ...] | Decisions

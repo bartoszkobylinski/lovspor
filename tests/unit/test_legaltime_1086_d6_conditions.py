@@ -18,6 +18,7 @@ from lovspor.legaltime.document import parse_document
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.run import decisions_for, events_for
 from lovspor.legaltime.scopes import ORPHAN, UNATTRIBUTED, _scopes_of
+from lovspor.legaltime.titles import ShortTitle
 from tests.unit.test_legaltime_861_act_named_lists import (
     LIST,
     LISTED,
@@ -44,7 +45,7 @@ def _states(body: str, law=LAW) -> dict[str, tuple[str, date | None, str]]:
 
 def test_the_pinned_shape_dates_the_item_and_the_remainder() -> None:
     """Every part readable (synthetic part IV) and every amended act's title known: the items
-    date § 27 and § 84, the remainder § 77. The replay never knows more than one title."""
+    date § 27 and § 84, the remainder § 77 (the pins give no title for straffeprosessloven)."""
     states = _states(f"{LIST} {REST}")
     assert states["§27"] == ("dated", date(2020, 12, 4), "")
     assert states["§77"] == ("dated", date(2021, 1, 1), "")
@@ -243,8 +244,8 @@ def test_an_item_naming_another_act_for_the_replayed_act_s_part_unreads_the_deci
     assert _reasons(body, law, {STRL: "straffeloven"}) == {("unresolved", ORPHAN)}
 
 
-# Review round 4 (2026-12-03): the replay knows one title, its own act's (run.decisions_for), so an
-# item naming any other act cannot be verified: the decision is unread for every act alike.
+# Review round 4 (2026-12-03): an item naming an act whose title is not known cannot be verified,
+# so the decision is unread for every act alike. #1134: every replay passes the same titles.
 REPLAYS = [{STRL: "straffeloven"}, {STRPL: "straffeprosessloven"}, {}]
 
 
@@ -259,7 +260,7 @@ def test_a_misnamed_item_unreads_the_decision_whichever_act_is_replayed(named, t
 
 @pytest.mark.parametrize("titles", REPLAYS)
 def test_a_list_naming_an_act_the_replay_cannot_verify_is_unread(titles) -> None:
-    """The pinned list's four names, all correct: only one title is ever known, so it is unread."""
+    """The pinned list's four names, all correct: any title missing, and it is unread."""
     assert _reasons(f"{LIST} {REST}", LAW, titles) == {("unresolved", ORPHAN)}
 
 
@@ -296,12 +297,16 @@ def _single_act_evidence(body: str) -> Evidence:
         part_iv=(PART_III, "§ 12 oppheves."),
         part_ii=(PART_III, "§ 1 oppheves."),
     )
+    # #1134: the title comes from the archive's title record, as collect() reads it.
+    title = ShortTitle(
+        act=STRL, name="straffeloven", member=baseline.member, member_sha256=baseline.sha256
+    )
     return Evidence(act=STRL, archives=(), baseline=baseline, amenders=(law,),
-                    decisions=(_decided(body),))  # fmt: skip
+                    decisions=(_decided(body),), titles=(title,))  # fmt: skip
 
 
 def test_the_replay_s_own_title_dates_a_single_act_law_s_list() -> None:
-    """Through ``run.decisions_for`` (only the replayed act's title): a list naming straffeloven
+    """Through ``run.decisions_for`` (every amended act's title, #1134): a list naming straffeloven
     for a law that amends straffeloven alone dates its items and the remainder."""
     item = "Loven del I, endringene i straffeloven § 84, og del III, endringene i straffeloven § 27"
     evidence = _single_act_evidence(f"{item}, trer i kraft straks. {REST}")
