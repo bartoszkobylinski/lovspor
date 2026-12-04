@@ -12,7 +12,7 @@ never leave the gitignored cache.
 import hashlib
 import json
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from lovspor.errors import ExtractionError
@@ -20,6 +20,7 @@ from lovspor.extraction.tarball import iter_tarball_xml
 from lovspor.legaltime.commencement import is_decision_for
 from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
+from lovspor.legaltime.historical_identity import PinnedSpan, with_identity
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.titles import (
@@ -259,10 +260,25 @@ def short_titles(indexed: Indexed, acts: set[str]) -> tuple[ShortTitle, ...]:
     every act, whichever act is replayed; an uncertain title is left out with its reason."""
     retitled = _retitlings(indexed)
     unreadable = [name for _, index in indexed for name in index.skipped]
-    return tuple(
+    span = pinned_span(indexed)
+    found = (
         title_of(act, _claims(indexed, act), unreadable, retitled.get(act, []))
         for act in sorted(acts)
     )
+    return tuple(with_identity(t, retitled.get(t.act, []), span) for t in found)
+
+
+def pinned_span(indexed: Indexed) -> PinnedSpan | None:
+    """The pinned Lovtidend archive's reach: its first law's publication and its newest member's
+    (the horizon); None when it holds no dated law. A pre-2001 identity record is checked
+    against it (``historical_identity``)."""
+    stamps = [(m, m.published_at) for _, i in indexed for m in i.members if m.published_at]
+    lovtidend = [stamp[:10] for m, stamp in stamps if m.name.startswith("lti/")]
+    laws = [stamp[:10] for m, stamp in stamps if _is_law(m) and is_lovtidend_law(m.name)]
+    if not laws:
+        return None
+    first, horizon = date.fromisoformat(min(laws)), date.fromisoformat(max(lovtidend))
+    return PinnedSpan(first=first, horizon=horizon)
 
 
 def _claims(indexed: Indexed, act: str) -> list[Claim]:

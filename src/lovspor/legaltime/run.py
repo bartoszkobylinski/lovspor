@@ -19,6 +19,7 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
+from lovspor.legaltime.titles import ShortTitle
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = "legaltime-replay-14"  # #1134: every amended act's pinned Lovtidend title
@@ -217,8 +218,13 @@ def _sources(evidence: Evidence) -> dict[str, Any]:
     return {
         "archives": _archive_records(evidence),
         "members": _members(evidence),
-        "short_titles": [t.model_dump(mode="json") for t in evidence.titles],
+        "short_titles": [_title_record(t) for t in evidence.titles],
     }
+
+
+def _title_record(title: ShortTitle) -> dict[str, Any]:
+    """A title's report record; ``identity`` appears only on a title an identity record bound."""
+    return title.model_dump(mode="json", exclude=None if title.identity else {"identity"})
 
 
 def build_report(

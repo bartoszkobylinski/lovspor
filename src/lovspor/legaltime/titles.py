@@ -43,6 +43,15 @@ RETITLED = "a pinned amender changes the act's title: "
 MISPLACED = "the enacting member's path is not the act's own"
 
 
+class IdentityProvenance(Frozen):
+    """A title bound from a reviewed pre-2001 identity record (``historical_identity``), kept
+    apart from the pinned Lovtidend member fields: never legal-time evidence."""
+
+    record: str
+    record_sha256: str
+    reviewer: str
+
+
 class ShortTitle(Frozen):
     """One amended act's short title and the pinned bytes it was read from; ``name`` None is
     an untitled act, with the ``refusal`` saying why."""
@@ -54,6 +63,7 @@ class ShortTitle(Frozen):
     archive: str | None = None
     archive_sha256: str | None = None
     refusal: str | None = None
+    identity: IdentityProvenance | None = None  # set only by a reviewed identity record
 
 
 class Claim(Frozen):
