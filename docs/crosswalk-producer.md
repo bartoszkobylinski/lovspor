@@ -255,8 +255,14 @@ Earlier versions are superseded:
 
 - `besl-o-discovery-1` hashed only the request key, so two different listings
   got one identity (#1069).
-- `besl-o-discovery-2` hashed the union of the proposed cases, so a header with
-  several Innst. O. lost which one proposed which case (#1074).
+- `besl-o-discovery-2` (#1069) hashed `session_id`, `innst_o` and
+  `proposed_sak_ids`. `session_id` was the session of the saker listing, `innst_o`
+  the list of all Innst. O. references in the act's header, and `proposed_sak_ids`
+  the sorted, distinct cases whose `henvisning` in that one listing named any of
+  them. That union lost which Innst. O. proposed which case: a header with several
+  Innst. O. could get the same identity from different proposals.
+  `besl-o-discovery-3` replaced it with one `proposals` item per Innst. O. (#1074),
+  and `besl-o-discovery-4` (above) superseded that version in turn.
 - `besl-o-discovery-3` did not hash the version of the Innst. O. parser, so a
   changed reading of the header could keep the same identity (E18.25 review, F1).
 
