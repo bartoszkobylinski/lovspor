@@ -79,6 +79,7 @@ SECTIONS = (
         "22",
         "Hale:" + _raw('<article class="listArticle">' + _P.format("A. B.") + " C. D.</article>"),
     ),
+    _section("23", "Liste:" + _list(("1.", "en."), ("2.", "Først. Deretter. Til slutt."))),
 )
 
 
@@ -242,6 +243,26 @@ def test_repeal_one_punktum_of_an_item() -> None:
     assert _xml(state, "§12")[1] == _xml(BEFORE, "§12")[1].replace(
         ITEM_2, "på grunn av reglene i § 4 ikke kan straffes."
     )
+
+
+def test_replace_a_range_of_item_punktum_preserves_the_other_item() -> None:
+    state = _state(
+        _p("§ 14 første ledd nr. 2 første og annet punktum skal lyde:"),
+        _t("Ny første. Ny annen."),
+    )
+    assert state.unresolved == ()
+    assert _xml(state, "§14") == [
+        _xml(BEFORE, "§14")[0].replace("tre. Fire.", "Ny første. Ny annen."),
+        _xml(BEFORE, "§14")[1],
+    ]
+
+
+def test_repeal_a_range_of_item_punktum_preserves_the_remaining_sentence() -> None:
+    state = _state(_p("§ 23 første ledd nr. 2 første og annet punktum oppheves."))
+    assert state.unresolved == ()
+    assert _xml(state, "§23") == [
+        _xml(BEFORE, "§23")[0].replace("Først. Deretter. Til slutt.", "Til slutt.")
+    ]
 
 
 def test_repeal_of_every_punktum_of_an_item_is_refused() -> None:
