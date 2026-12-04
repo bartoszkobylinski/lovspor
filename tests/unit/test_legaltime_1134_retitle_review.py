@@ -2,10 +2,11 @@
 
 The independent review found real Lovtidend wordings the first detector missed ("Tittelen til
 lova skal lyde", "Lovens navn skal endres til", ...), so lov/2003-02-21-12 kept ``biobankloven``
-after lov/2008-06-20-44 § 56 renamed it ``behandlingsbiobankloven``. Detection is now broad and
-fail closed: any sentence touching a title or a law's name untitles the acts of its part, and
-every act the law changes when the part's acts are unknown. Section-title noise costs coverage
-only. The archives are synthetic; the sentences are the wordings found in the pins.
+after lov/2008-06-20-44 § 56 renamed it ``behandlingsbiobankloven``. The index flag is broad:
+any sentence touching a title or a law's name marks the member. Which acts it untitles is rule A
+(``test_legaltime_1134_retitle_attribution``): the act its own-title instruction is attributed
+to, or every act the law changes when none is. The archives are synthetic; the sentences are the
+wordings found in the pins.
 """
 
 import hashlib
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from lovspor.legaltime import run, titles
+from lovspor.legaltime import retitle, run, titles
 from lovspor.legaltime.archive import INDEX_VERSION, MemberRecord, collect, index_archive
 from lovspor.legaltime.document import parse_document
 from lovspor.legaltime.instructions import interpret
@@ -120,10 +121,11 @@ def test_a_retitling_operation_attributed_to_no_act_untitles_every_act_the_law_c
     assert refusals[STRL] is None
 
 
-def test_a_section_title_sentence_untitles_the_act_of_its_part(tmp_path: Path) -> None:
-    """Noise is fail closed: a section heading change in voldsoffererstatningsloven's part."""
+def test_a_section_title_sentence_keeps_the_act_of_its_part_titled(tmp_path: Path) -> None:
+    """Rule A class 2: a section heading change in voldsoffererstatningsloven's part retitles
+    no act (#1137 untitled the part's act)."""
     amender = _retitling(VOLD_INTRO, "Tittelen i § 3 skal lyde:")
-    assert _refusals(tmp_path, {AMENDER: amender})[VOLD] == RETITLED
+    assert _refusals(tmp_path, {AMENDER: amender})[VOLD] is None
 
 
 def test_a_retitling_in_a_forskrift_or_a_consolidated_member_is_not_a_pinned_amender(
@@ -192,9 +194,9 @@ def test_a_member_record_states_its_retitle_flag(tmp_path: Path) -> None:
     assert flags[ENACTING[STRL][0]] is False
 
 
-def test_a_part_naming_an_act_beside_an_unattributed_operation_untitles_every_act() -> None:
-    """Part I names voldsoffererstatningsloven for its title sentence, but a later intro names no
-    act: which act that part retitles is not certain, so every act the law changes is untitled."""
+def test_an_own_title_beside_an_unattributed_operation_untitles_its_own_act_only() -> None:
+    """Rule A: part I's title sentence is attributed to voldsoffererstatningsloven by its intro;
+    a later intro naming no act in the same part does not widen it (#1137 untitled every act)."""
     head = _header("lov/2017-06-21-91", "Lov om endringer", "2017-06-21 15:00", (SKADE, VOLD))
     part = (
         f'<section class="section"><h2>I</h2><article class="legalP">{VOLD_INTRO}</article>'
@@ -206,4 +208,4 @@ def test_a_part_naming_an_act_beside_an_unattributed_operation_untitles_every_ac
     )
     document = parse_document((head + part + "</main></body></html>").encode(), AMENDER)
     assert {op.act for op in interpret(document).operations} == {VOLD, None}
-    assert titles.retitled_acts(document) == {SKADE, VOLD}
+    assert retitle.retitled_acts(document) == {VOLD}
