@@ -19,7 +19,9 @@ title check (``scopes.bind_names``), and only when all of these hold (fail close
 - no amender in the record changes the title, and its continuity starts at promulgation and
   reaches the first year of the pinned Lovtidend archive, with no gap;
 - no pinned amender changes the title (the existing ``titles.retitled_acts`` check); and
-- the decision date is inside that coverage (promulgation through the pinned archive's horizon).
+- the coverage reaches the pinned archive's horizon. The title map is static: it is checked once,
+  at the horizon, and not against each decision's own date. Every decision the replay reads comes
+  from the pinned archive, so none is dated after the horizon.
 
 Otherwise the act keeps the title ``titles.title_of`` gave it, byte for byte, so an unreviewed
 record changes no replay output. A record never sets a baseline, provision text, a commencement
@@ -28,6 +30,7 @@ or amendment date, a version, or anything written into lovverk or served over MC
 
 import hashlib
 import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -43,6 +46,8 @@ RECORDS = Path(__file__).with_name("identity_evidence")
 SCOPE = "identity-only"
 FIRST_PINNED_YEAR = 2001  # titles.py: no act before 2001 has a pinned Lovtidend member
 _LOV_ID = re.compile(r"LOV-(\d{4})-(\d{2})-(\d{2})-(\d+)")
+_PLACEHOLDERS = {"unknown", "null", "none", "na", "n/a", "tbd", "todo", "reviewer", "nobody", "-"}
+_MACHINE = re.compile(r"\b(?:agents?|ai|models?|claude|automated|automatic|llm|bot|gpt)\b", re.I)
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Text = Annotated[str, StringConstraints(min_length=1)]
@@ -161,7 +166,7 @@ class Amender(_Strict):
     law: Annotated[str, StringConstraints(pattern=_LOV_ID.pattern)]
     source_kind: Literal["lovtidend-page", "besl-o"]
     locator: Text
-    urn: Text
+    urn: Annotated[str, StringConstraints(pattern=r"^URN:NBN:no-nb_[a-z0-9_-]+$")] | None
     verdict: Literal["no-retitle", "retitles"]
     finding: Text
     note: str | None = None
@@ -190,11 +195,25 @@ class Review(_Strict):
 
     @model_validator(mode="after")
     def _named(self) -> Self:
-        named = bool(self.reviewer and self.reviewer.strip()) and self.reviewed_at is not None
-        empty = self.reviewer is None and self.reviewed_at is None
-        if not (named if self.status == "reviewed" else empty):
-            raise ValueError("a review names its reviewer and date, and only a review does")
+        if self.status == "unreviewed":
+            if self.reviewer is not None or self.reviewed_at is not None:
+                raise ValueError("an unreviewed record names no reviewer and no review date")
+            return self
+        if self.reviewer is None or not human_reviewer(self.reviewer):
+            raise ValueError("a review names a human reviewer, not a placeholder or a machine")
+        if self.reviewed_at is None:
+            raise ValueError("a review carries the date it was made")
         return self
+
+
+def human_reviewer(name: str) -> bool:
+    """A named person: a letter once whitespace and format characters go, no placeholder, and no
+    word naming an agent, AI, a model or an automated check."""
+    kept = "".join(c for c in name if not c.isspace() and unicodedata.category(c) != "Cf")
+    if not any(unicodedata.category(c).startswith("L") for c in kept):
+        return False
+    bare = kept.strip("()[]<>{}\"'").lower()
+    return bare not in _PLACEHOLDERS and _MACHINE.search(name) is None
 
 
 class IdentityRecord(_Strict):
@@ -222,7 +241,20 @@ class IdentityRecord(_Strict):
             raise ValueError("an act from 2001 on has a pinned Lovtidend enacting member")
         if self.continuity.covers_from != self.promulgated:
             raise ValueError("continuity does not start at promulgation")
+        if self.source.year != self.promulgated.year or self.source.issue_date < self.promulgated:
+            raise ValueError("the source issue cannot carry the promulgation")
+        reviewed = self.review.reviewed_at
+        if reviewed is not None and reviewed < self.latest_retrieval().date():
+            raise ValueError("the review predates the record's latest retrieval")
         return self
+
+    def latest_retrieval(self) -> datetime:
+        """The newest time any pinned byte in the record was retrieved or written."""
+        source, rights = self.source, self.rights
+        pinned = [source.image, *source.image_rechecks, source.alto, rights.item]
+        pinned += [c.pinned for c in self.corroboration]
+        stamps = [p.retrieved_at for p in pinned]
+        return max([*stamps, source.masthead.held_copy_mtime, rights.first_retrieved_at])
 
 
 class PinnedSpan(Frozen):
@@ -285,8 +317,8 @@ def bound_name(
 ) -> str | None:
     """The short title a reviewed record binds for ``title``'s act, or None.
 
-    The static title map serves every decision of the pinned evidence, each published by the
-    archive's horizon, so the record is checked at the horizon: the latest decision date.
+    Checked at the pinned archive's horizon only, never at a decision's own date: the title map
+    is static, and every decision it serves comes from the pinned archive.
     """
     if title.refusal != NO_MEMBER or title.act != record.act or retitled or span is None:
         return None
@@ -299,13 +331,18 @@ def with_identity(
     """``title``, or a reviewed identity record's title for an act with no pinned member.
 
     Unless the record binds, ``title`` comes back unchanged: an unreviewed record changes no
-    replay output.
+    replay output. A record that cannot be read or does not validate binds nothing and adds its
+    refusal to the title's; it never stops the replay.
     """
     path = record_path(title.act, directory)
     if title.refusal != NO_MEMBER or not path.is_file():
         return title
-    body = path.read_bytes()
-    record = parse_record(body, path.name)
+    try:
+        body = path.read_bytes()
+        record = parse_record(body, path.name)
+    except (OSError, IdentityEvidenceError):
+        refused = f"{NO_MEMBER}; identity record {path.name} refused"
+        return title.model_copy(update={"refusal": refused})
     name = bound_name(title, record, retitled, span)
     if name is None:
         return title

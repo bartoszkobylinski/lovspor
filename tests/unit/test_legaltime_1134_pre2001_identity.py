@@ -266,3 +266,90 @@ def test_the_pinned_span_runs_from_the_first_lovtidend_law_to_the_newest_member(
     )
     assert pinned_span(indexed) == hi.PinnedSpan(first=date(2001, 1, 5), horizon=date(2026, 11, 30))
     assert pinned_span(_indexed(_member("nl/nl-19810522-025.xml", "1981-05-22", STRPL))) is None
+
+
+@pytest.mark.parametrize(
+    "reviewer",
+    [
+        "", "   ", "\u00a0", "\u200b", "\u200b\u2060\ufeff", "(unknown)", "unknown", "null", "None",
+        "n/a", "-", "???", "the AI agent session", "Claude", "an automated check", "model",
+        "Agent Smith", "LLM review",
+    ],
+)  # fmt: skip
+def test_a_review_by_a_placeholder_or_a_machine_is_refused(reviewer: str) -> None:
+    raw = _reviewed_raw()
+    raw["review"]["reviewer"] = reviewer
+    with pytest.raises(hi.IdentityEvidenceError, match="reviewer"):
+        _record(raw)
+
+
+@pytest.mark.parametrize("reviewed_at", ["1900-01-01", "2026-12-03", "1981-05-22"])
+def test_a_review_dated_before_the_latest_retrieval_is_refused(reviewed_at: str) -> None:
+    raw = _reviewed_raw()
+    raw["review"]["reviewed_at"] = reviewed_at
+    with pytest.raises(hi.IdentityEvidenceError, match="retrieval"):
+        _record(raw)
+
+
+def test_a_review_on_the_day_of_the_latest_retrieval_is_accepted() -> None:
+    raw = _reviewed_raw()
+    raw["review"]["reviewed_at"] = "2026-12-04"
+    assert _record(raw).review.reviewer == "A. Named Reviewer"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("year", 1999), ("year", 1980), ("issue_date", "1981-05-21")]
+)
+def test_a_source_that_cannot_be_the_promulgation_is_refused(field: str, value: Any) -> None:
+    raw = _reviewed_raw()
+    raw["source"][field] = value
+    with pytest.raises(hi.IdentityEvidenceError, match="promulgat"):
+        _record(raw)
+
+
+@pytest.mark.parametrize("body", [b"{not json", b"{}", json.dumps({"schema": "x"}).encode()])
+def test_a_malformed_record_file_leaves_the_title_unbound_with_the_reason(
+    tmp_path: Path, body: bytes
+) -> None:
+    (tmp_path / COMMITTED.name).write_bytes(body)
+    found = hi.with_identity(_untitled(), [], SPAN, tmp_path)
+    assert (found.name, found.identity) == (None, None)
+    assert found.refusal == f"{NO_MEMBER}; identity record {COMMITTED.name} refused"
+
+
+def test_an_unreadable_record_file_leaves_the_title_unbound(tmp_path: Path) -> None:
+    path = _write(tmp_path, _reviewed_raw())
+    path.chmod(0)
+    try:
+        found = hi.with_identity(_untitled(), [], SPAN, tmp_path)
+    finally:
+        path.chmod(0o600)
+    assert found.name is None
+    assert found.refusal == f"{NO_MEMBER}; identity record {COMMITTED.name} refused"
+
+
+def test_an_amender_urn_is_a_single_nb_urn_or_null() -> None:
+    amenders = hi.load_record(COMMITTED).continuity.amenders
+    without = {a.law for a in amenders if a.urn is None}
+    assert without == {
+        "LOV-1987-12-18-97", "LOV-1989-06-16-64", "LOV-1989-06-16-68", "LOV-1992-11-27-113",
+        "LOV-1999-12-03-82",
+    }  # fmt: skip
+    raw = _raw()
+    raw["continuity"]["amenders"][0]["urn"] = "item 4cac3139 p23-28"
+    with pytest.raises(hi.IdentityEvidenceError):
+        _record(raw)
+
+
+def test_the_completeness_statement_names_the_holes_the_reviewer_attests() -> None:
+    completeness = hi.load_record(COMMITTED).continuity.completeness
+    for hole in ("1982", "1984", "1987", "1989", "1986/87", "1992/93", "1999/00", "change notes"):
+        assert hole in completeness
+
+
+def test_every_committed_record_is_unreviewed_at_this_replay_version() -> None:
+    """Flipping a record to reviewed changes replay output, so it must bump REPLAY_VERSION."""
+    assert run.REPLAY_VERSION == "legaltime-replay-14"
+    records = sorted(hi.RECORDS.glob("*.json"))
+    assert records
+    assert {hi.load_record(path).review.status for path in records} == {"unreviewed"}

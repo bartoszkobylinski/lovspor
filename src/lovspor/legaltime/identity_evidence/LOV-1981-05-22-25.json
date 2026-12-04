@@ -122,7 +122,7 @@
     "from": "1981-05-22",
     "through": "2000-12-31",
     "method": "Every law that amends the act, 1981-2000, read in its primary text: the printed Lovtidend Avd. I pages via NB (53 laws), or the Stortinget Besl. O. where NB holds no Lovtidend copy (7 laws). Each was searched for any sentence touching the act's title (tittel, korttittel, overskrift, navn) and the hits classified. From 2001 the engine checks every pinned Lovtidend amender itself (titles.retitled_acts).",
-    "completeness": "The amender list is the change notes of the pinned consolidation for 1981-2000 plus NB full-text search of Lovtidend 1981-2000, which found one law the notes miss (LOV-1998-06-26-53). Two other ids in the consolidation (LOV-1983-04-08-14, listed as a former law; LOV-1995-02-03-7, cited in the text) do not amend the act. That no amender is missing is not proven: the reviewer attests it, or the record stays unreviewed.",
+    "completeness": "Not proven complete; the reviewer attests the list with these holes in view. The amender list is the change notes of the pinned consolidation (gjeldende-lover) for 1981-2000 plus NB full-text search of Lovtidend 1981-2000, which found one law the notes miss (LOV-1998-06-26-53). Two other ids in the consolidation (LOV-1983-04-08-14, listed as a former law; LOV-1995-02-03-7, cited in the text) do not amend the act. Holes in the primary search: NB holds only 3, 3, 1 and 2 Lovtidend Avd. I items for 1982, 1984, 1987 and 1989 (against 18 to 52 in every other year), and no copy of Lovtidend 1992 Nr. 23 or 1999 Nr. 20 onwards. The Besl. O. scan covers only the Storting sessions 1986/87, 1987/88, 1988/89, 1992/93 and 1999/00. A law of a year or issue NB lacks, outside those sessions, was checked only against the consolidation's change notes; for 1982 and 1984 that is the only check.",
     "amenders": [
       {
         "law": "LOV-1985-06-14-71",
@@ -159,8 +159,8 @@
       {
         "law": "LOV-1987-12-18-97",
         "source_kind": "besl-o",
-        "locator": "Besl. O. nr. 25 (1987-88), Vol.132 Nr.6b scan p875-880",
-        "urn": "URN:NBN:no-nb_digistorting_1987-88_part6_vol-b_0875..0880",
+        "locator": "Besl. O. nr. 25 (1987-88), Vol.132 Nr.6b scan p875-880; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1987-88_part6_vol-b_0875..0880",
+        "urn": null,
         "verdict": "no-retitle",
         "finding": "part amending the act found: y (part X); title-keyword occurrences: own:0; other-act:2 ('Lovens tittel skal lyde' = tvistemalsloven part V; ikrafttr. list 'tvistemaal, lovens tittel'); other-act:1 (tvml kap.2a overskrift)"
       },
@@ -175,16 +175,16 @@
       {
         "law": "LOV-1989-06-16-64",
         "source_kind": "besl-o",
-        "locator": "Besl. O. nr. 74 (1988-89), Vol.133 Nr.6b scan p1063-1064",
-        "urn": "URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1063..1064",
+        "locator": "Besl. O. nr. 74 (1988-89), Vol.133 Nr.6b scan p1063-1064; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1063..1064",
+        "urn": null,
         "verdict": "no-retitle",
         "finding": "part amending the act found: y (part VI); title-keyword occurrences: none"
       },
       {
         "law": "LOV-1989-06-16-68",
         "source_kind": "besl-o",
-        "locator": "Besl. O. nr. 124 (1988-89), Vol.133 Nr.6b scan p1199-1202",
-        "urn": "URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1199..1202",
+        "locator": "Besl. O. nr. 124 (1988-89), Vol.133 Nr.6b scan p1199-1202; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1199..1202",
+        "urn": null,
         "verdict": "no-retitle",
         "finding": "part amending the act found: y (part V); title-keyword occurrences: none"
       },
@@ -311,8 +311,8 @@
       {
         "law": "LOV-1992-11-27-113",
         "source_kind": "besl-o",
-        "locator": "Besl. O. nr. 18 (1992-93), Vol.137 Nr.6bb scan p509-518 (Lovtidend 1992 Nr.23 not in NB)",
-        "urn": "URN:NBN:no-nb_digistorting_1992-93_part6_vol-b-b (item f59b9b46) p512",
+        "locator": "Besl. O. nr. 18 (1992-93), Vol.137 Nr.6bb scan p509-518 (Lovtidend 1992 Nr.23 not in NB); NB reference (not a single URN): URN:NBN:no-nb_digistorting_1992-93_part6_vol-b-b (item f59b9b46) p512",
+        "urn": null,
         "verdict": "no-retitle",
         "finding": "part amending the act found: y (part I.10, s.95); title-keyword occurrences: own:0; other-act:2 (headings p514/p516, later parts)"
       },
@@ -560,8 +560,8 @@
       {
         "law": "LOV-1999-12-03-82",
         "source_kind": "besl-o",
-        "locator": "Besl. O. nr. 8 (1999-2000), Vol.144 Nr.6bII scan p23-28 (Lovtidend 1999 Nr.20+ not in NB)",
-        "urn": "item 4cac3139 p23-28",
+        "locator": "Besl. O. nr. 8 (1999-2000), Vol.144 Nr.6bII scan p23-28 (Lovtidend 1999 Nr.20+ not in NB); NB reference (not a single URN): item 4cac3139 p23-28",
+        "urn": null,
         "verdict": "no-retitle",
         "finding": "part amending the act found: y (part IV); title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften til kapittel 16 a'); new-chapter headings kap.15/16b (chapter); ordinary:1 (betegnelsen telefonkontroll->kommunikasjonskontroll)"
       },
