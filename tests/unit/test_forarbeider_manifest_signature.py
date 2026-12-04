@@ -296,7 +296,7 @@ def test_a_denied_attempt_retried_once_signed_publishes_exactly_once(rig: Rig) -
     genuine(rig)
 
     assert execute(rig.request(), adapters.at(NOW)).status == "published"
-    assert execute(rig.request(), adapters.at(NOW)).status == "unchanged"
+    assert execute(rig.request(), adapters.at(NOW)).status == "verification_required"
     assert states(rig).count("published") == 1
 
 
