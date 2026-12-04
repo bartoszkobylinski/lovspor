@@ -67,6 +67,8 @@ now; pass `--cache` outside the checkout.
 |---|---|---|---|
 | Capture | `lovspor ops crosswalk capture --cache DIR --laws FILE --lovverk-commit SHA` | Lovdata publicData, `data.stortinget.no/eksport` only | a new, empty cache directory outside every Git checkout and Lovverk (write-once) |
 | Build | `lovspor ops crosswalk build --cache DIR --output FILE [--previous FILE]` | none | one new canonical JSONL file |
+| Research capture | `lovspor ops crosswalk capture --besl-o --cache DIR --laws FILE --lovverk-commit SHA` | as Capture, plus `data.stortinget.no/eksport` saker listings and cases for Besl. O. | a new, empty cache directory (write-once); research only, see "Besl. O. research build" |
+| Research build | `lovspor ops crosswalk build-research --cache DIR --output FILE [--producer-commit SHA]` | none | one new `2.0.0-research` JSONL file; never a release input |
 | Check | `lovspor ops crosswalk check --input FILE [--previous FILE] [--cache DIR [--strict]]` | none | nothing; exit 1 on any problem |
 | Release candidate | `lovspor ops crosswalk release-candidate --input FILE --approval FILE --cache DIR --output FILE` (signature in `FILE.sig`) | none | one new JSONL file |
 | Manifest | `lovspor ops crosswalk manifest --input FILE --output FILE [--cache DIR [--approval-proof DIR]]` | none | one new manifest file |
@@ -206,3 +208,105 @@ version"): once any `1.0.0-rc` file leaves the private workspace, or once
 Politik #185 merges, a further enum change needs a version bump. #185 has
 merged, so the `1.0.0-rc` enum is frozen from 2026-11-09; this freezes the
 contract and publishes nothing.
+
+## Parsed identities
+
+Every raw-captured evidence item carries `body_sha256` (which bytes were read)
+and `parsed_identity_sha256` (what the named parser extracted from them):
+SHA-256 of the canonical JSON (sorted keys, no whitespace, UTF-8) of the fields
+below (proposal item g). The fields are fixed per parser version, and a change to
+them is a new parser version; identities under different parser versions are
+never compared. `lovspor.crosswalk.identity` builds each one, and
+`tests/unit/test_crosswalk_identity_docs.py` checks this table against it.
+
+<!-- parsed-identities:start -->
+| parser version | evidence role | identity fields |
+|---|---|---|
+| `lovtidend-identity-1` | `law_identity`, `law_decision_pair` | `law_id`, `lovvedtak` |
+| `besl-o-header-1` | `law_decision_pair` | `law_id`, `besl_o` |
+| `sak-xml-2` | `decision_case` | `sak_id`, `sak_sesjon`, `lovvedtak` |
+| `lovvedtak-discovery-2` | `decision_publication` | `session_id`, `lovvedtak` |
+| `besl-o-discovery-4` | `decision_hint` | `session_id`, `innst_o_parser_version`, `proposals` |
+| `sak-besl-o-1` | `decision_case` | `sak_id`, `typed_besl_o` |
+<!-- parsed-identities:end -->
+
+The last two exist only in a `2.0.0-research` file. For `besl-o-discovery-4`,
+`session_id` is the session of the saker listing, `innst_o_parser_version` is the
+version of the parser that read the act's Innst. O. references from its Lovtidend
+header (`innst-o-header-1`), and `proposals` has one item
+per distinct Innst. O. of the act's header, in (session, number) order:
+`{"innst_o": {"session_id", "number"}, "sak_ids"}`. `sak_ids` holds the sorted,
+distinct cases whose `henvisning` in that listing names exactly that Innst. O.
+The same cases proposed for another Innst. O. give another identity. Reordering
+or repeating the listing's items, or the header's references, does not. A listing
+that does not parse has no proposals and gives no `decision_hint`. Which
+Innst. O. are asked about comes from the act's header, so this identity rests on
+two inputs: the listing's bytes, pinned by the item's `body_sha256`, and the
+Lovtidend member, pinned by the record's `law_identity` evidence, as read by the
+named Innst. O. parser. Because that parser's version is hashed into the
+identity, a new reading of the header can never keep an old identity: a new
+`INNST_O_PARSER_VERSION` gives every hint a new `parsed_identity_sha256`, and
+`tests/unit/test_crosswalk_besl_o_innst_o_provenance.py` requires the discovery
+version to be bumped with it. The Innst. O. parser version is not a separate
+record field (the `2.0.0-research` schema has none); it reaches the file only
+through this identity.
+
+Earlier versions are superseded:
+
+- `besl-o-discovery-1` hashed only the request key, so two different listings
+  got one identity (#1069).
+- `besl-o-discovery-2` hashed the union of the proposed cases, so a header with
+  several Innst. O. lost which one proposed which case (#1074).
+- `besl-o-discovery-3` did not hash the version of the Innst. O. parser, so a
+  changed reading of the header could keep the same identity (E18.25 review, F1).
+
+## Besl. O. research build (E18, lovspor-notebook ADR-0030)
+
+A research-only path for acts whose Lovtidend header cites a Besl. O. instead of
+a Lovvedtak. It never touches the `1.0.0-rc` contract, the frozen P6 file or any
+release step, and nothing here asks for publication.
+
+- **Capture: `lovspor ops crosswalk capture --besl-o`.** The default capture plus,
+  for every act whose header cites exactly one Besl. O. and no Lovvedtak, the
+  data.stortinget.no `eksport/saker` listings of the decision session and the one
+  before, and every case (`eksport/sak`) whose `henvisning` in those listings
+  names exactly one of the header's Innst. O. The manifest records
+  `"decision_kinds": ["lovvedtak", "besl_o"]`. A capture without `--besl-o`
+  fetches no Besl. O. source and reads no Innst. O.
+- **Build: `lovspor ops crosswalk build-research`.** Offline, from a `--besl-o`
+  capture only; any other capture is refused ("this capture holds no Besl. O.
+  sources"). Every record is `2.0.0-research` and `research_only`. The law
+  records are read with the Innst. O. opt-in (`innst_o=True`): the header's
+  Innst. O. are read for every act whose header cites at least one Besl. O. and
+  no Lovvedtak, and such a record names the Innst. O. parser that read it, also
+  when the header cites none, so a true `no_hint` is told apart from a header
+  that was never read. Reading the header is not yet a chain: only an act whose
+  header cites exactly one Besl. O. gets a Besl. O. decision edge and a
+  discovery; one citing several is `ambiguous` and nothing is chosen. Discovery
+  over a law record without that reading is refused, never reported as
+  `no_hint`. `lovspor ops crosswalk build` has no research switch and its output
+  is unchanged.
+- **Chain.** One confirming case (its typed Besl. O. matches the header's
+  session and number exactly, and its link, when present, agrees) gives
+  `attested` with that `sak_id`. A contradicting case gives `contradicted`;
+  several confirmations, or several Besl. O. in the header, give `ambiguous`; no
+  proposing listing, no confirmation, or an unread or unparsed listing or case
+  give `unresolved`. Nothing chooses between candidates.
+- **Evidence and versions.** Besides the act's `law_identity`
+  (`lovtidend-identity-1`) and `law_decision_pair` (`besl-o-header-1`), an
+  attested Besl. O. edge carries one `decision_hint` per saker listing read
+  (`source_url` the listing, `upstream_id` `saker/<session>`,
+  `besl-o-discovery-4`) and one `decision_case` (`upstream_id` `sak/<id>`,
+  `sak-besl-o-1`); every item pins `body_sha256`, `parsed_identity_sha256` and
+  `retrieved_at` as in "Parsed identities" above. A record that is not attested
+  carries no hint or case evidence; its `reason` says why.
+- **Isolation from release.** `release-candidate`, `manifest` and promotion
+  read `1.0.0-rc` only and refuse a `2.0.0-research` file ("research only and
+  never a release candidate"); a research file is also refused as `--previous`
+  of a default build, because records may not mix schema versions.
+- **Verification.** `lovspor ops crosswalk check --input FILE --cache DIR
+  --strict` rebuilds every record from the capture's bytes and fails unless the
+  evidence identities and the raw bytes they claim are reproduced. It compares
+  evidence, not verdicts.
+- **Determinism.** The same capture and the same `--producer-commit` give a
+  byte-identical file.

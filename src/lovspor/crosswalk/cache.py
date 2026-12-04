@@ -214,18 +214,23 @@ def _match(archive: Entry, member: LovtidendMember) -> Entry:
 
 
 def law_header(member: LovtidendMember, *, innst_o: bool = False) -> Entry:
-    """The header's decisions; its Innst. O. hints only on the Besl. O. research opt-in."""
+    """The header's decisions; its Innst. O. hints only on the Besl. O. research opt-in.
+
+    When the opt-in reads the Innst. O., `innst_o` is present even if empty, so a
+    header that cites none is told apart from one whose Innst. O. was never read.
+    """
     try:
         lovvedtak = parse_law_publication(member).lovvedtak
         besl_o = cited_odelsting_decisions(member)
-        innst = cited_innst_o(member) if innst_o and besl_o and not lovvedtak else ()
+        read = innst_o and bool(besl_o) and not lovvedtak
+        innst = cited_innst_o(member) if read else ()
     except LovsporError as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
     header: Entry = {
         "lovvedtak": [asdict(d) for d in lovvedtak],
         "besl_o": [asdict(d) for d in besl_o],
     }
-    if innst:
+    if read:
         header["innst_o"] = [asdict(d) for d in innst]
     return header
 
