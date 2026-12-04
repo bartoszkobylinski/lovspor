@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from lovspor.legaltime import commencement as cm
-from lovspor.legaltime import replay, scopes
+from lovspor.legaltime import items, scopes
 from lovspor.legaltime.archive import MemberRecord, _decision_names, _title_document
 from lovspor.legaltime.document import Ledd, parse_document
 from lovspor.legaltime.instructions import Address, Operation, classify
@@ -232,38 +232,38 @@ def test_items_without_a_ledd_on_a_two_ledd_provision_name_the_item_unit() -> No
 
 
 def test_predecessor_labels() -> None:
-    assert replay._previous_label("a") is None
-    assert replay._previous_label("1") is None
-    assert replay._previous_label("b") == "a"
-    assert replay._previous_label("2") == "1"
-    assert replay._previous_label("3") == "2"
-    assert replay._previous_label("å") == "ø"
-    assert replay._previous_label("æ") == "z"
+    assert items._previous_label("a") is None
+    assert items._previous_label("1") is None
+    assert items._previous_label("b") == "a"
+    assert items._previous_label("2") == "1"
+    assert items._previous_label("3") == "2"
+    assert items._previous_label("å") == "ø"
+    assert items._previous_label("æ") == "z"
 
 
 def test_a_first_item_goes_first_in_the_only_list_and_a_later_one_after_its_anchor() -> None:
     one_list = "Intro:" + ITEM.format(l="b", t="bee")
-    edited = replay._insert_item(one_list, "a", "ay")
+    edited = items._insert_item(one_list, "a", "ay")
     assert isinstance(edited, Ledd) and edited.text == "Intro: ay bee"
     assert edited.xml.startswith("Intro:<ol>") and "XXXX" not in edited.xml
     ul = one_list.replace("<ol>", '<ul class="x">').replace("</ol>", "</ul>")
-    edited_ul = replay._insert_item(ul, "a", "ay")
+    edited_ul = items._insert_item(ul, "a", "ay")
     assert isinstance(edited_ul, Ledd) and edited_ul.text == "Intro: ay bee"
     two_lists = ITEM.format(l="a", t="a1") + ITEM.format(l="b", t="b1")
-    after_b = replay._insert_item(two_lists, "c", "see")
+    after_b = items._insert_item(two_lists, "c", "see")
     assert isinstance(after_b, Ledd) and after_b.text == "a1 b1 see"
 
 
 def test_items_are_only_li_elements_and_entities_are_not_resolved() -> None:
-    root = replay._ledd_root(
+    root = items._ledd_root(
         '<article data-name="a."><article class="legalP">x</article></article>'
         + ITEM.format(l="b", t="y")
     )
-    assert root is not None and [li.get("data-name") for li in replay._items(root, "a")] == []
-    assert replay._insert_item("<b>unclosed", "a", "x") == "ledd markup does not parse"
-    assert replay._remove_item("<b>unclosed", "a") == "ledd markup does not parse"
+    assert root is not None and [li.get("data-name") for li in items._items(root, "a")] == []
+    assert items._insert_item("<b>unclosed", "a", "x") == "ledd markup does not parse"
+    assert items._remove_item("<b>unclosed", "a") == "ledd markup does not parse"
     entity = ITEM.format(l="a", t="&amp;lt;x")
-    edited = replay._insert_item(entity, "b", "y")
+    edited = items._insert_item(entity, "b", "y")
     assert isinstance(edited, Ledd) and "&amp;lt;x" in edited.xml
 
 
@@ -274,9 +274,9 @@ def test_insert_an_item_by_number_two_after_one() -> None:
 
 def test_item_edits_keep_the_space_between_inline_elements() -> None:
     xml = "Intro:" + ITEM.format(l="a", t="<b>one</b> <i>two</i>")
-    edited = replay._insert_item(xml, "b", "<b>three</b> <i>four</i>")
+    edited = items._insert_item(xml, "b", "<b>three</b> <i>four</i>")
     assert isinstance(edited, Ledd) and edited.text == "Intro: one two three four"
-    root = replay._ledd_root(
+    root = items._ledd_root(
         '<ol> <li data-name="a."><article class="legalP">x</article></li> </ol>'
     )
     assert root is not None and root.find(".//ol").text == " "

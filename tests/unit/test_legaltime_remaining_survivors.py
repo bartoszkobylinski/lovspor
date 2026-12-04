@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from lovspor.legaltime import replay
+from lovspor.legaltime import items
 from lovspor.legaltime.archive import MemberRecord, _title_document
 from lovspor.legaltime.document import Ledd
 from tests.unit.test_legaltime_phase2_instructions import _ops, _t
@@ -51,7 +51,7 @@ def test_inline_intro_consumes_payload_once() -> None:
 
 
 def test_inserted_item_drops_comments_but_keeps_their_tail() -> None:
-    edited = replay._insert_item(
+    edited = items._insert_item(
         '<ol><li data-name="b.">Bee</li></ol>', "a", "Ay<!--editorial--> tail"
     )
     assert isinstance(edited, Ledd)
@@ -60,7 +60,7 @@ def test_inserted_item_drops_comments_but_keeps_their_tail() -> None:
 
 
 def test_existing_ledd_drops_comments_during_item_removal() -> None:
-    edited = replay._remove_item(
+    edited = items._remove_item(
         '<ol><!--editorial--><li data-name="a.">Ay</li><li data-name="b.">Bee</li></ol>', "a"
     )
     assert isinstance(edited, Ledd)
