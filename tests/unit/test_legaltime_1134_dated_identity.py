@@ -14,7 +14,7 @@ EVIDENCE_LIST its "Endringer i følgende lover" entry; PART_I is lov/2020-12-04-
 intro, which gives no short title.
 """
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -25,18 +25,25 @@ from lovspor.legaltime.dated_titles import (
     BLOCKED,
     CONFLICT,
     NO_EVIDENCE,
+    DatedTitle,
+    IdentityClause,
     intro_name,
+    intro_names,
     reading,
     titles_at,
 )
+from lovspor.legaltime.document import parse_document
 from lovspor.legaltime.scopes import ORPHAN
 from tests.unit.test_legaltime_861_act_named_lists import PART_I, REST, STRPL
 from tests.unit.test_legaltime_1134_amended_act_titles import (
     DECISION,
+    ENACTING,
+    POLREG,
     STRPL_LIST,
     THREE,
     _archive,
     _decision,
+    _enacting,
     _header,
     _law,
     _members,
@@ -79,10 +86,11 @@ def _retitling_of_strpl(intro: str) -> bytes:
     return _amender("lov/2020-06-19-84", "2020-06-19 12:30", title)
 
 
-def _replays(tmp_path: Path, extra: dict[str, bytes]) -> dict[str, Evidence]:
-    members = _members(
-        *THREE, law=_law(with_strpl=True), decision=_decision(f"{STRPL_LIST} {REST}")
-    )
+def _replays(
+    tmp_path: Path, extra: dict[str, bytes], decision: bytes | None = None
+) -> dict[str, Evidence]:
+    decision = decision or _decision(f"{STRPL_LIST} {REST}")
+    members = _members(*THREE, law=_law(with_strpl=True), decision=decision)
     archive = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", {**members, **extra})
     return {act: collect(act, [archive]) for act in THREE}
 
@@ -274,6 +282,11 @@ def test_barred_sources_give_no_identity(tmp_path: Path) -> None:
             None,
         ),
         (EVIDENCE_PART_I.replace("nr. 25", "nr. 26"), None),
+        (
+            "I lov 21. juni 2013 nr. 86 om endringer i lov 22. mai 1981 nr. 25 om rettergangsmåten "
+            "i straffesaker (straffeprosessloven) gjøres følgende endringer:",
+            None,
+        ),
         (EVIDENCE_PART_I.replace(" nr. 25", ""), None),
     ],
     ids=[
@@ -285,7 +298,88 @@ def test_barred_sources_give_no_identity(tmp_path: Path) -> None:
         "another-act-first",
         "other-number",
         "no-number",
+        "names-a-cited-act",
     ],
 )
 def test_intro_grammar(text: str, name: str | None) -> None:
     assert intro_name(text, STRPL) == name
+    assert intro_name(text, "lov/2013-06-21-86") is None  # the act it cites first has no name
+
+
+def test_evidence_published_after_the_decision_date_but_before_its_publication(
+    tmp_path: Path,
+) -> None:
+    """The decision is dated 2020-12-04 and published on the 10th: an intro of the 7th is
+    published after the decision was made, so it is never evidence for it."""
+    late = _decision(f"{STRPL_LIST} {REST}").replace(b"2020-12-04 15:30", b"2020-12-10 09:00")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence("2020-12-07 12:00")}, late)
+    assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
+
+
+def test_a_retitling_on_the_decision_day_refuses(tmp_path: Path) -> None:
+    retitle = _retitling_of_strpl(PART_I).replace(b"2020-06-19 12:30", b"2020-12-04 09:00")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), RETITLE: retitle})
+    assert {_strpl_reading(e) for e in replays.values()} == {(None, EVIDENCE, BLOCKED + RETITLE)}
+
+
+def test_the_latest_published_intro_is_the_evidence(tmp_path: Path) -> None:
+    """Publication decides which intro is the latest, never the member path."""
+    older = _evidence("2020-01-10 12:00").replace(b"lov/2020-04-24-33", b"lov/2020-12-31-900")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2020/nl-20201231-900.xml": older})
+    assert {_strpl_reading(e) for e in replays.values()} == {
+        ("straffeprosessloven", EVIDENCE, None)
+    }
+
+
+def test_an_intro_outside_a_paragraph_or_without_operations_is_no_evidence(
+    tmp_path: Path,
+) -> None:
+    """The act's ops sit under part I's short-title-less intro. The full intro as an inserted
+    title (``futuretitle``), or in a part with no operation on the act, identifies nothing."""
+    as_title = _amender(
+        "lov/2020-04-24-33", "2020-04-24 12:00",
+        f'<section class="section"><h2>I</h2><article class="legalP">{PART_I}</article>'
+        f'<article class="legalP">§ 84 oppheves.</article>'
+        f'<article class="futuretitle">{EVIDENCE_PART_I}</article></section>',
+    )  # fmt: skip
+    idle = _amender(
+        "lov/2020-04-24-33", "2020-04-24 12:00",
+        _section("I", PART_I, "§ 84 oppheves."), _section("II", EVIDENCE_PART_I),
+    )  # fmt: skip
+    for law in (as_title, idle):
+        replays = _replays(tmp_path, {EVIDENCE: law})
+        assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
+
+
+def test_intro_names_needs_the_act_in_the_header() -> None:
+    listed = parse_document(_evidence(), EVIDENCE)
+    unlisted = parse_document(_evidence().replace(f"<li>{STRPL}</li>".encode(), b""), EVIDENCE)
+    assert [name for name, _ in intro_names(listed, STRPL)] == ["straffeprosessloven"]
+    assert intro_names(unlisted, STRPL) == []
+
+
+def test_only_an_act_without_an_enacting_member_gets_a_dated_identity(tmp_path: Path) -> None:
+    """politiregisterloven's enacting member declares no short title: a later intro naming it
+    (lti/2020/nl-20200424-033 part II, pinned) never stands in for it."""
+    part_ii = (
+        "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og "
+        "påtalemyndigheten (politiregisterloven) skal § 50 nytt tredje ledd lyde:"
+    )
+    head = _header("lov/2020-04-24-33", "Lov om endringer", "2020-04-24 12:00", (STRPL, POLREG))
+    law = head + _section("I", EVIDENCE_PART_I, "§ 216 a oppheves.")
+    law += _section("II", part_ii, "Ny tekst.") + "</main></body></html>"
+    untitled = _enacting(POLREG, "Lov om politiregistre")
+    replays = _replays(tmp_path, {EVIDENCE: law.encode(), ENACTING[POLREG][0]: untitled})
+    assert {tuple(t.act for t in e.dated_titles) for e in replays.values()} == {(STRPL,)}
+    assert {POLREG in _decision_titles(e) for e in replays.values()} == {False}
+
+
+def test_a_dated_identity_never_overrides_a_static_title(tmp_path: Path) -> None:
+    evidence = _replays(tmp_path, {})["lov/2005-05-20-28"]
+    (decision,) = [d for d in evidence.decisions if d.member == DECISION]
+    clause = IdentityClause(
+        member=EVIDENCE, member_sha256="0", archive="a", archive_sha256="0",
+        published=datetime(2020, 4, 24, 12), name="annetloven", clause_sha256="0",
+    )  # fmt: skip
+    dated = [DatedTitle(act="lov/2005-05-20-28", clauses=(clause,))]
+    assert titles_at(THREE, dated, decision) == THREE
