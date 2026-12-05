@@ -1,0 +1,624 @@
+{
+  "schema": "lovspor-pre2001-identity-1",
+  "lov_id": "LOV-1981-05-22-25",
+  "act": "lov/1981-05-22-25",
+  "scope": "identity-only",
+  "via": "manual-unverified",
+  "owner_ruling": "#1134: original Norsk Lovtidend promulgation scans may be used as identity-only evidence for pre-2001 acts; the approval covers historical act identity and the title declared at promulgation only. Stortinget Besl. O. counts as primary evidence for title continuity.",
+  "promulgated": "1981-05-22",
+  "title": {
+    "verbatim": "Lov om rettergangsmåten i straffesaker (Straffeprosessloven).",
+    "short_title_printed": "Straffeprosessloven",
+    "short_title": "straffeprosessloven",
+    "comparison_rule": "scopes.short_title: the parenthesised name, lower-cased",
+    "capitalisation_note": "Printed at promulgation with a capital S, '(Straffeprosessloven)'. Later texts write 'straffeprosessloven'. The comparison lower-cases the printed name (scopes.short_title), so the capital is an editorial difference, not a change of title."
+  },
+  "source": {
+    "publication": "Norsk Lovtidend Avd. I",
+    "year": 1981,
+    "issue": 15,
+    "issue_date": "1981-06-15",
+    "printed_page": 356,
+    "nb_item": "9a7d2ace4c9bddabfc09b1c98cb9642d",
+    "urn": "URN:NBN:no-nb_digitidsskrift_2025092580001_016",
+    "page_id": "URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014",
+    "manifest": "https://api.nb.no/catalog/v1/iiif/9a7d2ace4c9bddabfc09b1c98cb9642d/manifest",
+    "image": {
+      "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014/full/full/0/native.jpg",
+      "retrieved_at": "2026-12-03T22:49:07Z",
+      "bytes": 610352,
+      "sha256": "dbc8f58ae5639209d5a89d6b081a2a771b30799c69d0149d4d2f674e7c179f7d"
+    },
+    "image_rechecks": [
+      {
+        "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014/full/full/0/native.jpg",
+        "retrieved_at": "2026-12-04T05:29:46Z",
+        "bytes": 610352,
+        "sha256": "dbc8f58ae5639209d5a89d6b081a2a771b30799c69d0149d4d2f674e7c179f7d"
+      },
+      {
+        "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014/full/full/0/native.jpg",
+        "retrieved_at": "2026-12-04T05:29:48Z",
+        "bytes": 610352,
+        "sha256": "dbc8f58ae5639209d5a89d6b081a2a771b30799c69d0149d4d2f674e7c179f7d"
+      },
+      {
+        "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014/full/full/0/default.jpg",
+        "retrieved_at": "2026-12-04T05:29:51Z",
+        "bytes": 610352,
+        "sha256": "dbc8f58ae5639209d5a89d6b081a2a771b30799c69d0149d4d2f674e7c179f7d"
+      },
+      {
+        "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014/full/full/0/default.jpg",
+        "retrieved_at": "2026-12-04T05:29:53Z",
+        "bytes": 610352,
+        "sha256": "dbc8f58ae5639209d5a89d6b081a2a771b30799c69d0149d4d2f674e7c179f7d"
+      }
+    ],
+    "image_note": "Manifest canvas label 14 is the scan sequence; the printed page number is 356. The IIIF server renders the JPEG on request, so a later fetch may hash differently; the stable reference is the URN plus the page id. The image is not committed, only its digest.",
+    "masthead": {
+      "page_id": "URN:NBN:no-nb_digitidsskrift_2025092580001_016_0001",
+      "printed_page": 343,
+      "reads": "Norsk Lovtidend | Avd. I. Lover og sentrale forskrifter m.v. | Utgitt i henhold til lov nr. 53 av 19. juni 1969 | Utgitt 15. juni 1981 | Nr. 15",
+      "url": "https://www.nb.no/services/image/resolver/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0001/full/full/0/native.jpg",
+      "bytes": 693628,
+      "sha256": "a9a31cabfbfc3605764a0ede9ccb0ba9facc3a3bff0404fce1546c7049dee2e0",
+      "held_copy_mtime": "2026-12-03T22:49:21Z",
+      "note": "url is the manifest's resource for canvas _0001. The URL and response headers of the held copy's fetch were not kept, so held_copy_mtime is the held file's write time, not a recorded retrieval time."
+    },
+    "alto": {
+      "url": "https://api.nb.no/catalog/v1/metadata/9a7d2ace4c9bddabfc09b1c98cb9642d/altos/URN:NBN:no-nb_digitidsskrift_2025092580001_016_0014",
+      "retrieved_at": "2026-12-04T05:29:55Z",
+      "bytes": 43122,
+      "sha256": "d5091e86e8ed584638791f49c7aebd5584e0bd822d31db83e6c4d9031cdb7b44"
+    }
+  },
+  "transcription": {
+    "text": "22. mai Nr. 25 Lov om rettergangsmåten i straffesaker (Straffeprosessloven). Ot. prp. nr. 35 (1978—79). Innst. O. nr. 37 og Besl. O. nr. 48 (1980—81). Odels- og Lagtingsvedtak hhv. 30. april og 11. mai 1981. Fremmet av Justisdep.",
+    "method": "Read from the page image (title lines and margin); checked against NB's ALTO OCR of the same page, which reads the title line the same way.",
+    "checked_by": "the AI agent session that assembled this record (2026-12-03, rechecked 2026-12-04); this is not a human review"
+  },
+  "rights": {
+    "item": {
+      "url": "https://api.nb.no/catalog/v1/items/9a7d2ace4c9bddabfc09b1c98cb9642d",
+      "retrieved_at": "2026-12-04T10:32:51Z",
+      "bytes": 4619,
+      "sha256": "07136fa2f799c7263a478938fb7d8b0f1ac0f60e7438271fead5cb7992a0923c"
+    },
+    "first_retrieved_at": "2026-12-04T05:29:15Z",
+    "access_info": {
+      "accessAllowedFrom": "EVERYWHERE",
+      "accessInfoLastModified": "2025-10-11T22:00:29.837Z",
+      "actions": [
+        "download",
+        "text"
+      ],
+      "isDigital": true,
+      "isPublicDomain": true,
+      "license": "publicdomain",
+      "viewability": "ALL"
+    },
+    "manifest_license": "https://www.nb.no/lisens/#public-domain",
+    "manifest_attribution": "Du kan kopiere, endre, spre, vise og fremføre dette verket, selv for kommersielle formål, uten å spørre om tillatelse.",
+    "statutory_text": "Statutes are free of copyright under åndsverkloven § 14.",
+    "nb_api_terms": "(unknown)",
+    "database_right": "(unknown)"
+  },
+  "corroboration": [
+    {
+      "kind": "besl-o",
+      "ref": "Besl. O. nr. 48 (1980-81)",
+      "reads": "vedtak til lov om rettergangsmåten i straffesaker (Straffeprosessloven).",
+      "pinned": {
+        "url": "https://www.stortinget.no/no/Saker-og-publikasjoner/Stortingsforhandlinger/Lesevisning/?p=1980-81&paid=6&wid=b&psid=DIVL1048",
+        "retrieved_at": "2026-12-03T22:48:18Z",
+        "bytes": 15815012,
+        "sha256": "df65c6536c153d76d940b732882851b7624ee236d063ec817bd5b7200d810488"
+      },
+      "reuse_terms": "(unknown)"
+    }
+  ],
+  "continuity": {
+    "from": "1981-05-22",
+    "through": "2000-12-31",
+    "method": "Every law that amends the act, 1981-2000, read in its primary text: the printed Lovtidend Avd. I pages via NB (53 laws), or the Stortinget Besl. O. where NB holds no Lovtidend copy (7 laws). Each was searched for any sentence touching the act's title (tittel, korttittel, overskrift, navn) and the hits classified. From 2001 the engine checks every pinned Lovtidend amender itself (titles.retitled_acts).",
+    "completeness": "Not proven complete; the reviewer attests the list with these holes in view. The amender list is the change notes of the pinned consolidation (gjeldende-lover) for 1981-2000 plus NB full-text search of Lovtidend 1981-2000, which found one law the notes miss (LOV-1998-06-26-53). Two other ids in the consolidation (LOV-1983-04-08-14, listed as a former law; LOV-1995-02-03-7, cited in the text) do not amend the act. Holes in the primary search: NB holds only 3, 3, 1 and 2 Lovtidend Avd. I items for 1982, 1984, 1987 and 1989 (against 18 to 52 in every other year), and no copy of Lovtidend 1992 Nr. 23 or 1999 Nr. 20 onwards. The Besl. O. scan covers only the Storting sessions 1986/87, 1987/88, 1988/89, 1992/93 and 1999/00. A law of a year or issue NB lacks, outside those sessions, was checked only against the consolidation's change notes; for 1982 and 1984 that is the only check.",
+    "amenders": [
+      {
+        "law": "LOV-1985-06-14-71",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1985 Nr.11, scan pages 58-114 (whole law scanned 57-115)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680008_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:14 (1893 Ed-law title p76; militaere straffesaker kap. headings p77; domstolloven p87/88/90; tvistemalsloven p102; other acts p57/85/104/110); ordinary:5 (betegnelse/term replacements p67/p76 in strpl, navn p92/97/104)"
+      },
+      {
+        "law": "LOV-1986-02-28-8",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1986 Nr.5, scan pages 25-31 (whole law scanned 24-32)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680007_005",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:0; ordinary:1 (navn, adopsjonsloven)"
+      },
+      {
+        "law": "LOV-1986-06-27-48",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1986 Nr.14, scan pages 26-40 (whole law scanned 25-41)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680007_014",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:6 (domstolloven kap.4, tvistemalsloven kap.22 headings); ordinary:1"
+      },
+      {
+        "law": "LOV-1987-06-12-53",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 58 (1986-87), Stortingsforhandlinger 1986/87 Vol.131 Nr.6b scan p647 (Lovtidend 1987 not in NB)",
+        "urn": "URN:NBN:no-nb_digistorting_1986-87_part6_vol-b_0647",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part I, s.67); title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1987-12-18-97",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 25 (1987-88), Vol.132 Nr.6b scan p875-880; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1987-88_part6_vol-b_0875..0880",
+        "urn": null,
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part X); title-keyword occurrences: own:0; other-act:2 ('Lovens tittel skal lyde' = tvistemalsloven part V; ikrafttr. list 'tvistemaal, lovens tittel'); other-act:1 (tvml kap.2a overskrift)"
+      },
+      {
+        "law": "LOV-1988-07-08-70",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 107 (1987-88), Vol.132 Nr.6b scan p1119",
+        "urn": "URN:NBN:no-nb_digistorting_1987-88_part6_vol-b_1119",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part II, s.6); title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1989-06-16-64",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 74 (1988-89), Vol.133 Nr.6b scan p1063-1064; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1063..1064",
+        "urn": null,
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part VI); title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1989-06-16-68",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 124 (1988-89), Vol.133 Nr.6b scan p1199-1202; NB reference (not a single URN): URN:NBN:no-nb_digistorting_1988-89_part6_vol-b_1199..1202",
+        "urn": null,
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part V); title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1990-06-29-47",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1990 Nr.10, scan pages 30-37 (whole law scanned 29-38)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2025092580004_010",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:2 (rettsgebyrloven kap.8/9 headings)"
+      },
+      {
+        "law": "LOV-1990-08-24-54",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1990 Nr.13, scan pages 29-37 (whole law scanned 28-38)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2025092580004_013",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:1 (domstolloven 'Lovens tittel skal lyde: Lov om domstolene (domstolloven)')"
+      },
+      {
+        "law": "LOV-1990-11-02-58",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1990 Nr.17, scan pages 32-33 (whole law scanned 31-34)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2025092580004_017",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1990-12-21-75",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1990 Nr.21, scan pages 17-18 (whole law scanned 16-19)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2025092580004_021",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1991-03-15-4",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.5, scan pages 14-14 (whole law scanned 13-15)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680006_005",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1991-03-15-5",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.5, scan pages 15-16 (whole law scanned 14-17)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680006_005",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:1 (strpl 'Kap. 15 overskriften skal lyde: Kap. 15. Ransaking m v')"
+      },
+      {
+        "law": "LOV-1991-07-04-44",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.12, scan pages 20-30 (whole law scanned 19-31)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680006_012",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:0; other-act:5 (domstolloven kap.11 headings); ordinary:4 (navn, yrkesbetegnelse)"
+      },
+      {
+        "law": "LOV-1991-07-04-47",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.12, scan pages 34-64 (whole law scanned 33-65)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680006_012",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:1 (navn, ekteskapsloven)"
+      },
+      {
+        "law": "LOV-1991-07-20-66",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.13, scan pages 44-49 (whole law scanned 43-50)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680023_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1991-07-20-68",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.13, scan pages 79-81 (whole law scanned 78-82)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680023_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (skolelov paragrafoverskrift); ordinary:1"
+      },
+      {
+        "law": "LOV-1991-12-06-80",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1991 Nr.23, scan pages 20-23 (whole law scanned 19-24)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680023_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:2 (navn, domstolloven lists)"
+      },
+      {
+        "law": "LOV-1992-05-22-49",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1992 Nr.10, scan pages 28-30 (whole law scanned 27-31)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2017020680017_010",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (forskrift fiskefartoy overskrift p30); ordinary:3 (navn)"
+      },
+      {
+        "law": "LOV-1992-06-05-52",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1992 Nr.11, scan pages 35-37 (whole law scanned 34-38)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2017020680017_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1992-06-26-86",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1992 Nr.13, scan pages 34-166 (whole law scanned 33-167)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680029_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:6 (auksjonslov title p125; domstolloven kap.5 p120; tvistemalsloven kap.2a p121; rettsgebyrloven kap.4 p157; tvfbl headings p153); ordinary:9 (navn, betegnelse)"
+      },
+      {
+        "law": "LOV-1992-07-17-100",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1992 Nr.15, scan pages 66-92 (whole law scanned 65-93)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680029_003",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:2 (barnelova paragrafoverskrift p90; forskrift p93)"
+      },
+      {
+        "law": "LOV-1992-11-27-113",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 18 (1992-93), Vol.137 Nr.6bb scan p509-518 (Lovtidend 1992 Nr.23 not in NB); NB reference (not a single URN): URN:NBN:no-nb_digistorting_1992-93_part6_vol-b-b (item f59b9b46) p512",
+        "urn": null,
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part I.10, s.95); title-keyword occurrences: own:0; other-act:2 (headings p514/p516, later parts)"
+      },
+      {
+        "law": "LOV-1993-01-08-20",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1993 Nr.1, scan pages 35-39 (whole law scanned 34-40)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680007_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:2 (rettsgebyrloven, arveavgiftsloven headings); ordinary:1"
+      },
+      {
+        "law": "LOV-1993-06-11-76",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1993 Nr.10, scan pages 44-46 (whole law scanned 43-47)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680006_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:3 (straffeloven kap.31, sjoloven headings)"
+      },
+      {
+        "law": "LOV-1993-06-11-79",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1993 Nr.10, scan pages 52-53 (whole law scanned 51-54)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680006_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (personregisterloven kap.3)"
+      },
+      {
+        "law": "LOV-1993-06-11-80",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1993 Nr.10, scan pages 54-75 (whole law scanned 53-76)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680006_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1993-06-11-83",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1993 Nr.10, scan pages 77-94 (whole law scanned 76-95)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680006_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:6 (sjoloven, prisloven, skogbruksloven, tvfbl, folketrygd headings); ordinary:1"
+      },
+      {
+        "law": "LOV-1994-05-13-11",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1994 Nr.8, scan pages 25-26 (whole law scanned 24-27)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2017020680018_008",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften til kapittel 16 a'); ordinary:4 (navn, other text)"
+      },
+      {
+        "law": "LOV-1994-06-24-36",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1994 Nr.11, scan pages 24-30 (whole law scanned 23-31)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2017020680018_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (militaer rettergang kap.11 heading p30); ordinary:1"
+      },
+      {
+        "law": "LOV-1994-06-24-45",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1994 Nr.11, scan pages 154-156 (whole law scanned 153-157)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2017020680018_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:1"
+      },
+      {
+        "law": "LOV-1994-07-01-50",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1994 Nr.12, scan pages 4-8 (whole law scanned 3-9)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680003_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften til nytt kapittel 17 a')"
+      },
+      {
+        "law": "LOV-1994-07-15-51",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1994 Nr.13, scan pages 60-62 (whole law scanned 59-63)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680003_002",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1995-04-07-15",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1995 Nr.6, scan pages 87-92 (whole law scanned 86-93)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680031_006",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (straffeloven 7de kapitel p89); ordinary:2 (navn incl. strpl text p91)"
+      },
+      {
+        "law": "LOV-1995-06-02-26",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1995 Nr.10, scan pages 29-34 (whole law scanned 28-35)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680031_010",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 ('Lovens tittel skal lyde' p35 = lov 2.6.1995 nr. 27 aandsverkloven, next law)"
+      },
+      {
+        "law": "LOV-1995-06-23-35",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1995 Nr.12, scan pages 16-17 (whole law scanned 15-18)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680030_002",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1995-08-04-53",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1995 Nr.16, scan pages 62-74 (whole law scanned 61-75)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680030_006",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:7 (navn, stillingsbetegnelser)"
+      },
+      {
+        "law": "LOV-1995-12-22-79",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1995 Nr.26, scan pages 16-17 (whole law scanned 15-18)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680008_006",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:1"
+      },
+      {
+        "law": "LOV-1996-02-23-9",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1996 Nr.4, scan pages 53-55 (whole law scanned 52-56)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680021_004",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1996-07-19-58",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1996 Nr.13, scan pages 63-64 (whole law scanned 62-65)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680009_003",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1996-11-22-67",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1996 Nr.21, scan pages 82-87 (whole law scanned 81-88)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680034_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (postbankloven title p85); ordinary:2"
+      },
+      {
+        "law": "LOV-1996-11-29-73",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1996 Nr.22, scan pages 68-73 (whole law scanned 67-74)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680034_002",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:1"
+      },
+      {
+        "law": "LOV-1997-01-17-11",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1997 Nr.1, scan pages 66-78 (whole law scanned 65-79)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680027_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften i kapittel 13 ... Kap 13. Personundersokelse og rettspsykiatrisk undersokelse'); other-act:1 (straffeloven kap.2 p67)"
+      },
+      {
+        "law": "LOV-1997-05-23-30",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1997 Nr.12, scan pages 60-61 (whole law scanned 59-62)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680005_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1997-06-13-49",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1997 Nr.14, scan pages 234-235 (whole law scanned 233-236)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680005_003",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1998-01-09-2",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1998 Nr.1, scan pages 40-42 (whole law scanned 39-43)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680002_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften til kapittel 17 a')"
+      },
+      {
+        "law": "LOV-1998-03-20-10",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1998 Nr.5, scan pages 33-46 (whole law scanned 32-47)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680002_005",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1998-05-22-31",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1998 Nr.9, scan pages 76-76 (whole law scanned 75-77)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680002_009",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:2"
+      },
+      {
+        "law": "LOV-1998-06-26-53",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1998 Nr.11 scan p72-82",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680002_011",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part III, s.118; misprinted '12. mai 1981 nr. 25'; parts II-III excluded from 1.7.1998 in-force res.); title-keyword occurrences: own:0; other-act:6 (teleloven title p72 + kap. headings p74/75/77/80); ordinary:6 (navn)",
+        "note": "absent from the change notes of the pinned consolidation; found in Lovtidend via NB"
+      },
+      {
+        "law": "LOV-1998-07-17-56",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1998 Nr.12, scan pages 8-58 (whole law scanned 7-59)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680002_012",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:6 (various acts' headings); ordinary:1"
+      },
+      {
+        "law": "LOV-1999-04-30-25",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1999 Nr.9, scan pages 107-109 (whole law scanned 106-110)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680002_003",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1999-06-04-37",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1999 Nr.11, scan pages 136-142 (whole law scanned 135-143)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680002_005",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (sparebankloven avsnitt V); ordinary:5 (navn in strpl text)"
+      },
+      {
+        "law": "LOV-1999-06-11-39",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 1999 Nr.12, scan pages 55-60 (whole law scanned 54-61)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015111680002_006",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-1999-12-03-82",
+        "source_kind": "besl-o",
+        "locator": "Besl. O. nr. 8 (1999-2000), Vol.144 Nr.6bII scan p23-28 (Lovtidend 1999 Nr.20+ not in NB); NB reference (not a single URN): item 4cac3139 p23-28",
+        "urn": null,
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y (part IV); title-keyword occurrences: own:0; chapter:1 (strpl 'Overskriften til kapittel 16 a'); new-chapter headings kap.15/16b (chapter); ordinary:1 (betegnelsen telefonkontroll->kommunikasjonskontroll)"
+      },
+      {
+        "law": "LOV-2000-03-03-13",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 2000 Nr.6, scan pages 85-85 (whole law scanned 84-86)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680035_006",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      },
+      {
+        "law": "LOV-2000-04-14-31",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 2000 Nr.8, scan pages 66-83 (whole law scanned 65-84)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680035_008",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:4"
+      },
+      {
+        "law": "LOV-2000-04-28-34",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 2000 Nr.10, scan pages 19-44 (whole law scanned 18-45)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680035_010",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; other-act:1 (domstolloven kap.3 p21); ordinary:5"
+      },
+      {
+        "law": "LOV-2000-07-28-73",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 2000 Nr.17, scan pages 83-90 (whole law scanned 82-91)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680022_001",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: own:0; ordinary:9 (navn, anonym vitneforsel in strpl)"
+      },
+      {
+        "law": "LOV-2000-08-11-76",
+        "source_kind": "lovtidend-page",
+        "locator": "Lovtidend Avd.I 2000 Nr.18, scan pages 32-40 (whole law scanned 31-41)",
+        "urn": "URN:NBN:no-nb_digitidsskrift_2015102680022_002",
+        "verdict": "no-retitle",
+        "finding": "part amending the act found: y; title-keyword occurrences: none"
+      }
+    ]
+  },
+  "review": {
+    "status": "unreviewed",
+    "reviewer": null,
+    "reviewed_at": null,
+    "note": "Assembled and checked by an AI agent session; no human has reviewed it. The engine binds nothing from it until a named human reviewer sets status reviewed, reviewer and reviewed_at."
+  },
+  "not_authorised": [
+    "a pre-2001 legal-time baseline or version",
+    "historical provision text",
+    "commencement, in-force or amendment dates",
+    "source-policy changes for any other content class",
+    "lovverk ingestion or public serving (site, MCP)",
+    "treating the promulgated title as valid at a later date without a continuity record and the pinned retitle check"
+  ]
+}
