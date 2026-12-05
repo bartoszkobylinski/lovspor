@@ -698,14 +698,15 @@ def test_signed_at_is_the_key_window_time(keys: dict[str, Key], tmp_path: Path) 
     assert SIGNED_AT < CHECKED_AT
 
 
-def test_only_the_trust_root_runs_ssh_keygen() -> None:
+def test_only_the_trust_root_and_the_runner_signer_run_ssh_keygen() -> None:
+    """Verification for the trust root; signing for the runner's own key (AR7c-12)."""
     source = Path(__file__).resolve().parents[2] / "src" / "lovspor"
     importers = {
         path.relative_to(source).as_posix()
         for path in source.rglob("*.py")
         if "lovspor.ssh_signature" in path.read_text(encoding="utf-8")
     }
-    assert importers == {"forarbeider/policy_trust.py"}
+    assert importers == {"forarbeider/policy_trust.py", "forarbeider/github_runner_signer.py"}
 
 
 @pytest.mark.parametrize("signed_at", [SIGNED_AT, CHECKED_AT])
