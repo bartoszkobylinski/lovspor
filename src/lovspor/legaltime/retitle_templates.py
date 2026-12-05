@@ -8,10 +8,9 @@ matches none fails closed (``retitle``). The templates name units explicitly (``
 compounds). Compounds such as "Hovedoverskriften" or "Undertittelen" match none.
 """
 
-import hashlib
 import re
 
-from lovspor.legaltime.retitle_prose import PINNED_SHA256
+from lovspor.legaltime.retitle_prose import PINNED_SENTENCES
 
 _ROMAN = r"[IVXLC]+"
 _ORD = (
@@ -46,7 +45,8 @@ _NO_LAW = r"(?![^.]*\b(?:[Ll]ov|[Ll]ova|[Ll]oven|[Ll]ovens|[Ll]ovas)\b)"
 # A free-text slot never crosses a sentence (".", ":", ";", a newline; abbreviations excepted)
 # and never holds a title word, in any case and inside compounds.
 _STEM = r"(?i:overskrift|navn|namn|tit+e?l|titl|betegnelse|nemning)"
-_FREE = rf"(?:o\.a\.|m\.v\.|mv\.|m\.m\.|(?!{_STEM})[^.:;\n«»])"
+# An abbreviation never ends a sentence: one followed by a capital letter is refused.
+_FREE = rf"(?:(?:o\.a\.|m\.v\.|mv\.|m\.m\.)(?!\s*[A-ZÆØÅ])|(?!{_STEM})[^.:;\n«»])"
 _QUOTED = rf"«(?:[IVXLC\d]+\. )?{_FREE}+»"
 _PARTS = (
     rf"(?:(?:,| og) (?:(?:nytt|nye|ny|{_ORD}|og|til|i|paragrafens) )*(?:ledd|punktum|innledningen"
@@ -69,6 +69,8 @@ _LOCATION_WORD = re.compile(
 _UNIT_NUMBER = re.compile(rf"\d+[A-Za-z]?(?:-\d+[a-z]?)?(?:_{_SUFFIX})?|{_ROMAN}")
 _JOINED = re.compile(rf"(?<=\d) (?={_SUFFIX}(?![\wæøå]))")  # ``§ 52 a``: one unit number
 _LETTERS = re.compile(r"\bbokstav(?:ene)? [a-zæøå](?:(?:,| og) [a-zæøå](?![\wæøå]))*")
+_ROMAN_WORD = re.compile(_ROMAN)
+_ROMAN_UNIT = re.compile(r"[Kk]apit+e?l|[Kk]ap|[Aa]vsnitt|[Dd]el")
 _LOCATION_UNIT = re.compile(r"§§?|[Kk]apit+e?l|[Kk]ap|[Aa]vsnitt|[Dd]el")
 
 INSTRUCTION = tuple(
@@ -199,10 +201,23 @@ def locations(clause: str) -> bool:
 def _governed_at(words: list[str], at: int) -> bool:
     """``§ 100 a overskriften``: a unit right before it, nothing between but its number; or
     ``Overskriften i kapittel 1``: the unit right after ``i``/``til``."""
-    if at > 0 and words[at - 1] not in (",", "I") and _unit_before(words, at):
-        return True  # never across ``§ 3, tittelen`` or ``§§ 3 og 4 I tittelen``
+    if (
+        at > 0
+        and words[at - 1] != ","
+        and _numeral_of_its_unit(words, at)
+        and _unit_before(words, at)
+    ):
+        return True  # never across ``§ 3, tittelen`` or a loose numeral (``§§ 3 og 4 II tittelen``)
     preposition, unit = [*words[at + 1 : at + 3], "", ""][:2]
     return preposition in ("i", "til") and bool(_LOCATION_UNIT.fullmatch(unit))
+
+
+def _numeral_of_its_unit(words: list[str], at: int) -> bool:
+    """A roman numeral right before the heading word counts only as the number of the unit word
+    right before it (``avsnitt III overskriften``, lti/2026/nl-20260619-045)."""
+    if not _ROMAN_WORD.fullmatch(words[at - 1]):
+        return True
+    return at > 1 and _ROMAN_UNIT.fullmatch(words[at - 2]) is not None
 
 
 def _unit_before(words: list[str], at: int) -> bool:
@@ -221,4 +236,4 @@ def new_text(clause: str) -> bool:
     if instruction(text) or locations(text):
         return True
     normalised = " ".join(text.split())
-    return hashlib.sha256(normalised.encode()).hexdigest() in PINNED_SHA256
+    return normalised in PINNED_SENTENCES

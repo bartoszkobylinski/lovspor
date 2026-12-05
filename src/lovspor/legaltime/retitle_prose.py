@@ -1,115 +1,595 @@
 """#1134 closed template list: the pinned prose that names a title and changes none.
 
-Owner decision 2026-12-04 (#1134): prose is never matched by a pattern. A clause outside any
-heading template counts as prose only when, after whitespace normalisation, it is exactly one of
-these sentences from the pinned Lovtidend members (2026-12-01 pins). Each entry is the SHA-256 of
-the normalised sentence and the member it was read from (``+N`` when it recurs in N more). The
-enacting laws' prose about professional titles (``Tittelen apoteker må ikke brukes …``), the
-pinned heading lines (``§ 16. Bruk av beskyttet tittel``) and valgloven's list headings.
+Owner decision 2026-12-04 (#1134): prose is never matched by a pattern. A clause outside the
+heading templates counts as prose only when, after whitespace normalisation, it equals one of
+these sentences, read from the pinned Lovtidend members (2026-12-01 pins). Each entry is
+(member(s) it was read from, sentence): the enacting laws' prose about professional and academic
+titles, valgloven's list headings, a work's or publication's title, and the pinned heading lines.
+None is an own-title sentence.
 """
 
-PINNED_PROSE = (
-    ("d861d18a51c39f89ae5e60ea4467a7a6d90864949d9b285a4daf270e1b9ad80c", "2001/nl-20010615-062"),
-    ("a45cd2e29397e6993924c64d17b8d8019a4fa0eefa42d5c2004a50ee4872cc1d", "2001/nl-20010615-075 +1"),
-    ("bfa4daaef6bfc4dff1bdde7b41b66083d371e2850d4e245da9dca157b8204792", "2001/nl-20010615-075"),
-    ("2c0dee75ade2e198c7ff0960f1d835d35c45e2f2e2a8f307568b86e2fde328ae", "2001/nl-20010615-075"),
-    ("11945aa9396ac75c01b58d47f69f649fd9307015ebaf9966aada4fd249fbb2b8", "2002/nl-20020628-057"),
-    ("6e86fb266aa964debf6c9da7fedd4f0430bc3ab8a11ddbcd1501d106d795bb7f", "2002/nl-20020628-057"),
-    ("7072b9291e977a4b9abcc8b8ea92034f511592ce463e49bf39f578e26f71e426", "2002/nl-20020628-057"),
-    ("92f0dd0c90f4bd436750d3371da38b340a402ffd92a972890f4f11e35a511f86", "2002/nl-20020628-057"),
-    ("7d6b7c46365a7ebab15dc9befefac9198a8537ca2511e4acf8cf4e9dc6a36a65", "2002/nl-20020628-057"),
-    ("9ce9991e96c8bbcd974129823e3ceda26e0adb3e95d3822be1d75934d0976de0", "2002/nl-20020628-062"),
-    ("efcd5bd762ee466a98d6aaaad3210c098675ebac912dacdc51855ab900f546fe", "2002/nl-20020628-062"),
-    ("9ededa64b6ae367b05948ac3bf1a254b807b0cf409016a4b1015362ed692ba85", "2002/nl-20020628-062"),
-    ("59d4da112a804ec89da06efa7e47d51423547836cdf61ead32c81fb39d1de2d5", "2002/nl-20021213-076"),
-    ("20a188b94cbaaab0d6a289b1bedef84b46cd8f549f2297ed4be29c675a7b0552", "2002/nl-20021213-076"),
-    ("06be7bc6e6b7d8ef0c5e96d439a9d643d918ea9348f6c171e666af675346cb97", "2003/nl-20030523-035"),
-    ("8442e57cee8ae948c89ee97c85abac9315cdcdbf61a6d79f1c35dc491cf31577", "2003/nl-20030620-045"),
-    ("4695bcdc3d3b5bbc45b83b61f8d45d5b4dc9ca9d0b625fa74251f8ec107e4a02", "2003/nl-20030620-045"),
-    ("38b18e474e758f711a04eca40d30880d9cf7939cc89e565220de5f53fe06c6e7", "2003/nl-20030627-064"),
-    ("e8835a7ef8ac575dd162ab65184e2da9c09b85c7a115347b80f43750e9be201f", "2003/nl-20030627-064"),
-    ("f6b23173e362412648ee3ee795c77c4949db7a05c39be0f270bc86bc9dd4e76c", "2003/nl-20030905-091"),
-    ("feb20889f2662728e67e3a45a9c2101080345d87e53792128837a8fef92ecbd8", "2005/nl-20050401-014"),
-    ("4d63807481b7892877fe2d4bd7b781792868564d06ae0c338d0f536df66cc7f5", "2005/nl-20050401-015 +1"),
-    ("3f8068e48a19142cb5a801b083ad77a2a8ba6ccd56cac99fa8e931a5fc9b5ab4", "2005/nl-20050401-015"),
-    ("4edf7b94082ff3e7c9e6bbb7d85780572e69a9a78442552bfccf079b810a2027", "2005/nl-20050401-015"),
-    ("14591433745b1e4f944b74f324bc3ad6ed4c272c8364a80db39e8330593ebf95", "2005/nl-20050401-015"),
-    ("561ea1345617a5d2791976894ac78655f0a0293986ed3a4a46cfdb566c9bd128", "2005/nl-20050401-015"),
-    ("84fba2b1cecd54eb1a7028ee38e1363c730ae9da3f3ab5cd7c7d4188f065cfbc", "2005/nl-20050401-015"),
-    ("bd16094135b73806d8bd1ef13d209e36328da14c909cada78cb8d0ae4c260a36", "2005/nl-20050401-015"),
-    ("f899554e240e907d61ef01ee8830c198fc978f6bc45e5f773f8446eacb00bbb7", "2005/nl-20050401-015"),
-    ("035b76afe68010ff5f2008e1d78f30ae3d9a318ce36f43327fa66811174bdef1", "2005/nl-20050401-015"),
-    ("0a99b7a2fd3df8fbc662d8b8df21cf96883e64843c2caec792aaf0400d51ae82", "2005/nl-20050401-015"),
-    ("8784aaa765391206060e4e22ed5f85683e4a502c0d7453e7b698508c3ad72227", "2005/nl-20050401-015"),
-    ("ab737a34cff66e251435fc4b76e590ee3ed3e965506823c231080e2d54e68988", "2005/nl-20050401-015"),
-    ("64e61c251929ee4e5a44dddd5d9997b9a39d6b9bab5c0ba0a082ba1d0cbbf1f8", "2005/nl-20050617-062"),
-    ("65372f3a3da47298b39dee4d27b507313058c6d3afe8baf9a22dfd8f99cf0e57", "2006/nl-20060519-016"),
-    ("76a8330b59d4413e764bb3abd92888bedd245f5ab04a75ef492e6114efa43c95", "2006/nl-20060630-050"),
-    ("24210b7a22b200dcf7e8fe711272b05bfa52df9e4d42696c904d924b2bf3e288", "2007/nl-20070629-073"),
-    ("b4ca3debba4e1eb03fb94c38096c44adcd9bc2abb0a18a12b2e24917e60e2631", "2007/nl-20070629-073"),
-    ("6daf4df614bcf48ffe774561159f02ae75ed937c9c0249fb0f557e0efc34f3e3", "2007/nl-20070629-073"),
-    ("452d288c9196eacee371f475d35555065846dfa81078fb08c901b36e90467f27", "2008/nl-20080509-033"),
-    ("8455620cd0eda4d25c472b893995525e5624430adc4acc854d4c38b7716e58c1", "2008/nl-20080509-033"),
-    ("45ec5c90df2a847e8772c24450460dc70aa461237ae9db04f7fc69f8c20bbbf0", "2008/nl-20081219-120"),
-    ("ee932e6b70d9e063ed70ea5b1e659e5f62578cb29b3f062a96b538c7e2f66306", "2008/nl-20081219-120"),
-    ("2e11abc5dcfc7ec3c2705e0be6f247406231ac5434bda6459943d7866570b696", "2009/nl-20090619-071"),
-    ("246d91212ac50f4e59c539e917dc684361345e7101befa44bf6aeb46c495486d", "2009/nl-20090619-071"),
-    ("c884b45f6cdb8866784d7be0100fe72ed023b93c2f4f638df60a98722d770c94", "2009/nl-20090619-071"),
-    ("aa5006c3e9ea1e9e95a0eb0f8c365c6c617bf700b843ead7199a66f618b6ae90", "2010/nl-20100326-008"),
-    ("f2a5d6db4f91df4cbb5dc28ba81f2d716ab82c8bb4259fbf04797ba40a40391e", "2015/nl-20150213-009"),
-    ("3956780eeeccdd50a35abc1fac0038f7a316f6edadeef00e100931f15d4eccf2", "2016/nl-20160617-069"),
-    ("65bb602f50a1375dccd879a914e4438c4ac8e651a9f0368b2f9b5e4afeca6a3a", "2017/nl-20170616-069"),
-    ("0ebe5952b5bbe0d8324346a0bc0b49fdcafa4ee6aa4bbbac5be52b6f349d5f48", "2017/nl-20170616-069"),
-    ("c1a7972311d1035e7453a04fe11ac521ed5f88d4d8e6f39dd85e3de404fe483f", "2017/nl-20170616-069"),
-    ("31e8c3a2cf9f12855bb9a1d35e8d16b53a4df92882e789123e934b279fab3c06", "2017/nl-20170616-069"),
-    ("0b5ca624444a5b7e1648b05448d0b64a7a5a96cfe1ddd7572309d40e747f53a6", "2017/nl-20170616-069"),
-    ("73e95bf5d7c31963059a4077e77257d35f63e6fc985b55ef129994a08cc68705", "2017/nl-20170616-069"),
-    ("22b4e0103a30d99361f7cf7139ce15e81d6b8fc3486752b199e81ed08e8c694a", "2017/nl-20170616-069"),
-    ("fa20d0828e4e8731045a020abc24b8ae35d45f0cf803f926293094a165f17367", "2018/nl-20180615-040"),
-    ("5a9216fb65b6158d983663a04fe57fbcdd5b239ec2970b1daa3e2c74dcaf7002", "2018/nl-20180622-076"),
-    ("61585cccaa93e056a25da48da15d4a858817eae79c355aa7dabdd763b703e4cc", "2020/nl-20201120-128"),
-    ("fb7f431ad7c95f6ff6b1dd99e242f8292662c0df62251dfd36f379479262330c", "2020/nl-20201120-128"),
-    ("e22e2971ba28d4b83e4469ddcee4b8eab09d01687f2ea015f9d1aba86fca01d5", "2020/nl-20201120-128"),
-    ("81573e6edb6ee1b4863db37915253349ff3d115a4548d731d86254796cde572e", "2020/nl-20201120-128"),
-    ("fc8577560b421be47cb54f7a3d87fe2d6d794387d43d0c181a8287bf1e34aefe", "2021/nl-20210528-049"),
-    ("545bcc98279daca242e6b571895165f7b334ef1b053c202b1c17224514e15523", "2021/nl-20210611-079"),
-    ("35c79e9003977c4d6a85862129f4cf743a8416119b312b0eb5fee4056ecca623", "2021/nl-20210611-079"),
-    ("429a2768015355ac917124c3438aa00ff642642405d8873cded11c81b8104b80", "2022/nl-20220325-014"),
-    ("10b213936f5e1b0795145b46dfa80ed28904c4a129dd7950b13b815fb53efe5e", "2022/nl-20220325-014"),
-    ("c2ad2cb4e25a42625a2023acd014f74dcf75b87c55db05d50156f79a222a7596", "2022/nl-20220512-028"),
-    ("6be5bf18b70b9133b62e437301ace96a59b0b7e82dc68d70d845344a9cdd55ba", "2022/nl-20220512-028"),
-    ("b1d4073203db55e8c82854a25c6d7ef4af957ef9417f8d01187952ff7aa0e929", "2022/nl-20220512-028"),
-    ("89af3a6264779e272d479ccc603f4aa71687ed71bd8826c356207a40ef5be3e9", "2022/nl-20220512-028"),
-    ("dc55e182059c00c0e0a91c8a0b4e45ccd8a24a7a870d19fdc2c33913ae58b271", "2022/nl-20220512-028"),
-    ("75833c1aafa1335ef806e301e390ef89f3db2c9d8330f2ea90bc0189aacb268e", "2022/nl-20220512-028"),
-    ("4139047c1d12e50abe1eff1fd8d57b8c307186bfb260c3821a7966853333815c", "2022/nl-20220512-028"),
-    ("379712f486b8d8594adb108b56ef9d2862d9b948ca2f0e8ca6def73a25e6adc0", "2022/nl-20220512-028"),
-    ("c52e7126e95f66b452622cf005d4dcc3aad404a15ede28ac48d2aca1d4b882ac", "2022/nl-20220512-028"),
-    ("e4d02208c0c9802de127edbb16a4baae28f6d73832d7eec90fe126e338782e40", "2022/nl-20220512-028"),
-    ("fd5470a6289a67f75d3164a6e7b61ad93d23a7e0bf2806af9e0aa358c051a402", "2022/nl-20221216-090"),
-    ("37dad2818a3bf53c99b0f417058c65601437c57ec5b9f4e362185807c85f0f03", "2022/nl-20221216-090"),
-    ("2abe3d896544e4971c8401532533a0bbd69fed95ae52e8190320b41209c61a0c", "2023/nl-20230616-062"),
-    ("f77f29289ed17ec8a276a5c00759f534a1bcc2b018278fea887711992baf56f3", "2023/nl-20230616-062"),
-    ("00b91dc58187880a1cccff92327b67b9913055ddf397da6cdd187cf04b81b25e", "2023/nl-20230616-062"),
-    ("d8ae48c6118805bbd86dfa201c98dff7663d9a4281c0ec8579d14dc82b0624ac", "2023/nl-20230616-062"),
-    ("7f7a0f0f7812aed9d33864c7234c0636e8bd821be26b7b5f449c4149329a6ea4", "2023/nl-20230616-062"),
-    ("e6060d292d773c63923837e63e021191a3b7eaba77382c86db496afe2eefb518", "2023/nl-20230616-062"),
-    ("d697b6370fee917fb81afdacdb9a8cdb268905660a4083039da2d096041675f4", "2024/nl-20240308-009"),
-    ("39f3b4ea9a965711fbb7389fdf2c4e8b14b33b6b23fae7bb6683cc2e21ad8db4", "2024/nl-20240308-009"),
-    ("7c1b78a7f6e31a2c90e0187f99d79e5b900be21dfc40a02d45380d0b146b64a5", "2024/nl-20240308-009"),
-    ("a6e0ac6e195ab3e76c009969da6c6e3a17c33b26270a1568282b8d324928ebca", "2024/nl-20240308-009"),
-    ("b7c986097c634b58191af0f0203a744b815e61fcd43bd58aceb5a83fb9b52b64", "2024/nl-20240308-009"),
-    ("6cb1196fda4f79d9fa2777d71f3e812662017cc24c0177f9250cea8e59a1e258", "2024/nl-20240308-009"),
-    ("6a54e252acde38c25050847f48958f92d708294bde8a249fcfcf0dd5433041fb", "2024/nl-20240308-009"),
-    ("b990a4b5e72a392835e725cf2e55bfab6d90ae25706fd49314998da6103b616e", "2024/nl-20240308-009"),
-    ("ca3ae7d5d5e209f5bfb2815a1ea4838c0f1daad6931aebcf0c53085942251f86", "2024/nl-20240308-009"),
-    ("de92ab56cc25f206f4f50c8e3cbf198a14df22f5a8099c1790ba56dbcc67565d", "2024/nl-20240308-009"),
-    ("f955912c1dc239d075f4cfc8aa75bf6ef59e6ed23de02837b20ceac08e6c8eda", "2024/nl-20240308-009"),
-    ("0d35b3b24550efea8a36e9403efd3b39562c9e0849b63e6bdec20031b940ac4d", "2024/nl-20240308-009"),
-    ("b5a65a1ad72113ebf2fb7fc282cf4b7049d8124bbdb1eee7e63e1445f8714b6b", "2024/nl-20240308-009"),
-    ("0a4a275a0f631101fa6fd6cbad7f982e266afc91a18b212765a4c1720e705686", "2024/nl-20240308-009"),
-    ("86a45ae82b712f98f05727bb62eeeae3d4ca49849a150e4da972a75bc9ad4b95", "2024/nl-20240621-042"),
-    ("ad6a3d6fe3256e057e33bb9b939f93af8a144ba5f4be383b0113832b2d996a12", "2025/nl-20250620-101"),
-    ("bcbeb37cf6318c6feee6a6204967d443ace7934e938d211452487807b8618b1e", "2025/nl-20250620-101"),
+PINNED_PROSE: tuple[tuple[str, str], ...] = (
+    (
+        "2001/nl-20010615-075, 2008/nl-20081219-120",
+        "Andre må ikke benytte titler eller annonsere virksomhet på en slik måte at det gir "
+        "eller er egnet til å gi inntrykk av at vedkommende har en bestemt autorisasjon, lisens"
+        " eller spesialistgodkjenning.",
+    ),
+    (
+        "2001/nl-20010615-075",
+        "Bare den som har autorisasjon, lisens eller spesialistgodkjenning i medhold av denne "
+        "loven har, med det unntaket som fremgår av § 11, rett til å benytte slik tittel som er"
+        " fastsatt for vedkommende gruppe av dyrehelsepersonell.",
+    ),
+    (
+        "2001/nl-20010615-075",
+        "§ 16. Bruk av beskyttet tittel",
+    ),
+    (
+        "2002/nl-20020628-057",
+        "Det må ha en overskrift som angir det parti eller den gruppe som har fremsatt forslaget.",
+    ),
+    (
+        "2002/nl-20020628-057",
+        "Hvis listeforslaget er satt frem av et registrert politisk parti, skal overskriften "
+        "være enslydende med partiets registrerte navn.",
+    ),
+    (
+        "2002/nl-20020628-057",
+        "Klage med krav om endring av valgstyrets eller fylkesvalgstyrets vedtak om å godkjenne"
+        " eller forkaste et listeforslag, må fremsettes innen sju dager etter "
+        "offentliggjøringen av overskriftene på de godkjente valglistene.",
+    ),
+    (
+        "2002/nl-20020628-057",
+        "Overskriften må ellers ikke kunne forveksles med navnet på et registrert politisk "
+        "parti, registrert samepolitisk enhet eller med overskriften på andre listeforslag i "
+        "valgdistriktet.",
+    ),
+    (
+        "2002/nl-20020628-057",
+        "Valgmyndighetene kunngjør overskriftene på de godkjente valglistene og opplyser om "
+        "hvor de er lagt ut.",
+    ),
+    (
+        "2002/nl-20020628-062",
+        "Godkjenning etter denne bestemmelsen gir rett til å bruke tittel som er fastsatt for "
+        "den grad eller yrkesutdanning som det er jevnført med.",
+    ),
+    (
+        "2002/nl-20020628-062",
+        "Kongen bestemmer hvilke grader og yrkesutdanninger institusjonen kan gi, den tid det "
+        "enkelte studium skal kunne gjennomføres på, og hvilken tittel graden eller "
+        "yrkesutdanningen gir rett til.",
+    ),
+    (
+        "2002/nl-20020628-062",
+        "Titler",
+    ),
+    (
+        "2002/nl-20021213-076",
+        "(4) Bare den som har eiendomsmeglerbrev, har rett til å bruke titlene «statsautorisert"
+        " eiendomsmegler» og «eiendomsmegler»:",
+    ),
+    (
+        "2002/nl-20021213-076",
+        "Eiendomsmeglerbrev og titlene statsautorisert eiendomsmegler og eiendomsmegler",
+    ),
+    (
+        "2003/nl-20030523-035",
+        "Ved yrkesvirksomhet som direkte eller indirekte ved lov eller forskrift er betinget av"
+        " at vedkommende er innehaver av et diplom eller utdanningsbevis skal tjenesteyteren "
+        "dessuten opplyse om: sin yrkestittel og i hvilken medlemsstat den er gitt, hvilke "
+        "regler for yrkesmessig opptreden som gjelder for tjenesteyteren, og hvor "
+        "tjenestemottakeren kan få tilgang til reglene nevnt i bokstav b.",
+    ),
+    (
+        "2003/nl-20030620-045",
+        "Departementet kan gi institusjoner som driver høgre utdanning og forskning/kunstnerisk"
+        " utviklingsarbeid, løyve til å bruke tittel som er vernet etter nr. 1 og 2.",
+    ),
+    (
+        "2003/nl-20030620-045",
+        "Ikke-statlig institusjon som er godkjent etter reglene i lov 11. juni 1986 nr. 53 om "
+        "private høyskoler kan bruke tittel som er vernet etter nr. 1.",
+    ),
+    (
+        "2003/nl-20030627-064",
+        "Ingen må uriktig benytte titler eller markedsføre virksomhet på en slik måte at det "
+        "kan gis inntrykk av at vedkommende har autorisasjon, lisens eller "
+        "spesialistgodkjenning etter helsepersonelloven, jf. første ledd, eller er registrert "
+        "utøver av alternativ behandling, jf. andre ledd.",
+    ),
+    (
+        "2003/nl-20030627-064",
+        "§ 8. Beskyttet tittel og markedsføring",
+    ),
+    (
+        "2003/nl-20030905-091",
+        "Såfremt det ikke foreligger samtykke fra vedkommende rettighetshaver, må et "
+        "foretaksnavn ikke: inneholde noe som er egnet til å oppfattes som annens navn, "
+        "kunstnernavn eller lignende, med mindre det åpenbart siktes til en forlengst avdød "
+        "person; inneholde noe som er egnet til å oppfattes som alminnelig kjent navn på en "
+        "stiftelse, ideell forening eller lignende sammenslutning; inneholde noe som er egnet "
+        "til å oppfattes som den særpregede tittel på en annens vernede åndsverk, eller som "
+        "særskilt laget navn i slikt verk, hvis navnet er blitt alminnelig kjent; være egnet "
+        "til å forveksles med et varekjennetegn som etter lov 3. mars 1961 nr. 4 om varemerker "
+        "eller lov 3. mars 1961 nr. 5 om fellesmerker har vern med eldre rett, eller med "
+        "foretaksnavn eller sekundært forretningskjennetegn som har vern etter loven her; "
+        "inneholde særegent navn på annens faste eiendom, eller noe som kan forveksles med det.",
+    ),
+    (
+        "2005/nl-20050401-014",
+        "Denne meldingen skal inneholde SE-selskapets navn, nummer og registreringsdato og "
+        "-sted, offentliggjøringsdato og -sted og publikasjonens tittel, SE-selskapets "
+        "forretningskontor og dets virksomhetssektor.",
+    ),
+    (
+        "2005/nl-20050401-015, 2008/nl-20081212-105",
+        "(1) Kongen bestemmer hvilke grader og yrkesutdanninger en institusjon kan gi, den tid "
+        "det enkelte studium skal kunne gjennomføres på, og hvilken tittel graden eller "
+        "yrkesutdanningen gir rett til.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(2) Den som i strid med bestemmelsen i første ledd forsettlig eller uaktsomt bruker "
+        "slik tittel, alene eller som del av tittel, kan straffes med bøter.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(3) Den som har hatt stilling med vernet tittel etter første ledd i minst ti år, eller"
+        " som etter kortere tjenestetid blir pensjonert fra slik stilling, har rett til å bruke"
+        " tittelen.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(4) Den som er avskjediget eller fradømt sin stilling, har ikke rett til å bruke "
+        "vernet tittel.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(5) Den som forsettlig eller uaktsomt bruker en vernet tittel, alene eller som del av "
+        "tittel, kan straffes med bøter.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(5) Departementet kan, ved forskrift eller enkeltvedtak, forby bruk av titler som "
+        "uriktig gir inntrykk av å være av samme karakter som titler som er beskyttet etter "
+        "første eller fjerde ledd, eller som på en misvisende måte er egnet til å forveksles "
+        "med disse.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "(6) Den som forsettlig eller uaktsomt tildeler eller bruker en tittel, alene eller som"
+        " del av en annen tittel, uten å ha rett til dette etter første eller fjerde ledd, "
+        "eller i strid med bestemmelse gitt i medhold av femte ledd, straffes med bøter.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "Departementet kan bestemme at andre titler på undervisnings- og forskerstillinger skal"
+        " gis tilsvarende beskyttelse.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "Godkjenning etter denne bestemmelsen gir rett til å bruke den tittel som er fastsatt "
+        "for den utdanningen det er jevnført med.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "Tittelen statsautorisert translatør kan bare benyttes av den som er gitt bevilling i "
+        "henhold til denne bestemmelse.",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "§ 3-2. Grader, yrkesutdanninger og titler",
+    ),
+    (
+        "2005/nl-20050401-015",
+        "§ 6-7. Enerett til bruk av visse stillingstitler",
+    ),
+    (
+        "2005/nl-20050617-062",
+        "Dersom det ikke eksisterer noen fast arbeidsplass eller hovedarbeidsplass skal "
+        "arbeidsavtalen gi opplysning om at arbeidstakeren arbeider på forskjellige steder, og "
+        "oppgi forretningsadressen eller eventuelt hjemstedet til arbeidsgiver, en beskrivelse "
+        "av arbeidet eller arbeidstakerens tittel, stilling eller arbeidskategori, tidspunktet "
+        "for arbeidsforholdets begynnelse, forventet varighet dersom arbeidsforholdet er "
+        "midlertidig, eventuelle prøvetidsbestemmelser, jf.",
+    ),
+    (
+        "2006/nl-20060519-016",
+        "Organet skal snarast etter at søknadsfristen er gått ut, setje opp ei søkjarliste som "
+        "skal innehalde namn, alder, stilling eller yrkestittel og bustad- eller arbeidskommune"
+        " for kvar søkjar.",
+    ),
+    (
+        "2006/nl-20060630-050",
+        "Denne meldingen skal inneholde SCE-foretakets firma, nummer og registreringsdato og "
+        "-sted, offentliggjøringsdato og -sted og publikasjonens tittel, SCE-foretakets "
+        "forretningskontor og dets virksomhetssektor.",
+    ),
+    (
+        "2007/nl-20070629-073",
+        "(1) Tittelen «eiendomsmegler» kan bare benyttes av personer som har "
+        "eiendomsmeglerbrev, jf.",
+    ),
+    (
+        "2007/nl-20070629-073",
+        "(3) Tittelen «eiendomsmeglerfullmektig» kan bare benyttes av personer med "
+        "eiendomsmeglereksamen, jf.",
+    ),
+    (
+        "2007/nl-20070629-073",
+        "§ 4-5. Tittel",
+    ),
+    (
+        "2008/nl-20080509-033",
+        "Personell som har rett til å utøve yrke som helsepersonell midlertidig i Norge uten "
+        "norsk autorisasjon, lisens eller spesialistgodkjenning, kan benytte den "
+        "yrkesbetegnelsen de benytter i det landet de er etablert, på en slik måte at tittelen "
+        "ikke forveksles med tilsvarende norsk tittel.",
+    ),
+    (
+        "2008/nl-20080509-033",
+        "Rett til å bruke norsk tittel har også annet personell som har rett til å utøve yrke "
+        "som helsepersonell midlertidig i Norge uten norsk autorisasjon, lisens eller "
+        "spesialistgodkjenning, dersom norsk autorisasjonsmyndighet har kontrollert "
+        "vedkommendes yrkeskvalifikasjoner.",
+    ),
+    (
+        "2008/nl-20081219-120",
+        "Bare den som har autorisasjon, lisens eller spesialistgodkjenning i medhold av denne "
+        "loven, har rett til å benytte slik tittel som er fastsatt for vedkommende gruppe av "
+        "dyrehelsepersonell.",
+    ),
+    (
+        "2008/nl-20081219-120",
+        "Dyrehelsepersonell som ikke er veterinærer, men som har rett til å arbeide midlertidig"
+        " som dyrehelsepersonell uten norsk autorisasjon, skal benytte sine utenlandske titler.",
+    ),
+    (
+        "2009/nl-20090619-071",
+        "Den tilsatte bestyreren skal anses som apoteker for filialapoteket og ha tittelen "
+        "apoteker, dersom vilkårene i § 3-2 første ledd er oppfylt.",
+    ),
+    (
+        "2009/nl-20090619-071",
+        "Kommersiell bruk av ordsammensetninger som inneholder denne tittelen, er ikke tillatt.",
+    ),
+    (
+        "2009/nl-20090619-071",
+        "Tittelen apoteker må ikke brukes av noen som ikke er apoteker etter denne loven.",
+    ),
+    (
+        "2010/nl-20100326-008",
+        "Et varemerke kan ikke registreres uten samtykke av vedkommende rettighetshaver hvis: "
+        "bruk av merket ville krenke en annens rett her i riket til et varemerke eller "
+        "foretaksnavn eller annet forretningskjennetegn, merket er egnet til å forveksles med "
+        "et varemerke, foretaksnavn eller annet forretningskjennetegn som en annen har tatt i "
+        "bruk som kjennetegn for varer eller tjenester før søkeren og fortsatt bruker, og "
+        "søkeren kjente til bruken da søknaden om registrering ble innlevert, slik at "
+        "leveringen dermed må anses å ha skjedd i strid med god forretningsskikk, merket "
+        "inneholder noe som er egnet til å oppfattes som en annens navn, kunstnernavn eller "
+        "portrett, med mindre det åpenbart siktes til en forlengst avdød person, merket "
+        "inneholder noe som er egnet til å oppfattes som den særpregede tittelen på en annens "
+        "beskyttede åndsverk, eller krenker en annens rett her i riket til et åndsverk eller et"
+        " fotografisk bilde eller en design, eller merket krenker en annens rett her i riket "
+        "til en betegnelse som er beskyttet i forskrift etter lov 17. juni 1932 nr. 6 om "
+        "kvalitetskontroll med landbruksvarer m.v. eller lov 19. desember 2003 nr. 124 om "
+        "matproduksjon og mattrygghet mv.",
+    ),
+    (
+        "2015/nl-20150213-009",
+        "Departementet fastsetter forskrift om bruk av titlene ambassadør, ministerråd, "
+        "ambassaderåd, ambassadesekretær, attaché, generalkonsul, konsul, visekonsul og "
+        "konsularagent.",
+    ),
+    (
+        "2016/nl-20160617-069",
+        "(7) Den som forsettlig eller uaktsomt tildeler eller bruker en tittel, alene eller som"
+        " en del av en annen tittel, uten å ha rett til dette etter første eller femte ledd i "
+        "denne paragrafen, eller i strid med forbud gitt i medhold av sjette ledd, kan ilegges "
+        "overtredelsesgebyr av departementet.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "Departementet kan gi forskrift om bruk av akademisk tittel, yrkestittel og unntak fra "
+        "regelen.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "Departementet kan gi forskrift om midlertidig tjenesteytelse, herunder bruk av "
+        "lovbeskyttet tittel, informasjon til tjenestebrukere og delvis adgang til yrker.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "En yrkesutøver som er godkjent etter denne loven skal ha rett til å benytte "
+        "hjemstatens akademiske tittel.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "Er yrkestittelen beskyttet i Norge, kan yrkesutøveren som er godkjent etter loven, "
+        "bruke yrkestittelen og eventuelle forkortelser som gjelder i Norge.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "Hvis yrkesutøveren kun har fått delvis adgang til et yrke, må yrkesutøveren benytte "
+        "hjemstatens yrkestittel.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "I denne loven betyr lovregulert yrke: en eller flere former for yrkesvirksomhet som er"
+        " underlagt lov- eller forskriftsfestede krav om bestemte yrkeskvalifikasjoner, eller "
+        "hvor bruken av en yrkestittel ved lov eller forskrift er begrenset til innehavere av "
+        "en gitt yrkeskvalifikasjon yrkeskvalifikasjoner: kvalifikasjoner bekreftet ved et "
+        "kvalifikasjonsbevis, et kursbevis eller yrkeserfaring kvalifikasjonsbevis: vitnemål, "
+        "attester og annen dokumentasjon utstedt av en myndighet utpekt i henhold til lover "
+        "eller forskrifter i vedkommende medlemsstat, og som dokumenterer en bestått "
+        "yrkesrettet opplæring som i hovedsak er ervervet i en EØS-stat eller Sveits ansvarlig "
+        "myndighet: myndighet eller organ som er særlig bemyndiget til å utstede eller motta "
+        "kvalifikasjonsbevis og andre dokumenter eller opplysninger, og til å motta søknader og"
+        " treffe beslutninger som nevnt i denne loven lovregulert utdanning: utdanning som er "
+        "særlig rettet mot utøvelsen av et bestemt yrke og som omfatter ett eller flere kurs, "
+        "eventuelt supplert med yrkesrettet opplæring, en praktisk prøveperiode eller "
+        "yrkespraksis hvis nivå og struktur er fastsatt ved lov eller forskrift yrkeserfaring: "
+        "faktisk og lovlig utøvelse av det aktuelle yrket i annen EØS-stat eller Sveits "
+        "prøveperiode: utøvelse av et lovregulert yrke under tilsyn av en kvalifisert utøver av"
+        " dette yrket og eventuelt etterfulgt av videreutdanning egnethetsprøve: en prøve "
+        "avgrenset til søkerens faglige kunnskaper som gjennomføres av ansvarlig myndighet i "
+        "vertsstaten med sikte på å vurdere søkerens evne til å utøve et lovregulert yrke i "
+        "nevnte EØS-stat eller Sveits etableringsstat: den staten hvor yrkesutøveren utøver "
+        "eller har utøvd sitt yrke vertsstat: den staten hvor yrkesutøveren har søkt om å utøve"
+        " sitt yrke enten ved midlertidig tjenesteytelse eller ved etablering hjemstat: den "
+        "staten hvor yrkesutøveren har ervervet sine yrkeskvalifikasjoner europeisk "
+        "profesjonskort: et elektronisk sertifikat som dokumenterer at yrkesutøveren enten "
+        "oppfyller alle nødvendige betingelser for midlertidig tjenesteytelse i vertsstaten, "
+        "eller godkjenning av yrkeskvalifikasjoner for etablering i vertsstaten Det indre "
+        "markeds informasjonssystem (IMI): EUs database til informasjonsutveksling mellom "
+        "ansvarlige myndigheter i EØS-statene.",
+    ),
+    (
+        "2017/nl-20170616-069",
+        "§ 16. Bruk av akademisk tittel og yrkestittel",
+    ),
+    (
+        "2018/nl-20180615-040",
+        "§ 106. Forbud mot å bruke tittel mv. som kan forveksles med annet åndsverk",
+    ),
+    (
+        "2018/nl-20180622-076",
+        "Hvis filialapotekets bestyrer ikke oppfyller vilkårene for egen driftskonsesjon, skal "
+        "filialapoteket anses å ligge under driftskonsesjonen til den apoteker som ved lovens "
+        "ikrafttredelse var bevillingshaver til filialapoteket, og bestyreren skal ha tittelen "
+        "apotekbestyrer.",
+    ),
+    (
+        "2020/nl-20201120-128",
+        "Dokumentasjon for strukturert opplæring skal være utarbeidet av den som arrangerer "
+        "opplæringen og skal inneholde navn på arrangøren og den som står for opplæringen, "
+        "tittelen på opplæringen, en kort beskrivelse av det faglige innholdet, dato for "
+        "gjennomføring, antall timer deltakelse og opplæringsformen.",
+    ),
+    (
+        "2020/nl-20201120-128",
+        "For strukturert opplæring skal oversikten angi arrangør, tittelen på opplæringen og "
+        "dato for gjennomføring.",
+    ),
+    (
+        "2020/nl-20201120-128",
+        "Tittelen statsautorisert revisor kan bare benyttes av godkjente revisorer.",
+    ),
+    (
+        "2020/nl-20201120-128",
+        "§ 3-7. Revisortitler",
+    ),
+    (
+        "2021/nl-20210528-049",
+        "Opplysningene skal så langt det er mulig omfatte tittel på verk eller arbeider, navn "
+        "på rettighetshaveren, forlegger og utgiver samt andre relevante opplysninger som kan "
+        "bidra til å finne frem til rettighetshaveren.",
+    ),
+    (
+        "2021/nl-20210611-079",
+        "Bevillingen gir rett til å bruke tittelen statsautorisert tolk.",
+    ),
+    (
+        "2021/nl-20210611-079",
+        "Tittelen skal ikke brukes om tolking på andre språk enn det språket bevillingen "
+        "gjelder for.",
+    ),
+    (
+        "2022/nl-20220325-014",
+        "De som på det tidspunktet loven trer i kraft, bruker titlene manuellterapeut, "
+        "naprapat, osteopat eller paramedisiner, kan fortsatt bruke titlene inntil de eventuelt"
+        " får endelig avslag på søknad om autorisasjon som manuellterapeut, naprapat, osteopat "
+        "eller paramedisiner.",
+    ),
+    (
+        "2022/nl-20220325-014",
+        "Retten til å bruke titlene faller likevel bort dersom det ikke er søkt om autorisasjon"
+        " som manuellterapeut, naprapat, osteopat eller paramedisiner innen 12 måneder etter at"
+        " det er åpnet for slik søknad.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(1) Bare personer med norsk advokatbevilling har rett til å benytte tittelen advokat.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(1) Den som har juridisk embetseksamen eller mastergrad i rettsvitenskap, kan bruke "
+        "tittelen jurist.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(2) Personer med utenlandsk advokatbevilling som utøver advokatvirksomhet i Norge "
+        "etter §§ 8 eller 9, kan benytte sin utenlandske advokattittel.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(2) Personer med yrkeskvalifikasjoner fra en annen EØS-stat eller Sveits kan søke om "
+        "godkjenning av sine yrkeskvalifikasjoner etter reglene i yrkeskvalifikasjonsloven og "
+        "benytte tittelen jurist når vedkommende er godkjent av Advokattilsynet.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(3) Personer med juridisk utdanning fra en stat utenfor EØS kan oppgi sin utenlandske "
+        "tittel.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "(4) Departementet kan gi forskrift om adgangen til å bruke tittelen jurist på grunnlag"
+        " av juridisk utdanning fra en annen stat.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "Det skal fremgå at tittelen ikke er norsk.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "Tittelen skal angis på språket i landet der bevillingen er utstedt, og det skal fremgå"
+        " klart at bevillingen ikke er norsk.",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "§ 67. Bruk av juristtittelen",
+    ),
+    (
+        "2022/nl-20220512-028",
+        "§ 7. Bruk av advokattittelen",
+    ),
+    (
+        "2022/nl-20221216-090",
+        "Dokumentasjon for strukturert opplæring skal være utarbeidet av den som arrangerer "
+        "opplæringen, og skal inneholde navn på arrangøren og den som står for opplæringen, "
+        "tittelen på opplæringen, en kort beskrivelse av det faglige innholdet, dato for "
+        "gjennomføring, antall timer deltakelse og opplæringsformen.",
+    ),
+    (
+        "2022/nl-20221216-090",
+        "Tittelen statsautorisert regnskapsfører kan bare benyttes av person som har "
+        "godkjenning etter første ledd.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "(1) Et listeforslag skal ha en overskrift og må inneholde opplysninger om hvilket valg"
+        " listeforslaget gjelder for hvilke kandidater som stiller til valg på listeforslaget "
+        "hvem som har skrevet under på listeforslaget.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "(2) Overskriften på listeforslaget skal angi det partiet eller den gruppen som har "
+        "satt frem forslaget.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "(3) Fristen for å klage på distriktsvalgstyrets, fylkesvalgstyrets eller valgstyrets "
+        "vedtak om å godkjenne eller forkaste et listeforslag er syv dager etter at "
+        "overskriftene på de godkjente valglistene er kunngjort.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "Hvis listeforslaget er satt frem av et registrert politisk parti, skal overskriften "
+        "være partiets registrerte navn.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "Overskriften må ellers ikke kunne forveksles med navnet på et registrert politisk "
+        "parti eller en registrert samepolitisk enhet eller med overskriften på andre "
+        "listeforslag i samme valgdistrikt.",
+    ),
+    (
+        "2023/nl-20230616-062",
+        "Valgmyndighetene skal kunngjøre hva som er overskriftene på valglistene og hvor "
+        "listene er lagt ut.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Den som er avskjediget eller fradømt sin stilling som professor, har ikke rett til å "
+        "bruke stillingstittelen professor.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Den som forsettlig eller uaktsomt bruker tittelen professor i strid med denne "
+        "paragrafen, alene eller som del av en tittel, kan straffes med bøter.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Den som har hatt stilling som professor i minst ti år, eller som etter kortere "
+        "tjenestetid blir pensjonert fra en slik stilling, har rett til å bruke tittelen etter "
+        "fratreden fra stillingen.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Den som i strid med paragrafen forsettlig eller uaktsomt bruker en slik tittel, alene "
+        "eller som en del av en tittel, kan straffes med bøter.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Departementet gir forskrift om hvilke grader og yrkesutdanninger en institusjon kan "
+        "gi, om omfanget av studier som fører til en grad eller yrkesutdanning, og hvilken "
+        "tittel graden eller yrkesutdanningen gir rett til.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Departementet kan gi forskrift om at andre titler på undervisnings- og "
+        "forskningsstillinger skal gis tilsvarende beskyttelse.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Departementet kan ilegge overtredelsesgebyr til den som forsettlig eller uaktsomt "
+        "tildeler eller bruker en tittel alene eller som en del av en annen tittel uten å ha "
+        "rett til det.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Dersom graden blir godkjent, har søkeren rett til å bruke tittelen som er fastsatt for"
+        " studiet som den utenlandske utdanningen er jevngod med.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Stillingstittelen professor kan bare brukes om stillinger på høyeste vitenskapelige "
+        "eller kunstneriske nivå ved universiteter og høyskoler.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Titler etter §§ 3-7 til 3-9 kan bare brukes ved oppnådd grad eller ved godkjenning av "
+        "utenlandsk utdanning som er faglig jevngod med norsk grad etter § 9-4. Det er forbudt "
+        "å bruke titler som uriktig gir inntrykk av å være av samme karakter som disse titlene,"
+        " eller som kan forveksles med dem.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "Tittelen statsautorisert translatør kan bare brukes av den som er gitt bevilling etter"
+        " første ledd, og kan bare brukes i forbindelse med oversettelse til og fra de språkene"
+        " som bevillingen gjelder for.",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "§ 3-10. Forbud mot misbruk av gradstitler",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "§ 3-8. Grader, titler og yrkesutdanninger",
+    ),
+    (
+        "2024/nl-20240308-009",
+        "§ 7-9. Enerett til bruk av visse stillingstitler",
+    ),
+    (
+        "2024/nl-20240621-042",
+        "Tittelen bærekraftsrevisor kan bare benyttes av statsautorisert revisor med "
+        "tilleggsgodkjenning etter § 3-1 annet ledd.",
+    ),
+    (
+        "2025/nl-20250620-101",
+        "Departementet kan gi forskrift om hvilke titler som er beskyttet.",
+    ),
+    (
+        "2025/nl-20250620-101",
+        "Titler etter §§ 3-7 til 3-9 kan bare brukes ved oppnådd grad eller ved godkjenning av "
+        "utenlandsk utdanning som faglig jevngod med norsk grad etter § 9-4. Det er forbudt å "
+        "bruke titler som uriktig gir inntrykk av å være av samme karakter som disse titlene, "
+        "eller som kan forveksles med dem.",
+    ),
 )
-PINNED_SHA256 = frozenset(digest for digest, _ in PINNED_PROSE)
+PINNED_SENTENCES = frozenset(sentence for _, sentence in PINNED_PROSE)

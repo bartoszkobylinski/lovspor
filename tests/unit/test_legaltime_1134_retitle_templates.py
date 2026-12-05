@@ -12,7 +12,7 @@ import pytest
 
 from lovspor.legaltime import retitle
 from lovspor.legaltime import retitle_templates as templates
-from lovspor.legaltime.retitle_prose import PINNED_PROSE, PINNED_SHA256
+from lovspor.legaltime.retitle_prose import PINNED_PROSE, PINNED_SENTENCES
 from tests.unit.test_legaltime_1134_amended_act_titles import SKADE, VOLD
 from tests.unit.test_legaltime_1134_retitle_attribution import (
     EVERY,
@@ -308,14 +308,22 @@ def test_a_pinned_prose_sentence_is_inert_after_whitespace_normalisation(
 ) -> None:
     assert templates.new_text(sentence)
     assert templates.new_text("  " + sentence.replace(" ", "  \n ") + " ")
-    assert any(cited.startswith(member.removeprefix("lti/")) for _, cited in PINNED_PROSE)
+    assert (member.removeprefix("lti/"), " ".join(sentence.split())) in {
+        (m, s) for cited, s in PINNED_PROSE for m in cited.split(", ")
+    }
 
 
-def test_every_pinned_prose_entry_cites_its_member() -> None:
-    assert len(PINNED_PROSE) == len(PINNED_SHA256) == 102
-    for digest, cited in PINNED_PROSE:
-        assert re.fullmatch(r"[0-9a-f]{64}", digest)
-        assert re.fullmatch(r"\d{4}/nl-\d{8}-\d{3,4}(?: \+\d+)?", cited)
+def test_every_pinned_prose_entry_cites_its_member_and_is_plain_text() -> None:
+    """101 entries, readable, each citing the pinned member(s) it was read from; the dead
+    lti/2001/nl-20010615-062 sentence (review-1141d L3) is gone."""
+    assert len(PINNED_PROSE) == len(PINNED_SENTENCES) == 101
+    for cited, sentence in PINNED_PROSE:
+        assert re.fullmatch(r"\d{4}/nl-\d{8}-\d{3,4}(?:, \d{4}/nl-\d{8}-\d{3,4})*", cited)
+        assert sentence == " ".join(sentence.split())
+        assert not re.search(
+            r"(?i)\blov(?:ens|as) (?:tittel|navn)|tittelen (?:på|til) lov", sentence
+        )
+    assert not any("dommerens tittel" in sentence for _, sentence in PINNED_PROSE)
 
 
 @pytest.mark.parametrize(
@@ -338,3 +346,28 @@ def test_a_heading_word_after_a_comma_is_never_the_unit_s_heading(
 def test_a_heading_word_right_after_its_unit_is_still_governed() -> None:
     assert templates.locations("§ 3 overskriften, § 4 første ledd og § 5 overskriften")
     assert templates.locations("Overskriften i kapittel 1 § 1 første, annet og tredje ledd")
+
+
+# Final review of a17c052a (review-1141d notes3).
+
+
+@pytest.mark.parametrize("abbreviation", ["m.m.", "o.a.", "m.v.", "mv."])
+def test_an_abbreviation_before_a_capital_letter_ends_the_free_slot(abbreviation: str) -> None:
+    """L1: ``… om erstatning m.m. Lova heiter heretter Annetlova.`` is a second sentence."""
+    tail = f"lov 20. april 2001 nr. 13 om erstatning {abbreviation} Lova heiter heretter Annetlova."
+    assert _under_vold(_p(REF + tail)) == EVERY
+    assert retitle.retitled_acts(_doc(("I", _p(REF + tail)), _skade_part())) == EVERY
+
+
+@pytest.mark.parametrize("numeral", ["I", "II", "III", "IV"])
+def test_a_heading_word_after_a_roman_numeral_is_never_governed(numeral: str) -> None:
+    """L2: ``§§ 3 og 4 II tittelen`` fails closed for every roman numeral."""
+    clause = f"Betegnelsen «a» endres i følgende paragrafer til «b»: §§ 3 og 4 {numeral} tittelen."
+    assert _under_vold(_p(clause)) == EVERY
+
+
+def test_a_roman_numeral_of_its_own_unit_still_governs() -> None:
+    """lti/2026/nl-20260619-045: ``kapittel 8 avsnitt III overskriften`` is that avsnitt's
+    heading; only a numeral that is no unit's number (``§§ 3 og 4 II``) blocks."""
+    assert templates.locations("kapittel 8 avsnitt III overskriften, §§ 8-1 og 8-2")
+    assert not templates.locations("§§ 3 og 4 II tittelen")
