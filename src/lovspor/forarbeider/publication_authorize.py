@@ -15,7 +15,10 @@ it **itself**, at the time it is given, immediately before a publication:
   this batch within their caps;
 - ``stop_control`` and ``stop_latch``: the owner-signed STOP/RESUME chain,
   verified now, is not stopped, and the persistent latch is not in force (read
-  by this verifier from the workspace, not only reported by the adapter);
+  by this verifier from the workspace, not only reported by the adapter; the
+  adapter can add a STOP, never remove one). In production (AR7c-11) the
+  workspace is not witnessed yet: a latch found there fails, a broken chain
+  refuses, and an unset latch or a missing workspace is ``unavailable``;
 - ``ar5_control_anchor`` (AR5b, simulation): the control history for the
   plan's policy, the latch transitions and this transaction's attempts all
   verify against the independent witness
@@ -24,7 +27,10 @@ it **itself**, at the time it is given, immediately before a publication:
   transaction, under this batch, covering it and one commit. In simulation the
   ledger read is the durable one (AR5c, :mod:`~lovspor.forarbeider.publication_ledger`),
   never the bytes a caller offers, and a publication of this workspace the
-  ledger has not settled yet denies (``ledger_settlement_pending``);
+  ledger has not settled yet denies (``ledger_settlement_pending``). Production
+  (AR7c-11) reads the durable ledger too, never the offered bytes: a missing,
+  unreadable, short, foreign or contested one fails, and one that would pass
+  is ``unavailable`` (no witness anchors it yet);
 - ``ar5_ledger_anchor`` (AR5c, simulation): that durable ledger verifies
   against the independent witness; no simulation may waive it;
 - ``ar5_quarantine_anchor`` (AR5 integration, simulation): the quarantine the
@@ -362,9 +368,11 @@ def _covers(reserved: BudgetUsage | None, wanted: BudgetUsage) -> bool:
 
 
 def _ledger_entries(context: AuthorizationContext) -> tuple[bytes, ...] | str:
-    """The entries the budget reads: the durable ledger in simulation, else what is offered."""
-    if context.mode != "simulation" or context.ledger is None:
-        return context.inputs.ledger
+    """The entries the budget reads: the durable ledger. Production never reads offered bytes
+    (AR7c-11); a simulation without a durable ledger reads them, and its ledger anchor denies."""
+    if context.ledger is None:
+        missing = context.mode == "production"
+        return "ledger:durable_ledger_missing" if missing else context.inputs.ledger
     try:
         return publication_ledger.entries(context.ledger)
     except (ForarbeiderRefusedError, OSError):
@@ -373,7 +381,7 @@ def _ledger_entries(context: AuthorizationContext) -> tuple[bytes, ...] | str:
 
 def _unsettled(context: AuthorizationContext, held: tuple[bytes, ...]) -> list[str]:
     """AR5c: another release's open reservation, from any workspace, blocks spending."""
-    if context.mode != "simulation" or context.ledger is None:
+    if context.ledger is None:
         return []
     pending = publication_ledger.outstanding(held, context.inputs.transaction.transaction_id)
     return [f"ledger_settlement_pending:{other}" for other in pending]
@@ -398,7 +406,14 @@ def _budget(
         batch = publication_ledger.reservation_batch(held, release)
         if batch != transaction.content.batch_id:
             reasons.append("reservation_not_this_batch")
-    return _check("budget", reasons), evidence
+    return _budget_check(context, reasons), evidence
+
+
+def _budget_check(context: AuthorizationContext, reasons: list[str]) -> AuthorizationCheck:
+    """AR7c-11: no witness anchors production's ledger yet, so it can deny, never pass."""
+    if context.mode == "production" and not reasons:
+        return _unavailable("budget", "budget_ledger_unanchored_production_witness_ar7_pending")
+    return _check("budget", reasons)
 
 
 def _remote(context: AuthorizationContext) -> tuple[AuthorizationCheck, str | None]:
@@ -456,7 +471,7 @@ def _checks(context: AuthorizationContext) -> tuple[list[AuthorizationCheck], _F
     budget_check, ledger = _budget(context, limits)
     manifest_check, manifest = _manifest_signature(context, plan)
     remote_check, head = _remote(context)
-    latch = _check("stop_latch", ["stop_latch_set"] if _latched(context) else [])
+    latch = _stop_latch(context)
     anchors = _control_anchor(context, plan)
     ledger_anchor = _ledger_anchor(context)
     found = [policy, pending, publisher, limits_check, control_check, latch, anchors, budget_check]
@@ -467,10 +482,20 @@ def _checks(context: AuthorizationContext) -> tuple[list[AuthorizationCheck], _F
     )
 
 
-def _latched(context: AuthorizationContext) -> bool:
-    """The adapter's reading, and the verifier's own reading of the workspace."""
+def _stop_latch(context: AuthorizationContext) -> AuthorizationCheck:
+    """The verifier's own reading of the workspace's latch; the adapter's word only adds a STOP.
+
+    AR7c-11: in production the workspace is a caller's path no witness anchors yet, so a
+    latch found there denies, and an unset or unreadable one is never passed.
+    """
     held = context.workspace
-    return context.facts.latched or (held is not None and publication_attempts.latched(held))
+    if context.facts.latched or (held is not None and publication_attempts.latched(held)):
+        return _check("stop_latch", ["stop_latch_set"])
+    if context.mode != "production":
+        return _check("stop_latch", [])
+    if held is None:
+        return _unavailable("stop_latch", "stop_latch_workspace_missing")
+    return _unavailable("stop_latch", "stop_latch_unanchored_production_witness_ar7_pending")
 
 
 def _latch_head(context: AuthorizationContext) -> str | None:

@@ -382,20 +382,19 @@ def _context(
     request: ExecutionRequest, environment: Environment, step: _Step
 ) -> AuthorizationContext:
     base = (request.inputs, request.root, request.clone)
-    if isinstance(environment, Production):
-        return AuthorizationContext(*base, lambda: None, _utc_now(), step.attempt_id, "production")
-    remote = _remote(request, environment)
-    now = environment.clock()
-    facts = _facts(request, environment, now)
-    anchoring = publication_anchors.authority_of(request)
+    if isinstance(environment, Production):  # AR7c-11: the verifier reads latch and ledger
+        at = (lambda: None, _utc_now(), step.attempt_id)
+        work, ledger = request.workspace, request.ledger
+        return AuthorizationContext(*base, *at, "production", workspace=work, ledger=ledger)
+    remote, now = _remote(request, environment), environment.clock()
     return AuthorizationContext(
         *base,
         remote,
         now,
         step.attempt_id,
         "simulation",
-        facts,
-        anchoring,
+        _facts(request, environment, now),
+        publication_anchors.authority_of(request),
         request.workspace,
         request.ledger,
         request.quarantine,
