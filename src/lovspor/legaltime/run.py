@@ -216,16 +216,17 @@ def _archive_records(evidence: Evidence) -> list[dict[str, Any]]:
 
 def _sources(evidence: Evidence) -> dict[str, Any]:
     """The archives, the members read, each amended act's title with its digests (#1134), and
-    each untitled act's date-scoped identity with its reading for every decision (R2)."""
+    each untitled act's date-scoped evidence and every identity it grants a decision (R2)."""
     return {
         "archives": _archive_records(evidence),
         "members": _members(evidence),
         "short_titles": [t.model_dump(mode="json") for t in evidence.titles],
         "dated_titles": [t.model_dump(mode="json") for t in evidence.dated_titles],
-        "dated_readings": [
-            reading(t, d).model_dump(mode="json")
+        "dated_readings": [  # every identity granted; a refusal leaves the act as before R2
+            found.model_dump(mode="json")
             for d in evidence.decisions
             for t in evidence.dated_titles
+            if (found := reading(t, d)).name is not None
         ],
     }
 

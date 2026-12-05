@@ -95,14 +95,16 @@ def intro_names(document: Document, act: str) -> list[tuple[str, str]]:
     """(short title, clause digest) of every qualifying intro of ``act`` in an amending law."""
     if act not in document.header.changes_to_documents:
         return []
-    parts = {op.part for op in interpret(document).operations if op.act == act}
-    return [
-        (name, hashlib.sha256(collapse(node.text).encode()).hexdigest())
+    named = [
+        (part.label, name, hashlib.sha256(collapse(node.text).encode()).hexdigest())
         for part in document.parts
-        if part.label in parts
         for node in part.nodes
         if (name := _node_name(node, act)) is not None
     ]
+    if not named:
+        return []  # the reader runs only on a law that has a candidate intro
+    parts = {op.part for op in interpret(document).operations if op.act == act}
+    return [(name, digest) for label, name, digest in named if label in parts]
 
 
 def _node_name(node: Node, act: str) -> str | None:

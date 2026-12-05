@@ -156,6 +156,8 @@ def test_evidence_published_after_the_decision_is_never_used(
     replays = _replays(tmp_path, {EVIDENCE: _evidence(published)})
     assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
     assert _all_orphan(replays)
+    report = run.build_report(replays["lov/2005-05-20-28"], [date(2021, 1, 1)], None, [])
+    assert report["dated_readings"] == []  # only granted identities are listed
 
 
 RETITLE = "lti/2020/nl-20200619-084.xml"
