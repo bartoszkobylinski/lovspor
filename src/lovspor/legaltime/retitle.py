@@ -54,7 +54,8 @@ _SHAPED = re.compile(
     r"|\bblir\s+endra|\bf[åa]r\s+(?:ny\s+)?(?:§\s*\S+\s+)?(?:tit+e?l|overskrift|n(?:av|am)n)"
     r"|\bskal\s+ha\s+(?:slik\s+|ny\s+|følgende\s+)*(?:tit+e?l|overskrift)|\bheitande\b"
     r"|\bvert\s+oppheva|\bblir\s+opphevet|\butgår\b|\bfjern(?:es|ast)\b|\bsløyf(?:es|ast)\b"
-    r"|\bsettes\s+inn|\binnsettes|\berstatt(?:es|ast)\b|\bsettes\b|\bflytt(?:es|ast)\b",
+    r"|\bsettes\s+inn|\binnsettes|\berstatt(?:es|ast)\b|\bsettes\b|\bflytt(?:es|ast)\b"
+    r"|\bgi(?:s|r|tt)?\b",
     re.I,
 )
 _HEAD = re.compile(

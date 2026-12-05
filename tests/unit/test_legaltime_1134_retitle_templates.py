@@ -6,10 +6,13 @@ A title word untitles nothing only when its whole clause matches one template of
 sentence are synthetic, from ``test_legaltime_1134_retitle_attribution``.
 """
 
+import re
+
 import pytest
 
 from lovspor.legaltime import retitle
 from lovspor.legaltime import retitle_templates as templates
+from lovspor.legaltime.retitle_prose import PINNED_PROSE, PINNED_SHA256
 from tests.unit.test_legaltime_1134_amended_act_titles import SKADE, VOLD
 from tests.unit.test_legaltime_1134_retitle_attribution import (
     EVERY,
@@ -139,7 +142,7 @@ def test_a_location_list_is_read_word_by_word_and_every_heading_is_governed() ->
 @pytest.mark.parametrize(
     "clause",
     [
-        "Bruk av beskyttet tittel",  # lti/2001/nl-20010615-075
+        "§ 16. Bruk av beskyttet tittel",  # lti/2001/nl-20010615-075
         "(1) Den som har juridisk embetseksamen eller mastergrad i rettsvitenskap, kan bruke"
         " tittelen jurist.",  # lti/2022/nl-20220512-028
         "Valgmyndighetene skal kunngjøre hva som er overskriftene på valglistene og hvor"
@@ -229,8 +232,109 @@ def test_own_title_prose_in_an_unparsed_node_fails_closed(sentence: str) -> None
         "§ 6-7. Enerett til bruk av visse stillingstitler",  # lti/2005/nl-20050401-015
         "Tittelen statsautorisert regnskapsfører kan bare benyttes av person som har godkjenning"
         " etter første ledd.",  # lti/2022/nl-20221216-090
-        "(3) Tittelen «eiendomsmeglerfullmektig» kan bare benyttes av den som har eksamen.",
+        "(3) Tittelen «eiendomsmeglerfullmektig» kan bare benyttes av personer med"
+        " eiendomsmeglereksamen, jf.",  # lti/2007/nl-20070629-073
     ],
 )  # fmt: skip
 def test_the_pinned_professional_title_prose_stays_a_template(clause: str) -> None:
     assert templates.new_text(clause)
+
+
+# Re-review of 8c6013ae (review-1141d notes2): free-text slots, prose, commas.
+
+REF = (
+    "Tilvisinga til tittelen på gjeldande lov endrast til tittelen på den nye lova i følgjande"
+    " lover: "
+)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "lov 20. april 2001 nr. 13 om erstatning. Tittelen endres til Annetloven.",
+        "lov 20. april 2001 nr. 13 om erstatning. Lovtittelen endres til Annetloven.",
+        "lov 20. april 2001 nr. 13 om erstatning. Overskrifta vert Annetlova.",
+        "lov 20. april 2001 nr. 13 om erstatning der Tittelen blir Annetloven.",
+    ],
+)
+def test_a_free_text_slot_never_crosses_a_sentence_or_holds_a_title_word(tail: str) -> None:
+    """G1: the citation's "om …" stops at ".", ":", ";" and a newline, and refuses a title
+    word in any case or compound; the node fails closed."""
+    assert _under_vold(_p(REF + tail)) == EVERY
+    assert retitle.retitled_acts(_doc(("I", _p(REF + tail)), _skade_part())) == EVERY
+
+
+def test_a_list_of_cited_laws_after_the_reference_is_still_inert() -> None:
+    tail = (
+        "lov 20. april 2001 nr. 13 om erstatning fra staten (voldsloven) og lov 13. juni 1969"
+        " nr. 26 om skadeserstatning."
+    )
+    assert _under_vold(_p(REF + tail)) == set()
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Fra 1. januar 2027 gis lova slik tittel: Annetlova.",
+        "Departementet gir loven en annen tittel.",
+        "Kongen kan gi lova ny tittel.",
+        "Med virkning fra 1. juli gis loven samme tittel som forskriften.",
+        "Tittelen «Annetloven» kan bare brukes om denne lova.",
+        "Heretter gjelder tittelen «Annetloven».",
+        "(1) Loven har tittelen «Annetloven».",
+        "Tittel",
+        "§ 3. Titler",
+    ],
+)
+def test_prose_is_never_a_pattern_only_a_pinned_sentence(sentence: str) -> None:
+    """G2: outside an act block, prose that is not exactly a pinned sentence fails closed."""
+    assert retitle.retitled_acts(_doc(("I", _p(sentence)), _skade_part())) == EVERY
+    assert not templates.new_text(sentence)
+
+
+@pytest.mark.parametrize(
+    ("member", "sentence"),
+    [
+        ("lti/2009/nl-20090619-071", "Tittelen apoteker må ikke brukes av noen som ikke er apoteker"
+         " etter denne loven."),
+        ("lti/2022/nl-20220512-028", "§ 67. Bruk av juristtittelen"),
+        ("lti/2024/nl-20240308-009", "§ 7-9. Enerett til bruk av visse stillingstitler"),
+        ("lti/2023/nl-20230616-062", "Valgmyndighetene skal kunngjøre hva som er overskriftene"
+         " på valglistene og hvor listene er lagt ut."),
+    ],
+)  # fmt: skip
+def test_a_pinned_prose_sentence_is_inert_after_whitespace_normalisation(
+    member: str, sentence: str
+) -> None:
+    assert templates.new_text(sentence)
+    assert templates.new_text("  " + sentence.replace(" ", "  \n ") + " ")
+    assert any(cited.startswith(member.removeprefix("lti/")) for _, cited in PINNED_PROSE)
+
+
+def test_every_pinned_prose_entry_cites_its_member() -> None:
+    assert len(PINNED_PROSE) == len(PINNED_SHA256) == 102
+    for digest, cited in PINNED_PROSE:
+        assert re.fullmatch(r"[0-9a-f]{64}", digest)
+        assert re.fullmatch(r"\d{4}/nl-\d{8}-\d{3,4}(?: \+\d+)?", cited)
+
+
+@pytest.mark.parametrize(
+    "articles",
+    [
+        (_p("Betegnelsen «a» endres i følgende paragrafer til «b»: § 3, tittelen og § 5."),),
+        (_p("I § 3, tittelen og § 5 skal ordet «a» erstattes med ordet «b»."),),
+        (_p("Ordet «a» endres til «b» i følgende bestemmelser:"), _p("§ 3, tittelen og § 5")),
+        (_p("Betegnelsen «a» endres i følgende paragrafer til «b»: §§ 3 og 4 I tittelen."),),
+    ],
+    ids=["comma-locations", "comma-term", "comma-listed", "uppercase-I"],
+)
+def test_a_heading_word_after_a_comma_is_never_the_unit_s_heading(
+    articles: tuple[str, ...],
+) -> None:
+    """G3: ``§ 3, tittelen`` names the act's title as a location of its own."""
+    assert _under_vold(*articles) == EVERY
+
+
+def test_a_heading_word_right_after_its_unit_is_still_governed() -> None:
+    assert templates.locations("§ 3 overskriften, § 4 første ledd og § 5 overskriften")
+    assert templates.locations("Overskriften i kapittel 1 § 1 første, annet og tredje ledd")

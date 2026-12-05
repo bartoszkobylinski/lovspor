@@ -222,10 +222,12 @@ def test_the_enacting_law_s_own_text_never_untitles() -> None:
 
 
 def test_a_title_word_in_an_inline_payload_never_untitles() -> None:
-    """lti/2002/nl-20020628-062: the title word only follows ``lyde:``."""
+    """lti/2002/nl-20020628-062, verbatim: the title word only follows ``lyde:``, in a sentence
+    of the pinned prose list (``retitle_prose``)."""
     sentence = (
         "§ 45 nr. 1 og 2 skal lyde: Kongen bestemmer hvilke grader og yrkesutdanninger "
-        "institusjonen kan gi, og hvilken tittel graden gir rett til."
+        "institusjonen kan gi, den tid det enkelte studium skal kunne gjennomføres på, og hvilken "
+        "tittel graden eller yrkesutdanningen gir rett til."
     )
     assert _under_vold(_p(sentence)) == set()
 
