@@ -86,6 +86,18 @@ def test_an_own_title_item_untitles_its_act_only_never_the_whole_part() -> None:
     assert retitle.retitled_acts(document) == {UTDRAG}
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_separate_retitle_instructions_accumulate_without_untitling_a_bystander(
+    reverse: bool,
+) -> None:
+    vold = ("I", _l(VOLD_INTRO) + _p("Lovens tittel skal lyde:") + _p(NEW_TITLE))
+    skade = ("II", _l(SKADE_INTRO) + _p("Lovens tittel skal lyde:") + _p(NEW_TITLE))
+    parts = (skade, vold) if reverse else (vold, skade)
+    document = _doc(*parts, changes=(SKADE, VOLD, STRL))
+
+    assert retitle.retitled_acts(document) == {SKADE, VOLD}
+
+
 @pytest.mark.parametrize(
     "sentence",
     [
