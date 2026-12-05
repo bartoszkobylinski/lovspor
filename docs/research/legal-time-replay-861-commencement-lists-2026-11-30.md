@@ -84,6 +84,27 @@ Review round 5 (2026-12-03) applies D6's "unknown scopes remain unresolved" to e
 
 Round 6 (owner decision 2026-12-03, #1130 point 1) adds chapters to that rule. Beside a remainder, any scope that names a chapter unit, as a scope or as an exception, makes the decision unread for the law. Chapter placement comes from the replayed act's own `chapter_of`, which says nothing about other acts' operations. Using it would make the reading depend on the act being replayed. Points 2 and 3 of #1130 remain open.
 
+**Owner ruling R2 (2026-12-05, #1134), conditional GO: a narrow exception to rule 4.** "An authoritative Lovtidend amending-law introduction that expressly identifies the amended act by date, number and parenthesised short title may establish that identity at its publication date." This is the only exception to rule 4's "the title comes from the act's own enacting member, never from what another law cites". It is identity only. It gives no date of legal effectiveness, no historical provision text and no pre-2001 baseline. It applies only to an act the static map leaves untitled for want of a pinned enacting member (`no pinned Lovtidend enacting member`). The static map stays independent of the decision's date (`titles.py`). The exception is a separate date-scoped model, `dated_titles.py`, read for each decision:
+
+- **Evidence.** The latest intro published on or before the decision's date counts, in the form "I lov <date> nr. <n> om <title> (<short>) gjøres/skal/blir/vert …:". The decision's date is the earlier of its refid's date and its publication day. On the same day, the intro must not be published later than the decision. The intro must sit in a pinned Lovtidend law (`lti/…/nl-…`), never a regulation and never gjeldende-lover. That law's header must list the act as changed, and the reader must attribute that part's operations to the act. Before its short title, the intro may cite no other act. The intro is never the "Endringer i følgende lover" list, a heading or a note.
+- **Refusals (fail closed).** The act stays untitled for that decision when:
+  - no intro qualifies;
+  - two intros published by then give different short titles;
+  - any pinned law published from the evidence's day through the decision's day retitles the act under rule A (`retitle.retitled_acts`, which includes unattributed retitlings), the evidence's own law included;
+  - any pinned member in that window is unreadable, or is undated and so could fall in it.
+- **D6.** Every input is the pinned archives, and the reading is a function of the act and the decision alone, so every replayed act reads one decision alike.
+- **Evidence for the candidate (2026-12-01 pins).**
+  - The candidate member is `lti/2020/nl-20200424-033.xml` in `lovtidend-avd1-2001-2025.tar.bz2` (archive sha256 `1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1`), member sha256 `d01dc248b83d44dd77b2e7bd5b5624114c52a49be84c1bb3835c0e50af4688b3`. Its dateOfPublication is 2020-04-24 12:00 and its refid is lov/2020-04-24-33.
+  - Its part I is "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) gjøres følgende endringer:".
+  - Its header lists lov/1981-05-22-25 as changed. The reader attributes all 5 part I operations to lov/1981-05-22-25.
+  - The decision is `lti/2020/sf-20201204-2592.xml`, sha256 `b80b94cf6d310a288a22e703b88a2bd65bad8df1352eab0159c73435238bf383`, published 2020-12-04 14:20.
+  - The index holds 1,090 members dated 2020-04-24 to 2020-12-04: 107 laws and 983 regulations. No member is unreadable and none is undated.
+  - Of the 107 laws, 12 carry the retitle flag. Rule A attributes a retitling of lov/1981-05-22-25 to none of them.
+  - Four laws list the act and amend it: 033, 2020-06-12-65, 2020-06-19-84 and 2020-12-04-135. Of the four, only 033's intro gives a short title.
+- **What it does not do.** It does not title straffeloven, which a pinned amender's title-touching sentences still untitle (R1 is a separate ruling). On its own, it therefore does not read FOR-2020-12-04-2592. It never uses #1143's 1981 identity record or its continuity claim.
+
+Code: `dated_titles.py` (grammar `intro_name`, `reading`, `titles_at`), `archive.py` (`dated_titles`), `commencement.py` (`resolve_timings` binds each decision with `titles_at`), `run.py` (the report's `dated_titles` and `dated_readings`). Tests: `tests/unit/test_legaltime_1134_dated_identity.py`.
+
 Code: `scopes.py` (`_act_named_list`, `bind_names`, `short_title`, `Scope.act_name`), `commencement.py` (`Decisions.short_titles`, `_Decision.bind`), `titles.py` and `archive.py` (`short_titles`: every amended act's title from its pinned Lovtidend enacting member, with member and archive digests, #1134), `run.py` (`decisions_for` passes them all; the report's `short_titles` records them). Tests: `tests/unit/test_legaltime_861_act_named_lists.py`, with the verbatim sentences of `sf-20201204-2592` and instructions of `nl-20201204-135`.
 
 ## 3. Before and after, every changed operation

@@ -12,18 +12,28 @@ never leave the gitignored cache.
 import hashlib
 import json
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from lovspor.errors import ExtractionError
 from lovspor.extraction.tarball import iter_tarball_xml
 from lovspor.legaltime.commencement import is_decision_for
+from lovspor.legaltime.dated_titles import (
+    RETITLES,
+    UNREADABLE,
+    Blocker,
+    DatedTitle,
+    IdentityClause,
+    intro_names,
+    member_day,
+)
 from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.retitle import retitled_acts
 from lovspor.legaltime.titles import (
+    NO_MEMBER,
     RETITLE_DIGEST,
     Claim,
     ShortTitle,
@@ -69,6 +79,7 @@ class Evidence(Frozen):
     hosts: tuple[Document, ...] = ()  # #893: enacting announcements of nested-amendment hosts
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, apart
     titles: tuple[ShortTitle, ...] = ()  # #1134: every amended act's short title, or why none
+    dated_titles: tuple[DatedTitle, ...] = ()  # #1134 R2: date-scoped identity of the untitled
 
 
 Indexed = list[tuple[Path, ArchiveIndex]]
@@ -246,23 +257,96 @@ def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Ev
     amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
     hosts, host_decisions = _host_evidence(indexed, amenders)
     amended = {act} | {op.act for a in amenders for op in interpret(a).operations if op.act}
+    retitled = _retitlings(indexed)
+    titles = short_titles(indexed, amended, retitled)
     return Evidence(
         act=act, archives=tuple(i for _, i in indexed), baseline=enacting,
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
-        titles=short_titles(indexed, amended),
+        titles=titles, dated_titles=dated_titles(indexed, titles, retitled),
     )  # fmt: skip
 
 
-def short_titles(indexed: Indexed, acts: set[str]) -> tuple[ShortTitle, ...]:
+def short_titles(
+    indexed: Indexed, acts: set[str], retitled: dict[str, list[str]] | None = None
+) -> tuple[ShortTitle, ...]:
     """#1134: each act's short title from the pinned Lovtidend archives alone, the same way for
     every act, whichever act is replayed; an uncertain title is left out with its reason."""
-    retitled = _retitlings(indexed)
+    retitled = _retitlings(indexed) if retitled is None else retitled
     unreadable = [name for _, index in indexed for name in index.skipped]
     return tuple(
         title_of(act, _claims(indexed, act), unreadable, retitled.get(act, []))
         for act in sorted(acts)
     )
+
+
+def dated_titles(
+    indexed: Indexed, titles: Iterable[ShortTitle], retitled: dict[str, list[str]]
+) -> tuple[DatedTitle, ...]:
+    """#1134 R2: for each act without a pinned enacting member, every pinned amending-law intro
+    naming it by date, number and short title, and every pinned law that may retitle it."""
+    acts = sorted(t.act for t in titles if t.refusal == NO_MEMBER)
+    clauses = _identity_clauses(indexed, set(acts))
+    stamps = {m.name: m.published_at for _, i in indexed for m in i.members}
+    unreadable = [
+        Blocker(member=name, day=member_day(name), reason=UNREADABLE)
+        for _, index in indexed for name in index.skipped
+    ]  # fmt: skip
+    return tuple(
+        DatedTitle(
+            act=act,
+            clauses=tuple(clauses.get(act, [])),
+            blockers=(*_retitle_blockers(stamps, retitled.get(act, [])), *unreadable),
+        )
+        for act in acts
+    )
+
+
+def _identity_clauses(indexed: Indexed, acts: set[str]) -> dict[str, list[IdentityClause]]:
+    """Act → its qualifying intros, read only from pinned Lovtidend laws whose header lists it."""
+    found: dict[str, list[IdentityClause]] = {}
+    for path, index in indexed:
+        names = [m.name for m in index.members if _cites(m, acts)]
+        documents = read_members(path, names) if names else {}
+        for name in sorted(documents):
+            for act in sorted(acts & set(documents[name].header.changes_to_documents)):
+                found.setdefault(act, []).extend(_clauses_of(documents[name], act, index))
+    return found
+
+
+def _cites(record: MemberRecord, acts: set[str]) -> bool:
+    listed = acts & set(record.changes_to_documents)
+    return bool(listed) and _is_law(record) and is_lovtidend_law(record.name)
+
+
+def _clauses_of(document: Document, act: str, index: ArchiveIndex) -> list[IdentityClause]:
+    published = document.header.published_at
+    if published is None:
+        return []  # an undated intro can never be shown to precede a decision
+    return [
+        IdentityClause(
+            member=document.member,
+            member_sha256=document.sha256,
+            archive=index.archive,
+            archive_sha256=index.sha256,
+            published=published,
+            name=name,
+            clause_sha256=digest,
+        )
+        for name, digest in intro_names(document, act)
+    ]
+
+
+def _retitle_blockers(stamps: dict[str, str | None], members: list[str]) -> list[Blocker]:
+    """Each law that retitles the act, dated by its publication; undated when it carries none."""
+    return [
+        Blocker(member=name, day=_stamp_day(stamps.get(name)), reason=RETITLES)
+        for name in sorted(members)
+    ]
+
+
+def _stamp_day(stamp: str | None) -> date | None:
+    return datetime.fromisoformat(stamp).date() if stamp else None
 
 
 def _claims(indexed: Indexed, act: str) -> list[Claim]:
