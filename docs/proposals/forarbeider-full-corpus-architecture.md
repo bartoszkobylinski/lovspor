@@ -849,7 +849,7 @@ Limitations:
 
   Production needs every check passed, so it is denied. A simulation may waive exactly those, each listed in `waived`.
 - **Attempt records** (`publication_attempts`). They are append-only and hash-linked, with one folder per transaction. `prepared_to_send` is written and synced **before** the mutation; after it comes exactly one of `published`, `refused` (provably nothing published) or `outcome_unknown`. Retries follow the last record:
-  - after `published`, a retry is `unchanged`;
+  - after `published`, a retry is `unchanged` once recovery's `published_authorized` receipt names the sent commit, and `verification_required` until then (AR7c-10); nothing is sent again either way;
   - after a `prepared_to_send` with nothing following, or after `outcome_unknown`, a retry is `recovery_required`, and nothing is sent blindly.
 
   A STOP, a revocation or an unknown outcome sets the persistent stop latch, which only an AR5 owner resume will clear.
@@ -908,7 +908,7 @@ Limitations:
   They hold no time of their own, so recovering twice writes nothing. A receipt on record is re-derived, and one the remote contradicts is refused (`receipt_conflict`, latch set). Edited, reordered or truncated receipts are refused on read.
 - **Outcomes** (`publication_remote_recovery`):
   - **nothing after the base:** `not_published`. An attempt left `prepared_to_send` or `outcome_unknown` is closed `refused`.
-  - **integrity verified:** the commit is recorded as published, with a receipt and a `published` attempt record. It is never resent; `execute` returns `unchanged` whenever a published receipt exists, even with the attempt records gone. It is counted once, through an idempotent AR3 ledger `commit` settlement that recovery plans and the caller appends.
+  - **integrity verified:** the commit is recorded as published, with a receipt and a `published` attempt record. It is never resent. `execute` returns `unchanged` when a `published_authorized` receipt names the sent commit (or names this transaction, with the attempt records gone), and `verification_required` for any other receipt (AR7c-10). It is counted once, through an idempotent AR3 ledger `commit` settlement that recovery plans and the caller appends.
   - **any authorization but `authorized`:** the latch is set.
   - **integrity failure** (`halted_integrity_failed`, or `halted_foreign_commit` for a commit not naming the transaction), **or any commit after ours:** the latch is set.
 
@@ -2208,6 +2208,18 @@ Remaining gaps, classified:
   - a production runner that loads its credentials and runs `execute`, once production is enabled;
   - the other gates AR7c-5 lists;
   - path B's own identity contract.
+
+**AR7c-10 status: a sent transaction is `unchanged` only once A7 verified it (#738).** Simulation only; production stays denied.
+
+- **The defect.** `execute._settled` returned `unchanged` for any transaction whose last attempt was `published`, and for any receipt whose integrity verified. But `published` on an attempt is A6's own judgement (an oid answered and `main` read as it, or a push landed), not A7. A7 is `publication_remote_recovery.recover`: it verifies the commit on the remote, writes the receipt, settles the ledger and makes A8 possible. So a transaction A7 had never verified, or had classified `published_authorization_unknown` or `published_unauthorized`, read as finished. RED on `345540e0` (main after #1138): 12 of 18 tests in `test_forarbeider_ar7c10_published_without_receipt.py` fail with `'unchanged' == 'verification_required'`.
+- **The fix** (`publication_execute._settled`). It returns `unchanged` only when a `published_authorized` receipt for this transaction names a commit the attempts sent, or any such receipt when no attempt record remains. It returns `verification_required` (a new `ExecutionStatus`, `publication_execution_models`) when a commit was sent or a receipt shows a published commit, but nothing authorized verifies it. Otherwise nothing changes: `recovery_required` for `prepared_to_send` or `outcome_unknown`, and a new attempt for anything else.
+- **Invariants:**
+  - `verification_required` sends nothing, writes nothing, never touches the latch or the ledger, and never deletes or rewrites an attempt record;
+  - the `published` attempt record keeps its meaning (A6's), and the verdict stays recovery's: a receipt is never made without reading the remote;
+  - the ledger is settled only by `recover`, for a `published_authorized` receipt; A8 (`attest`) still refuses anything else;
+  - a receipt for another transaction or another commit never stands in for the sent one, and a receipt chain that does not verify refuses (`corpus_tree_mismatch: receipts`).
+- **Tests** (`test_forarbeider_ar7c10_published_without_receipt.py`, 18 cases, paths A and B where both apply): no receipt, repeated, reservation open and no attestation; authorized receipt, settled once, `unchanged` repeatedly; A7 failing midway, then completed; `published_authorization_unknown` and `published_unauthorized` receipts; receipts for another commit or transaction; a tampered chain; `outcome_unknown` and a dangling `prepared_to_send` still `recovery_required`. Seven earlier tests that asserted `unchanged` with no authorized receipt now assert `verification_required`; each still proves one send.
+- **Not changed:** `production_execution_disabled`, `decide`, the AR1, FC7b, AR5 and AR7 gates, recovery, the ledger, attestation, STOP and RESUME. Nothing chains `execute` to `recover`: the caller runs A7.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

@@ -453,7 +453,7 @@ def test_a_duplicate_retry_never_publishes_twice(rig_a: Rig) -> None:
     first = execute(rig_a.request(), simulation_a(rig_a, github))
     again = execute(rig_a.request(), simulation_a(rig_a, github))
 
-    assert (first.status, again.status) == ("published", "unchanged")
+    assert (first.status, again.status) == ("published", "verification_required")
     assert again.commit == first.commit
     assert len(github.calls) == 1
     assert states(rig_a) == ["prepared_to_send", "published"]
@@ -681,7 +681,7 @@ def test_path_b_a_duplicate_retry_never_pushes_again(rig_b: Rig) -> None:
     first = execute(rig_b.request(), simulation_b(rig_b))
     again = execute(rig_b.request(), simulation_b(rig_b))
 
-    assert (first.status, again.status) == ("published", "unchanged")
+    assert (first.status, again.status) == ("published", "verification_required")
     assert git(rig_b.bare, "rev-list", "--count", "main") == "2"
 
 

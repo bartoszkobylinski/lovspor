@@ -3,10 +3,10 @@
 :func:`execute` is the only way to send, and it authorizes **itself**,
 immediately before sending; a caller cannot hand it a decision:
 
-1. The transaction's attempt records are read and proved linked. Already
-   ``published``: ``unchanged``, nothing is sent again. A ``prepared_to_send``
-   with nothing after it, or an ``outcome_unknown``: ``recovery_required``;
-   nothing is ever sent blindly (§9.3a recovery is AR4b-2).
+1. The transaction's attempt records and receipts are read and proved linked. Sent before:
+   ``unchanged`` only with A7's ``published_authorized`` receipt for the sent commit, otherwise
+   ``verification_required`` (AR7c-10); a ``prepared_to_send`` with nothing after it, or an
+   ``outcome_unknown``: ``recovery_required``. Nothing is sent again or blindly (AR4b-2).
 2. The attempt id is derived from the transaction and the next sequence number; the path-A
    runner reports for it (AR7c-8). Path B first builds and validates its local commit (B6, B7).
 3. :func:`~lovspor.forarbeider.publication_authorize.authorize` runs every check now.
@@ -44,7 +44,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 from lovspor.forarbeider import (
     publication_anchors,
@@ -73,6 +73,7 @@ from lovspor.forarbeider.publication_execution_models import (
     AttemptRecord,
     AttemptState,
     AuthorizationEvidence,
+    ExecutionStatus,
     evidence_digest,
 )
 from lovspor.forarbeider.publication_ledger import BudgetLedger
@@ -96,10 +97,6 @@ from lovspor.forarbeider.release_provenance import authentic
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint import Witnessing
 from lovspor.forarbeider.workspace_writer_models import WriterEvent
-
-Status = Literal[
-    "published", "unchanged", "denied", "refused", "outcome_unknown", "recovery_required"
-]
 
 
 class ExecutionRequest(NamedTuple):
@@ -136,7 +133,7 @@ Environment = Simulation | Production
 
 
 class ExecutionOutcome(NamedTuple):
-    status: Status
+    status: ExecutionStatus
     commit: str | None
     evidence: AuthorizationEvidence | None
     evidence_sha256: str | None
@@ -226,23 +223,24 @@ def _fenced(request: ExecutionRequest) -> ExecutionOutcome | None:
 
 
 def _settled(request: ExecutionRequest) -> ExecutionOutcome | None:
+    """AR7c-10: ``published`` is A6's word; only recovery's ``published_authorized`` receipt
+    for the sent commit is ``unchanged``. Without one: ``verification_required``, never a resend."""
     tid = request.inputs.transaction.transaction_id
     found = publication_attempts.records(request.workspace, tid)
-    receipted = [
-        r
-        for r in publication_receipts.receipts(request.workspace)
-        if r.transaction_id == tid and r.published
+    last = found[-1] if found else None
+    sent = [r.commit for r in found if r.state == "published"]
+    held = [r for r in publication_receipts.receipts(request.workspace) if r.transaction_id == tid]
+    verified = [
+        r.commit
+        for r in held
+        if r.classification == "published_authorized" and (not sent or r.commit in sent)
     ]
-    if receipted:
-        return ExecutionOutcome(
-            "unchanged", receipted[0].commit, None, None, found[-1] if found else None
-        )
-    if not found:
-        return None
-    last = found[-1]
-    if last.state == "published":
-        return ExecutionOutcome("unchanged", last.commit, None, None, last)
-    if last.state in ("prepared_to_send", "outcome_unknown"):
+    if verified:
+        return ExecutionOutcome("unchanged", verified[0], None, None, last)
+    shown = sent + [r.commit for r in held if r.published]
+    if shown:
+        return ExecutionOutcome("verification_required", shown[0], None, None, last)
+    if last is not None and last.state in ("prepared_to_send", "outcome_unknown"):
         return ExecutionOutcome("recovery_required", last.commit, None, None, last)
     return None
 
