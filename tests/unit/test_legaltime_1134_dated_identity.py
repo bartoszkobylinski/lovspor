@@ -147,8 +147,8 @@ def test_the_static_map_stays_decision_independent(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "published",
-    ["2020-12-07 12:00", "2020-12-04 16:00"],
-    ids=["later-day", "same-day-after-the-decision"],
+    ["2020-12-07 12:00", "2020-12-04 16:00", "2020-12-04 09:00", "2020-12-04 00:00"],
+    ids=["later-day", "same-day-after", "same-day-before", "same-day-midnight"],
 )
 def test_evidence_published_after_the_decision_is_never_used(
     tmp_path: Path, published: str

@@ -8,7 +8,7 @@ it dates no provision, gives no historical text and no pre-2001 baseline.
 
 The static map (``titles``) stays decision-date-independent. This is a separate, date-scoped
 model, used only for an act the static map leaves without a pinned enacting member. Per
-(act, decision) it reads the latest qualifying intro published on or before the decision and
+(act, decision) it reads the latest qualifying intro published before the decision's day and
 refuses (fail closed) when none is, when two intros published by then give different short
 titles, or when any pinned law published from the evidence's day through the decision's day
 retitles the act under rule A (``retitle.retitled_acts``, unattributed retitlings included) or
@@ -134,12 +134,13 @@ def decision_day(decision: Document) -> date | None:
     return min(known) if known else None
 
 
-def _published_by(clause: IdentityClause, day: date, decision: Document) -> bool:
-    """Never evidence published after the decision: by day, and by time on the same day."""
-    stamp = decision.header.published_at
-    if clause.published.date() > day:
-        return False
-    return stamp is None or clause.published.date() < stamp.date() or clause.published <= stamp
+def _published_by(clause: IdentityClause, day: date) -> bool:
+    """Never evidence published after the decision: only a day before the decision's counts.
+
+    On the decision's own day the order is unknown (the decision was made at an unstated
+    hour, and members before 2010 carry midnight for a time), so a same-day intro never counts.
+    """
+    return clause.published.date() < day
 
 
 def reading(record: DatedTitle, decision: Document) -> DatedReading:
@@ -148,7 +149,7 @@ def reading(record: DatedTitle, decision: Document) -> DatedReading:
     day = decision_day(decision)
     if day is None:
         return found.model_copy(update={"refusal": NO_DECISION_DATE})
-    usable = [c for c in record.clauses if _published_by(c, day, decision)]
+    usable = [c for c in record.clauses if _published_by(c, day)]
     if not usable:
         return found.model_copy(update={"refusal": NO_EVIDENCE})
     names = sorted({c.name for c in usable})
