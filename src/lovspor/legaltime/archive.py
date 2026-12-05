@@ -22,13 +22,13 @@ from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
+from lovspor.legaltime.retitle import retitled_acts
 from lovspor.legaltime.titles import (
     RETITLE_DIGEST,
     Claim,
     ShortTitle,
     is_lovtidend_law,
     mentions_retitling,
-    retitled_acts,
     title_of,
 )
 
