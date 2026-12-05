@@ -99,14 +99,23 @@ now; pass `--cache` outside the checkout.
   - anything that is not canonical;
   - any contract or history problem;
   - any previous revision that is missing or rewritten;
-  - evidence identities a rebuild from the cache does not reproduce.
+  - evidence identities a rebuild from the cache does not reproduce;
+  - a record whose substance differs from its rebuild from the cache (#1139,
+    #1047): its status, `edge_status`, decision, `sak_id`, reason, reason code,
+    sanction events or any other field the build's `substance` keeps, the same
+    comparison that decides whether a build appends a revision. Reproduced
+    evidence is not a reproduced verdict, so this runs on every check given a
+    cache, not only under `--strict`, and names the fields that differ. Revision,
+    `observed_on`, `source_pins` (archive pins and commits), `release_state` and
+    each evidence item's `body_sha256` and `retrieved_at` are left out.
 
   It reports two weaker outcomes apart: acts the capture does not cover
   (`not reproduced from a capture`), and acts whose identities are reproduced but
   whose claimed raw bytes (an evidence `body_sha256` or an archive pin) are not
   this capture's (`with raw bytes not in this capture`). The second is byte-only
   source drift or a made-up digest; it never fails the file, and it is never
-  certified or promoted.
+  certified or promoted. Drift is judged only once identities and substance
+  agree: a changed verdict is a problem, never drift.
 
   `--strict` (only with `--cache`) turns both weaker outcomes into failures: exit
   1 and one `problem:` line per act. Use it wherever the file must rest on exactly
@@ -314,7 +323,8 @@ release step, and nothing here asks for publication.
   of a default build, because records may not mix schema versions.
 - **Verification.** `lovspor ops crosswalk check --input FILE --cache DIR
   --strict` rebuilds every record from the capture's bytes and fails unless the
-  evidence identities and the raw bytes they claim are reproduced. It compares
-  evidence, not verdicts.
+  evidence identities, the record's substance (its verdict included) and the raw
+  bytes they claim are reproduced. The substance comparison also runs without
+  `--strict` whenever `--cache` is given.
 - **Determinism.** The same capture and the same `--producer-commit` give a
   byte-identical file.
