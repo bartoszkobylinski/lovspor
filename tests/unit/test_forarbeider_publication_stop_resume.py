@@ -536,7 +536,7 @@ def test_a_stop_racing_a_send_is_refused_then_recorded_and_denies_after(
 
     assert result[0].status == "published"
     assert record_stop(stopping, NOW).status == "stop_recorded"
-    assert execute(stopping, sim(github)).status == "unchanged"
+    assert execute(stopping, sim(github)).status == "verification_required"
     assert len(github.calls) == 1
 
 

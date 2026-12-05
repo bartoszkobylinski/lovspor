@@ -22,7 +22,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.titles import ShortTitle
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-14"  # #1134: every amended act's pinned Lovtidend title
+REPLAY_VERSION = "legaltime-replay-15"  # #1134 rule A: a retitling untitles its own act only
 
 
 def _stamp(value: datetime | None) -> str | None:

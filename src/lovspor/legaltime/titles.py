@@ -11,11 +11,12 @@ path that is not the act's own, one that could not be read, one whose title decl
 title, or any pinned amender that may change the act's title. A retitling is never dated
 against the decision: any one leaves the act untitled.
 
-Retitlings are found broadly (review of PR #1137): any sentence touching a title (``tit+e?l``:
-"Tittelen til lova", "Lovtittelen", "korte tittel", section titles too), any heading
-(``overskrift``: "Lovens overskrift", "Overskrifta til lova") or a law's name ("Lovens navn skal
-endres til") untitles the acts its part amends, and every act the law changes when the
-part's operations name no act or one attributed to none. Section-title noise costs coverage only.
+Retitlings are flagged broadly in the index (review of PR #1137): any sentence touching a title
+(``tit+e?l``), any heading (``overskrift``) or a law's name ("Lovens navn skal endres til") marks
+the member. Which acts a flagged member retitles is ``retitle.retitled_acts`` (rule A, owner
+ruling on #1134): its own-title instruction untitles the act it is attributed to, heading
+changes and other acts' titles untitle nothing, and what cannot be attributed untitles every act
+the law changes.
 """
 
 import hashlib
@@ -23,7 +24,6 @@ import re
 from collections.abc import Iterable
 
 from lovspor.legaltime.document import Document, Frozen, Part
-from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.scopes import short_title
 
 _LOVTIDEND = re.compile(r"lti/\d{4}/nl-\d{8}-\d{3,4}\.xml")
@@ -97,25 +97,6 @@ def mentions_retitling(document: Document) -> bool:
 
 def _touches_title(part: Part) -> bool:
     return any(RETITLE.search(node.text) for node in part.nodes)
-
-
-def retitled_acts(document: Document) -> set[str]:
-    """Every act a title-touching sentence of the member may retitle: the acts its part's
-    operations amend, or every act the law changes when the part names none or an unknown one."""
-    acts: dict[str, set[str | None]] = {}
-    for op in interpret(document).operations:
-        acts.setdefault(op.part, set()).add(op.act)
-    every = set(document.header.changes_to_documents)
-    found: set[str] = set()
-    for part in document.parts:
-        if _touches_title(part):
-            found |= _named(acts.get(part.label, set()), every)
-    return found
-
-
-def _named(acts: set[str | None], every: set[str]) -> set[str]:
-    named = {act for act in acts if act is not None}
-    return every | named if None in acts or not named else named
 
 
 def _member_refusal(act: str, claims: list[Claim], unreadable: Iterable[str]) -> str | None:

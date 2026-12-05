@@ -3,12 +3,12 @@
 :func:`execute` is the only way to send, and it authorizes **itself**,
 immediately before sending; a caller cannot hand it a decision:
 
-1. The transaction's attempt records are read and proved linked. Already
-   ``published``: ``unchanged``, nothing is sent again. A ``prepared_to_send``
-   with nothing after it, or an ``outcome_unknown``: ``recovery_required``;
-   nothing is ever sent blindly (§9.3a recovery is AR4b-2).
-2. The attempt id is derived from the transaction and the next sequence
-   number. Path B first builds and validates its local commit (B6, B7).
+1. The transaction's attempt records and receipts are read and proved linked. Sent before:
+   ``unchanged`` only with A7's ``published_authorized`` receipt for the sent commit, otherwise
+   ``verification_required`` (AR7c-10); a ``prepared_to_send`` with nothing after it, or an
+   ``outcome_unknown``: ``recovery_required``. Nothing is sent again or blindly (AR4b-2).
+2. The attempt id is derived from the transaction and the next sequence number; the path-A
+   runner reports for it (AR7c-8). Path B first builds and validates its local commit (B6, B7).
 3. :func:`~lovspor.forarbeider.publication_authorize.authorize` runs every check now.
    ``denied`` is recorded and returned; a STOP, a revocation or an unknown
    outcome sets the persistent stop latch.
@@ -22,20 +22,18 @@ immediately before sending; a caller cannot hand it a decision:
    :mod:`.publication_pre_mutation`); sends once, only while that read is fresh; records
    ``published``, ``refused`` or ``outcome_unknown``; and releases the claim.
 
-**Production is disabled.** :class:`Production` carries no transport, no
-remote and no signer: its authorization is always denied (every AR5-AR7 check
-is unavailable) and nothing can be sent. A :class:`Simulation` waives the
-AR1, FC7b and AR5-AR7 checks (not AR7c-6's), so its label is no boundary: it sends only
-through :mod:`~lovspor.forarbeider.publication_sandbox` adapters, proved before
-authorization, before ``prepared_to_send`` is recorded and again right before
-the mutation. Path A: exactly the in-memory
-:class:`~lovspor.forarbeider.publication_sandbox.SimulatedGitHub`, by type
-identity; any other transport is refused before it is read or posted to.
-Path B: a :class:`~lovspor.forarbeider.publication_sandbox.DisposableRemote`
-made fresh in a private sandbox and re-verified on disk (no symlink or ``..``,
-exactly its configuration, no hooks or alternates, its token); a signer over a
-throwaway key. :mod:`lovspor.git_publish` cannot reach a network remote or
-force a push.
+**Production is disabled.** :class:`Production` carries no transport, no remote, no signer and no
+runner credentials: its authorization is always denied (every AR5-AR7 check is unavailable) and
+nothing can be sent. A :class:`Simulation` waives the AR1, FC7b and AR5-AR7 checks (not AR7c-6's),
+so its label is no boundary: it sends only through :mod:`~lovspor.forarbeider.publication_sandbox`
+adapters, proved before authorization, before ``prepared_to_send`` is recorded and again right
+before the mutation. Path A: exactly the in-memory
+:class:`~lovspor.forarbeider.publication_sandbox.SimulatedGitHub`, by type identity; any other
+transport is refused before it is read or posted to. Path B: a
+:class:`~lovspor.forarbeider.publication_sandbox.DisposableRemote` made fresh in a private sandbox
+and re-verified on disk (no symlink or ``..``, exactly its configuration, no hooks or alternates,
+its token); a signer over a throwaway key. :mod:`lovspor.git_publish` cannot reach a network remote
+or force a push.
 
 A document-local failure never reaches here: AR4a returns it to AR3 before a
 proposal exists, and a clone without a ``prepared`` proposal is denied.
@@ -46,7 +44,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 from lovspor.forarbeider import (
     publication_anchors,
@@ -75,6 +73,7 @@ from lovspor.forarbeider.publication_execution_models import (
     AttemptRecord,
     AttemptState,
     AuthorizationEvidence,
+    ExecutionStatus,
     evidence_digest,
 )
 from lovspor.forarbeider.publication_ledger import BudgetLedger
@@ -90,6 +89,7 @@ from lovspor.forarbeider.publication_quarantine import (
     WitnessedSource,
     quarantine_reasons,
 )
+from lovspor.forarbeider.publication_runner_report import RunnerCredentials, with_runner_report
 from lovspor.forarbeider.publication_sandbox import DisposableRemote, SimulatedGitHub
 from lovspor.forarbeider.publication_source import log_held, same_source, unproven_at_send
 from lovspor.forarbeider.release_control import ControlRequest, verify_control
@@ -97,10 +97,6 @@ from lovspor.forarbeider.release_provenance import authentic
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint import Witnessing
 from lovspor.forarbeider.workspace_writer_models import WriterEvent
-
-Status = Literal[
-    "published", "unchanged", "denied", "refused", "outcome_unknown", "recovery_required"
-]
 
 
 class ExecutionRequest(NamedTuple):
@@ -126,6 +122,7 @@ class Simulation(NamedTuple):
     transport: SimulatedGitHub | None = None
     remote: DisposableRemote | None = None
     signer: Signer | None = None
+    runner: RunnerCredentials | None = None  # AR7c-8: the runner's own, loaded on its host
 
 
 class Production(NamedTuple):
@@ -136,7 +133,7 @@ Environment = Simulation | Production
 
 
 class ExecutionOutcome(NamedTuple):
-    status: Status
+    status: ExecutionStatus
     commit: str | None
     evidence: AuthorizationEvidence | None
     evidence_sha256: str | None
@@ -226,23 +223,24 @@ def _fenced(request: ExecutionRequest) -> ExecutionOutcome | None:
 
 
 def _settled(request: ExecutionRequest) -> ExecutionOutcome | None:
+    """AR7c-10: ``published`` is A6's word; only recovery's ``published_authorized`` receipt
+    for the sent commit is ``unchanged``. Without one: ``verification_required``, never a resend."""
     tid = request.inputs.transaction.transaction_id
     found = publication_attempts.records(request.workspace, tid)
-    receipted = [
-        r
-        for r in publication_receipts.receipts(request.workspace)
-        if r.transaction_id == tid and r.published
+    last = found[-1] if found else None
+    sent = [r.commit for r in found if r.state == "published"]
+    held = [r for r in publication_receipts.receipts(request.workspace) if r.transaction_id == tid]
+    verified = [
+        r.commit
+        for r in held
+        if r.classification == "published_authorized" and (not sent or r.commit in sent)
     ]
-    if receipted:
-        return ExecutionOutcome(
-            "unchanged", receipted[0].commit, None, None, found[-1] if found else None
-        )
-    if not found:
-        return None
-    last = found[-1]
-    if last.state == "published":
-        return ExecutionOutcome("unchanged", last.commit, None, None, last)
-    if last.state in ("prepared_to_send", "outcome_unknown"):
+    if verified:
+        return ExecutionOutcome("unchanged", verified[0], None, None, last)
+    shown = sent + [r.commit for r in held if r.published]
+    if shown:
+        return ExecutionOutcome("verification_required", shown[0], None, None, last)
+    if last is not None and last.state in ("prepared_to_send", "outcome_unknown"):
         return ExecutionOutcome("recovery_required", last.commit, None, None, last)
     return None
 
@@ -373,6 +371,7 @@ def execute(request: ExecutionRequest, environment: Environment) -> ExecutionOut
         if settled is not None:
             return settled
         step = _step(request)
+        request = with_runner_report(request, environment, step.attempt_id)  # AR7c-8
         evidence = authorize(_context(request, environment, step))
         if evidence.decision == "denied":
             return _denied(request, step, evidence)

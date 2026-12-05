@@ -349,7 +349,7 @@ def test_the_completeness_statement_names_the_holes_the_reviewer_attests() -> No
 
 def test_every_committed_record_is_unreviewed_at_this_replay_version() -> None:
     """Flipping a record to reviewed changes replay output, so it must bump REPLAY_VERSION."""
-    assert run.REPLAY_VERSION == "legaltime-replay-14"
+    assert run.REPLAY_VERSION == "legaltime-replay-15"
     records = sorted(hi.RECORDS.glob("*.json"))
     assert records
     assert {hi.load_record(path).review.status for path in records} == {"unreviewed"}

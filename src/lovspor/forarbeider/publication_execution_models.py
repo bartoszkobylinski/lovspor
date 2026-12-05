@@ -217,6 +217,17 @@ def decide(
 
 
 AttemptState = Literal["denied", "prepared_to_send", "published", "refused", "outcome_unknown"]
+#: What :func:`~lovspor.forarbeider.publication_execute.execute` returns. AR7c-10:
+#: ``verification_required`` is a sent commit no ``published_authorized`` receipt verifies yet.
+ExecutionStatus = Literal[
+    "published",
+    "unchanged",
+    "denied",
+    "refused",
+    "outcome_unknown",
+    "recovery_required",
+    "verification_required",
+]
 
 
 class AttemptRecord(Frozen):

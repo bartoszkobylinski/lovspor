@@ -292,7 +292,9 @@ def test_a_valid_commit_without_an_attempt_record_has_unknown_authorization(rig_
     assert "attempt_record_missing" in receipt.authorization_reasons
     assert publication_attempts.latched(elsewhere)
     assert states(rig_a, elsewhere) == ["published"]
-    assert execute(rig_a.request(workspace=elsewhere), sim_a(github)).status == "unchanged"
+    assert (
+        execute(rig_a.request(workspace=elsewhere), sim_a(github)).status == "verification_required"
+    )
     assert len(github.calls) == 1
 
 
@@ -352,7 +354,7 @@ def test_an_approval_revoked_before_the_attempt_is_unauthorized(rig_a: Rig) -> N
     assert outcome.receipt is not None and outcome.receipt.integrity == "integrity_verified"
     assert outcome.receipt.authorization_reasons == ("policy_not_valid_at_attempt",)
     assert publication_attempts.latched(rig_a.workspace)
-    assert execute(rig_a.request(), sim_a(github)).status == "unchanged"
+    assert execute(rig_a.request(), sim_a(github)).status == "verification_required"
     assert len(github.calls) == 1
 
 

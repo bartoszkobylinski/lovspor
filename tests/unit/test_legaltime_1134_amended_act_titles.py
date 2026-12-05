@@ -340,6 +340,6 @@ def test_each_title_records_its_member_and_archive_digests(lovtidend: Path) -> N
     # The identity field (pre-2001 identity records, #1134 proposal) appears only when one binds.
     unbound = [t.model_dump(mode="json", exclude={"identity"}) for t in evidence.titles]
     assert report["short_titles"] == unbound
-    assert report["replay_version"] == "legaltime-replay-14"
+    assert report["replay_version"] == "legaltime-replay-15"
     again = run.build_report(collect(STRL, [lovtidend]), [date(2021, 1, 1)], None, [lovtidend])
     assert again["short_titles"] == report["short_titles"]
