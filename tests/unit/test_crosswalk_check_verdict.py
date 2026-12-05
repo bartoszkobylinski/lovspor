@@ -168,6 +168,32 @@ def test_a_changed_identity_keeps_its_own_problem(built: bytes, capture_dir: Pat
     ]
 
 
+def test_identity_mismatch_takes_precedence_over_changed_substance(
+    built: bytes, capture_dir: Path
+) -> None:
+    records = parse_records(built)
+    record = next(r for r in records if r["amending_lov_id"] == ATTESTED)
+    record["evidence"][0]["parsed_identity_sha256"] = "f" * 64
+    record["decision"]["number"] = 9999
+    report = check(serialize_records(records), cache=capture_dir)
+    assert report.problems == [
+        f"{ATTESTED}: evidence identities are not reproduced from the capture"
+    ]
+    assert report.unverified == report.drifted == []
+
+
+def test_changed_substance_takes_precedence_over_byte_drift(
+    built: bytes, capture_dir: Path
+) -> None:
+    records = parse_records(built)
+    record = next(r for r in records if r["amending_lov_id"] == ATTESTED)
+    record["evidence"][0]["body_sha256"] = "f" * 64
+    record["decision"]["number"] = 9999
+    report = check(serialize_records(records), cache=capture_dir)
+    assert report.problems == [_problem(ATTESTED, "decision")]
+    assert report.unverified == report.drifted == []
+
+
 # --- what the comparison leaves alone ---------------------------------------------
 
 
