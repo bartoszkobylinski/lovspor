@@ -15,11 +15,12 @@ _ORD = (
     r"(?:første|annen|annet|andre|tredje|fjerde|femte|sjette|sjuende|syvende|åttende|niende"
     r"|tiende|ellevte|tolvte|trettende|fjortende|siste|\d+(?:de|te|\.))"
 )
-_NUMBER = r"\d+[A-Za-z]?(?:-\d+[a-z]?)?(?: ?[a-zA-Z](?![\wæøå]))?"
+_SUFFIX = r"[a-hj-zA-HJ-Z]"  # a section's letter, never the preposition "i"
+_NUMBER = rf"\d+[A-Za-z]?(?:-\d+[a-z]?)?(?: ?{_SUFFIX}(?![\wæøå]))?"
 _SEC = rf"§§? ?{_NUMBER}(?:(?:,| og| til) (?:ny |nye )?(?:§ ?)?{_NUMBER})*"
 _CHAPTER = (
     rf"(?:[Kk]apit+e?l(?:et)?|[Kk]ap\.) ?"
-    rf"(?:\d+(?: ?[A-Za-z](?![\wæøå]))?(?: {_ROMAN})?|{_ROMAN}(?: ?[A-Za-z](?![\wæøå]))?)"
+    rf"(?:\d+(?: ?{_SUFFIX}(?![\wæøå]))?(?: {_ROMAN})?|{_ROMAN}(?: ?{_SUFFIX}(?![\wæøå]))?)"
     rf"(?:(?:,| og| til) (?:\d+|{_ROMAN}))*"
 )
 _SUBUNIT = (
@@ -52,11 +53,14 @@ _ITEM = r"(?:\d+\. )?"
 _TERM = r"(?:(?:betegnelsen|ordet|ordene|uttrykket) )?«[^»]+» (?:endres til|erstattes med)"
 _WHERE = r"(?:til|i|for|på|foran|før|etter|mellom)"
 _LOCATION_WORD = re.compile(
-    rf"§§?|\d+[A-Za-z]?(?:-\d+[a-z]?)?|[a-zæøå]|{_ROMAN}|nr\.?|bokstav|bokstavene|ledd|leddet"
+    rf"§§?|\d+[A-Za-z]?(?:-\d+[a-z]?)?(?:_{_SUFFIX})?|{_ROMAN}|nr\.?|bokstav(?:ene)?_[a-zæøå]|ledd"
+    r"|leddet"
     rf"|punktum|punktumet|strekpunkt|og|i|til|[Nn]åværende|nytt|ny|nye|selve|bestemmelsen|\(?to|steder\)?"
     rf"|[Kk]apit+e?l(?:et)?|[Kk]ap|[Aa]vsnitt|[Dd]el|innledningen|(?i:{_ORD})|{_HEADING}"
 )
-_UNIT_NUMBER = re.compile(rf"\d+[A-Za-z]?(?:-\d+[a-z]?)?|[a-zæøå]|{_ROMAN}")
+_UNIT_NUMBER = re.compile(rf"\d+[A-Za-z]?(?:-\d+[a-z]?)?(?:_{_SUFFIX})?|{_ROMAN}")
+_JOINED = re.compile(rf"(?<=\d) (?={_SUFFIX}(?![\wæøå]))")  # ``§ 52 a``: one unit number
+_LETTERS = re.compile(r"\bbokstav(?:ene)? [a-zæøå](?:(?:,| og) [a-zæøå](?![\wæøå]))*")
 _LOCATION_UNIT = re.compile(r"§§?|[Kk]apit+e?l|[Kk]ap|[Aa]vsnitt|[Dd]el")
 
 INSTRUCTION = tuple(
@@ -149,19 +153,30 @@ INSTRUCTION = tuple(
 )
 _QUOTED_LEAD = re.compile(r"^«[^»]*» ?(?:i|på)?:? ?")  # ``«gravplass» i: Overskriften i …``
 BARE_BLOCK_HEADING = re.compile(r"(?:Ny )?Overskrift(?:en|a)? skal lyde:")
-REFERENCE = re.compile(
+_CITED_LAW = (
+    r"lov \d{1,2}\. [a-zæøå]+ \d{4} nr\. \d+"
+    r"(?: om (?:(?!\b(?:skal|lyd[ae]|tit+e?l\w*|overskrift\w*|n(?:av|am)n\w*)\b)[^,;:§\n])+?)?"
+    rf"(?: §§? \d+[a-z]?(?:-\d+[a-z]?)?(?: (?:{_ORD}|ledd|punktum|og))*)?"
+)
+REFERENCE = re.compile(  # lti/2005/nl-20050527-031 kapittel 5 item 3: a closed list of laws only
     rf"{_ITEM}Tilvisinga til tittelen på gjeldande [a-zæøå]+ endrast til tittelen på den nye lova"
-    r" i følgjande lover: .*",
-    re.S,
+    rf" i følgjande lover: {_CITED_LAW}(?:(?:, | og ){_CITED_LAW})*\.?"
 )
-HEADING_LINE = re.compile(
-    rf"{_NO_LAW}(?:§ ?\d+[A-Za-z]?(?:-\d+)?\.? )?[A-ZÆØÅ][\wæøå-]*(?:,? [\wæøå-]+){{0,9}}\.?"
+HEADING_LINE = re.compile(  # the pinned heading lines about professional titles, exactly
+    r"(?:§ ?\d+[a-z]?(?:-\d+)?\. )?(?:Bruk av (?:akademisk tittel og yrkestittel"
+    r"|beskyttet tittel|advokattittelen|juristtittelen)|Titler|Tittel|Revisortitler"
+    r"|Beskyttet tittel og markedsføring"
+    r"|Grader, yrkesutdanninger og titler|Grader, titler og yrkesutdanninger"
+    r"|Enerett til bruk av visse stillingstitler|Forbud mot misbruk av gradstitler"
+    r"|Eiendomsmeglerbrev og titlene statsautorisert eiendomsmegler og eiendomsmegler)"
 )
+_LAW_SUBJECT = re.compile(r"^(?:\(\d+\) )?(?:[Ll]ov(?:en|a)?|[Ll]ovens|[Ll]ovas)\b")
 _PROFESSION = re.compile(
     r"(?:\b(?:bruke|bruker|benytte|benytter|tildeler|vernet|beskyttet|akademisk|norsk"
     r"|utenlandske?|slik|sin|annen|andre|egen|samme|hvilken|dommerens|publikasjonens"
     r"|bruk av|del av|del av en|som)(?: \w+){0,2} (?:tittel(?:en)?|titler|titlene)\b"
-    r"|\b[Tt]it(?:ler|lene) etter §|\b[Tt]ittelen «[^»]+»|rett til å bruke tittelen"
+    r"|\b[Tt]it(?:ler|lene) etter §|\b[Tt]ittelen «[^»]+» (?:kan bare|og andre titler)"
+    r"|rett til å bruke tittelen|\bat tittelen ikke er norsk\b|\bhvilke titler som er beskyttet\b"
     r"|\b[Tt]ittelen [a-zæøå]+(?: [a-zæøå]+)? kan bare (?:benyttes|brukes)"
     r"|\bTittelen skal (?:ikke brukes om tolking|angis på språket)"
     r"|\btittel(?:en)? på (?:opplæringen|verk)\b|\barbeidstakerens tittel\b"
@@ -178,7 +193,8 @@ _INSTRUCTS = re.compile(
     r"skal\s+lyd[ae]|\blyd[ae]\s*:|\bendr(?:es|ast)\s+til|\boppheves|\bopphevast|\btilføy(?:es|ast)"
     r"|\bstrykes|\butgår\b|\bvert\s+oppheva|\bblir\s+opphevet"
     r"|\bskal\s+(?:være|vere|hete|heite)\s*(?:«|:|[Ll]ov\b)"
-    r"|\bf[åa]r\s+(?:ny\s+)?(?:tit+e?l|overskrift)"
+    r"|\bf[åa]r\s+(?:\S+\s+){0,3}?(?:tit+e?l|overskrift|n(?:av|am)n)"
+    r"|\berstatt(?:es|ast)\b|\bendr(?:es|ast)\b"
     r"|\bblir\s+(?:«|endra|oppheva|opphevet|heitande|sett\s+inn)",
     re.I,
 )
@@ -199,7 +215,8 @@ def locations(clause: str) -> bool:
     """A location list naming only units, their parts and their headings, a unit first: read
     word by word against a closed vocabulary (no backtracking over long lists)."""
     text = _QUOTED_LEAD.sub("", clause.strip()).rstrip(".:;")
-    words = re.findall(r"§§?|[^\s,§]+", text)
+    joined = _LETTERS.sub("bokstav_x", _JOINED.sub("_", text))
+    words = re.findall(r"§§?|[^\s,§]+", joined)
     if not words or not all(_LOCATION_WORD.fullmatch(word) for word in words):
         return False
     headings = [i for i, word in enumerate(words) if re.fullmatch(_HEADING, word)]
@@ -227,8 +244,8 @@ def new_text(clause: str) -> bool:
     text = clause.strip()
     if instruction(text) or locations(text):
         return True
-    if _INSTRUCTS.search(text):
-        return False
+    if _INSTRUCTS.search(text) or _LAW_SUBJECT.match(text):
+        return False  # instructs something, or says what the law itself gets
     if HEADING_LINE.fullmatch(text):
         return True
     words = len(_TITLE_TOKEN.findall(text))
