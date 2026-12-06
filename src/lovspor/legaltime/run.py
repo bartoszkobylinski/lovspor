@@ -21,7 +21,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-15"  # #1134 rule A: a retitling untitles its own act only
+REPLAY_VERSION = "legaltime-replay-16"  # #1134 owner ruling R1: four pinned heading sentences
 
 
 def _stamp(value: datetime | None) -> str | None:

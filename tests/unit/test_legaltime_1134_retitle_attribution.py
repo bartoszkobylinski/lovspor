@@ -11,7 +11,9 @@ changed. Rule A attributes per instruction node:
 4. fail closed: own title attributed to no single act, an unparsed title instruction, or one no
    class explains, untitles every act the law changes.
 
-Refinements (e), A2, A+ and A2+ were rejected: the strict outcome is pinned. Each sentence is the
+Refinements (e), A2, A+ and A2+ were rejected: the strict outcome is pinned. Owner ruling R1
+(2026-12-05) exempts four exact sentences in their own pinned members only
+(``test_legaltime_1134_r1_ruled_headings``). Each sentence is the
 pinned wording cited beside it; the members around it are synthetic in the pinned shape.
 """
 
@@ -287,15 +289,20 @@ def test_a_bare_new_heading_without_a_unit_untitles_every_act() -> None:
     assert _under_vold(_p("Ny overskrift skal lyde: Ikrafttredelse.")) == {SKADE, VOLD}
 
 
-def test_a_named_heading_untitles_every_act_of_the_law() -> None:
-    """lti/2013/nl-20130621-100 kapittel 9: ``Overskrifta Gjerdeskjøn skal lyde:`` names no
-    unit; refinement (e), only its own act, was rejected."""
+def test_a_named_heading_outside_its_ruled_member_untitles_every_act_of_the_law() -> None:
+    """``Overskrifta Gjerdeskjøn skal lyde:`` names no unit; refinement (e), only its own act,
+    was rejected. Owner ruling R1 (2026-12-05) rules it a heading change only in
+    lti/2013/nl-20130621-100 #84 with that member's sha256 (``test_legaltime_1134_r1_ruled_
+    headings``); in any other member, as here, it still fails closed."""
     articles = (_p("Overskrifta Gjerdeskjøn skal lyde:"), _p("Avgjerd om gjerdehald"))
     assert _under_vold(*articles) == {SKADE, VOLD}
 
 
-def test_an_unparsed_heading_sentence_untitles_every_act_of_the_law() -> None:
-    """lti/2008/nl-20080307-004 part I: straffeloven stays untitled (carve-out 4u rejected)."""
+def test_an_unparsed_heading_sentence_outside_its_ruled_member_untitles_every_act() -> None:
+    """The lti/2008/nl-20080307-004 part I sentence: carve-out 4u, a pattern, stays rejected.
+    Owner ruling R1 (2026-12-05) rules this exact sentence a heading change only in that member
+    with its sha256, at part I #1 (``test_legaltime_1134_r1_ruled_headings``), so straffeloven
+    is no longer untitled by it there; in any other member, as here, it still fails closed."""
     part = (
         _l("Lov 20. mai 2005 nr. 28 om straff endres slik:")
         + _l("I den alminnelige delen fjernes alle punktum i paragrafoverskriftene, og teksten "
