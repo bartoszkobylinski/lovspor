@@ -228,6 +228,7 @@ the rest.
 |---|---|
 | a test falls between shards | `test (3.x)` requires every shard's `passed` marker and a junit holding each collected node id exactly once. Same collection hash on all shards. A missing or extra shard report is red |
 | a skipped or failed shard leaves a skipped (= passing) required check | the gate job runs on `!cancelled()` and fails without the evidence. A cancelled run is a cancelled (not passing) check |
+| a draft's skipped matrix counts as passing | observed on #1158: GitHub does not expand the matrix of a job skipped by its `if`, so a draft has no `test (3.12)`, `test (3.13)` or `test (3.14)` check at all, only one skipped `test (${{ matrix.python-version }})`. The required checks are missing, not passed. Marking the PR ready creates them on the head SHA |
 | weights go stale | they affect balance only. Regenerate with `suite_shards.py weights` from any shard junit |
 | fast-ci scope misses a reachable test | fast-ci is feedback; `test (3.x)` runs everything before merge. Scope rules are the deep gate's, which already fall back to the whole suite on any doubt |
 | xdist flakiness (#1155) | pre-existing; it already affects fast-ci and codex-tests. Fix the test, never add retries |
