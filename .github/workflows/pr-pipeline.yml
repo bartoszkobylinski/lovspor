@@ -9,9 +9,11 @@ on:
     # starts the independent test author (the `author_lane` condition below),
     # unless the pull request changes nothing outside tests/ (`diff-scope`).
     types: [opened, synchronize, reopened, ready_for_review]
-  # Post-merge check: fast-ci on every commit that lands on main catches the
-  # combined breakage of two PRs that were each green alone. Only fast-ci and
-  # nothing else runs on this event; every other job is gated on pull_request.
+  # Post-merge check. On every commit that lands on main, test.yml runs the whole
+  # suite on every interpreter, which catches the combined breakage of two PRs
+  # that were each green alone; fast-ci here runs lint, types and the merge's
+  # unit scope. Only fast-ci and nothing else of this workflow runs on this
+  # event; every other job is gated on pull_request.
   push:
     branches: [main]
 
@@ -38,6 +40,9 @@ jobs:
       UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The unit-test scope is the diff from the merge base (unit_targets.py).
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -144,10 +149,33 @@ jobs:
             --subjects "$RUNNER_TEMP/pin-subjects.txt"
 
       - name: Unit tests
-        # -n auto (pytest-xdist): ~20 000 tests ran serially for ~22 min. The
-        # suite was checked parallel-safe before this was enabled: the same
-        # pass/skip/xfail counts under xdist as serially (docs/agentic-ci.md).
-        run: uv run pytest tests/unit/ -n auto
+        # The unit tests the change can reach, by the deep gate's rules
+        # (scripts/ci/unit_targets.py): the whole unit suite on a shared-
+        # infrastructure change, otherwise the files that import or name what
+        # changed. The full suite on every interpreter is `test (3.x)` in
+        # test.yml, required to merge; running it here as well repeated ~20 min
+        # of the same 3.12 tests on every push (docs/ci-performance.md).
+        # -n auto (pytest-xdist): a full-scope run is ~26 000 tests.
+        env:
+          PRE_COMMIT_FROM_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PRE_COMMIT_TO_REF: HEAD
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/unit_targets.py ]; then :; else
+            echo "::error::scripts/ci/unit_targets.py is missing"
+            exit 1
+          fi
+          # Through a file, never `< <(...)`: a process substitution's exit status
+          # is invisible to `set -e`, so a crashed selector would read as "no unit
+          # test reaches this change" and pass. Here a selector failure fails the step.
+          targets_file="$RUNNER_TEMP/unit-targets.txt"
+          uv run python scripts/ci/unit_targets.py > "$targets_file"
+          mapfile -t targets < "$targets_file"
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "No unit test reaches this change; test (3.x) runs the whole suite."
+            exit 0
+          fi
+          uv run pytest "${targets[@]}" -n auto
 
   # Owner decision 2026-11-21 (#986): a pull request made only of tests does not
   # start the independent test author. The author writes tests for the code a
@@ -1222,6 +1250,9 @@ jobs:
     # pushed: the synchronize run for that push reaches its own verdict. Not
     # made on a draft, which gets fast-ci only, nor on the push-to-main check.
     # Mutation is not a claim READY makes any more (nightly-mutation.yml).
+    # Nor is the whole suite: fast-ci runs the diff's unit scope, and the full
+    # suite on every interpreter is test.yml's `test (3.x)`, which the ruleset
+    # requires to merge (docs/ci-performance.md).
     if: >-
       !cancelled() &&
       github.event_name == 'pull_request' &&
