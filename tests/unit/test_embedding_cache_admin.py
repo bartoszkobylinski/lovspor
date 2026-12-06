@@ -198,14 +198,36 @@ def test_cli_status_prints_counts_only(
 def test_cli_invalidate_and_prune_run(
     store: LocalEntryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.put(_doc("a"))
+    """A fresh entry survives the CLI prune and invalidate removes it (#1162).
+
+    The CLI reads retention with the real clock, so "fresh" is an age, not a date:
+    an entry stamped with the fixed NOW expired 30 days later and failed this test
+    on every branch from 2026-12-06 12:00 UTC.
+    """
+    store.put(_doc("a", created_at=datetime.now(UTC)))
     monkeypatch.setenv(CACHE_DIR_VARIABLE, str(store.root))
     runner = CliRunner()
     pruned = runner.invoke(app, ["ops", "embedding-cache", "prune"])
     assert pruned.exit_code == 0
+    assert "expired=0" in pruned.output
     gone = runner.invoke(app, ["ops", "embedding-cache", "invalidate", "--esi", ESI])
     assert gone.exit_code == 0
     assert "removed=1" in gone.output
+
+
+def test_cli_prune_removes_an_entry_past_the_retention(
+    store: LocalEntryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of the same clock: older than the default 30 days is expired."""
+    store.put(_doc("a", created_at=datetime.now(UTC) - timedelta(days=31)))
+    monkeypatch.setenv(CACHE_DIR_VARIABLE, str(store.root))
+    monkeypatch.delenv("LOVSPOR_EMBEDDING_CACHE_MAX_AGE_DAYS", raising=False)
+    runner = CliRunner()
+    pruned = runner.invoke(app, ["ops", "embedding-cache", "prune"])
+    assert pruned.exit_code == 0
+    assert "expired=1" in pruned.output
+    gone = runner.invoke(app, ["ops", "embedding-cache", "invalidate", "--esi", ESI])
+    assert "removed=0" in gone.output
 
 
 def test_cli_verify_fails_on_an_expired_entry_and_names_it(
