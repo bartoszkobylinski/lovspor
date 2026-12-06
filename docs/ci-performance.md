@@ -548,3 +548,25 @@ Before: whole-suite serial deep-gate runs of 75–110 min on the contended M1, m
 times on 2026-12-06. One of them exceeded #1156's first 90-min limit while still progressing.
 After: measured by this branch's own push, whose diff touches `scripts/quality/` and is
 therefore a whole-suite scope. See the PR description.
+
+## 17. Runner-minutes over a pull request's whole life
+
+Per ready SHA, #1158 cut runner-minutes by about 40% (§3). The ≥50% target is about the
+work CI does for a change, and most of the old cost was spent on drafts. Measured on the 20
+PRs whose whole life fell inside the 4-day baseline window:
+- each real run is split into its draft phase and its ready phase, using the PR timeline's
+  `ready_for_review` event;
+- each run is priced as it ran (old), and in the #1158 layout (new):
+  - Test: none on a draft, 116 runner-minutes per ready run (measured on #1158);
+  - fast-ci: its old cost in the 21% of PRs whose scope is the whole suite (D10), 1.3 min
+    otherwise;
+  - all other jobs as they ran.
+
+| | old | new |
+|---|---|---|
+| runner-minutes, 20 PRs | 11 555 | 3 038 (**−74%**) |
+| per PR, median | 448 | 104 |
+
+This is a model over real runs, not a post-merge measurement. It does not count D6
+(codex-tests in shards), which adds runner-minutes and saves wall-clock. Script and per-PR data:
+`docs/evidence/ci-performance-2026-12-06/lifecycle.py.txt`, `lifecycle.json`.
