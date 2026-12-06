@@ -469,3 +469,26 @@ ready:
 | a re-run shard that fails before writing evidence leaves an earlier attempt's passing evidence | the gate also requires `needs.test-shard.result == success` (aggregate over all interpreters, so a failure on one turns all three red) |
 | READY and the post-merge comment still implied the whole unit suite | comments corrected; the full suite is `test (3.x)`, which the ruleset requires |
 | the coverage threshold was keyed on the literal `'3.12'` in two places, and dropping it would fail open | one `coverage` matrix flag in both jobs; `tests/unit/test_test_workflow_shards.py` pins counts, flag, threshold, conditions and uploaded evidence |
+
+## 14. D7: the expensive forarbeider fixtures
+
+Profile of one forarbeider publication test (cProfile): its rig spent 1.8 s in setup, nearly
+all of it in subprocesses the production verification starts:
+- 132 `ssh-keygen -Y verify` (1.27 s),
+- 88 `git` (0.96 s).
+
+Key generation is cheap (4 keys, 28 ms). Instrumenting `ssh_verify` over one whole test file
+gave **9 797 calls for 1 601 distinct questions**. The rigs build fresh keys per test, so the
+repeats sit inside each test.
+
+Change (separate PR, `perf/d7-ssh-verify-memo`): `ssh_verify` remembers a definite answer per
+process, keyed by every byte of the question. "Could not run" is never remembered. The cache
+holds at most 1024 answers behind a lock, and `tests/conftest.py` clears it before each test.
+No fixture is mocked; production gets the same saving.
+
+Measured on hosted runners (run 47668763484): the 15 forarbeider files with the most setup
+time (723 tests, `-n 4`) ran in 346 and 386 s on `main` and 151 and 204 s with D7, about −52%.
+The same 723 tests had identical outcomes in all four runs.
+
+The remaining 88 git calls per test are checkpoint and witness reads of the code under test.
+Cutting them would change what those tests exercise, so they stay.
