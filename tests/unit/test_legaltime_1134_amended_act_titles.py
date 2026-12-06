@@ -67,12 +67,16 @@ AMENDING = "lti/2020/nl-20201204-135.xml"
 
 
 def _header(refid: str, title: str, published: str, changes: tuple[str, ...] = ()) -> str:
+    """A Lovtidend header; its "Endrer" list labelled, then "Rettsområde", as in the pins."""
     listed = "".join(f"<li>{c}</li>" for c in changes)
     return (
         f'<html><body><header><dl><dd class="refid">{refid}</dd>'
         f'<dd class="dateInForce">{published[:10]}</dd>'
         f'<dd class="dateOfPublication">{published}</dd><dd class="title">{title}</dd>'
-        f'<dd class="changesToDocuments"><ul>{listed}</ul></dd></dl></header><main>'
+        '<dt class="changesToDocuments">Endrer</dt>'
+        f'<dd class="changesToDocuments"><ul>{listed}</ul></dd>'
+        '<dt class="legalArea">Rettsområde</dt><dd class="legalArea">Strafferett</dd>'
+        "</dl></header><main>"
     )
 
 

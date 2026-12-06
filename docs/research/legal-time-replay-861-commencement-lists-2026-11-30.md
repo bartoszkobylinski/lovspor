@@ -135,9 +135,22 @@ Evidence (2026-12-01 pins):
   - Twelve laws carry the retitle flag, and rule A attributes a retitling of the act to none of them.
   - Of the four laws that list and amend the act (033, 2020-06-12-65, 2020-06-19-84, 2020-12-04-135), only 033's intro gives a short title.
 - **The 2004 intro.** "(straffeprosesslova)", from `lti/2004/nl-20040702-061.xml` part II (sha256 `11a42cf8b5b2e16835a3975ec8b475b914a5258218824248a7025fa48eab2f68`), is listed in the audit. It lies outside the window and refuses nothing.
-- **The full-text audit (#1169, #1173).** The scan (`dated_scan.py`) reads four views of a member: text joined with spaces, the same text joined without them, attribute values, and comments and processing instructions. Soft hyphens and zero-width characters are removed, and unresolved entities are recorded. It finds the act's date in every form: spelled, numeric ("22.05.1981") and ISO ("LOV-1981-05-22-25", "lov/1981-05-22-25"). For an ISO identifier, only a name written directly after it counts. A citation by this act's number is harmless only if no name-like token follows before the clause ends. The clause ends at an instruction's colon, a sentence end or the next dated citation, and a following "Lova (…)"/"Loven (…)" sentence still belongs to it. Name-like tokens are parentheses of any width, «», quotes, and a word ending like a law's short title. A hyphenated or invisibly split stem word also refuses.
+- **The window scan is an allow-list (#1169, #1173, #1178).** `dated_scan.py` reads four views of each windowed law: text and tails joined with spaces, the same joined without them, attribute values, and comments and processing instructions. Invisible characters are kept. Unresolved entities and an unreadable member are findings. In every view it takes as a candidate anything that may refer to the act, over-matching on purpose:
+  - the year ("1981", "81") with the month ("mai", "05", "5") within 25 characters before it;
+  - the ISO identifier ("1981-05-22", "19810522");
+  - any word of the approved name's stem, hyphenated or invisibly split;
+  - the abbreviation "strpl".
 
-  On the pins, all 107 laws in the window have no finding, and the grant for FOR-2020-12-04-2592 stands. The audit lists 14 law members, all outside the window: 2004-061, 2005-028, 2005-087, 2005-131, 2006-053, 2007-075, 2008-094, 2011-032, 2014-062, 2015-065, 2016-053, 2016-077, 2017-054 and 2020-149.
+  A candidate is harmless only inside one of the closed, exact shapes in `dated_scan.HARMLESS`. The shapes were read from the census of the 107 window laws on the 2026-12-01 pins, which found 128 candidates, all in 4 laws (033, 065, 084, 135):
+  - the "Endringer i følgende lover" entry "Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven).", followed by the next "Lov …" entry;
+  - the part intro "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker [(straffeprosessloven)] gjøres følgende endringer:";
+  - the single-section intro "I lov … skal § <section> lyde:";
+  - "i del <roman> om endringer i lov … følgende:";
+  - another act of that day, cited with one number that is not 25 (an owner example; not on the pins);
+  - the header list "Endrer lov/… lov/1981-05-22-25 … Rettsområde";
+  - the approved name as a whole word, or in the joined view run into the next text.
+
+  Every other candidate refuses, with its view and a digest. There is no -lova/-loven folding and no alias. On the pins the window has 0 findings and the grant for FOR-2020-12-04-2592 stands. Outside the window, 123 law members that list the act carry candidates outside the shapes; they are audited and refuse nothing.
 
 Limitations:
 - A retitling is dated by its publication, never by its entry into force. One published before 2020-04-24 that took effect later is not in the window.

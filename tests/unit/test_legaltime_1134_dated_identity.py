@@ -12,9 +12,10 @@ The archives are synthetic, so a test approves its synthetic member's own sha256
 ``collect(..., approved=…)``; one test checks the owner's ``APPROVED`` entry itself, and that the
 synthetic bytes do not pass it. EVIDENCE_PART_I is the pinned part I intro of
 lti/2020/nl-20200424-033.xml (lovtidend-avd1-2001-2025.tar.bz2 of the 2026-12-01 pins),
-EVIDENCE_LIST its "Endringer i følgende lover" entry, NYNORSK_PART_II the part II intro of
-lti/2004/nl-20040702-061.xml (sha256 11a42cf8…), PART_I lov/2020-12-04-135's own part I intro,
-which gives no short title.
+EVIDENCE_LIST its first two "Endringer i følgende lover" entries, NYNORSK_PART_II the part II
+intro of
+lti/2004/nl-20040702-061.xml (sha256 11a42cf8…), PART_I lov/2020-12-04-135's own part I
+intro, which gives no short title.
 """
 
 from datetime import date
@@ -25,7 +26,7 @@ import pytest
 
 from lovspor.legaltime import run
 from lovspor.legaltime.archive import Evidence, collect
-from lovspor.legaltime.dated_scan import contradictions_in
+from lovspor.legaltime.dated_scan import contradictions_in, member_text
 from lovspor.legaltime.dated_titles import (
     APPROVED,
     BLOCKED,
@@ -71,7 +72,8 @@ EVIDENCE_PART_I = (
 )
 EVIDENCE_LIST = (
     "Endringer i følgende lover: Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker "
-    "(Straffeprosessloven)."
+    "(Straffeprosessloven). Lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og "
+    "påtalemyndigheten (politiregisterloven)."
 )
 NYNORSK_PART_II = (
     "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosesslova) gjerast "
@@ -326,7 +328,8 @@ def test_the_2004_nynorsk_intro_stays_visible_and_outside_the_window(tmp_path: P
         (EVIDENCE, "straffeprosessloven"),
     }
     assert {(c.member, c.name) for c in record.contradictions} == {
-        ("lti/2004/nl-20040702-061.xml", "straffeprosesslova")
+        ("lti/2004/nl-20040702-061.xml", "name: straffeprosesslova"),
+        ("lti/2004/nl-20040702-061.xml", "date: 1981"),
     }  # audited with its provenance, outside the window
     later = nynorsk.replace(b"2004-07-02 00:00", b"2021-02-01 12:00")
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2021/nl-20210201-061.xml": later})
@@ -653,14 +656,8 @@ def test_another_name_anywhere_in_the_window_refuses(tmp_path: Path, law: bytes)
         ("2020-06-01 12:00", EVIDENCE_LIST),
         ("2019-06-01 12:00", LOVA_LIST),
         ("2021-02-01 12:00", LOVA_LIST),
-        (
-            "2020-06-01 12:00",
-            "Endringer i følgende lover: Lov 22. mai 1981 nr. 25 om rettergangsmåten i "
-            "straffesaker. Lov 28. mai 2010 nr. 16 om behandling av opplysninger "
-            "(politiregisterloven).",
-        ),
     ],
-    ids=["same-name-other-case", "before-the-evidence", "after-the-decision", "next-act-s-name"],
+    ids=["same-name-other-case", "before-the-evidence", "after-the-decision"],
 )
 def test_a_citation_that_does_not_contradict_does_not_refuse(
     tmp_path: Path, published: str, lead: str
@@ -824,22 +821,8 @@ def test_every_text_of_a_windowed_law_is_read_and_fails_closed(tmp_path: Path, l
         "endringer i lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker følgende:",
         "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker skal § 67 lyde:",
         "Etter lov 22. mai 1981 nr. 26 om noe annet (noeloven) gjeld dette.",
-        "Etter Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven).",
-        "Etter lov 22. mai 1981 om rettergangsmåten i straffesaker (straffeprosessloven) § 3.",
-        "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker og lov 28. mai 2010 "
-        "nr. 16 om behandling av opplysninger i politiet (politiregisterloven).",
-        "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Det gjelder også "
-        "andre lover (se over).",
     ],
-    ids=[
-        "033-part-III",
-        "084-part-II",
-        "another-act-same-day",
-        "same-name",
-        "same-name-no-nr",
-        "next-act-s-name",
-        "next-sentence-s-parenthesis",
-    ],
+    ids=["033-part-III", "084-part-II", "another-act-same-day"],
 )
 def test_a_classifiable_citation_does_not_refuse(tmp_path: Path, text: str) -> None:
     """Pinned shapes of the window (033 part III, 084 part II), another act of the same day and
@@ -949,19 +932,9 @@ def test_every_form_and_shape_in_a_windowed_law_fails_closed(tmp_path: Path, law
     "markup",
     [
         f"I {OURS} skal § 67 lyde: (ny) tekst etter lov 14. juni 2019 nr. 21 (arvelova).",
-        'Sjå <a href="https://lovdata.no/lov/1981-05-22-25/§3">§ 3</a> om lov 22. mai 1981 nr. 26.',
-        "Etter LOV-1981-05-22-26 (noeloven) gjeld.",
         "Etter lov 22. mai 1981 nr. 3 om noe (noeloven) gjeld.",
-        "<dl><dt>Endrer</dt><dd>lov/1981-05-22-25 lov/2010-05-28-16</dd><dt>Korttittel</dt>"
-        "<dd>Endringslov til straffeprosessloven og politiregisterloven</dd></dl>",
     ],
-    ids=[
-        "instruction-colon-then-new-text",
-        "link-by-number",
-        "iso-other-number",
-        "lower-other-number",
-        "metadata-list",
-    ],
+    ids=["instruction-colon-then-new-text", "lower-other-number"],
 )
 def test_harmless_forms_do_not_refuse(tmp_path: Path, markup: str) -> None:
     """An instruction's new text after its colon, a link to the act by number, another act."""
@@ -969,7 +942,96 @@ def test_harmless_forms_do_not_refuse(tmp_path: Path, markup: str) -> None:
     assert _alike(replays) == GRANTED
 
 
-def test_a_citation_at_the_start_of_the_text_keeps_its_label() -> None:
+def test_a_finding_names_its_kind_and_text() -> None:
     text = "22. mai 1981 om noe, og så ein lengre tekst etter."
     (claim,) = {c for c, _ in contradictions_in(text, STRPL, NAMED[STRPL])}
-    assert claim == "unclassified citation of 22. mai 1981"
+    assert claim == "date: 1981"
+
+
+# #1178: an allow-list. Only the exact shapes the pins show are harmless; all else refuses.
+NOT_A_SHAPE = [
+    "Etter Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven).",
+    "Etter lov 22. mai 1981 om rettergangsmåten i straffesaker (straffeprosessloven) § 3.",
+    "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker og lov 28. mai 2010 "
+    "nr. 16 om behandling av opplysninger i politiet (politiregisterloven).",
+    "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Det gjelder også (se over).",
+    'Sjå <a href="https://lovdata.no/lov/1981-05-22-25/§3">§ 3</a>.',
+    "Etter LOV-1981-05-22-26 (noeloven) gjeld.",
+    "<dl><dt>Endrer</dt><dd>lov/1981-05-22-25 lov/2010-05-28-16</dd><dt>Korttittel</dt>"
+    "<dd>Endringslov til straffeprosessloven og politiregisterloven</dd></dl>",
+    "Etter lov 22. mai 1981 nr. 26 og 25 (rettargangslova og x) gjeld.",
+    "Etter lovene 22. mai 1981 nr. 24, 25 og 26 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 25 med senere endringer: (rettargangslova) gjeld.",
+    "I lov 22. mai 1981 nr. 25 gjelder følgende: rettargangslova gjeld.",
+    "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker gjøres følgende endring: "
+    "Lova skal kallast rettargangslova.",
+    "Etter lov 22. mai 1981 nr. 25, kalla rettargangslov, gjeld.",
+    "Etter lov 22. mai 1981 nr. 25 \u2013 strpl. \u2013 gjeld.",
+    "Etter lov 22. mai 1981 nr. 25 [strpl] gjeld.",
+    "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Denne lova vert kalla "
+    "rettargangslova.",
+    "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Den kallast "
+    "(rettargangslova).",
+    "Etter lov 22. mai 1981 nr. 25 jf. Grunnloven (x) gjeld.",
+    "Etter LOV-1981-05-22-25 rettargangslova gjeld.",
+    "Etter LOV-1981-05-22-25 \u2013 rettargangslova gjeld.",
+    "Etter LOV-1981-05-22-25, (rettargangslova) gjeld.",
+    'Sjå <a href="lov/1981-05-22-25" title="rettargangslova">lova</a>.',
+    "Etter lov 22 mai 1981 nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 22.05.81 nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 22. mai, 1981 nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 22de mai 1981 nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 2<b>2</b>. mai 19<b>81</b> nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Loven (rettargangslova) "
+    "gjeld.",
+    "Etter lov 22.\u200bmai 1981 nr. 25 (rettargangsregelverket) gjeld.",
+    "Etter straffeprosessl. § 3 gjeld.",
+    "Etter straffeprosesslovens § 3 gjeld.",
+    "Etter strpl. § 3 gjeld.",
+    "Etter lova frå 22. mai i året 1981 gjeld.",
+    "I lov 22. mai\u200b 1981 nr. 25 om rettergangsmåten i straffesaker gjøres følgende endringer:",
+]
+
+
+@pytest.mark.parametrize("markup", NOT_A_SHAPE)
+def test_anything_but_a_pinned_shape_refuses(tmp_path: Path, markup: str) -> None:
+    """#1178: (a) no name-like token, (b) a non-instruction colon, (c) an ISO identifier with a
+    name, (d) a list of numbers with 25, the date forms, split dates, the next "Loven" sentence,
+    a zero-width space; and shapes the deny-list read as harmless but the pins never show."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: _part_ii(markup)})
+    assert _alike(replays) == (None, CONTRADICTED + WINDOWED)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        "Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven). "
+        "Lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og påtalemyndigheten "
+        "(politiregisterloven).",
+        f"I {OURS} (straffeprosessloven) gjøres følgende endringer:",
+        f"I {OURS} gjøres følgende endringer:",
+        f"I {OURS} skal § 67 annet ledd bokstav c lyde: overtredelse av militær straffelov.",
+        f"I lov 21. juni 2013 nr. 86 oppheves i del I om endringer i {OURS} følgende: § 202 a.",
+        "Etter lov 22. mai 1981 nr. 26 om noe annet (noeloven) gjeld dette.",
+        "Etter § 81 i lova gjeld dette.",
+    ],
+    ids=[
+        "list-entry",
+        "intro-named",
+        "intro",
+        "single-section-intro",
+        "part-repeal",
+        "other-act",
+        "a-year-without-its-month",
+    ],
+)
+def test_each_pinned_shape_is_harmless(tmp_path: Path, markup: str) -> None:
+    """Each shape of ``dated_scan.HARMLESS``, as the window's pinned laws write it."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: _part_ii(markup)})
+    assert _alike(replays) == GRANTED
+
+
+def test_an_unreadable_member_text_is_a_finding() -> None:
+    assert contradictions_in(member_text(b"<html><body>broken"), STRPL, NAMED[STRPL]) == [
+        ("unreadable member", contradictions_in("unreadable member", STRPL, NAMED[STRPL])[0][1])
+    ]
