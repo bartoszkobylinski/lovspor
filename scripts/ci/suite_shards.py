@@ -186,6 +186,19 @@ def gate(root: Path, count: int, sha: str, *, require_coverage: bool = False) ->
     return problems or _suite_problems(shards)
 
 
+def merge(reports: Iterable[Path], out: Path) -> None:
+    """Every ``testsuite`` of every report under one ``testsuites`` root, in order."""
+    root = ET.Element("testsuites")
+    for report in reports:
+        try:
+            tree = ET.parse(report).getroot()  # noqa: S314 - pytest-written file on the runner
+        except (ET.ParseError, OSError) as exc:
+            raise ShardError(f"cannot read junit report {report}: {exc}") from exc
+        suites = [tree] if tree.tag == "testsuite" else list(tree.iter("testsuite"))
+        root.extend(suites)
+    ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
+
+
 def _read_ids(path: Path) -> list[str]:
     return collected_ids(path.read_text(encoding="utf-8"))
 
@@ -232,6 +245,11 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_merge(args: argparse.Namespace) -> int:
+    merge(args.reports, args.out)
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -245,6 +263,9 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--out", type=Path, required=True)
         if name in ("verify", "weights"):
             command.add_argument("reports", type=Path, nargs="+")
+    command = sub.add_parser("merge")
+    command.add_argument("--out", type=Path, required=True)
+    command.add_argument("reports", type=Path, nargs="+")
     command = sub.add_parser("gate")
     command.add_argument("--dir", type=Path, required=True)
     command.add_argument("--count", type=int, required=True)
@@ -260,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         "verify": _cmd_verify,
         "weights": _cmd_weights,
         "gate": _cmd_gate,
+        "merge": _cmd_merge,
     }
     try:
         return commands[args.command](args)
