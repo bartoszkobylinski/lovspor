@@ -212,3 +212,42 @@ def test_a_ruled_member_ending_before_its_ruled_part_or_node_is_read_without_err
     cut = part.model_copy(update={"nodes": part.nodes[: pin.node]})
     for parts in (document.parts[: pin.part], (*document.parts[: pin.part], cut)):
         assert retitle.retitled_acts(document.model_copy(update={"parts": parts})) == set()
+
+
+def test_both_ruled_sentences_of_one_member_are_exempt_together() -> None:
+    """lti/2013/nl-20130621-100 holds #84 and #133 in the same part: each is ruled, not only the
+    first one found."""
+    first, second = _member(GJERDESKJON), _member(SKJON)
+    start = SKJON.node - len(SKJON.before)
+    head = first.parts[GJERDESKJON.part].nodes
+    nodes = (*head, *(_BLANK,) * (start - len(head)), *second.parts[SKJON.part].nodes[start:])
+    part = first.parts[GJERDESKJON.part].model_copy(update={"nodes": nodes})
+    changes = tuple(sorted({*GJERDESKJON.changes, *SKJON.changes}))
+    header = first.header.model_copy(update={"changes_to_documents": changes})
+    both = first.model_copy(update={"parts": (*first.parts[:-1], part), "header": header})
+    assert retitle.retitled_acts(both) == set()
+
+
+def test_an_own_title_at_a_ruled_node_number_in_another_part_still_untitles() -> None:
+    """lti/2008/nl-20080307-004 rules part I #1 only: an own-title instruction at #1 of the next
+    part is read as ever."""
+    vold = "lov/2001-04-20-13"
+    second = (
+        "I lov 20. april 2001 nr. 13 om erstatning fra staten gjøres følgende endringer:",
+        "Lovens tittel skal lyde:",
+        "Lov om noe annet (annetloven)",
+    )
+    parts = "".join(
+        f'<section class="section"><h2>{label}</h2>'
+        + "".join(f'<article class="defaultP">{t}</article>' for t in texts)
+        + "</section>"
+        for label, texts in (
+            ("I", (*PUNKTUM.before, PUNKTUM.sentence, *PUNKTUM.after)),
+            ("II", second),
+        )
+    )
+    head = _header("lov/2008-03-07-4", "Lov om endringer", "2008-03-07 12:00", (STRL, vold))
+    document = parse_document(f"{head}{parts}</main></body></html>".encode(), PUNKTUM.member)
+    document = document.model_copy(update={"sha256": PUNKTUM.sha256})
+    assert document.parts[1].nodes[PUNKTUM.node].text == "Lovens tittel skal lyde:"
+    assert retitle.retitled_acts(document) == {vold}
