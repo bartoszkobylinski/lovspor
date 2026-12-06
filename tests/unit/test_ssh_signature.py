@@ -235,3 +235,16 @@ class TestRememberedAnswersKeepTheTrustedProgramRule:
         ssh_verify(check, b"m", b"x")
 
         assert len(calls) == 1
+
+    def test_a_cache_hit_updates_the_eviction_order(
+        self, calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ssh_signature, "REMEMBERED", 2)
+        check = SshVerification(b"s", b"r", "owner", "policy", SIGNED_AT)
+
+        for message in (b"1", b"2", b"1", b"3", b"1"):
+            assert ssh_verify(check, message, b"x") == "verified\n"
+        assert len(calls) == 3
+
+        assert ssh_verify(check, b"2", b"x") == "verified\n"
+        assert len(calls) == 4
