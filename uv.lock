@@ -855,6 +855,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anyio" },
     { name = "click" },
+    { name = "cryptography" },
     { name = "fonttools" },
     { name = "httpx" },
     { name = "jinja2" },
@@ -900,6 +901,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.0.0" },
     { name = "click", specifier = ">=8.1" },
+    { name = "cryptography", specifier = ">=50.0.0" },
     { name = "fonttools", specifier = "==4.67.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
