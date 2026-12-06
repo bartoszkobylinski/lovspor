@@ -25,6 +25,7 @@ import pytest
 
 from lovspor.legaltime import run
 from lovspor.legaltime.archive import Evidence, collect
+from lovspor.legaltime.dated_scan import contradictions_in
 from lovspor.legaltime.dated_titles import (
     APPROVED,
     BLOCKED,
@@ -874,3 +875,101 @@ def test_a_variant_word_in_a_windowed_law_s_title_refuses(tmp_path: Path) -> Non
     )
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
     assert _alike(replays) == (None, CONTRADICTED + WINDOWED)
+
+
+# #1173: every form of the act, every clause shape, every split word, entities and tails.
+OURS = "lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker"
+
+
+def _part_ii(markup: str) -> bytes:
+    return _windowed_law(
+        _section("I", PART_I, "§ 1 oppheves."),
+        f'<section class="section"><h2>II</h2><article class="legalP">{markup}</article></section>',
+    )
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        _part_ii("Etter lov 22.05.1981 nr. 25 (rettargangslova) gjeld."),
+        _part_ii("Etter lov 22.5.1981 nr. 25 (rettargangslova) gjeld."),
+        _part_ii("Etter LOV-1981-05-22-25 (rettargangslova) gjeld."),
+        _part_ii('Sjå <a href="lov/1981-05-22">lova</a>.'),
+        _part_ii('Sjå <a title="Lov 22. mai 1981 nr. 25 (rettargangslova)">lova</a>.'),
+        _part_ii(f"Etter {OURS}: (rettargangslova) gjeld."),
+        _part_ii(f"Etter {OURS} § 3 (rettargangslova) gjeld."),
+        _part_ii(f"Etter {OURS}. Lova (rettargangslova) gjeld."),
+        _part_ii("Etter lov 22. mai 1981 nr. 25, rettargangslova, gjeld."),
+        _part_ii("Etter lov 22. mai 1981 nr. 25 «rettargangsregelverket» gjeld."),
+        _part_ii("Etter lov 22. mai 1981 nr. 25 \u201crettargangsregelverket\u201d gjeld."),
+        _part_ii("Etter lov 22. mai 1981 nr. 25 \uff08rettargangsregelverket\uff09 gjeld."),
+        _part_ii(f"Etter {OURS} (straffeprosessloven) (rettargangslova) gjeld."),
+        _part_ii("Etter lov 22. mai 1981 nr. 26 og nr. 25 (rettargangslova) gjeld."),
+        _part_ii("Straffeprosess\u00adlova § 3 gjeld."),
+        _part_ii("Straffeprosess-lova § 3 gjeld."),
+        _part_ii("Straffeprosess\u200blova § 3 gjeld."),
+        _part_ii("Straffe<b>prosesslova</b> § 3 gjeld."),
+        _part_ii("<!-- straffeprosesslova --> § 3 gjeld."),
+        _part_ii("<b>Sjå</b> lov 22. mai 1981 nr. 25 (rettargangslova)."),
+        b'<!DOCTYPE html [<!ENTITY s "x">]>' + _part_ii("Sjå &s; § 3."),
+        _part_ii("Etter lov 22. mai\u00ad 1981 nr. 25 (rettargangsregelverket) gjeld."),
+    ],
+    ids=[
+        "numeric-date",
+        "numeric-date-short",
+        "iso-identifier",
+        "iso-without-number-in-href",
+        "attribute-title",
+        "bare-colon",
+        "section-then-name",
+        "next-sentence-lova",
+        "comma-name",
+        "guillemets",
+        "curly-quotes",
+        "full-width-parentheses",
+        "approved-then-other",
+        "other-number-then-ours",
+        "soft-hyphen",
+        "hyphen",
+        "zero-width-space",
+        "inline-split-word",
+        "comment",
+        "element-tail",
+        "unresolved-entity",
+        "soft-hyphen-in-date",
+    ],
+)
+def test_every_form_and_shape_in_a_windowed_law_fails_closed(tmp_path: Path, law: bytes) -> None:
+    """#1173: each shape the scan cannot classify as harmless refuses, with the member."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == (None, CONTRADICTED + WINDOWED)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        f"I {OURS} skal § 67 lyde: (ny) tekst etter lov 14. juni 2019 nr. 21 (arvelova).",
+        'Sjå <a href="https://lovdata.no/lov/1981-05-22-25/§3">§ 3</a> om lov 22. mai 1981 nr. 26.',
+        "Etter LOV-1981-05-22-26 (noeloven) gjeld.",
+        "Etter lov 22. mai 1981 nr. 3 om noe (noeloven) gjeld.",
+        "<dl><dt>Endrer</dt><dd>lov/1981-05-22-25 lov/2010-05-28-16</dd><dt>Korttittel</dt>"
+        "<dd>Endringslov til straffeprosessloven og politiregisterloven</dd></dl>",
+    ],
+    ids=[
+        "instruction-colon-then-new-text",
+        "link-by-number",
+        "iso-other-number",
+        "lower-other-number",
+        "metadata-list",
+    ],
+)
+def test_harmless_forms_do_not_refuse(tmp_path: Path, markup: str) -> None:
+    """An instruction's new text after its colon, a link to the act by number, another act."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: _part_ii(markup)})
+    assert _alike(replays) == GRANTED
+
+
+def test_a_citation_at_the_start_of_the_text_keeps_its_label() -> None:
+    text = "22. mai 1981 om noe, og så ein lengre tekst etter."
+    (claim,) = {c for c, _ in contradictions_in(text, STRPL, NAMED[STRPL])}
+    assert claim == "unclassified citation of 22. mai 1981"

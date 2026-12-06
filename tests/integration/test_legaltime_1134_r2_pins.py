@@ -35,9 +35,14 @@ AUDITED = {
     "lti/2005/nl-20050617-087.xml",
     "lti/2005/nl-20051221-131.xml",
     "lti/2006/nl-20060630-053.xml",
+    "lti/2007/nl-20070629-075.xml",
+    "lti/2008/nl-20081212-094.xml",
     "lti/2011/nl-20110624-032.xml",
     "lti/2014/nl-20140829-062.xml",
+    "lti/2015/nl-20150619-065.xml",
+    "lti/2016/nl-20160617-053.xml",
     "lti/2016/nl-20160812-077.xml",
+    "lti/2017/nl-20170616-054.xml",
     "lti/2020/nl-20201218-149.xml",
 }
 
@@ -58,9 +63,10 @@ def test_the_approved_member_verifies_against_the_pinned_bytes(evidence: Evidenc
     assert record.evidence is not None
     assert record.evidence.member_sha256 == APPROVED[0].member_sha256
     assert (NYNORSK, "straffeprosesslova") in {(c.member, c.name) for c in record.clauses}
-    # Audited with provenance, all outside the window (#1169: every text is read): 2004's part
-    # II intro, the nynorsk "Endringer i følgjande andre lover" list of lti/2005/nl-20051221-131
-    # (sha256 926797f8…), nynorsk and genitive forms and the "straffeprosessl." abbreviation.
+    # Audited with provenance, all outside the window (#1169, #1173: every text and form is read):
+    # 2004's part II intro, the nynorsk list of lti/2005/nl-20051221-131 (sha256 926797f8…),
+    # nynorsk, genitive and abbreviated forms, and clauses after the act's number that carry
+    # another name-like token (fail closed).
     assert {c.member for c in record.contradictions} == AUDITED
     assert not any(
         c.published is None or WINDOW[0] <= c.published.date() <= WINDOW[1]

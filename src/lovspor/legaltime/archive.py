@@ -18,6 +18,7 @@ from pathlib import Path
 from lovspor.errors import ExtractionError
 from lovspor.extraction.tarball import iter_tarball_xml
 from lovspor.legaltime.commencement import is_decision_for
+from lovspor.legaltime.dated_scan import contradictions_in, member_text
 from lovspor.legaltime.dated_titles import (
     APPROVED,
     RETITLES,
@@ -27,10 +28,8 @@ from lovspor.legaltime.dated_titles import (
     Citation,
     DatedTitle,
     IdentityClause,
-    contradictions_in,
     intro_names,
     member_day,
-    member_text,
     target_day,
     verified,
 )
