@@ -64,7 +64,9 @@ gh api "repos/bartoszkobylinski/lovspor/rulesets/rule-suites/$sid" \
 Draft PR (opened as draft, every push)
   ├─ fast-ci        (ubuntu, 3.12: conflict-marker check, ruff, mypy, security scan,
   │                  equivalents register check (#535), the unit tests the diff reaches,
-  │                  -n auto — scripts/ci/unit_targets.py, the deep gate's scope rules)
+  │                  -n auto — scripts/ci/unit_targets.py, the deep gate's scope rules; the
+  │                  whole unit suite on any .github/ change or doubt; a selector failure
+  │                  fails the step)
   └─ mutation       (trivial pass, required by name only)
      Test does not run on a draft (docs/ci-performance.md).
      A newer push cancels a draft's running pipeline (cheap to redo).

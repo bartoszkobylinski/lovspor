@@ -451,3 +451,21 @@ Sharding uses more slots per PR at once (13 jobs instead of 3) but fewer job-min
 other PRs queue behind it more often, and for less time. Under the 20-job cap, a burst of six
 simultaneous PRs still finishes sooner than today. The cost is a visible queue (p95 wait
 6.7 min) at busy moments, which the latency numbers above already include.
+
+
+## 11. Independent review of #1158
+
+A fresh reviewer, given the code and not this report's conclusions, looked for any way a required
+check could end green, or skipped under its required name, on less than the whole suite. It
+reproduced its findings where it could, e.g. real pytest 9.0.3 junit for adversarial parametrize
+ids, and 847 tests from the files with the most special-character ids under `-n 4`. It found
+**no such path** and 2 should-fix and 3 minor issues, all fixed in #1158 before it was marked
+ready:
+
+| finding | fix |
+|---|---|
+| fast-ci selected nothing for a new workflow file and too little for a `test.yml` change: tests that glob every workflow are not found by name | any change under `.github/` widens fast-ci to the whole unit suite (`unit_targets.ci_scope`) |
+| `collected_ids` took every line with `::`, including a warnings summary that repeats an id: one third-party warning would make every PR's `test (3.x)` red | ids are read only from the block before the first blank line or `====` header |
+| a re-run shard that fails before writing evidence leaves an earlier attempt's passing evidence | the gate also requires `needs.test-shard.result == success` (aggregate over all interpreters, so a failure on one turns all three red) |
+| READY and the post-merge comment still implied the whole unit suite | comments corrected; the full suite is `test (3.x)`, which the ruleset requires |
+| the coverage threshold was keyed on the literal `'3.12'` in two places, and dropping it would fail open | one `coverage` matrix flag in both jobs; `tests/unit/test_test_workflow_shards.py` pins counts, flag, threshold, conditions and uploaded evidence |
