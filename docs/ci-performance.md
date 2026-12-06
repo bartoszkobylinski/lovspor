@@ -570,3 +570,50 @@ PRs whose whole life fell inside the 4-day baseline window:
 This is a model over real runs, not a post-merge measurement. It does not count D6
 (codex-tests in shards), which adds runner-minutes and saves wall-clock. Script and per-PR data:
 `docs/evidence/ci-performance-2026-12-06/lifecycle.py.txt`, `lifecycle.json`.
+
+## 18. Status, measured results and the staged migration (2026-12-06, end of day)
+
+### Target architecture as built
+
+| tier | trigger | what runs | blocking |
+|---|---|---|---|
+| **local, commit** | pre-commit | fast gate (`verify-fast.sh`): gitleaks, conflict markers, ruff, format, mypy, registers, ratchets, boundaries, release contracts | yes (local) |
+| **local, push** | pre-push | deep gate: security scan; unit tests the diff reaches. A whole-suite scope runs the changed tests plus the always-run list, and leaves the whole suite to CI (D8). A run that prints nothing for 20 min, or runs 4 h, is stopped and frees its slot (#1156) | yes (local) |
+| **draft PR** | every push | fast-ci: lint, types, security, policy; the diff's unit scope (D10, always-run list; the whole unit suite on `.github/` or shared-infrastructure changes) | — |
+| **blocking PR** | `ready_for_review`, `opened` non-draft, `synchronize` on ready, base change (`edited` with `changes.base`) | fast-ci; `test (3.12/3.13/3.14)`: whole suite in file shards, fail-closed gate, coverage ≥ 90 on 3.12; publish determinism; security audit; `mutation` (trivial) | ruleset |
+| **agent round** | once per PR, on ready | codex-author on the Mac mini; codex-tests on hosted runners (D6, #1165: the whole unit suite in four verified shards, with an in-job whole-suite fallback) | process (`ready`) |
+| **post-merge** | push to `main` | fast-ci and the sharded Test matrix, in full (D4 deferred: no verdict reuse) | — |
+| **nightly** | 00:30 Oslo via launchd | mutation lane (unchanged) | — |
+| **release** | `release: published` | release workflow (unchanged) | — |
+
+### Measured against the targets
+
+| target | baseline | measured | where |
+|---|---|---|---|
+| blocking wall-clock −50% | 64.7 min (median) | 13.6 min on #1158 (−79%); 10.6 min with D7 (−84%) | #1158 ready run; #1176 Test run |
+| runner-minutes −50% | 188.6 per head SHA | per ready SHA: #1158 −40%, #1170 −35%, #1176 −45%. Those are CI-infrastructure PRs, so their fast-ci runs the whole unit suite (~17 min). With D7 and a narrow fast-ci (1.3 min, wave 3): 88.3 (−53%). Over a PR's whole life: −74% (§17, model over real runs) | §17; #1170, #1176 jobs |
+| draft feedback 2–5 min | 21 min fast-ci + 65 min matrix | fast-ci 0.6–1.5 min on a narrow diff; no matrix on drafts | wave 3 run 47632606817 |
+| full gate ≤ 20–30 min | 61–78 min | 10.6–14.1 min | #1158, #1170, #1176 |
+| local M1 | 75–110 min serial per whole-suite push | 10–17 min per push, slot wait included (D8 branches) | push logs of #1172, #1174, #1175, #1176 |
+
+The −53% figure for a typical code PR is not yet measured on `main`. It is fully observed only once D7 is on `main` and an ordinary code PR runs. Re-measure then: Test runner-minutes per ready SHA from the jobs API, against 188.6.
+
+### Staged migration and rollback
+
+| stage | PR | state | effect | rollback |
+|---|---|---|---|---|
+| 1 | #1158: sharded gate, scoped fast-ci, drafts skip Test, retarget rerun | **merged** | wall 64.7 → 13.6 min | revert the PR, or only `test.yml` (serial matrix back) or only the fast-ci commit |
+| 1a | #1163: time-bomb test | **merged** | unblocked every branch | revert |
+| 2 | #1170: D10 + D8 | ready, CLEAN | fallbacks 41% → 21%; local whole-suite push 75–110 → ~9 min | revert; `VERIFY_DEEP_FULL=1` restores a whole local run without reverting |
+| 2a | #1164: #1157 date mask | ready, green | removes a midnight flake | revert |
+| 3 | #1176: D7 `ssh_verify` memo | ready, Codex round done | Test −16% runner-min, gate 10.6 min | revert (src only; no data or format change) |
+| 3 | #1172: temp cleanup | open | ~12 GB per local whole-suite session no longer kept | set `tmp_path_retention_policy` back to `all` |
+| 3 | #1174: #1156 deep-gate idle limit and slot report | open | hung runs free their slot | revert; `LOVSPOR_SUITE_IDLE_SECONDS` / `..._TIMEOUT_SECONDS` to widen |
+| 3 | #1175: #1155 quiet git in test repositories | open | flake rate 5/100 → 0/100 | revert |
+| 4 | #1165: D6 codex-tests in shards | draft | READY path ~19 → ~10 min (estimate) | revert; any doubt already falls back to the in-job whole suite |
+
+Merge order: #1170 first. #1172, #1174, #1175 and #1176 are stacked on it and retarget to `main` when it merges. #1175 and #1176 both touch `tests/conftest.py`, so the second needs a rebase.
+
+### Decisions deferred, and what would bring them back
+
+- **D4 (post-merge reuse by tree identity)** and **D11 (incremental verdict for agent test commits).** Both reuse a test verdict, which the owner ruled out for now. The measured preconditions are in §2 (18 of 40 merges had a tree identical to the PR head) and §8 (378 agent commits, all tests-only, ~13% of the unit minutes each). Both become safe to revisit once #1155 and #1157 have kept the suite free of flakes for a stretch of runs. A selective rerun is only as trustworthy as the tests it skips.
