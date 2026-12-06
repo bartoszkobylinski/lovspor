@@ -257,5 +257,113 @@ the rest.
   A new `scripts/ci/` file with no test that names it puts the deep gate on the whole serial unit
   suite. That is by design, but it is ~60 min on that machine: give every new CI script a test
   file in the same commit.
+- Observed 2026-12-06 10:57 UTC: one session's deep gate had been running the whole unit suite
+  serially (a full-scope push) for 1 h 49 min, and a second for 54 min. Both slots were taken,
+  so a third push waited behind them; load average 59 on 8 cores. The same suite takes ~18 min
+  under `-n 4` on a hosted runner, and the merge gate runs it there anyway.
+- **D8 (proposal).** On a full-scope push, the deep gate runs `-n 2` inside its slot instead of
+  serially, or the owner decides that a full-scope push runs only the fast gate plus the scope
+  of the changed test files, leaving the whole suite to CI. The first keeps every test local and
+  roughly halves the wall time at the same CPU-seconds. The second removes the hour-long local
+  runs entirely and relies on the required `test (3.x)`. Either is a change to the gate's policy
+  (#864), so it is the owner's call; nothing here implements it.
 - The nightly mutation lane is dispatched by launchd on the Mac mini but runs on `ubuntu-latest`
   (`nightly-mutation.yml`). Unchanged.
+
+## 8. Test impact analysis (TIA) and incremental CI
+
+The repository already has a code-to-test dependency graph: `scripts/quality/unit_scope.py`
+(#864). It reads the static import graph of `src/lovspor` and `tests/unit` with `ast`, including
+dotted module names in strings. It maps non-Python paths to the test files that name them. On any
+doubt it returns "everything": shared infrastructure, conftests, test helpers and fixtures,
+unparsable source, a Python change no test reaches, or git unable to list the diff. Since this PR
+fast-ci uses it (§3). This section measures it on history, replaying today's selector on the
+historical commits.
+
+### Method
+
+- **Selection ratio:** the last 150 merged PRs, diff from the merge commit's first parent to the
+  PR head. Selected test-minutes are summed from `.github/test-shard-weights.json`. Files absent
+  from today's weights count 0, so ratios for old PRs read slightly low.
+- **Recall:** every failed `test (3.x)`, `fast-ci` and `codex-tests` job on a pull request whose
+  log Actions still holds (2026-08-09 → 2026-12-05): 630 failed jobs, 453 (head × failing test)
+  pairs. A failure counts as caught when the selector chose its file or ran everything.
+  Integration and property tests (0.33 min together) run in full under every variant and count
+  as caught. Two kinds of base are measured. **PR-level** is the merge base with the main the PR
+  merged into. **Incremental** is the head's most recent green ancestor on the same branch.
+- Every miss was classified from the failing job's own log (`E` lines) and the diff.
+- `codex-tests` failures are reported separately. That lane runs the suite with the agent's patch
+  applied, which edits existing test files, so the failing file is not the one in the head tree.
+  47 events whose test file did not exist at the head (agent-added) were excluded.
+
+### Variants
+
+- **v1:** `unit_scope` as it is.
+- **v2:** a changed helper module under `tests/unit/` is traced through the import graph instead
+  of forcing the whole suite. Integration and property changes no longer force the unit suite,
+  because those two suites always run.
+- **v3:** v2 plus an explicit always-run list of 65 unit test files, 7.2 test-minutes. The list
+  is tests marked `structural`, tests that walk `src/`, tests that run `scripts/quality/`, and
+  the repository-gate families (`test_quality_*`, `test_agentic_ci*`, `test_add_only_contract`,
+  `*boundar*`, `test_release_contracts`, `test_security_*`). The list exists because one real
+  miss came from that class (below), and a heuristic alone did not find the file that caused it.
+
+### Results
+
+| | v1 | v2 | v3 |
+|---|---|---|---|
+| PRs forced to the whole unit suite (150) | 61 (41%) | 16 (11%) | 16 (11%) |
+| share of unit test-minutes run, mean / median | 46.0% / 19.8% | 23.4% / 7.9% | 34.7% / 20.9% |
+| Test+fast-ci failures (506 events, 79 heads): run everything / selected / always / missed | 367 / 90 / 33 / 16 | 260 / 193 / 33 / 20 | 20 misses → **1 real** (see below), caught by the always-run list |
+| incremental (258 events, 67 heads) missed | 130 events, 10 heads | same | 0 real |
+| Codex test commits since 2026-10-15 (378, all tests-only) | — | 0 forced to everything | mean 13.2%, max 17.3% of unit test-minutes |
+
+All 14 PR-level miss heads, classified from their logs:
+
+| cause | heads | tests |
+|---|---|---|
+| git auto-maintenance (`.git/objects/maintenance.lock`) | 5 | `test_capture_add_only_baseline` ×3, `test_received_migration_survivors` ×2 (#1155) |
+| SIGPIPE, exit 141 | 3 | `test_verify_lovverk_key_workflow` (#1157) |
+| date / clock | 3 | `test_sync_cache_integration`, `test_crosswalk_calendar` ×2 (#1157) |
+| process race | 1 | `test_forarbeider_control_plane_anchor` (#1157) |
+| timing budget | 1 | `test_mutmut_pr_script` (#1157) |
+| **real selector miss** | **1** | `test_quality_ratchets` on c5229dc4: the diff broke the size ratchet, and the test reaches `src/` only through `scripts/quality/check_ratchets.py` |
+
+The incremental misses (10 heads) were the same flaky classes, plus one base breakage. A
+remediation report committed under `tests/` on `main` (#596) failed `test_quality_fast_gate` in
+every PR's merge ref until it was removed. No PR diff could have caused it.
+
+### What this means
+
+1. **Recall, measured.** v3 caught every failure the PR's own change caused on these 79 heads.
+   The sample of real non-import regressions is one, so "100%" here means "no counterexample
+   in four months", not a proof. Every other miss was flakiness or a broken base, which no
+   selector should claim to catch.
+2. **Incremental CI must diff tested trees, not heads.** CI tests the merge of head and base, so
+   a base change is part of what a push changes. The selector has to read
+   `previous tested merge tree → this merge tree`, never `previous head → head`.
+3. **Flaky tests are the bigger risk to a selective gate.** 13 of 14 misses were noise. A
+   selective run gives a flaky failure fewer chances to show up, which looks like an
+   improvement and is not one. #1155 and #1157 come before any selective merge gate.
+
+### Proposed use (owner decisions)
+
+- **D9 (implemented, = D3):** fast-ci on every push runs v1's scope. It is feedback, never the
+  merge gate.
+- **D10 (proposal): v2 + v3 in `unit_scope.py`.** It cuts whole-suite fallbacks from 41% to 11%
+  of PRs, both in fast-ci and in the local deep gate. That also shortens the hour-long local runs
+  of §7 for every helper-only change. Changing `scripts/quality/` is itself a whole-suite change
+  for the deep gate, so that PR is best pushed when the Mac is quiet. The always-run list needs a
+  guard test that fails when a new test file runs `scripts/quality/` or walks `src/` without
+  being on the list.
+- **D11 (proposal): incremental verdict for Codex test commits only.** A synchronize whose diff
+  from the last fully green *tested merge tree* touches only `tests/unit/test_*.py` files the
+  agent added or changed reuses that run's `test (3.x)` result and runs v3's selection: the
+  changed files plus the 65-file always-run list, ~13% of the unit minutes, under every
+  interpreter. Anything else, including any uncertain classification, runs the full sharded
+  suite. On the 378 Codex commits measured, nothing needed the fallback. This is verdict reuse:
+  it needs the owner's explicit decision. Nothing here implements it. Its preconditions are
+  #1155 and #1157, and the post-merge full run on `main` (§3) stays as the backstop.
+- **Not proposed:** selective runs as the merge gate for ordinary code changes. With the sharded
+  full suite at ~13 min, the full gate costs little wall-clock, and the measured recall rests on
+  too few real regressions to stand in for it.
