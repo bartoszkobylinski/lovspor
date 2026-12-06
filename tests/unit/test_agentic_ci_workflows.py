@@ -818,14 +818,18 @@ def test_test_workflow_still_runs_on_pushes_to_main_only() -> None:
 
 def test_test_workflow_never_assumes_the_base_is_main() -> None:
     """A stacked PR's base is a feature branch, so a job condition or a
-    concurrency group keyed on the base would skip or collide exactly there."""
+    concurrency group keyed on the base's name or ref would skip or collide
+    exactly there. Whether the base *changed* (`github.event.changes.base`,
+    a retarget) says nothing about which branch it is, and is what makes the
+    suite run again on the new merge (#1158)."""
     workflow = _workflow("test.yml")
     conditions = [
         workflow.get("concurrency"),
         *(job.get("if") for job in workflow["jobs"].values()),
     ]
+    keyed_on_base = re.compile(r"base_ref|base\.ref|base\.sha|base\.label|'main'|\"main\"")
 
-    assert not any("base" in str(condition) for condition in conditions if condition)
+    assert not any(keyed_on_base.search(str(c)) for c in conditions if c)
 
 
 def _cancel_in_progress_workflows() -> list[str]:
