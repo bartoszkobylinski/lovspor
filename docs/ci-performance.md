@@ -534,3 +534,17 @@ test-minutes on a 4-core runner, ~2 min under `-n auto`). That is the price of t
 Most of D10's remaining whole-suite runs are `.github/` changes (the #1158 review rule) and
 `pyproject.toml`. The local deep gate gets D10's narrower fallbacks without the always-run list,
 which matters on the M1.
+
+
+## 16. D8: the local deep gate leaves the whole suite to CI
+
+Owner decision 2026-12-06: **C**. A push whose scope is "everything" (shared infrastructure,
+or any doubt) runs locally the changed unit test files plus `scripts/quality/always_run.txt`
+(65 repository-wide test files), not the ~26 000-test suite. The whole suite stays CI's job:
+fast-ci runs it for exactly these changes, and the required `test (3.x)` runs it before merge.
+`VERIFY_DEEP_FULL=1` still runs everything locally.
+
+Before: whole-suite serial deep-gate runs of 75–110 min on the contended M1, measured three
+times on 2026-12-06. One of them exceeded #1156's first 90-min limit while still progressing.
+After: measured by this branch's own push, whose diff touches `scripts/quality/` and is
+therefore a whole-suite scope. See the PR description.
