@@ -155,7 +155,6 @@ class TestFull:
             ".pre-commit-config.yaml",
             "tests/conftest.py",
             "tests/unit/conftest.py",
-            "tests/unit/helper.py",
             "tests/scope_order.py",
             "tests/fixtures/law.xml",
             "scripts/quality/gate.sh",
@@ -167,6 +166,32 @@ class TestFull:
 
         assert scope.full is not None
         assert path in scope.full
+
+    def test_a_changed_unit_helper_reaches_the_tests_that_import_it(self, tree: Path) -> None:
+        """v2 (D10): a helper is a module of the import graph, not a reason for everything."""
+        assert _tests(us.compute_scope(tree, ["tests/unit/helper.py"])) == ["test_chain.py"]
+
+    def test_a_unit_helper_no_test_imports_runs_everything(self, tree: Path) -> None:
+        """Loaded by path, by name in a string the graph does not see, or not at all:
+        the graph cannot say who uses it, so everything runs."""
+        _write(tree, {"tests/unit/loaded_by_path.py": "X = 1\n"})
+
+        scope = us.compute_scope(tree, ["tests/unit/loaded_by_path.py"])
+
+        assert scope.full is not None
+        assert "tests/unit/loaded_by_path.py" in scope.full
+
+    def test_an_integration_or_property_change_does_not_run_the_unit_suite(
+        self, tree: Path
+    ) -> None:
+        """Those suites run whole in CI; a unit test that names the file still runs."""
+        _write(tree, {"tests/unit/test_names_it.py": "PINNED = 'test_pinned.py'\n"})
+
+        scope = us.compute_scope(
+            tree, ["tests/integration/test_pinned.py", "tests/property/test_props.py"]
+        )
+
+        assert _tests(scope) == ["test_names_it.py"]
 
     def test_an_unparsable_source_file_runs_everything(self, tree: Path) -> None:
         _write(tree, {"src/lovspor/b.py": "def broken(:\n"})
