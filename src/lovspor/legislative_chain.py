@@ -23,7 +23,9 @@ from lovspor.stortinget_case_source import CaseMetadata, LawDecision, Status, re
 CHAIN_PARSER_VERSION = "lovtidend-identity-1"
 # Which archive members are read for an act (#1059, #1093), apart from how a kept
 # member's header is parsed (CHAIN_PARSER_VERSION). Bump it with any change to
-# `_declares_another_kind` or `_member_pattern`.
+# what `read_lovtidend_members` keeps: `_member_pattern`, `_claimants`,
+# `_declares_another_kind`, and `_header_value`, which the selection shares with
+# identity parsing, so a change there may move both versions.
 LOVTIDEND_MEMBER_SELECTION_VERSION = "lovtidend-member-selection-1"
 _MEMBER_LIMIT = 2_000_000
 _LAW_ID = re.compile(r"LOV-(\d{4})-(\d{2})-(\d{2})-([1-9]\d*)")

@@ -290,8 +290,25 @@ well-formed XML stay candidates, and several candidates are kept, never chosen
 between. `LOVTIDEND_MEMBER_SELECTION_VERSION` (`lovspor.legislative_chain`)
 names this rule; `lovtidend-member-selection-1` is the rule since #1059.
 `tests/unit/test_lovtidend_member_selection_version.py` pins the members each
-version keeps, so a change to the selector fails until the version is bumped
-and a new pinned selection is added.
+version keeps for a fixed set of cases:
+- a valid act;
+- an `sf-` member that declares `FOR-`, and one that declares another kind;
+- a member that names another `LOV-` id;
+- a `legacyID` in lower case, and one without the dash;
+- no `legacyID`;
+- malformed or empty XML;
+- a tar member that is not a regular file;
+- several candidates.
+
+A change to the selector that moves any of these cases fails the test until the
+version is bumped and a new pinned selection is added. A change that leaves every
+pinned case as it was is not caught, so the test is a regression guard, not a
+proof that the rule is unchanged.
+
+The selection reads the header through `_header_value`, which identity parsing
+also uses (`CHAIN_PARSER_VERSION`). A change to `_header_value` can therefore move
+both the selection and the parsed identities, and has to be judged against both
+versions.
 
 A new capture (`capture`, with or without `--besl-o`) writes the version as the
 top-level `lovtidend_member_selection` of `capture-manifest.json`. The selection

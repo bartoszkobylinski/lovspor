@@ -7,7 +7,8 @@ in its manifest. A capture written before the field existed is read as
 `unknown` and is never given the current version or rewritten.
 
 The pinned selection below is bound to the version: a change to the selector
-fails it until the version is bumped and a new pinned selection is added.
+that moves any pinned case fails it until the version is bumped and a new pinned
+selection is added. A change that leaves every pinned case alone is not caught.
 """
 
 import io
@@ -42,6 +43,11 @@ OTHER_LOV = "LOV-2004-02-02-4"
 NO_LEGACY_ID = "LOV-2005-03-03-5"
 BAD_XML = "LOV-2006-04-04-6"
 SEVERAL = "LOV-2007-05-05-7"
+OTHER_KIND = "LOV-2008-06-06-8"
+LOWER_CASE = "LOV-2009-07-07-9"
+NO_DASH = "LOV-2010-08-08-10"
+NOT_A_FILE = "LOV-2011-09-09-11"
+EMPTY_BODY = "LOV-2012-10-10-12"
 
 
 def _header(legacy_id: str | None, slug: str) -> bytes:
@@ -54,7 +60,8 @@ def _header(legacy_id: str | None, slug: str) -> bytes:
     ).encode()
 
 
-MEMBERS = {
+# None is a tar member that is not a regular file (a directory with the act's name).
+MEMBERS: dict[str, bytes | None] = {
     "lti/2003/nl-20030110-003.xml": _header(VALID, "lov/2003-01-10-3"),
     "lti/2003/sf-20030110-0003.xml": _header("FOR-2003-01-10-3", "forskrift/2003-01-10-3"),
     "lti/2004/nl-20040202-004.xml": _header("LOV-2004-02-02-5", "lov/2004-02-02-5"),
@@ -62,6 +69,13 @@ MEMBERS = {
     "lti/2006/nl-20060404-006.xml": b"<html><body><header",
     "lti/2007/nl-20070505-007.xml": _header(SEVERAL, "lov/2007-05-05-7"),
     "lti/2007/sf-20070505-0007.xml": _header(SEVERAL, "lov/2007-05-05-7"),
+    "lti/2008/nl-20080606-008.xml": _header(OTHER_KIND, "lov/2008-06-06-8"),
+    "lti/2008/sf-20080606-0008.xml": _header("DIR-2008-06-06-8", "direktiv/2008-06-06-8"),
+    "lti/2009/nl-20090707-009.xml": _header("lov-2009-07-07-9", "lov/2009-07-07-9"),
+    "lti/2010/nl-20100808-010.xml": _header("LOV2010-08-08-10", "lov/2010-08-08-10"),
+    "lti/2011/nl-20110909-011.xml": None,
+    "lti/2011/sf-20110909-0011.xml": _header(NOT_A_FILE, "lov/2011-09-09-11"),
+    "lti/2012/nl-20121010-012.xml": b"",
 }
 
 # One entry per selection version: the members each act keeps under it.
@@ -72,6 +86,11 @@ PINNED_SELECTION = {
         NO_LEGACY_ID: ["lti/2005/nl-20050303-005.xml"],
         BAD_XML: ["lti/2006/nl-20060404-006.xml"],
         SEVERAL: ["lti/2007/nl-20070505-007.xml", "lti/2007/sf-20070505-0007.xml"],
+        OTHER_KIND: ["lti/2008/nl-20080606-008.xml"],
+        LOWER_CASE: [],
+        NO_DASH: [],
+        NOT_A_FILE: ["lti/2011/sf-20110909-0011.xml"],
+        EMPTY_BODY: ["lti/2012/nl-20121010-012.xml"],
     },
 }
 
@@ -80,6 +99,10 @@ def _archive(path: Path) -> Path:
     with tarfile.open(path, "w:bz2") as tar:
         for name, body in MEMBERS.items():
             info = tarfile.TarInfo(name)
+            if body is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+                continue
             info.size = len(body)
             tar.addfile(info, io.BytesIO(body))
     return path
