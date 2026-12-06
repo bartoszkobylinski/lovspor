@@ -1,0 +1,68 @@
+"""#1134 owner ruling R2 (revised 2026-12-06) on the pinned archive: the one approved identity
+verifies against the real member bytes and dates lov/2020-12-04-135's operations through
+FOR-2020-12-04-2592; the 2004 nynorsk intro is audited and refuses nothing.
+
+Runs only where the 2026-12-01 pinned Lovtidend archive sits in the gitignored cache, or in the
+directory ``LOVSPOR_LEGALTIME_PINS`` names; a skip means the evidence was not replayed here, not a
+pass. The archive index is cached under the gitignored ``data/cache`` (never beside the pins).
+Raw Lovdata XML never enters the repository.
+"""
+
+import os
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lovspor.legaltime import run
+from lovspor.legaltime.archive import Evidence, collect, file_sha256
+from lovspor.legaltime.dated_titles import APPROVED, reading
+
+ROOT = Path(__file__).resolve().parents[2]
+PINS = Path(os.environ.get("LOVSPOR_LEGALTIME_PINS", ROOT / "data/cache/legaltime"))
+ARCHIVE = PINS / "lovtidend-avd1-2001-2025.tar.bz2"
+DIGEST = "1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1"
+INDEX_CACHE = ROOT / "data/cache/legaltime-index"
+VOLD = "lov/2001-04-20-13"
+STRPL = "lov/1981-05-22-25"
+TARGET = "lti/2020/sf-20201204-2592.xml"
+NYNORSK = "lti/2004/nl-20040702-061.xml"
+
+pytestmark = pytest.mark.skipif(not ARCHIVE.exists(), reason="no pinned Lovtidend archive")
+
+
+@pytest.fixture(scope="module")
+def evidence() -> Iterator[Evidence]:
+    if file_sha256(ARCHIVE) != DIGEST:
+        pytest.skip("the local archive is not the 2026-12-01 pin")
+    yield collect(VOLD, [ARCHIVE], INDEX_CACHE)
+
+
+def test_the_approved_member_verifies_against_the_pinned_bytes(evidence: Evidence) -> None:
+    (record,) = evidence.dated_titles
+    assert record.approval == APPROVED[0]
+    assert record.check is None
+    assert record.evidence is not None
+    assert record.evidence.member_sha256 == APPROVED[0].member_sha256
+    assert (NYNORSK, "straffeprosesslova") in {(c.member, c.name) for c in record.clauses}
+    # Audited with provenance, both outside the window: 2004's part II intro and the nynorsk
+    # "Endringer i følgjande andre lover" list of lti/2005/nl-20051221-131 (sha256 926797f8…).
+    assert {(c.member, c.name) for c in record.contradictions} == {
+        (NYNORSK, "straffeprosesslova"),
+        ("lti/2005/nl-20051221-131.xml", "straffeprosesslova"),
+    }
+
+
+def test_the_target_decision_alone_reads_the_identity(evidence: Evidence) -> None:
+    (record,) = evidence.dated_titles
+    readings = {d.member: reading(record, d) for d in evidence.decisions}
+    assert (readings[TARGET].name, readings[TARGET].refusal) == ("straffeprosessloven", None)
+    assert {r.name for member, r in readings.items() if member != TARGET} <= {None}
+
+
+def test_the_target_dates_voldsoffererstatningsloven_s_operation(evidence: Evidence) -> None:
+    events = [e for e in run.events_for(evidence) if e.law == "lov/2020-12-04-135"]
+    assert [(e.timing.status, e.timing.effective) for e in events] == [("dated", date(2020, 12, 4))]
+    assert events[0].timing.proofs[-1].member == TARGET
+    assert run.decisions_for(evidence).dated_titles[0].act == STRPL
