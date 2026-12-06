@@ -1,20 +1,24 @@
-"""#1134 R2 (owner ruling 2026-12-05): an act's identity as of a decision, from a pinned intro.
+"""#1134 R2 (owner ruling, revised 2026-12-06): one approved identity, from an explicit allowlist.
 
-An amending-law intro published on or before the decision that names the act by date, number
-and parenthesised short title identifies it, when the act has no pinned enacting member. Fail
-closed on future evidence, a retitling or an unreadable member between the evidence and the
-decision, intros that disagree, and every source the ruling bars (the "Endringer i følgende
-lover" list, headings, regulations, gjeldende-lover). Every replay reads one decision alike.
+The owner approved exactly one dated identity: lov/1981-05-22-25 is "straffeprosessloven" for
+forskrift/2020-12-04-2592, on the evidence of lti/2020/nl-20200424-033.xml (sha256 d01dc248…,
+published 2020-04-24). No other act, member or decision gains an identity. The entry holds only
+when the member's bytes, publication day and own intro verify, the decision is the target and
+the evidence precedes its day, and nothing from the evidence's publication to the decision's
+day gives the act another title, retitles it or cannot be read. The 2004 nynorsk
+"(straffeprosesslova)" stays visible in the audit and outside the window.
 
-The archives are synthetic. EVIDENCE_PART_I is the pinned part I intro of
-lti/2020/nl-20200424-033.xml (lovtidend-avd1-2001-2025.tar.bz2 of the 2026-12-01 pins, member
-sha256 d01dc248b83d44dd77b2e7bd5b5624114c52a49be84c1bb3835c0e50af4688b3, published
-2020-04-24 12:00), and
-EVIDENCE_LIST its "Endringer i følgende lover" entry; PART_I is lov/2020-12-04-135's own part I
-intro, which gives no short title.
+The archives are synthetic, so a test approves its synthetic member's own sha256 through
+``collect(..., approved=…)``; one test checks the owner's ``APPROVED`` entry itself, and that the
+synthetic bytes do not pass it. EVIDENCE_PART_I is the pinned part I intro of
+lti/2020/nl-20200424-033.xml (lovtidend-avd1-2001-2025.tar.bz2 of the 2026-12-01 pins),
+EVIDENCE_LIST its "Endringer i følgende lover" entry, NYNORSK_PART_II the part II intro of
+lti/2004/nl-20040702-061.xml (sha256 11a42cf8…), PART_I lov/2020-12-04-135's own part I intro,
+which gives no short title.
 """
 
-from datetime import date, datetime
+from datetime import date
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -22,23 +26,31 @@ import pytest
 from lovspor.legaltime import run
 from lovspor.legaltime.archive import Evidence, collect
 from lovspor.legaltime.dated_titles import (
+    APPROVED,
     BLOCKED,
     CONFLICT,
-    NO_EVIDENCE,
+    NOT_BEFORE,
+    NOT_NAMED,
+    NOT_PINNED,
+    NOT_TARGET,
+    UNDATED,
+    WRONG_DAY,
+    WRONG_SHA,
+    ApprovedIdentity,
     DatedTitle,
-    IdentityClause,
     intro_name,
     intro_names,
     reading,
     titles_at,
 )
-from lovspor.legaltime.document import parse_document
+from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.scopes import ORPHAN
 from tests.unit.test_legaltime_861_act_named_lists import PART_I, REST, STRPL
 from tests.unit.test_legaltime_1134_amended_act_titles import (
     DECISION,
     ENACTING,
     POLREG,
+    STRL,
     STRPL_LIST,
     THREE,
     _archive,
@@ -59,7 +71,13 @@ EVIDENCE_LIST = (
     "Endringer i følgende lover: Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker "
     "(Straffeprosessloven)."
 )
+NYNORSK_PART_II = (
+    "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosesslova) gjerast "
+    "følgjande endringar:"
+)
 EVIDENCE = "lti/2020/nl-20200424-033.xml"
+RETITLE = "lti/2020/nl-20200619-084.xml"
+TARGET = "forskrift/2020-12-04-2592"
 NAMED = {**THREE, STRPL: "straffeprosessloven"}
 
 
@@ -77,133 +95,247 @@ def _evidence(published: str = "2020-04-24 12:00", intro: str = EVIDENCE_PART_I)
     )  # fmt: skip
 
 
-def _retitling_of_strpl(intro: str) -> bytes:
+def _approval(body: bytes, **changes: object) -> ApprovedIdentity:
+    """The owner's entry with the synthetic member's own digest, or with ``changes``."""
+    entry = APPROVED[0].model_copy(update={"member_sha256": sha256(body).hexdigest()})
+    return entry.model_copy(update=changes)
+
+
+def _retitling_of_strpl(intro: str, published: str = "2020-06-19 12:30") -> bytes:
     title = (
         f'<section class="section"><h2>I</h2><article class="legalP">{intro}</article>'
         '<article class="defaultP">Lovens tittel skal lyde:</article>'
         '<article class="defaultP"><i>Lov om noe annet (annetloven)</i></article></section>'
     )
-    return _amender("lov/2020-06-19-84", "2020-06-19 12:30", title)
+    return _amender("lov/2020-06-19-84", published, title)
 
 
 def _replays(
-    tmp_path: Path, extra: dict[str, bytes], decision: bytes | None = None
+    tmp_path: Path,
+    extra: dict[str, bytes],
+    decision: bytes | None = None,
+    approved: tuple[ApprovedIdentity, ...] | None = None,
 ) -> dict[str, Evidence]:
     decision = decision or _decision(f"{STRPL_LIST} {REST}")
-    members = _members(*THREE, law=_law(with_strpl=True), decision=decision)
-    archive = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", {**members, **extra})
-    return {act: collect(act, [archive]) for act in THREE}
+    members = {**_members(*THREE, law=_law(with_strpl=True), decision=decision), **extra}
+    archive = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", members)
+    if approved is None:
+        approved = (_approval(extra[EVIDENCE]),) if EVIDENCE in extra else ()
+    return {act: collect(act, [archive], None, approved) for act in THREE}
+
+
+def _target(evidence: Evidence) -> Document:
+    (decision,) = [d for d in evidence.decisions if d.member == DECISION]
+    return decision
 
 
 def _decision_titles(evidence: Evidence) -> dict[str, str]:
-    (decision,) = [d for d in evidence.decisions if d.member == DECISION]
     decisions = run.decisions_for(evidence)
-    return titles_at(decisions.short_titles, decisions.dated_titles, decision)
+    return titles_at(decisions.short_titles, decisions.dated_titles, _target(evidence))
 
 
-def _strpl_reading(evidence: Evidence) -> tuple[str | None, str | None, str | None]:
-    (record,) = [t for t in evidence.dated_titles if t.act == STRPL]
-    (decision,) = [d for d in evidence.decisions if d.member == DECISION]
-    found = reading(record, decision)
-    return found.name, found.evidence.member if found.evidence else None, found.refusal
+def _strpl_reading(evidence: Evidence) -> tuple[str | None, str | None]:
+    (record,) = evidence.dated_titles
+    found = reading(record, _target(evidence))
+    return found.name, found.refusal
+
+
+def _alike(replays: dict[str, Evidence]) -> tuple[str | None, str | None]:
+    """The one reading every replay gives the target decision (strict D6)."""
+    (found,) = {_strpl_reading(e) for e in replays.values()}
+    return found
 
 
 def _all_orphan(replays: dict[str, Evidence]) -> bool:
     return all({t[2] for t in _timings(e).values()} == {ORPHAN} for e in replays.values())
 
 
-def test_a_dated_intro_identifies_the_act_alike_in_every_replay(tmp_path: Path) -> None:
-    """FOR-2020-12-04-2592's shape with the 2020-04-24 intro pinned: every replay gives the
-    decision the same four titles, the same evidence, and reads the list the same way."""
+GRANTED = ("straffeprosessloven", None)
+
+
+def test_the_owner_approved_exactly_one_identity() -> None:
+    assert (
+        ApprovedIdentity(
+            act="lov/1981-05-22-25",
+            member="lti/2020/nl-20200424-033.xml",
+            member_sha256="d01dc248b83d44dd77b2e7bd5b5624114c52a49be84c1bb3835c0e50af4688b3",
+            published=date(2020, 4, 24),
+            decision="forskrift/2020-12-04-2592",
+            name="straffeprosessloven",
+        ),
+    ) == APPROVED
+
+
+def test_the_approved_evidence_identifies_the_act_alike_in_every_replay(tmp_path: Path) -> None:
+    """FOR-2020-12-04-2592's shape with the approved intro: every replay gives the target the
+    same four titles and reads its list the same way (strict D6)."""
     replays = _replays(tmp_path, {EVIDENCE: _evidence()})
     assert {act: _decision_titles(e) for act, e in replays.items()} == dict.fromkeys(THREE, NAMED)
-    assert {_strpl_reading(e) for e in replays.values()} == {
-        ("straffeprosessloven", EVIDENCE, None)
-    }
+    assert _alike(replays) == GRANTED
     assert len({e.dated_titles for e in replays.values()}) == 1
     strl, vold, polreg = (_timings(replays[act]) for act in THREE)
     assert strl == {
-        "lov/2005-05-20-28 §27": ("dated", date(2020, 12, 4), ""),
-        "lov/2005-05-20-28 §77": ("dated", date(2021, 1, 1), ""),
+        f"{STRL} §27": ("dated", date(2020, 12, 4), ""),
+        f"{STRL} §77": ("dated", date(2021, 1, 1), ""),
     }
     assert vold == {"lov/2001-04-20-13 §1": ("dated", date(2020, 12, 4), "")}
     assert polreg == {"lov/2010-05-28-16 §12": ("dated", date(2020, 12, 4), "")}
-    report = run.build_report(replays["lov/2005-05-20-28"], [date(2021, 1, 1)], None, [])
+    report = run.build_report(replays[STRL], [date(2021, 1, 1)], None, [])
     assert report["replay_version"] == "legaltime-replay-17"
-    assert [(r["act"], r["name"]) for r in report["dated_readings"]] == [
-        (STRPL, "straffeprosessloven")
+    assert [(r["act"], r["name"], r["refusal"]) for r in report["dated_readings"]] == [
+        (STRPL, "straffeprosessloven", None)
     ]
-    assert report["dated_titles"][0]["clauses"][0]["member"] == EVIDENCE
+    assert report["dated_readings"][0]["evidence"]["member"] == EVIDENCE
+    assert report["dated_titles"][0]["approval"]["decision"] == TARGET
 
 
 def test_the_static_map_stays_decision_independent(tmp_path: Path) -> None:
-    """The global title map does not learn the dated identity: the act stays NO_MEMBER there."""
-    evidence = _replays(tmp_path, {EVIDENCE: _evidence()})["lov/2005-05-20-28"]
+    evidence = _replays(tmp_path, {EVIDENCE: _evidence()})[STRL]
     assert run.decisions_for(evidence).short_titles == THREE
     assert {t.act: t.refusal for t in evidence.titles}[STRPL] == (
         "no pinned Lovtidend enacting member"
     )
 
 
-@pytest.mark.parametrize(
-    "published",
-    ["2020-12-07 12:00", "2020-12-04 16:00", "2020-12-04 09:00", "2020-12-04 00:00"],
-    ids=["later-day", "same-day-after", "same-day-before", "same-day-midnight"],
-)
-def test_evidence_published_after_the_decision_is_never_used(
-    tmp_path: Path, published: str
-) -> None:
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(published)})
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
+def test_the_owner_entry_refuses_bytes_other_than_the_approved(tmp_path: Path) -> None:
+    """Under the owner's own ``APPROVED`` the synthetic member's sha256 differs: refused."""
+    body = _evidence()
+    replays = _replays(tmp_path, {EVIDENCE: body}, approved=APPROVED)
+    assert _alike(replays) == (None, WRONG_SHA + sha256(body).hexdigest())
     assert _all_orphan(replays)
-    report = run.build_report(replays["lov/2005-05-20-28"], [date(2021, 1, 1)], None, [])
-    assert report["dated_readings"] == []  # only granted identities are listed
-
-
-RETITLE = "lti/2020/nl-20200619-084.xml"
 
 
 @pytest.mark.parametrize(
-    ("intro", "evidence"),
+    ("changes", "refusal"),
     [
-        (PART_I, EVIDENCE),
-        ("Følgende endringer gjøres:", EVIDENCE),
-        (EVIDENCE_PART_I, RETITLE),
+        ({"member": "lti/2020/nl-20200424-034.xml"}, NOT_PINNED),
+        ({"member_sha256": "0" * 64}, WRONG_SHA),
+        ({"published": date(2020, 4, 23)}, WRONG_DAY),
+        ({"name": "straffeprosesslova"}, NOT_NAMED),
     ],
-    ids=["attributed", "unattributed", "the-latest-intro-itself-retitles"],
+    ids=["missing-member", "incorrect-sha", "other-day", "other-name"],
 )
-def test_a_retitling_between_evidence_and_decision_refuses(
-    tmp_path: Path, intro: str, evidence: str
+def test_an_entry_that_does_not_match_the_pins_refuses(
+    tmp_path: Path, changes: dict[str, object], refusal: str
 ) -> None:
-    """A pinned law published from the intro's day to the decision changes the act's title, or
-    a title change it holds cannot be attributed: no identity, the list stays unread. The
-    window includes the evidence itself: an intro whose law retitles the act names it as it was."""
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(), RETITLE: _retitling_of_strpl(intro)})
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, evidence, BLOCKED + RETITLE)}
+    body = _evidence()
+    replays = _replays(tmp_path, {EVIDENCE: body}, approved=(_approval(body, **changes),))
+    assert _alike(replays)[1].startswith(refusal)  # type: ignore[union-attr]
+    assert _all_orphan(replays)
+
+
+def test_an_evidence_member_without_a_publication_date_refuses(tmp_path: Path) -> None:
+    body = _evidence().replace(b'<dd class="dateOfPublication">2020-04-24 12:00</dd>', b"")
+    assert b"dateOfPublication" not in body
+    replays = _replays(tmp_path, {EVIDENCE: body})
+    assert _alike(replays) == (None, UNDATED)
+
+
+@pytest.mark.parametrize(
+    ("published", "approved_day"),
+    [
+        ("2020-12-07 12:00", date(2020, 12, 7)),
+        ("2020-12-04 16:00", date(2020, 12, 4)),
+        ("2020-12-04 09:00", date(2020, 12, 4)),
+    ],
+    ids=["later-day", "same-day-after", "same-day-before"],
+)
+def test_future_and_same_day_evidence_is_never_used(
+    tmp_path: Path, published: str, approved_day: date
+) -> None:
+    body = _evidence(published)
+    approval = _approval(body, published=approved_day)
+    replays = _replays(tmp_path, {EVIDENCE: body}, approved=(approval,))
+    assert _alike(replays) == (None, NOT_BEFORE)
+    assert _all_orphan(replays)
+
+
+def test_the_decision_day_is_the_earlier_of_its_date_and_its_publication(
+    tmp_path: Path,
+) -> None:
+    """A target decision published on the evidence's day (synthetic): its day is that day, so
+    the evidence does not precede it, whatever its refid's date."""
+    early = _decision(f"{STRPL_LIST} {REST}").replace(b"2020-12-04 15:30", b"2020-04-24 15:30")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence()}, decision=early)
+    assert _alike(replays) == (None, NOT_BEFORE)
+
+
+@pytest.mark.parametrize(
+    ("refid", "day"),
+    [("forskrift/2020-03-02-300", "2020-03-02"), ("forskrift/2021-01-15-55", "2021-01-15")],
+    ids=["before-the-evidence", "after-the-target"],
+)
+def test_no_identity_for_any_decision_but_the_target(tmp_path: Path, refid: str, day: str) -> None:
+    """No retroactive identity before April 2020, and none for a later decision either."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence()})
+    for evidence in replays.values():
+        other = parse_document(
+            _decision(f"{STRPL_LIST} {REST}")
+            .replace(b"forskrift/2020-12-04-2592", refid.encode())
+            .replace(b"2020-12-04 15:30", f"{day} 15:30".encode()),
+            "lti/x/sf-other.xml",
+        )
+        (record,) = evidence.dated_titles
+        assert (reading(record, other).name, reading(record, other).refusal) == (None, NOT_TARGET)
+        assert STRPL not in titles_at({}, evidence.dated_titles, other)
+
+
+@pytest.mark.parametrize(
+    ("intro", "published"),
+    [
+        (PART_I, "2020-06-19 12:30"),
+        ("Følgende endringer gjøres:", "2020-06-19 12:30"),
+        (EVIDENCE_PART_I, "2020-06-19 12:30"),
+        (PART_I, "2020-12-04 09:00"),
+        (PART_I, "2020-04-24 12:00"),
+    ],
+    ids=["attributed", "unattributed", "with-a-consistent-intro", "decision-day", "evidence-day"],
+)
+def test_a_retitling_inside_the_window_refuses(tmp_path: Path, intro: str, published: str) -> None:
+    """Attributed to the act, or not attributable, from the evidence's day through the
+    decision's: refused, with the retitling member named."""
+    extra = {EVIDENCE: _evidence(), RETITLE: _retitling_of_strpl(intro, published)}
+    replays = _replays(tmp_path, extra)
+    assert _alike(replays) == (None, BLOCKED + RETITLE)
     assert _all_orphan(replays)
 
 
 def test_a_retitling_before_the_evidence_does_not_refuse(tmp_path: Path) -> None:
-    """The intro states the title as of its own publication: an older retitling is behind it."""
     older = _amender(
         "lov/2019-06-21-50", "2019-06-21 12:00",
-        _section("I", EVIDENCE_PART_I, "Lovens tittel skal lyde:", "Lov om noe (noeloven)"),
+        _section("I", PART_I, "Lovens tittel skal lyde:", "Lov om noe (noeloven)"),
     )  # fmt: skip
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2019/nl-20190621-050.xml": older})
-    assert {_strpl_reading(e) for e in replays.values()} == {
-        ("straffeprosessloven", EVIDENCE, None)
+    assert _alike(replays) == GRANTED
+
+
+def test_the_2004_nynorsk_intro_stays_visible_and_outside_the_window(tmp_path: Path) -> None:
+    """lti/2004/nl-20040702-061's "(straffeprosesslova)" predates the evidence: audited, not
+    normalised, not refusing; so does the same intro after the decision. Inside the window it
+    refuses."""
+    nynorsk = _amender(
+        "lov/2004-07-02-61", "2004-07-02 00:00", _section("II", NYNORSK_PART_II, "§ 1 oppheves.")
+    )
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2004/nl-20040702-061.xml": nynorsk})
+    assert _alike(replays) == GRANTED
+    (record,) = replays[STRL].dated_titles
+    assert {(c.member, c.name) for c in record.clauses} == {
+        ("lti/2004/nl-20040702-061.xml", "straffeprosesslova"),
+        (EVIDENCE, "straffeprosessloven"),
     }
-
-
-def test_intros_that_disagree_refuse(tmp_path: Path) -> None:
-    """Two intros published by the decision give the act different short titles: fail closed."""
-    other = _evidence(
-        "2020-03-27 12:00", EVIDENCE_PART_I.replace("straffeprosessloven", "straffeprosesslova")
-    ).replace(b"lov/2020-04-24-33", b"lov/2020-03-27-15")
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2020/nl-20200327-015.xml": other})
-    expected = CONFLICT + "straffeprosesslova, straffeprosessloven"
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, None, expected)}
+    later = nynorsk.replace(b"2004-07-02 00:00", b"2021-02-01 12:00")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2021/nl-20210201-061.xml": later})
+    assert _alike(replays) == GRANTED  # after the decision: never evidence, never a conflict
+    inside = nynorsk.replace(b"2004-07-02 00:00", b"2020-06-01 12:00")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2020/nl-20200601-061.xml": inside})
+    assert _alike(replays) == (None, CONFLICT + "lti/2020/nl-20200601-061.xml")
     assert _all_orphan(replays)
+
+
+def test_an_undated_intro_naming_the_act_refuses(tmp_path: Path) -> None:
+    undated = _amender("lov/2019-01-01-1", "", _section("I", EVIDENCE_PART_I, "§ 1 oppheves."))
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2019/nl-20190101-001.xml": undated})
+    assert _alike(replays) == (None, CONFLICT + "lti/2019/nl-20190101-001.xml")
 
 
 @pytest.mark.parametrize(
@@ -211,60 +343,170 @@ def test_intros_that_disagree_refuse(tmp_path: Path) -> None:
     [
         ("lti/2020/nl-20200901-100.xml", True),
         ("lti/2020/nl-20200424-099.xml", True),
+        ("lti/2019/nl-20191220-100.xml", True),
         ("lti/2020/broken.xml", True),
-        ("lti/2019/nl-20190901-100.xml", False),
+        ("lti/2021/nl-20210105-001.xml", False),
+        ("lti/2020/sf-20200901-1000.xml", False),
     ],
-    ids=["in-window", "evidence-day", "undated", "before-evidence"],
+    ids=["in-window", "evidence-day", "enacted-before", "undated", "after-decision", "regulation"],
 )
-def test_an_unreadable_member_in_the_window_refuses(
+def test_an_unreadable_law_member_that_may_fall_in_the_window_refuses(
     tmp_path: Path, member: str, refused: bool
 ) -> None:
+    """A path's day only bounds the publication from below, so an unreadable law enacted any
+    day up to the decision may be published inside the window. A regulation retitles no act."""
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: b"<html><body>unreadable"})
-    expected = (
-        (None, EVIDENCE, BLOCKED + member) if refused else ("straffeprosessloven", EVIDENCE, None)
-    )
-    assert {_strpl_reading(e) for e in replays.values()} == {expected}
+    assert _alike(replays) == ((None, BLOCKED + member) if refused else GRANTED)
     assert _all_orphan(replays) is refused
 
 
+@pytest.mark.parametrize(
+    ("act", "intro"),
+    [
+        (
+            "lov/1999-07-16-66",
+            "I lov 16. juli 1999 nr. 66 om Schengen informasjonssystem (SIS) gjøres følgende "
+            "endringer:",
+        ),
+        (
+            "lov/1984-06-15-74",
+            "I lov 15. juni 1984 nr. 74 om internasjonal jernbanetransport (COTIF) gjøres "
+            "følgende endringer:",
+        ),
+        (
+            "lov/1997-06-19-82",
+            "I lov 19. juni 1997 nr. 82 om pass (passgebyr) gjøres følgende endringer:",
+        ),
+    ],
+    ids=["SIS", "COTIF", "passgebyr"],
+)
+def test_no_identity_without_an_approval(tmp_path: Path, act: str, intro: str) -> None:
+    """The grammar reads these parentheticals; only an owner approval grants an identity."""
+    law = _header("lov/2020-06-01-50", "Lov om endringer", "2020-06-01 12:00", (act, STRL))
+    law += _section("I", intro, "§ 1 oppheves.")
+    law += _section("II", "I lov 20. mai 2005 nr. 28 om straff gjøres følgende endringer:")
+    law += "</main></body></html>"
+    extra = {EVIDENCE: _evidence(), "lti/2020/nl-20200601-050.xml": law.encode()}
+    evidence = _replays(tmp_path, extra)[STRL]
+    assert intro_name(intro, act) is not None
+    assert [t.act for t in evidence.dated_titles] == [STRPL]
+    assert act not in _decision_titles(evidence)
+
+
 def test_a_list_only_source_is_refused(tmp_path: Path) -> None:
-    """lov/2020-12-04-135's shape: its part I intro gives no short title; the short title is
-    only in its "Endringer i følgende lover" list, which is never a title source."""
+    """lov/2020-12-04-135's shape: its part I intro gives no short title; the list's does not
+    count, so the approved member does not verify."""
     law = _amender(
-        "lov/2020-11-20-130", "2020-11-20 12:00", _section("I", PART_I, "§ 94 oppheves."),
+        "lov/2020-04-24-33", "2020-04-24 12:00", _section("I", PART_I, "§ 94 oppheves."),
         lead=EVIDENCE_LIST,
     )  # fmt: skip
-    replays = _replays(tmp_path, {"lti/2020/nl-20201120-130.xml": law})
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
+    replays = _replays(tmp_path, {EVIDENCE: law})
+    assert _alike(replays) == (None, NOT_NAMED)
     assert _all_orphan(replays)
 
 
-def test_barred_sources_give_no_identity(tmp_path: Path) -> None:
-    """The intro in a regulation, in gjeldende-lover, as a heading, or in a law whose header
-    does not list the act: none is evidence."""
-    regulation = _amender("forskrift/2020-04-24-600", "2020-04-24 12:00",
-                          _section("I", EVIDENCE_PART_I, "§ 216 a oppheves."))  # fmt: skip
-    heading = _amender(
+def _heading() -> bytes:
+    return _amender(
         "lov/2020-04-24-33", "2020-04-24 12:00",
         f'<section class="section"><h2>{EVIDENCE_PART_I}</h2>'
         '<article class="legalP">§ 216 a oppheves.</article></section>',
     )  # fmt: skip
-    unlisted = _evidence().replace(f"<li>{STRPL}</li>".encode(), b"")
-    for extra in (
-        {"lti/2020/sf-20200424-0600.xml": regulation},
-        {"nl/nl-20200424-033.xml": _evidence()},
-        {EVIDENCE: heading},
-        {EVIDENCE: unlisted},
-    ):
-        replays = _replays(tmp_path, extra)
-        assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
-        assert _all_orphan(replays)
+
+
+def _as_title() -> bytes:
+    return _amender(
+        "lov/2020-04-24-33", "2020-04-24 12:00",
+        f'<section class="section"><h2>I</h2><article class="legalP">{PART_I}</article>'
+        '<article class="legalP">§ 84 oppheves.</article>'
+        f'<article class="futuretitle">{EVIDENCE_PART_I}</article></section>',
+    )  # fmt: skip
+
+
+def _idle() -> bytes:
+    return _amender(
+        "lov/2020-04-24-33", "2020-04-24 12:00",
+        _section("I", PART_I, "§ 84 oppheves."), _section("II", EVIDENCE_PART_I),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("lti/2020/nl-20200424-033.xml", _heading()),
+        ("lti/2020/nl-20200424-033.xml", _as_title()),
+        ("lti/2020/nl-20200424-033.xml", _idle()),
+        (
+            "lti/2020/nl-20200424-033.xml",
+            _evidence().replace(f"<li>{STRPL}</li>".encode(), b""),
+        ),
+        (
+            "lti/2020/nl-20200424-033.xml",
+            _evidence().replace(b"lov/2020-04-24-33", b"forskrift/2020-04-24-600"),
+        ),
+        ("lti/2020/sf-20200424-0600.xml", _evidence()),
+        ("nl/nl-20200424-033.xml", _evidence()),
+    ],
+    ids=[
+        "heading",
+        "inserted-title",
+        "part-without-ops",
+        "header-unlisted",
+        "regulation-refid",
+        "regulation-path",
+        "gjeldende-lover",
+    ],
+)
+def test_an_approved_member_from_a_barred_source_does_not_verify(
+    tmp_path: Path, name: str, body: bytes
+) -> None:
+    approval = _approval(body, member=name)
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), name: body}, approved=(approval,))
+    assert _alike(replays) == (None, NOT_NAMED)
+
+
+def test_only_an_act_without_an_enacting_member_gets_a_dated_identity(tmp_path: Path) -> None:
+    """politiregisterloven's enacting member declares no short title: an approval for it (and
+    033's pinned part II intro naming it) never stands in for its enacting member."""
+    part_ii = (
+        "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og "
+        "påtalemyndigheten (politiregisterloven) skal § 50 nytt tredje ledd lyde:"
+    )
+    head = _header("lov/2020-04-24-33", "Lov om endringer", "2020-04-24 12:00", (STRPL, POLREG))
+    law = head + _section("I", EVIDENCE_PART_I, "§ 216 a oppheves.")
+    law += _section("II", part_ii, "Ny tekst.") + "</main></body></html>"
+    body = law.encode()
+    approved = (_approval(body), _approval(body, act=POLREG, name="politiregisterloven"))
+    untitled = _enacting(POLREG, "Lov om politiregistre")
+    replays = _replays(tmp_path, {EVIDENCE: body, ENACTING[POLREG][0]: untitled}, approved=approved)
+    assert {tuple(t.act for t in e.dated_titles) for e in replays.values()} == {(STRPL,)}
+    assert {POLREG in _decision_titles(e) for e in replays.values()} == {False}
+
+
+def test_a_dated_identity_never_overrides_a_static_title(tmp_path: Path) -> None:
+    evidence = _replays(tmp_path, {EVIDENCE: _evidence()})[STRL]
+    (record,) = evidence.dated_titles
+    other = DatedTitle.model_validate(
+        {
+            **record.model_dump(), "act": STRL, "clauses": [],
+            "approval": {**record.approval.model_dump(), "act": STRL, "name": "annetloven"},
+        }
+    )  # fmt: skip
+    assert reading(other, _target(evidence)).name == "annetloven"
+    assert titles_at(THREE, [other], _target(evidence)) == THREE
+
+
+def test_intro_names_needs_the_act_in_the_header() -> None:
+    listed = parse_document(_evidence(), EVIDENCE)
+    unlisted = parse_document(_evidence().replace(f"<li>{STRPL}</li>".encode(), b""), EVIDENCE)
+    assert [name for name, _ in intro_names(listed, STRPL)] == ["straffeprosessloven"]
+    assert intro_names(unlisted, STRPL) == []
 
 
 @pytest.mark.parametrize(
     ("text", "name"),
     [
         (EVIDENCE_PART_I, "straffeprosessloven"),
+        (NYNORSK_PART_II, "straffeprosesslova"),
         (
             "3. I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) "
             "skal § 118 første ledd første og nytt annet punktum lyde: Ny tekst (annetloven).",
@@ -277,6 +519,7 @@ def test_barred_sources_give_no_identity(tmp_path: Path) -> None:
         ),
         (PART_I, None),
         (EVIDENCE_LIST, None),
+        (f"Følgende endringer: {EVIDENCE_PART_I}", None),
         (
             "I lov 21. juni 2013 nr. 86 om endringer i straffeprosessloven mv. oppheves i del I om "
             "endringer i lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker "
@@ -284,104 +527,47 @@ def test_barred_sources_give_no_identity(tmp_path: Path) -> None:
             None,
         ),
         (EVIDENCE_PART_I.replace("nr. 25", "nr. 26"), None),
+        (EVIDENCE_PART_I.replace(" nr. 25", ""), None),
+        (EVIDENCE_PART_I.replace("gjøres", "og"), None),
+        (
+            "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) "
+            "gjøres følgende endringer i § 3 og i lov 13. august 1915 nr. 5 om domstolene:",
+            None,
+        ),
+        (
+            "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) "
+            "og i lov om domstolene gjøres følgende endringer:",
+            None,
+        ),
+        (
+            "I lov 22. mai 1981 nr. 25 om endringer i lov om folketrygd (folketrygdloven) gjøres "
+            "følgende endringer:",
+            None,
+        ),
         (
             "I lov 21. juni 2013 nr. 86 om endringer i lov 22. mai 1981 nr. 25 om rettergangsmåten "
             "i straffesaker (straffeprosessloven) gjøres følgende endringer:",
             None,
         ),
-        (EVIDENCE_PART_I.replace(" nr. 25", ""), None),
     ],
     ids=[
         "pinned-033",
+        "pinned-2004-nynorsk",
         "numbered-item",
         "capitalised",
         "no-short-title",
         "list",
+        "intro-mid-node",
         "another-act-first",
         "other-number",
         "no-number",
+        "no-verb",
+        "multi-act-tail",
+        "multi-act-before-verb",
+        "undated-act-in-title",
         "names-a-cited-act",
     ],
 )
 def test_intro_grammar(text: str, name: str | None) -> None:
     assert intro_name(text, STRPL) == name
-    assert intro_name(text, "lov/2013-06-21-86") is None  # the act it cites first has no name
-
-
-def test_evidence_published_after_the_decision_date_but_before_its_publication(
-    tmp_path: Path,
-) -> None:
-    """The decision is dated 2020-12-04 and published on the 10th: an intro of the 7th is
-    published after the decision was made, so it is never evidence for it."""
-    late = _decision(f"{STRPL_LIST} {REST}").replace(b"2020-12-04 15:30", b"2020-12-10 09:00")
-    replays = _replays(tmp_path, {EVIDENCE: _evidence("2020-12-07 12:00")}, late)
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
-
-
-def test_a_retitling_on_the_decision_day_refuses(tmp_path: Path) -> None:
-    retitle = _retitling_of_strpl(PART_I).replace(b"2020-06-19 12:30", b"2020-12-04 09:00")
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(), RETITLE: retitle})
-    assert {_strpl_reading(e) for e in replays.values()} == {(None, EVIDENCE, BLOCKED + RETITLE)}
-
-
-def test_the_latest_published_intro_is_the_evidence(tmp_path: Path) -> None:
-    """Publication decides which intro is the latest, never the member path."""
-    older = _evidence("2020-01-10 12:00").replace(b"lov/2020-04-24-33", b"lov/2020-12-31-900")
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2020/nl-20201231-900.xml": older})
-    assert {_strpl_reading(e) for e in replays.values()} == {
-        ("straffeprosessloven", EVIDENCE, None)
-    }
-
-
-def test_an_intro_outside_a_paragraph_or_without_operations_is_no_evidence(
-    tmp_path: Path,
-) -> None:
-    """The act's ops sit under part I's short-title-less intro. The full intro as an inserted
-    title (``futuretitle``), or in a part with no operation on the act, identifies nothing."""
-    as_title = _amender(
-        "lov/2020-04-24-33", "2020-04-24 12:00",
-        f'<section class="section"><h2>I</h2><article class="legalP">{PART_I}</article>'
-        f'<article class="legalP">§ 84 oppheves.</article>'
-        f'<article class="futuretitle">{EVIDENCE_PART_I}</article></section>',
-    )  # fmt: skip
-    idle = _amender(
-        "lov/2020-04-24-33", "2020-04-24 12:00",
-        _section("I", PART_I, "§ 84 oppheves."), _section("II", EVIDENCE_PART_I),
-    )  # fmt: skip
-    for law in (as_title, idle):
-        replays = _replays(tmp_path, {EVIDENCE: law})
-        assert {_strpl_reading(e) for e in replays.values()} == {(None, None, NO_EVIDENCE)}
-
-
-def test_intro_names_needs_the_act_in_the_header() -> None:
-    listed = parse_document(_evidence(), EVIDENCE)
-    unlisted = parse_document(_evidence().replace(f"<li>{STRPL}</li>".encode(), b""), EVIDENCE)
-    assert [name for name, _ in intro_names(listed, STRPL)] == ["straffeprosessloven"]
-    assert intro_names(unlisted, STRPL) == []
-
-
-def test_only_an_act_without_an_enacting_member_gets_a_dated_identity(tmp_path: Path) -> None:
-    """politiregisterloven's enacting member declares no short title: a later intro naming it
-    (lti/2020/nl-20200424-033 part II, pinned) never stands in for it."""
-    part_ii = (
-        "I lov 28. mai 2010 nr. 16 om behandling av opplysninger i politiet og "
-        "påtalemyndigheten (politiregisterloven) skal § 50 nytt tredje ledd lyde:"
-    )
-    head = _header("lov/2020-04-24-33", "Lov om endringer", "2020-04-24 12:00", (STRPL, POLREG))
-    law = head + _section("I", EVIDENCE_PART_I, "§ 216 a oppheves.")
-    law += _section("II", part_ii, "Ny tekst.") + "</main></body></html>"
-    untitled = _enacting(POLREG, "Lov om politiregistre")
-    replays = _replays(tmp_path, {EVIDENCE: law.encode(), ENACTING[POLREG][0]: untitled})
-    assert {tuple(t.act for t in e.dated_titles) for e in replays.values()} == {(STRPL,)}
-    assert {POLREG in _decision_titles(e) for e in replays.values()} == {False}
-
-
-def test_a_dated_identity_never_overrides_a_static_title(tmp_path: Path) -> None:
-    evidence = _replays(tmp_path, {})["lov/2005-05-20-28"]
-    (decision,) = [d for d in evidence.decisions if d.member == DECISION]
-    clause = IdentityClause(
-        member=EVIDENCE, member_sha256="0", archive="a", archive_sha256="0",
-        published=datetime(2020, 4, 24, 12), name="annetloven", clause_sha256="0",
-    )  # fmt: skip
-    dated = [DatedTitle(act="lov/2005-05-20-28", clauses=(clause,))]
-    assert titles_at(THREE, dated, decision) == THREE
+    assert intro_name(text, "lov/2013-06-21-86") is None

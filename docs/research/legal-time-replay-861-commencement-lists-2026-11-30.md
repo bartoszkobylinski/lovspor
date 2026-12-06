@@ -97,27 +97,45 @@ Limitation: these four sentences only, each only in its own member with that mem
 
 Measured on the pins (main `d9560a0e` against the R1 branch, same harness): 15 acts gain a title and none loses one. Operation timings, section verdicts and act-level problems are unchanged in every replayed act. straffeloven is now titled, but FOR-2020-12-04-2592 stays unread (0 + 0, 29 part III operations unresolved): straffeprosessloven (1981) still has no pinned enacting member, and an act-named list reads only when every act the law amends is titled.
 
-**Owner ruling R2 (2026-12-05, #1134), conditional GO: a narrow exception to rule 4.** "An authoritative Lovtidend amending-law introduction that expressly identifies the amended act by date, number and parenthesised short title may establish that identity at its publication date." This is the only exception to rule 4's "the title comes from the act's own enacting member, never from what another law cites". It is identity only. It gives no date of legal effectiveness, no historical provision text and no pre-2001 baseline. It applies only to an act the static map leaves untitled for want of a pinned enacting member (`no pinned Lovtidend enacting member`). The static map stays independent of the decision's date (`titles.py`). The exception is a separate date-scoped model, `dated_titles.py`, read for each decision:
+**Owner ruling R2, revised (2026-12-06, #1134): one approved identity, from an explicit allowlist.** On 2026-12-05 the owner gave a conditional GO: "An authoritative Lovtidend amending-law introduction that expressly identifies the amended act by date, number and parenthesised short title may establish that identity at its publication date." On 2026-12-06 the owner ruled NO-GO for a general rule and GO for a strictly bounded revision:
 
-- **Evidence.** The latest intro published before the decision's day counts, in the form "I lov <date> nr. <n> om <title> (<short>) gjøres/skal/blir/vert …:". The decision's day is the earlier of its refid's date and its publication day. An intro published on that same day never counts, because the order within the day is unknown. Members before 2010 carry midnight as their time. The intro must sit in a pinned Lovtidend law (`lti/…/nl-…`), never a regulation and never gjeldende-lover. That law's header must list the act as changed, and the reader must attribute that part's operations to the act. Before its short title, the intro may cite no other act. The intro is never the "Endringer i følgende lover" list, a heading or a note.
-- **Refusals (fail closed).** The act stays untitled for that decision when:
-  - no intro qualifies;
-  - any two intros published before the decision's day give different short titles. This covers every pinned intro up to the decision, not only the window. On the pins, ten acts have such intros. The pairs include what look like renames (kredittilsynsloven and finanstilsynsloven, firmaloven and foretaksnavneloven). They also include a nynorsk form, spelling variants and a likely misprint (straffeprosesslova, produktkontrollloven, finansiseringsvirksomhetsloven). This classification is a reading of the names only and has not been verified. The rule treats every pair alike;
-  - any pinned law published from the evidence's day through the decision's day retitles the act under rule A (`retitle.retitled_acts`, which includes unattributed retitlings), the evidence's own law included;
-  - any pinned member in that window is unreadable, or is undated and so could fall in it.
-- **D6.** Every input is the pinned archives, and the reading is a function of the act and the decision alone, so every replayed act reads one decision alike.
-- **Evidence for the candidate (2026-12-01 pins).**
-  - The candidate member is `lti/2020/nl-20200424-033.xml` in `lovtidend-avd1-2001-2025.tar.bz2` (archive sha256 `1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1`), member sha256 `d01dc248b83d44dd77b2e7bd5b5624114c52a49be84c1bb3835c0e50af4688b3`. Its dateOfPublication is 2020-04-24 12:00 and its refid is lov/2020-04-24-33.
-  - Its part I is "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) gjøres følgende endringer:".
-  - Its header lists lov/1981-05-22-25 as changed. The reader attributes all 5 part I operations to lov/1981-05-22-25.
-  - The decision is `lti/2020/sf-20201204-2592.xml`, sha256 `b80b94cf6d310a288a22e703b88a2bd65bad8df1352eab0159c73435238bf383`, published 2020-12-04 14:20.
-  - The index holds 1,090 members dated 2020-04-24 to 2020-12-04: 107 laws and 983 regulations. No member is unreadable and none is undated.
-  - Of the 107 laws, 12 carry the retitle flag. Rule A attributes a retitling of lov/1981-05-22-25 to none of them.
-  - Four laws list the act and amend it: 033, 2020-06-12-65, 2020-06-19-84 and 2020-12-04-135. Of the four, only 033's intro gives a short title.
-  - **The candidate still fails closed.** Before 2020-12-04 the pins hold 24 qualifying intros for lov/1981-05-22-25. Twenty-three say "(straffeprosessloven)". One, part II of the nynorsk `lti/2004/nl-20040702-061.xml` (sha256 `11a42cf8b5b2e16835a3975ec8b475b914a5258218824248a7025fa48eab2f68`, 2004-07-02), says "(straffeprosesslova)". The conflict refusal therefore applies, and straffeprosessloven gets no identity at FOR-2020-12-04-2592. Whether a nynorsk form of the same short title is one identity is an open owner question. The code does not decide it.
-- **What it does not do.** It does not title straffeloven, which a pinned amender's title-touching sentences still untitle (R1 is a separate ruling). On its own, it therefore does not read FOR-2020-12-04-2592. It never uses #1143's 1981 identity record or its continuity claim.
+> Approved identity evidence only: act: lov/1981-05-22-25; member: lti/2020/nl-20200424-033.xml; SHA256: d01dc248b83d44dd77b2e7bd5b5624114c52a49be84c1bb3835c0e50af4688b3; published: 2020-04-24; target decision: forskrift/2020-12-04-2592; short title: straffeprosessloven. Implement an explicit evidence allowlist, including the exact source and target decision. No automatic grants to other acts, evidence members or decisions.
 
-Code: `dated_titles.py` (grammar `intro_name`, `reading`, `titles_at`), `archive.py` (`dated_titles`), `commencement.py` (`resolve_timings` binds each decision with `titles_at`), `run.py` (the report's `dated_titles` and `dated_readings`). Tests: `tests/unit/test_legaltime_1134_dated_identity.py`.
+> NYNORSK RULING: Do not introduce a general -lova/-loven normalization or an alias exception. The older 2004 "straffeprosesslova" occurrence must remain visible in the audit but is not necessary to establish identity at the December 2020 decision. A verified contemporary primary source from April 2020 may establish the title at that point without proving title continuity back to 2004. Verify continuity only from the approved evidence publication to the target decision. Any conflicting or ambiguous retitling within that window refuses the identity. Do not silently discard contradictory evidence from the approved interval. Preserve source provenance and explicit refusal reasons.
+
+This is the only exception to rule 4's "the title comes from the act's own enacting member, never from what another law cites". It is identity only: no date of legal effectiveness, no historical provision text and no pre-2001 baseline. The static map (`titles.py`) is unchanged and does not depend on the decision's date.
+
+The allowlist, `dated_titles.APPROVED`, holds the one entry. The entry applies only while its act has no pinned enacting member (`no pinned Lovtidend enacting member`). For a decision it grants the short title only when all of the following hold:
+
+- **Verification.**
+  - The member is in the pinned archives with exactly that sha256, carries a publication time, and was published on 2020-04-24.
+  - Its own intro, read by `intro_name`, still gives the act that short title and no other.
+  - `intro_name` requires the full form "I lov <date> nr. <n> om <title> (<short>) gjøres/skal/blir/vert …:" at the start of a paragraph or ledd node, in a part whose operations the reader attributes to the act, in a pinned Lovtidend law whose header lists the act.
+  - No second act may be named in the same intro ("lov", "loven" and "lova" are refused in the title and in the tail).
+  - The source is never the "Endringer i følgende lover" list, a heading, an inserted title, a regulation, gjeldende-lover or a note.
+- **Target.** The decision's refid is `forskrift/2020-12-04-2592`. Every other decision, before or after it, is refused, so no identity is retroactive. The evidence must be published before the decision's day, which is the earlier of the refid's date and the publication day. A same-day intro never counts.
+- **Window, from 2020-04-24 through the decision's day.** The identity is refused when either of these holds:
+  - a pinned intro in the window gives the act another short title, or a pinned intro naming the act carries no date;
+  - a pinned law in the window retitles the act under rule A (`retitle.retitled_acts`, which includes unattributed retitlings), or a pinned law member that is unreadable may be published in it. A path's day only bounds publication from below.
+
+  Each refusal names its members.
+- **Audit.** The report lists the approval, the verification, every pinned intro naming the act (2004 included) and every blocker under `dated_titles`. It lists the reading for every decision, refusals with their reasons, under `dated_readings`.
+- **D6.** Every input is the pinned archives, and the reading depends on the act and the decision alone, so every replayed act reads the target alike.
+
+Evidence (2026-12-01 pins):
+- **The approved member.** `lti/2020/nl-20200424-033.xml` in `lovtidend-avd1-2001-2025.tar.bz2`, archive sha256 `1cacb4bf41a154099992d993eb88e01dd7d8a2a36933020fcb4f8ea6c45aa6d1`, published 2020-04-24 12:00.
+  - Part I: "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosessloven) gjøres følgende endringer:".
+  - The header lists lov/1981-05-22-25, and the reader attributes all 5 part I operations to it.
+- **The decision.** `lti/2020/sf-20201204-2592.xml`, sha256 `b80b94cf6d310a288a22e703b88a2bd65bad8df1352eab0159c73435238bf383`, published 2020-12-04 14:20.
+- **The window.** The index holds 1,090 members dated 2020-04-24 to 2020-12-04: 107 laws and 983 regulations. None is unreadable and none is undated.
+  - Twelve laws carry the retitle flag, and rule A attributes a retitling of the act to none of them.
+  - Of the four laws that list and amend the act (033, 2020-06-12-65, 2020-06-19-84, 2020-12-04-135), only 033's intro gives a short title.
+- **The 2004 intro.** "(straffeprosesslova)", from `lti/2004/nl-20040702-061.xml` part II (sha256 `11a42cf8b5b2e16835a3975ec8b475b914a5258218824248a7025fa48eab2f68`), is listed in the audit. It lies outside the window and refuses nothing.
+
+Limitations:
+- A retitling is dated by its publication, never by its entry into force. One published before 2020-04-24 that took effect later is not in the window.
+- #1143's 1981 record and its continuity claim are not used.
+Code: `dated_titles.py` (`APPROVED`, `intro_name`, `verified`, `reading`, `titles_at`), `archive.py` (`dated_titles`), `commencement.py` (`resolve_timings` binds each decision with `titles_at`), `run.py` (the report's `dated_titles` and `dated_readings`). Tests: `tests/unit/test_legaltime_1134_dated_identity.py`.
 
 Code: `scopes.py` (`_act_named_list`, `bind_names`, `short_title`, `Scope.act_name`), `commencement.py` (`Decisions.short_titles`, `_Decision.bind`), `titles.py` and `archive.py` (`short_titles`: every amended act's title from its pinned Lovtidend enacting member, with member and archive digests, #1134), `run.py` (`decisions_for` passes them all; the report's `short_titles` records them). Tests: `tests/unit/test_legaltime_861_act_named_lists.py`, with the verbatim sentences of `sf-20201204-2592` and instructions of `nl-20201204-135`.
 

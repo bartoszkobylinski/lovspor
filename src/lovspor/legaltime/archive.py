@@ -19,13 +19,16 @@ from lovspor.errors import ExtractionError
 from lovspor.extraction.tarball import iter_tarball_xml
 from lovspor.legaltime.commencement import is_decision_for
 from lovspor.legaltime.dated_titles import (
+    APPROVED,
     RETITLES,
     UNREADABLE,
+    ApprovedIdentity,
     Blocker,
     DatedTitle,
     IdentityClause,
     intro_names,
     member_day,
+    verified,
 )
 from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
@@ -250,8 +253,14 @@ def _read_evidence(
     return amenders, decisions, base[baseline[1]]
 
 
-def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Evidence:
-    """Everything the archives hold about ``act``: its text, its amenders, their decisions."""
+def collect(
+    act: str,
+    archives: list[Path],
+    cache_dir: Path | None = None,
+    approved: tuple[ApprovedIdentity, ...] = APPROVED,
+) -> Evidence:
+    """Everything the archives hold about ``act``: its text, its amenders, their decisions.
+    ``approved`` is the R2 evidence allowlist, the owner's ``APPROVED`` unless a test gives one."""
     indexed: Indexed = [(path, index_archive(path, cache_dir)) for path in archives]
     baseline = _baseline(indexed, act)
     amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
@@ -263,7 +272,7 @@ def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Ev
         act=act, archives=tuple(i for _, i in indexed), baseline=enacting,
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
-        titles=titles, dated_titles=dated_titles(indexed, titles, retitled),
+        titles=titles, dated_titles=dated_titles(indexed, titles, retitled, approved),
     )  # fmt: skip
 
 
@@ -281,25 +290,43 @@ def short_titles(
 
 
 def dated_titles(
-    indexed: Indexed, titles: Iterable[ShortTitle], retitled: dict[str, list[str]]
+    indexed: Indexed,
+    titles: Iterable[ShortTitle],
+    retitled: dict[str, list[str]],
+    approved: Iterable[ApprovedIdentity] = APPROVED,
 ) -> tuple[DatedTitle, ...]:
-    """#1134 R2: for each act without a pinned enacting member, every pinned amending-law intro
-    naming it by date, number and short title, and every pinned law that may retitle it."""
-    acts = sorted(t.act for t in titles if t.refusal == NO_MEMBER)
-    clauses = _identity_clauses(indexed, set(acts))
-    stamps = {m.name: m.published_at for _, i in indexed for m in i.members}
+    """#1134 R2: each owner-approved identity of an act without a pinned enacting member, with
+    its verification, every pinned intro naming the act and every pinned law that may retitle it."""
+    untitled = {t.act for t in titles if t.refusal == NO_MEMBER}
+    entries = [a for a in approved if a.act in untitled]
+    clauses = _identity_clauses(indexed, {a.act for a in entries})
+    pinned = {m.name: (m.sha256, m.published_at) for _, i in indexed for m in i.members}
     unreadable = [
         Blocker(member=name, day=member_day(name), reason=UNREADABLE)
-        for _, index in indexed for name in index.skipped
+        for _, index in indexed for name in index.skipped if "/sf-" not in name
     ]  # fmt: skip
     return tuple(
-        DatedTitle(
-            act=act,
-            clauses=tuple(clauses.get(act, [])),
-            blockers=(*_retitle_blockers(stamps, retitled.get(act, [])), *unreadable),
+        _dated(
+            a,
+            clauses.get(a.act, []),
+            pinned,
+            [*_retitle_blockers(pinned, retitled.get(a.act, [])), *unreadable],
         )
-        for act in acts
+        for a in sorted(entries, key=lambda a: (a.act, a.decision, a.member))
     )
+
+
+def _dated(
+    approval: ApprovedIdentity,
+    clauses: list[IdentityClause],
+    pinned: dict[str, tuple[str, str | None]],
+    blockers: list[Blocker],
+) -> DatedTitle:
+    evidence, check = verified(approval, pinned.get(approval.member), clauses)
+    return DatedTitle(
+        act=approval.act, approval=approval, evidence=evidence, check=check,
+        clauses=tuple(clauses), blockers=tuple(blockers),
+    )  # fmt: skip
 
 
 def _identity_clauses(indexed: Indexed, acts: set[str]) -> dict[str, list[IdentityClause]]:
@@ -320,9 +347,7 @@ def _cites(record: MemberRecord, acts: set[str]) -> bool:
 
 
 def _clauses_of(document: Document, act: str, index: ArchiveIndex) -> list[IdentityClause]:
-    published = document.header.published_at
-    if published is None:
-        return []  # an undated intro can never be shown to precede a decision
+    published = document.header.published_at  # None stays: an undated intro refuses, never drops
     return [
         IdentityClause(
             member=document.member,
@@ -337,10 +362,12 @@ def _clauses_of(document: Document, act: str, index: ArchiveIndex) -> list[Ident
     ]
 
 
-def _retitle_blockers(stamps: dict[str, str | None], members: list[str]) -> list[Blocker]:
+def _retitle_blockers(
+    pinned: dict[str, tuple[str, str | None]], members: list[str]
+) -> list[Blocker]:
     """Each law that retitles the act, dated by its publication; undated when it carries none."""
     return [
-        Blocker(member=name, day=_stamp_day(stamps.get(name)), reason=RETITLES)
+        Blocker(member=name, day=_stamp_day(pinned.get(name, ("", None))[1]), reason=RETITLES)
         for name in sorted(members)
     ]
 
