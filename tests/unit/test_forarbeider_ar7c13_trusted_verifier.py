@@ -19,6 +19,7 @@ import os
 import stat
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -192,6 +193,42 @@ def test_another_owner_is_not_trusted(tmp_path: Path) -> None:
     executable, above = tree(tmp_path)
 
     assert not trusted_executable(executable, above, owner=os.geteuid() + 1)
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+def test_a_directory_owned_by_someone_else_is_not_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int
+) -> None:
+    executable, above = tree(tmp_path)
+    original_lstat = Path.lstat
+
+    def lstat(path: Path) -> Any:
+        status = original_lstat(path)
+        if path == above[depth]:
+            return SimpleNamespace(st_mode=status.st_mode, st_uid=os.geteuid() + 1)
+        return status
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    assert not trusted_executable(executable, above, owner=os.geteuid())
+
+
+def test_untrusted_ancestor_prevents_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    program = ssh_signature.TRUSTED_SSH_KEYGEN
+    original_lstat = Path.lstat
+
+    def lstat(path: Path) -> Any:
+        if path == program.parent:
+            raise OSError("cannot inspect ancestor")
+        return original_lstat(path)
+
+    def run(*args: object, **kwargs: object) -> None:
+        pytest.fail("an untrusted verifier must not run")
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(subprocess, "run", run)
+    check = SshVerification(b"", b"", "owner", POLICY_NAMESPACE, SIGNED_AT)
+
+    assert ssh_verify(check, MESSAGE, b"signature") is None
 
 
 def test_a_missing_executable_is_not_trusted(tmp_path: Path) -> None:
