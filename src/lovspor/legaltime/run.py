@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-16"  # #1134 R2: date-scoped identity from amending intros
+REPLAY_VERSION = "legaltime-replay-17"  # #1134 R2: the approved dated identity (R1 was 16)
 
 
 def _stamp(value: datetime | None) -> str | None:

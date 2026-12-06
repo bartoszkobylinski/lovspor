@@ -129,7 +129,7 @@ def test_a_dated_intro_identifies_the_act_alike_in_every_replay(tmp_path: Path) 
     assert vold == {"lov/2001-04-20-13 §1": ("dated", date(2020, 12, 4), "")}
     assert polreg == {"lov/2010-05-28-16 §12": ("dated", date(2020, 12, 4), "")}
     report = run.build_report(replays["lov/2005-05-20-28"], [date(2021, 1, 1)], None, [])
-    assert report["replay_version"] == "legaltime-replay-16"
+    assert report["replay_version"] == "legaltime-replay-17"
     assert [(r["act"], r["name"]) for r in report["dated_readings"]] == [
         (STRPL, "straffeprosessloven")
     ]
