@@ -20,8 +20,12 @@ on:
   # the head SHA, so the PR stayed BLOCKED until closed and reopened.
   # ready_for_review: a draft runs fast-ci only (tiered CI, owner decision
   # 2026-11-11); marking it ready runs this workflow on the head SHA.
+  # edited: a base change (a retarget, a stacked PR whose base merged) changes
+  # the merge the checks stand for, so the suite runs again on it; any other
+  # edit (title, body) runs nothing (the jobs' `if`, below). The independent
+  # test author asked for this on #1158.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
@@ -29,7 +33,10 @@ permissions:
 jobs:
   test-shard:
     name: test shard (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -140,10 +147,14 @@ jobs:
     needs: test-shard
     # Runs whatever the shards did, so a failed or skipped shard makes this
     # check red instead of skipped (a ruleset counts a skipped check as passed).
-    # The draft condition is test-shard's: on a draft both are skipped.
+    # The draft and edit conditions are test-shard's: on a draft, or an edit
+    # that leaves the base alone, both are skipped (unexpanded, so no required
+    # context is touched; docs/ci-performance.md §9).
     if: >-
       !cancelled() &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.draft == false &&
+        (github.event.action != 'edited' || github.event.changes.base != null)))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

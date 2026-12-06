@@ -417,11 +417,14 @@ At no logged moment were the three `test (3.x)` contexts satisfied on a SHA befo
 gates passed. A draft cannot be merged at all, and its required test contexts are missing, not
 skipped. Merging is possible only after a `ready_for_review` or non-draft run passes.
 
-**Residual risk, pre-existing and unchanged by #1158: retarget.** A base change fires
-`edited`, which no workflow listens to (#572). The head SHA keeps checks computed against the
-old base's merge. That was already true of the serial matrix. A fix would rerun Test on
-`edited` only when `changes.base` is set. It needs a deliberate change to
-`test_test_workflow_never_assumes_the_base_is_main`, so it is left to its own PR.
+**Retarget: closed in #1158 after the independent test author's round.** A base change fires
+`edited`, which no workflow listened to (#572), so a retargeted PR kept checks computed against
+the old base's merge. That was already true of the serial matrix. The Codex round on #1158
+blocked on exactly this, with `test_retargeting_a_pr_runs_the_required_test_checks`.
+`test.yml` now also listens to `edited`. Both jobs run when `github.event.changes.base` is set,
+so the suite runs again on the new merge, and stay skipped (unexpanded, touching no required
+context) on any other edit. `test_test_workflow_never_assumes_the_base_is_main` now forbids
+conditions keyed on the base's name or ref, which was its purpose, instead of the word "base".
 
 ## 10. Throughput under the concurrent-job limit
 
@@ -492,3 +495,17 @@ The same 723 tests had identical outcomes in all four runs.
 
 The remaining 88 git calls per test are checkpoint and witness reads of the code under test.
 Cutting them would change what those tests exercise, so they stay.
+
+
+## 15. #1158 on its own ready run
+
+Marked ready 2026-12-06 16:45 UTC (head caa969c8, `main` merged in server-side):
+- `test (3.12)`, `test (3.13)`, `test (3.14)` were green **13.6 min** after the
+  `ready_for_review` run was created, for 116 runner-minutes. The baseline median was 64.7 min
+  and 156 runner-minutes for Test alone. All shards passed, the gates proved completeness, and
+  coverage held at ≥ 90 on 3.12.
+- fast-ci ran the whole unit suite (24.5 min), as it must on a `.github/` change.
+- The independent test author's round (`codex-author` 1 min, `codex-tests` 16.7 min) ran
+  25 999 passed tests and **blocked** on one new test, which demanded that a retarget rerun the
+  required checks. That was a real gap, pre-existing and recorded in §9 as residual. It is fixed
+  on the same branch (§9), and the author's test is kept as written.

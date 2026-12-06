@@ -31,6 +31,14 @@ def _step(job: str, prefix: str) -> dict[str, Any]:
     return next(s for s in _jobs()[job]["steps"] if s.get("name", "").startswith(prefix))
 
 
+def test_retargeting_a_pr_runs_the_required_test_checks() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # PyYAML's YAML 1.1 loader parses the GitHub Actions key "on" as True.
+    pull_request = workflow[True]["pull_request"]
+
+    assert pull_request is None or "edited" in pull_request.get("types", [])
+
+
 class TestShardPlan:
     def test_every_gated_interpreter_has_exactly_its_declared_shards(self) -> None:
         shards = _shard_entries()
@@ -74,7 +82,7 @@ class TestGateFailsClosed:
         condition = " ".join(jobs["test"]["if"].split())
 
         assert condition.startswith("!cancelled() &&")
-        assert jobs["test-shard"]["if"] in condition
+        assert " ".join(jobs["test-shard"]["if"].split()) in condition
         assert jobs["test"]["needs"] == "test-shard"
 
     def test_the_gate_requires_the_shard_jobs_success_and_the_evidence_check(self) -> None:
@@ -98,3 +106,19 @@ class TestGateFailsClosed:
 
         assert run.index('git rev-parse HEAD > "$OUT/sha.txt"') < run.index("uv run pytest")
         assert run.index("uv run pytest") < run.index('echo passed > "$OUT/passed"')
+
+
+class TestRetarget:
+    """A base change reruns the suite; any other edit runs nothing (#1158, Codex round 1)."""
+
+    CHANGED_BASE = "(github.event.action != 'edited' || github.event.changes.base != null)"
+
+    def test_both_jobs_run_on_a_base_change_and_skip_other_edits(self) -> None:
+        for job in ("test-shard", "test"):
+            assert self.CHANGED_BASE in " ".join(_jobs()[job]["if"].split()), job
+
+    def test_edited_is_a_trigger_beside_the_defaults_and_ready(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        types = set(workflow[True]["pull_request"]["types"])
+
+        assert types >= {"opened", "synchronize", "reopened", "ready_for_review", "edited"}
