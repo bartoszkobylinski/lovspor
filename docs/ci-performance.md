@@ -509,3 +509,28 @@ Marked ready 2026-12-06 16:45 UTC (head caa969c8, `main` merged in server-side):
   25 999 passed tests and **blocked** on one new test, which demanded that a retarget rerun the
   required checks. That was a real gap, pre-existing and recorded in §9 as residual. It is fixed
   on the same branch (§9), and the author's test is kept as written.
+## 12. D10 as implemented: measured on history
+
+The committed `unit_scope.py` and `unit_targets.py`, replayed on the same history as §8. Each
+historical head's tree was rebuilt and the actual functions were called, not a simulation of
+them.
+
+| | `main` before D10 (v1) | D10 |
+|---|---|---|
+| 150 merged PRs sent to the whole unit suite | 61 (41%) | 31 (21%) |
+| unit test-minutes fast-ci runs, mean / median | 46.0% / 19.8% | 39.0% / 24.6% |
+| Test + fast-ci failures (506 events): selected / whole suite / always run | 90 / 367 / 33 | 200 / 260 / 33 |
+| missed failures | 16 | 13 |
+| of those, caused by the PR's own change | 1 (`test_quality_ratchets`, c5229dc4) | **0** |
+
+The 13 events D10 does not select fall into four groups:
+- the git auto-maintenance race (#1155),
+- the SIGPIPE fake, already fixed (#977),
+- the midnight date in the sync test (#1157),
+- the 3.14 `fromisoformat` defect, which no diff caused.
+
+The median rises because every narrow scope now carries the 65 always-run files (~7
+test-minutes on a 4-core runner, ~2 min under `-n auto`). That is the price of the one real miss.
+Most of D10's remaining whole-suite runs are `.github/` changes (the #1158 review rule) and
+`pyproject.toml`. The local deep gate gets D10's narrower fallbacks without the always-run list,
+which matters on the M1.
