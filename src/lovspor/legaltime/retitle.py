@@ -17,6 +17,10 @@ is classified on its own:
 - everything else fails closed and untitles every act the law changes plus every act its clause
   cites that resolves.
 
+Owner ruling R1 (2026-12-05) exempts exactly four pinned sentences, each in its own member with
+that member's sha256 and at its own node (``retitle_ruled``): heading changes the templates do
+not read. Nothing else is exempted by it.
+
 The index flag (``titles.RETITLE``) stays broad. This only narrows what a flagged member
 retitles and is read afresh on every replay, so the cached flag never depends on it.
 """
@@ -28,6 +32,7 @@ from lovspor.legaltime import attribution
 from lovspor.legaltime import retitle_templates as templates
 from lovspor.legaltime.document import Document, Node
 from lovspor.legaltime.instructions import Operation, _Reader
+from lovspor.legaltime.retitle_ruled import ruled_nodes
 from lovspor.legaltime.text import ACT_CITATION, act_refid
 from lovspor.legaltime.titles import RETITLE
 
@@ -146,13 +151,13 @@ def retitled_acts(document: Document) -> set[str]:
     operations = reader.run().operations
     changes = document.header.changes_to_documents
     every = set(changes) | {o.act for o in operations if o.act}
-    by_node = _by_node(operations)
+    by_node, ruled = _by_node(operations), ruled_nodes(document)
     found: set[str] = set()
     for number, part in enumerate(document.parts):
         tag, nodes = f"{number}:{part.label}", list(part.nodes)
         roles = _roles(reader.read.get(tag, {}), nodes)
         for index, node in enumerate(nodes):
-            if RETITLE.search(node.text):
+            if RETITLE.search(node.text) and (number, index) not in ruled:
                 seen = _seen(nodes, index, roles.get(index), by_node.get((tag, index), []))
                 listed = seen.listed or (tag, index) in reader.listed
                 found |= _untitled(seen._replace(listed=listed, changes=changes), every)
