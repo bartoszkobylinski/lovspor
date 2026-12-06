@@ -49,6 +49,10 @@ dependencies = [
     # (Sprint 12 item 3); we verify them against its JWKS in workos_auth.py. The
     # [crypto] extra pulls cryptography, which PyJWT needs for RS256.
     "pyjwt[crypto]>=2.15.0",
+    # The runner's runner-identity signer (AR7c-12, forarbeider.github_runner_signer)
+    # signs its Ed25519 SSHSIG in-process. Already installed through pyjwt[crypto];
+    # declared because we import it directly. Floor: the version locked and tested.
+    "cryptography>=50.0.0",
     # anyio.to_thread offloads the blocking JWKS/JWT verification off the event
     # loop. Already a transitive mcp dep; declared because we import it directly.
     "anyio>=4.0.0",
