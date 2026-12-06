@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Split the test suite across CI jobs by file, and prove the jobs ran all of it.
+
+One hosted runner has four cores. The full suite under coverage took ~60 min
+on one of them and ~20 min under xdist on all four, so the merge gate splits it
+across several runners (docs/ci-performance.md). A split is only a speed-up if
+nothing falls between the shards, so this program does two things:
+
+``plan``     reads ``pytest --collect-only -q`` output for the whole suite,
+             weighs each test file by its seconds in an earlier junit report
+             (a file with no recorded time weighs the median), and assigns
+             files to shards heaviest-first onto the lightest shard. Whole
+             files, so a module fixture is built once per shard, not once per
+             test. A stale weight only unbalances the shards; it never drops a
+             test.
+``verify``   reads the same collection and every shard's junit report and fails
+             unless each collected test ran exactly once and nothing else ran.
+             This is the fail-closed half: a file left out of every shard, a
+             shard that collected less than it was given, or a file run twice
+             is a red check, not a quietly smaller suite.
+``weights``  turns junit reports into the per-file seconds ``plan`` reads.
+
+Usage::
+
+    pytest --collect-only -q > collected.txt
+    suite_shards.py plan --collected collected.txt --weights w.json --shards 4 --out plan/
+    pytest $(cat plan/shard-1.txt) --junitxml=junit-1.xml        # one per shard
+    suite_shards.py verify --collected collected.txt junit-*.xml
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import statistics
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Iterable
+from pathlib import Path
+
+_SUMMARY = re.compile(r"\b(\d+) tests? collected\b")
+
+
+class ShardError(Exception):
+    """The suite cannot be split or checked without risking a silent gap."""
+
+
+def collected_ids(output: str) -> list[str]:
+    """The node ids in ``pytest --collect-only -q`` output; refuses an errored or empty one."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if lines and re.search(r"\berrors?\b", lines[-1]):
+        raise ShardError(f"the collection reported an error: {lines[-1]}")
+    ids = [line for line in lines if "::" in line]
+    if not ids:
+        raise ShardError("no test was collected")
+    summary = _SUMMARY.search(lines[-1])
+    if summary is None or int(summary.group(1)) != len(ids):
+        raise ShardError(f"{len(ids)} node ids against the summary {lines[-1]!r}")
+    return ids
+
+
+def files_of(ids: Iterable[str]) -> list[str]:
+    """The test files of ``ids``, each once, in first-seen order."""
+    return list(dict.fromkeys(nodeid.split("::", 1)[0] for nodeid in ids))
+
+
+def junit_address(nodeid: str) -> tuple[str, str]:
+    """(classname, name) as pytest's junitxml writes them (``mangle_test_address``)."""
+    path, bracket, params = nodeid.partition("[")
+    names = path.split("::")
+    names[0] = re.sub(r"\.py$", "", names[0].replace("/", "."))
+    names[-1] += bracket + params
+    return ".".join(names[:-1]), names[-1]
+
+
+def weigh(files: Iterable[str], known: dict[str, float]) -> dict[str, float]:
+    """Each file's recorded seconds, or the median of the recorded ones when it has none."""
+    fallback = statistics.median(known.values()) if known else 1.0
+    return {name: known.get(name, fallback) for name in files}
+
+
+def plan(weights: dict[str, float], shards: int) -> list[list[str]]:
+    """Files heaviest-first onto the lightest shard; ties break on name and shard index."""
+    if shards < 1:
+        raise ShardError(f"cannot split into {shards} shards")
+    loads = [0.0] * shards
+    out: list[list[str]] = [[] for _ in range(shards)]
+    for name in sorted(weights, key=lambda key: (-weights[key], key)):
+        lightest = min(range(shards), key=lambda index: (loads[index], index))
+        out[lightest].append(name)
+        loads[lightest] += weights[name]
+    return out
+
+
+def _cases(report: Path) -> list[tuple[str, str, float]]:
+    try:
+        root = ET.parse(report).getroot()  # noqa: S314 - pytest-written file on the runner
+    except (ET.ParseError, OSError) as exc:
+        raise ShardError(f"cannot read junit report {report}: {exc}") from exc
+    return [
+        (case.get("classname", ""), case.get("name", ""), float(case.get("time") or 0))
+        for case in root.iter("testcase")
+    ]
+
+
+def junit_weights(reports: Iterable[Path], files: list[str]) -> dict[str, float]:
+    """Seconds per test file, summed over every case the reports hold."""
+    module_of = {junit_address(f"{name}::x")[0]: name for name in files}
+    totals: dict[str, float] = {}
+    for report in reports:
+        for classname, _, seconds in _cases(report):
+            parts = classname.split(".")
+            prefixes = (".".join(parts[:cut]) for cut in range(len(parts), 0, -1))
+            owner = next((module_of[p] for p in prefixes if p in module_of), None)
+            if owner is not None:
+                totals[owner] = round(totals.get(owner, 0.0) + seconds, 6)
+    return totals
+
+
+def verify(ids: list[str], reports: Iterable[Path]) -> list[str]:
+    """Every collected test ran exactly once and nothing else ran; else what did not."""
+    expected = [junit_address(nodeid) for nodeid in ids]
+    ran = Counter((cls, name) for report in reports for cls, name, _ in _cases(report))
+    problems = []
+    for address in expected:
+        count = ran.pop(address, 0)
+        if count != 1:
+            label = f"{address[0]}::{address[1]}"
+            problems.append(f"not run: {label}" if count == 0 else f"ran {count} times: {label}")
+    problems += [f"not collected: {cls}::{name}" for cls, name in sorted(ran)]
+    return problems
+
+
+def _read_ids(path: Path) -> list[str]:
+    return collected_ids(path.read_text(encoding="utf-8"))
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    ids = _read_ids(args.collected)
+    known = json.loads(args.weights.read_text(encoding="utf-8")) if args.weights.is_file() else {}
+    shards = plan(weigh(files_of(ids), known), args.shards)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for index, names in enumerate(shards, start=1):
+        text = "".join(f"{name}\n" for name in names)
+        (args.out / f"shard-{index}.txt").write_text(text, encoding="utf-8")
+    print(f"{len(ids)} tests in {len(files_of(ids))} files over {args.shards} shards")
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    ids = _read_ids(args.collected)
+    problems = verify(ids, args.reports)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"FAIL: {len(problems)} problem(s) between the collection and the shards")
+        return 1
+    print(f"{len(ids)} collected tests ran exactly once across {len(args.reports)} report(s)")
+    return 0
+
+
+def _cmd_weights(args: argparse.Namespace) -> int:
+    files = files_of(_read_ids(args.collected))
+    weights = dict(sorted(junit_weights(args.reports, files).items()))
+    args.out.write_text(json.dumps(weights, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("plan", "verify", "weights"):
+        command = sub.add_parser(name)
+        command.add_argument("--collected", type=Path, required=True)
+        if name == "plan":
+            command.add_argument("--weights", type=Path, required=True)
+            command.add_argument("--shards", type=int, required=True)
+        if name in ("plan", "weights"):
+            command.add_argument("--out", type=Path, required=True)
+        if name in ("verify", "weights"):
+            command.add_argument("reports", type=Path, nargs="+")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    commands = {"plan": _cmd_plan, "verify": _cmd_verify, "weights": _cmd_weights}
+    try:
+        return commands[args.command](args)
+    except ShardError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
