@@ -163,7 +163,12 @@ jobs:
             echo "::error::scripts/ci/unit_targets.py is missing"
             exit 1
           fi
-          mapfile -t targets < <(uv run python scripts/ci/unit_targets.py)
+          # Through a file, never `< <(...)`: a process substitution's exit status
+          # is invisible to `set -e`, so a crashed selector would read as "no unit
+          # test reaches this change" and pass. Here a selector failure fails the step.
+          targets_file="$RUNNER_TEMP/unit-targets.txt"
+          uv run python scripts/ci/unit_targets.py > "$targets_file"
+          mapfile -t targets < "$targets_file"
           if [ "${#targets[@]}" -eq 0 ]; then
             echo "No unit test reaches this change; test (3.x) runs the whole suite."
             exit 0
