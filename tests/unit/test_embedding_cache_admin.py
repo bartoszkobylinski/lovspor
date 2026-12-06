@@ -198,7 +198,8 @@ def test_cli_status_prints_counts_only(
 def test_cli_invalidate_and_prune_run(
     store: LocalEntryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.put(_doc("a"))
+    """The CLI measures age on the wall clock, so the entry must be fresh by it (#1160)."""
+    store.put(_doc("a", created_at=datetime.now(UTC)))
     monkeypatch.setenv(CACHE_DIR_VARIABLE, str(store.root))
     runner = CliRunner()
     pruned = runner.invoke(app, ["ops", "embedding-cache", "prune"])
