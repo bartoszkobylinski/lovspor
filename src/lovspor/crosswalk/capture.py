@@ -24,7 +24,9 @@ import httpx
 
 from lovspor.crosswalk.besl_o import besl_o_candidates, besl_o_listing_keys
 from lovspor.crosswalk.cache import (
+    CURRENT_MEMBER_SELECTION,
     MANIFEST,
+    MEMBER_SELECTION,
     Entry,
     Manifest,
     cited_decisions,
@@ -256,7 +258,13 @@ def _new_manifest(cache: Path, law_ids: list[str], lovverk_commit: str) -> Manif
         raise CrosswalkError(f"{cache} already holds a capture; use a new directory")
     new_cache(cache).mkdir(parents=True, exist_ok=True)
     scope = {"law_ids": law_ids, "lovverk_commit": lovverk_commit}
-    return {"started_at": _now(), "scope": scope, "lovdata": [], "stortinget": []}
+    return {
+        "started_at": _now(),
+        "scope": scope,
+        MEMBER_SELECTION: CURRENT_MEMBER_SELECTION,
+        "lovdata": [],
+        "stortinget": [],
+    }
 
 
 def _besl_o(manifest: Manifest) -> bool:

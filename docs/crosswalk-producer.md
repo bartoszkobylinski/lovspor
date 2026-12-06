@@ -81,6 +81,9 @@ now; pass `--cache` outside the checkout.
   - Records every refusal as that refusal.
   - Stores each object once under its digest.
   - regjeringen.no is never fetched while R4 is open.
+  - Records `lovtidend_member_selection` in the capture manifest: the version of
+    the rule that chose which archive members were read (see "Archive member
+    selection").
 - **Build** (`lovspor.crosswalk.build`):
   - Reads the scope (law ids, Lovverk commit) the capture recorded. A capture
     made before scopes were recorded (the 2026-11-02 study cache) is refused
@@ -276,6 +279,40 @@ Earlier versions are superseded:
   and `besl-o-discovery-4` (above) superseded that version in turn.
 - `besl-o-discovery-3` did not hash the version of the Innst. O. parser, so a
   changed reading of the header could keep the same identity (E18.25 review, F1).
+
+## Archive member selection (#1093)
+
+`read_lovtidend_members` decides which members of a Lovtidend avd. I archive are
+read for an act: those whose path names the act (`nl-` or `sf-`), minus any whose
+readable `legacyID` names another kind of document (#1059). A member naming
+another `LOV-` id, a member without a `legacyID` and a member that is not
+well-formed XML stay candidates, and several candidates are kept, never chosen
+between. `LOVTIDEND_MEMBER_SELECTION_VERSION` (`lovspor.legislative_chain`)
+names this rule; `lovtidend-member-selection-1` is the rule since #1059.
+`tests/unit/test_lovtidend_member_selection_version.py` pins the members each
+version keeps, so a change to the selector fails until the version is bumped
+and a new pinned selection is added.
+
+A new capture (`capture`, with or without `--besl-o`) writes the version as the
+top-level `lovtidend_member_selection` of `capture-manifest.json`. The selection
+also decides what a capture fetches from Stortinget, because the saker listings
+and cases follow the decisions the selected members cite.
+
+A capture written before the field existed is read as `unknown`
+(`lovspor.crosswalk.cache.member_selection`). It is never given the current
+version and its manifest is never rewritten; its bytes, and every digest that
+pins them, stay as they are.
+
+The limits of what this says:
+
+- The selection version names which documents were read. `CHAIN_PARSER_VERSION`
+  (`lovtidend-identity-1`) names how a kept document's header identity is
+  parsed, and is what evidence carries. Neither stands in for the other.
+- The field is a record, not a replay: the code keeps only the current rule, so
+  a capture recorded under an older version cannot be re-read under that version.
+- `build` and `check` read the capture under the current rule whatever the
+  manifest records, and neither writes the version into a crosswalk file, its
+  schema or a manifest.
 
 ## Besl. O. research build (E18, lovspor-notebook ADR-0030)
 
