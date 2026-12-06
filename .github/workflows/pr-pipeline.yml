@@ -38,6 +38,9 @@ jobs:
       UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The unit-test scope is the diff from the merge base (unit_targets.py).
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -144,10 +147,28 @@ jobs:
             --subjects "$RUNNER_TEMP/pin-subjects.txt"
 
       - name: Unit tests
-        # -n auto (pytest-xdist): ~20 000 tests ran serially for ~22 min. The
-        # suite was checked parallel-safe before this was enabled: the same
-        # pass/skip/xfail counts under xdist as serially (docs/agentic-ci.md).
-        run: uv run pytest tests/unit/ -n auto
+        # The unit tests the change can reach, by the deep gate's rules
+        # (scripts/ci/unit_targets.py): the whole unit suite on a shared-
+        # infrastructure change, otherwise the files that import or name what
+        # changed. The full suite on every interpreter is `test (3.x)` in
+        # test.yml, required to merge; running it here as well repeated ~20 min
+        # of the same 3.12 tests on every push (docs/ci-performance.md).
+        # -n auto (pytest-xdist): a full-scope run is ~26 000 tests.
+        env:
+          PRE_COMMIT_FROM_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PRE_COMMIT_TO_REF: HEAD
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/unit_targets.py ]; then :; else
+            echo "::error::scripts/ci/unit_targets.py is missing"
+            exit 1
+          fi
+          mapfile -t targets < <(uv run python scripts/ci/unit_targets.py)
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "No unit test reaches this change; test (3.x) runs the whole suite."
+            exit 0
+          fi
+          uv run pytest "${targets[@]}" -n auto
 
   # Owner decision 2026-11-21 (#986): a pull request made only of tests does not
   # start the independent test author. The author writes tests for the code a
