@@ -19,6 +19,7 @@ import pytest
 from lovspor.legaltime import retitle
 from lovspor.legaltime.document import Document, Node, Part, parse_document
 from lovspor.legaltime.instructions import interpret
+from lovspor.legaltime.retitle_ruled import ruled_nodes
 from tests.unit.test_legaltime_1134_amended_act_titles import STRL, _header
 
 STADNAMN_AMENDER = "lov/2005-06-10-53"
@@ -226,6 +227,20 @@ def test_both_ruled_sentences_of_one_member_are_exempt_together() -> None:
     header = first.header.model_copy(update={"changes_to_documents": changes})
     both = first.model_copy(update={"parts": (*first.parts[:-1], part), "header": header})
     assert retitle.retitled_acts(both) == set()
+
+
+@pytest.mark.parametrize("changed", [GJERDESKJON, SKJON], ids=_ids)
+def test_each_2013_ruling_is_checked_independently(changed: Pinned) -> None:
+    """Changing either sentence leaves only the other exact sentence exempt."""
+    first, second = _member(GJERDESKJON), _member(SKJON)
+    nodes = list(first.parts[GJERDESKJON.part].nodes)
+    nodes.extend([_BLANK] * (SKJON.node + 1 - len(nodes)))
+    nodes[SKJON.node] = second.parts[SKJON.part].nodes[SKJON.node]
+    nodes[changed.node] = nodes[changed.node].model_copy(update={"text": changed.sentence + "!"})
+    part = first.parts[GJERDESKJON.part].model_copy(update={"nodes": tuple(nodes)})
+    document = first.model_copy(update={"parts": (*first.parts[:-1], part)})
+    remaining = SKJON if changed == GJERDESKJON else GJERDESKJON
+    assert ruled_nodes(document) == {(remaining.part, remaining.node)}
 
 
 def test_an_own_title_at_a_ruled_node_number_in_another_part_still_untitles() -> None:
