@@ -150,10 +150,12 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
+        # shards and coverage must match test-shard's entries for the same version
+        # (pinned by tests/unit/test_test_workflow_shards.py).
         include:
-          - {python-version: "3.12", shards: 4}
-          - {python-version: "3.13", shards: 3}
-          - {python-version: "3.14", shards: 3}
+          - {python-version: "3.12", shards: 4, coverage: true}
+          - {python-version: "3.13", shards: 3, coverage: false}
+          - {python-version: "3.14", shards: 3, coverage: false}
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -182,9 +184,17 @@ jobs:
         # unreadable is a failure.
         env:
           COUNT: ${{ matrix.shards }}
-          COVERAGE: ${{ matrix.python-version == '3.12' && '--require-coverage' || '' }}
+          COVERAGE: ${{ matrix.coverage && '--require-coverage' || '' }}
+          # The shard jobs' own verdict in this attempt. A shard re-run that fails
+          # before it writes anything leaves an earlier attempt's evidence in
+          # place; the evidence would pass while the shard is red.
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
         run: |
           set -euo pipefail
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::test-shard jobs ended '$SHARDS_RESULT', not success"
+            exit 1
+          fi
           if [ -x scripts/ci/suite_shards.py ]; then :; else
             echo "::error::scripts/ci/suite_shards.py is missing; the shards cannot be checked"
             exit 1
@@ -194,7 +204,7 @@ jobs:
             --count "$COUNT" --sha "$sha" $COVERAGE
 
       - name: Coverage threshold
-        if: matrix.python-version == '3.12'
+        if: matrix.coverage
         run: |
           set -euo pipefail
           uv run coverage combine --keep "$RUNNER_TEMP"/shards/*/.coverage.shard-*

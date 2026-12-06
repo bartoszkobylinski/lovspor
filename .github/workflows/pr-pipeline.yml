@@ -9,9 +9,11 @@ on:
     # starts the independent test author (the `author_lane` condition below),
     # unless the pull request changes nothing outside tests/ (`diff-scope`).
     types: [opened, synchronize, reopened, ready_for_review]
-  # Post-merge check: fast-ci on every commit that lands on main catches the
-  # combined breakage of two PRs that were each green alone. Only fast-ci and
-  # nothing else runs on this event; every other job is gated on pull_request.
+  # Post-merge check. On every commit that lands on main, test.yml runs the whole
+  # suite on every interpreter, which catches the combined breakage of two PRs
+  # that were each green alone; fast-ci here runs lint, types and the merge's
+  # unit scope. Only fast-ci and nothing else of this workflow runs on this
+  # event; every other job is gated on pull_request.
   push:
     branches: [main]
 
@@ -1248,6 +1250,9 @@ jobs:
     # pushed: the synchronize run for that push reaches its own verdict. Not
     # made on a draft, which gets fast-ci only, nor on the push-to-main check.
     # Mutation is not a claim READY makes any more (nightly-mutation.yml).
+    # Nor is the whole suite: fast-ci runs the diff's unit scope, and the full
+    # suite on every interpreter is test.yml's `test (3.x)`, which the ruleset
+    # requires to merge (docs/ci-performance.md).
     if: >-
       !cancelled() &&
       github.event_name == 'pull_request' &&

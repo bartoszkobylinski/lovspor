@@ -82,6 +82,28 @@ class TestCollected:
         with pytest.raises(suite_shards.ShardError, match="summary"):
             suite_shards.collected_ids(output)
 
+    def test_warning_and_summary_lines_after_the_ids_are_not_ids(self) -> None:
+        """pytest prints the ids, a blank line, then any warnings summary (which can name a
+        test id or mention "::") and the count line; only the first block is the collection."""
+        output = "\n".join(
+            [
+                "tests/unit/test_a.py::test_1",
+                "tests/unit/test_b.py::test_2",
+                "",
+                "=============================== warnings summary ===============================",
+                "tests/unit/test_a.py::test_1",
+                "  .venv/lib/python3.12/site-packages/lib.py:12: DeprecationWarning: use Foo::bar",
+                "",
+                "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+                "2 tests collected in 0.30s",
+            ]
+        )
+
+        assert suite_shards.collected_ids(output) == [
+            "tests/unit/test_a.py::test_1",
+            "tests/unit/test_b.py::test_2",
+        ]
+
     def test_nothing_collected_refuses_the_plan(self) -> None:
         with pytest.raises(suite_shards.ShardError, match="no test"):
             suite_shards.collected_ids("no tests ran in 0.01s")

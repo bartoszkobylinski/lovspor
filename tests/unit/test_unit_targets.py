@@ -32,6 +32,30 @@ def test_a_scope_becomes_the_paths_pytest_is_given(scope: Scope, targets: list[s
     assert unit_targets.targets(scope) == targets
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/brand-new.yml",
+        ".github/workflows/test.yml",
+        ".github/test-shard-weights.json",
+    ],
+)
+def test_a_ci_configuration_change_widens_a_narrow_scope_to_the_whole_suite(path: str) -> None:
+    widened = unit_targets.ci_scope([path, "src/lovspor/x.py"], FILES_SCOPE)
+
+    assert widened.full == f"{path} is CI configuration"
+    assert unit_targets.targets(widened) == ["tests/unit/"]
+
+
+@pytest.mark.parametrize("scope", [FILES_SCOPE, NO_SCOPE])
+def test_a_diff_outside_ci_configuration_keeps_its_scope(scope: Scope) -> None:
+    assert unit_targets.ci_scope(["src/lovspor/x.py", "docs/a.md", "github/x"], scope) == scope
+
+
+def test_an_unknown_diff_keeps_whatever_the_deep_gate_decided() -> None:
+    assert unit_targets.ci_scope(None, FULL_SCOPE) == FULL_SCOPE
+
+
 def test_the_full_suite_is_named_when_asked_for() -> None:
     env = {**os.environ, "VERIFY_DEEP_FULL": "1"}
 

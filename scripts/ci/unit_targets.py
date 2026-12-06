@@ -6,8 +6,8 @@ every interpreter, with coverage on 3.12, is `test (3.x)`'s job, and that check
 is required to merge. So fast-ci runs what the change can reach, chosen by the
 deep gate's own rules (scripts/quality/unit_scope.py): the whole unit suite on
 a shared-infrastructure change, an unparsable source, a Python change no test
-reaches, or a diff git cannot list; otherwise the test files that import, or
-name, what changed.
+reaches, a diff git cannot list, or any change under ``.github/``; otherwise the
+test files that import, or name, what changed.
 
 Reads the diff from ``PRE_COMMIT_FROM_REF`` to ``PRE_COMMIT_TO_REF`` (the
 names the deep gate already reads). Prints one path per line for pytest, and
@@ -39,8 +39,27 @@ def targets(scope: Scope) -> list[str]:
     return [FULL] if scope.full is not None else list(scope.tests)
 
 
+CI_CONFIG = ".github/"
+
+
+def ci_scope(changed: list[str] | None, scope: Scope) -> Scope:
+    """``scope``, widened to the whole unit suite when the diff touches CI configuration.
+
+    Workflow files and CI data are judged by tests that find them by glob (the add-only
+    contract over every workflow, the workflow pins), which the name-based mapping cannot
+    see; a new workflow file would otherwise select nothing (review of #1158).
+    """
+    hits = [path for path in changed or [] if path.startswith(CI_CONFIG)]
+    if scope.full is not None or not hits:
+        return scope
+    return Scope(
+        full=f"{hits[0]} is CI configuration", tests=(), changed=scope.changed, python_changed=True
+    )
+
+
 def main() -> int:
-    scope = unit_scope.scope_for_push(ROOT, os.environ)
+    changed = unit_scope.changed_paths(ROOT, os.environ)
+    scope = ci_scope(changed, unit_scope.scope_for_push(ROOT, os.environ))
     print(scope_line(scope), file=sys.stderr)
     for path in targets(scope):
         print(path)

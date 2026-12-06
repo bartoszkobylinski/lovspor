@@ -57,13 +57,24 @@ def collected_ids(output: str) -> list[str]:
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     if lines and re.search(r"\berrors?\b", lines[-1]):
         raise ShardError(f"the collection reported an error: {lines[-1]}")
-    ids = [line for line in lines if "::" in line]
+    ids = list(_leading_block(output))
     if not ids:
         raise ShardError("no test was collected")
     summary = _SUMMARY.search(lines[-1])
     if summary is None or int(summary.group(1)) != len(ids):
         raise ShardError(f"{len(ids)} node ids against the summary {lines[-1]!r}")
     return ids
+
+
+def _leading_block(output: str) -> Iterable[str]:
+    """The node-id lines: everything before the first blank line or ``====`` header, after
+    which pytest prints warnings summaries that can repeat ids or mention "::"."""
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("="):
+            return
+        if "::" in line:
+            yield line
 
 
 def files_of(ids: Iterable[str]) -> list[str]:
