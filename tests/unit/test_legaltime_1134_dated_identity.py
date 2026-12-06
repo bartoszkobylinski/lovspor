@@ -28,7 +28,8 @@ from lovspor.legaltime.archive import Evidence, collect
 from lovspor.legaltime.dated_titles import (
     APPROVED,
     BLOCKED,
-    CONFLICT,
+    CONTRADICTED,
+    NO_DECISION_DATE,
     NOT_BEFORE,
     NOT_NAMED,
     NOT_PINNED,
@@ -76,7 +77,7 @@ NYNORSK_PART_II = (
     "følgjande endringar:"
 )
 EVIDENCE = "lti/2020/nl-20200424-033.xml"
-RETITLE = "lti/2020/nl-20200619-084.xml"
+RETITLE = "lti/2020/nl-20200619-999.xml"  # synthetic: no pinned member has this path
 TARGET = "forskrift/2020-12-04-2592"
 NAMED = {**THREE, STRPL: "straffeprosessloven"}
 
@@ -107,7 +108,7 @@ def _retitling_of_strpl(intro: str, published: str = "2020-06-19 12:30") -> byte
         '<article class="defaultP">Lovens tittel skal lyde:</article>'
         '<article class="defaultP"><i>Lov om noe annet (annetloven)</i></article></section>'
     )
-    return _amender("lov/2020-06-19-84", published, title)
+    return _amender("lov/2020-06-19-999", published, title)
 
 
 def _replays(
@@ -323,19 +324,35 @@ def test_the_2004_nynorsk_intro_stays_visible_and_outside_the_window(tmp_path: P
         ("lti/2004/nl-20040702-061.xml", "straffeprosesslova"),
         (EVIDENCE, "straffeprosessloven"),
     }
+    assert {(c.member, c.name) for c in record.contradictions} == {
+        ("lti/2004/nl-20040702-061.xml", "straffeprosesslova")
+    }  # audited with its provenance, outside the window
     later = nynorsk.replace(b"2004-07-02 00:00", b"2021-02-01 12:00")
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2021/nl-20210201-061.xml": later})
     assert _alike(replays) == GRANTED  # after the decision: never evidence, never a conflict
     inside = nynorsk.replace(b"2004-07-02 00:00", b"2020-06-01 12:00")
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2020/nl-20200601-061.xml": inside})
-    assert _alike(replays) == (None, CONFLICT + "lti/2020/nl-20200601-061.xml")
+    assert _alike(replays) == (None, CONTRADICTED + "lti/2020/nl-20200601-061.xml")
     assert _all_orphan(replays)
 
 
-def test_an_undated_intro_naming_the_act_refuses(tmp_path: Path) -> None:
-    undated = _amender("lov/2019-01-01-1", "", _section("I", EVIDENCE_PART_I, "§ 1 oppheves."))
-    replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2019/nl-20190101-001.xml": undated})
-    assert _alike(replays) == (None, CONFLICT + "lti/2019/nl-20190101-001.xml")
+@pytest.mark.parametrize(
+    ("intro", "lead", "refused"),
+    [
+        (NYNORSK_PART_II, "", True),
+        (PART_I, EVIDENCE_LIST.replace("(Straffeprosessloven)", "(Straffeprosesslova)"), True),
+        (EVIDENCE_PART_I, "", False),
+    ],
+    ids=["other-name-intro", "other-name-list", "same-name"],
+)
+def test_an_undated_law_citing_another_name_refuses(
+    tmp_path: Path, intro: str, lead: str, refused: bool
+) -> None:
+    """An undated law may stand anywhere, so another name in it refuses; the same name does not."""
+    member = "lti/2019/nl-20190101-001.xml"
+    undated = _amender("lov/2019-01-01-1", "", _section("I", intro, "§ 1 oppheves."), lead=lead)
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: undated})
+    assert _alike(replays) == ((None, CONTRADICTED + member) if refused else GRANTED)
 
 
 @pytest.mark.parametrize(
@@ -549,6 +566,10 @@ def test_intro_names_needs_the_act_in_the_header() -> None:
             "i straffesaker (straffeprosessloven) gjøres følgende endringer:",
             None,
         ),
+        (
+            EVIDENCE_PART_I.replace(" om rettergangsmåten", " for rettergangsmåten"),
+            "straffeprosessloven",
+        ),
     ],
     ids=[
         "pinned-033",
@@ -566,8 +587,160 @@ def test_intro_names_needs_the_act_in_the_header() -> None:
         "multi-act-before-verb",
         "undated-act-in-title",
         "names-a-cited-act",
+        "for-form",
     ],
 )
 def test_intro_grammar(text: str, name: str | None) -> None:
     assert intro_name(text, STRPL) == name
     assert intro_name(text, "lov/2013-06-21-86") is None
+
+
+WINDOWED = "lti/2020/nl-20200601-070.xml"
+LOVA_LIST = EVIDENCE_LIST.replace("(Straffeprosessloven)", "(Straffeprosesslova)")
+LOVA_INTRO = EVIDENCE_PART_I.replace("(straffeprosessloven)", "(straffeprosesslova)")
+
+
+def _windowed_law(*parts: str, lead: str = "", acts: tuple[str, ...] = (STRPL,)) -> bytes:
+    head = _header("lov/2020-06-01-70", "Lov om endringer", "2020-06-01 12:00", acts)
+    listed = f'<article class="defaultP">{lead}</article>' if lead else ""
+    return (head + listed + "".join(parts) + "</main></body></html>").encode()
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        _windowed_law(_section("I", PART_I, "§ 1 oppheves."), lead=LOVA_LIST),
+        _windowed_law(
+            _section(
+                "I",
+                LOVA_INTRO.replace(" gjøres", " og i lov om domstolene gjøres"),
+                "§ 1 oppheves.",
+            )
+        ),
+        _windowed_law(_section("I", f"Følgende endringer: {LOVA_INTRO}", "§ 1 oppheves.")),
+        _windowed_law(
+            f'<section class="section"><h2>{LOVA_INTRO}</h2>'
+            '<article class="legalP">§ 1 oppheves.</article></section>'
+        ),
+        _windowed_law(
+            _section(
+                "I",
+                "I lov 22. mai 1981 nr. 25 om endringer i lov om rettergang (rettergangsloven) "
+                "gjøres følgende endringer:",
+                "§ 1 oppheves.",
+            )
+        ),
+        _windowed_law(_section("I", LOVA_INTRO, "§ 1 oppheves."), acts=("lov/1915-08-13-5",)),
+    ],
+    ids=["list", "multi-act-intro", "non-opening-intro", "heading", "lov-om-title", "header-omits"],
+)
+def test_another_name_anywhere_in_the_window_refuses(tmp_path: Path, law: bytes) -> None:
+    """A pinned law published in the window that cites lov/1981-05-22-25 by date and number with
+    another parenthesised name refuses, whatever the shape; it never grants. No -lova folding."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == (None, CONTRADICTED + WINDOWED)
+    (record,) = replays[STRL].dated_titles
+    assert {(c.member, c.published is not None) for c in record.contradictions} == {
+        (WINDOWED, True)
+    }
+    assert _all_orphan(replays)
+
+
+@pytest.mark.parametrize(
+    ("published", "lead"),
+    [
+        ("2020-06-01 12:00", EVIDENCE_LIST),
+        ("2019-06-01 12:00", LOVA_LIST),
+        ("2021-02-01 12:00", LOVA_LIST),
+        (
+            "2020-06-01 12:00",
+            "Endringer i følgende lover: Lov 22. mai 1981 nr. 25 om rettergangsmåten i "
+            "straffesaker. Lov 28. mai 2010 nr. 16 om behandling av opplysninger "
+            "(politiregisterloven).",
+        ),
+    ],
+    ids=["same-name-other-case", "before-the-evidence", "after-the-decision", "next-act-s-name"],
+)
+def test_a_citation_that_does_not_contradict_does_not_refuse(
+    tmp_path: Path, published: str, lead: str
+) -> None:
+    """lov/2020-12-04-135's list prints "(Straffeprosessloven)": case is not a contradiction.
+    Outside the window nothing refuses, and another act's name is never read as this act's."""
+    law = _windowed_law(_section("I", PART_I, "§ 1 oppheves."), lead=lead)
+    law = law.replace(b"2020-06-01 12:00", published.encode())
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == GRANTED
+
+
+@pytest.mark.parametrize(
+    ("published", "member"),
+    [
+        ("2020-04-24 15:00", "lti/2020/nl-20200424-050.xml"),
+        ("2020-12-04 09:00", "lti/2020/nl-20201204-050.xml"),
+    ],
+    ids=["evidence-day", "decision-day"],
+)
+def test_a_conflicting_intro_on_a_window_boundary_refuses(
+    tmp_path: Path, published: str, member: str
+) -> None:
+    other = _amender("lov/2020-01-01-50", published, _section("I", LOVA_INTRO, "§ 1 oppheves."))
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: other})
+    assert _alike(replays) == (None, CONTRADICTED + member)
+
+
+def test_an_approved_member_giving_two_names_does_not_verify(tmp_path: Path) -> None:
+    body = _amender(
+        "lov/2020-04-24-33", "2020-04-24 12:00",
+        _section("I", EVIDENCE_PART_I, "§ 216 a oppheves."),
+        _section("II", NYNORSK_PART_II, "§ 217 oppheves."),
+    )  # fmt: skip
+    replays = _replays(tmp_path, {EVIDENCE: body})
+    assert _alike(replays) == (None, NOT_NAMED)
+
+
+def test_the_target_without_a_publication_date_is_dated_by_its_refid(tmp_path: Path) -> None:
+    unpublished = _decision(f"{STRPL_LIST} {REST}").replace(b"2020-12-04 15:30", b"")
+    replays = _replays(tmp_path, {EVIDENCE: _evidence()}, decision=unpublished)
+    assert _target(replays[STRL]).header.published_at is None
+    assert _alike(replays) == GRANTED
+
+
+def test_a_target_without_any_date_refuses(tmp_path: Path) -> None:
+    """An approval whose target refid carries no date, and a decision with no publication."""
+    undated = (
+        _decision(f"{STRPL_LIST} {REST}")
+        .replace(b"2020-12-04 15:30", b"")
+        .replace(b"forskrift/2020-12-04-2592", b"forskrift/udatert")
+    )
+    body = _evidence()
+    approval = _approval(body, decision="forskrift/udatert")
+    replays = _replays(tmp_path, {EVIDENCE: body}, decision=undated, approved=(approval,))
+    assert _alike(replays) == (None, NO_DECISION_DATE)
+
+
+def test_only_laws_in_the_window_or_listing_the_act_are_read_for_other_names(
+    tmp_path: Path,
+) -> None:
+    """A 2019 law that cites the act by another name but does not list it is neither read nor
+    audited; one that lists it is audited and, outside the window, refuses nothing."""
+    unlisted = _windowed_law(_section("I", LOVA_INTRO, "§ 1 oppheves."), acts=("lov/1915-08-13-5",))
+    listed = _windowed_law(_section("I", LOVA_INTRO, "§ 1 oppheves."))
+    extra = {
+        EVIDENCE: _evidence(),
+        "lti/2019/nl-20190601-070.xml": unlisted.replace(b"2020-06-01 12:00", b"2019-06-01 12:00"),
+        "lti/2019/nl-20190601-071.xml": listed.replace(b"2020-06-01 12:00", b"2019-06-01 12:00"),
+    }
+    replays = _replays(tmp_path, extra)
+    assert _alike(replays) == GRANTED
+    (record,) = replays[STRL].dated_titles
+    assert [c.member for c in record.contradictions] == ["lti/2019/nl-20190601-071.xml"]
+
+
+def test_an_undated_law_that_does_not_list_the_act_is_read_too(tmp_path: Path) -> None:
+    """An undated law may fall in the window, so it is read whatever its header lists."""
+    member = "lti/2019/nl-20190101-002.xml"
+    law = _windowed_law(_section("I", LOVA_INTRO, "§ 1 oppheves."), acts=("lov/1915-08-13-5",))
+    law = law.replace(b'<dd class="dateOfPublication">2020-06-01 12:00</dd>', b"")
+    assert b"dateOfPublication" not in law
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: law})
+    assert _alike(replays) == (None, CONTRADICTED + member)

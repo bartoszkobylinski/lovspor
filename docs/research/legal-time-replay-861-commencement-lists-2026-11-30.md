@@ -115,11 +115,11 @@ The allowlist, `dated_titles.APPROVED`, holds the one entry. The entry applies o
   - The source is never the "Endringer i følgende lover" list, a heading, an inserted title, a regulation, gjeldende-lover or a note.
 - **Target.** The decision's refid is `forskrift/2020-12-04-2592`. Every other decision, before or after it, is refused, so no identity is retroactive. The evidence must be published before the decision's day, which is the earlier of the refid's date and the publication day. A same-day intro never counts.
 - **Window, from 2020-04-24 through the decision's day.** The identity is refused when either of these holds:
-  - a pinned intro in the window gives the act another short title, or a pinned intro naming the act carries no date;
+  - a pinned law in the window cites the act by date and number with another parenthesised name, wherever the citation stands: any intro (multi-act, not opening its node, a "lov om …" title), an "Endringer i følgende lover" list, a heading, or a law whose header omits the act. An undated law doing so also refuses, because it may lie in the window. Case is folded, so "(Straffeprosessloven)" matches the approved name; nothing else is folded. Such a citation can only refuse, never grant;
   - a pinned law in the window retitles the act under rule A (`retitle.retitled_acts`, which includes unattributed retitlings), or a pinned law member that is unreadable may be published in it. A path's day only bounds publication from below.
 
   Each refusal names its members.
-- **Audit.** The report lists the approval, the verification, every pinned intro naming the act (2004 included) and every blocker under `dated_titles`. It lists the reading for every decision, refusals with their reasons, under `dated_readings`.
+- **Audit.** Under `dated_titles` the report lists the approval, the verification, every pinned intro naming the act (2004 included), every other name a read law cites it by, with member and digest (the 2004 nynorsk one included), and every blocker. It lists the reading for every decision, refusals with their reasons, under `dated_readings`.
 - **D6.** Every input is the pinned archives, and the reading depends on the act and the decision alone, so every replayed act reads the target alike.
 
 Evidence (2026-12-01 pins):

@@ -24,10 +24,13 @@ from lovspor.legaltime.dated_titles import (
     UNREADABLE,
     ApprovedIdentity,
     Blocker,
+    Citation,
     DatedTitle,
     IdentityClause,
+    cited_names,
     intro_names,
     member_day,
+    target_day,
     verified,
 )
 from lovspor.legaltime.document import Document, Frozen, parse_document
@@ -299,7 +302,7 @@ def dated_titles(
     its verification, every pinned intro naming the act and every pinned law that may retitle it."""
     untitled = {t.act for t in titles if t.refusal == NO_MEMBER}
     entries = [a for a in approved if a.act in untitled]
-    clauses = _identity_clauses(indexed, {a.act for a in entries})
+    clauses, cited = _identity_reads(indexed, entries)
     pinned = {m.name: (m.sha256, m.published_at) for _, i in indexed for m in i.members}
     unreadable = [
         Blocker(member=name, day=member_day(name), reason=UNREADABLE)
@@ -308,7 +311,7 @@ def dated_titles(
     return tuple(
         _dated(
             a,
-            clauses.get(a.act, []),
+            (clauses.get(a.act, []), _contradictions(cited, a)),
             pinned,
             [*_retitle_blockers(pinned, retitled.get(a.act, [])), *unreadable],
         )
@@ -318,27 +321,67 @@ def dated_titles(
 
 def _dated(
     approval: ApprovedIdentity,
-    clauses: list[IdentityClause],
+    read: tuple[list[IdentityClause], list[Citation]],
     pinned: dict[str, tuple[str, str | None]],
     blockers: list[Blocker],
 ) -> DatedTitle:
+    clauses, contradictions = read
     evidence, check = verified(approval, pinned.get(approval.member), clauses)
     return DatedTitle(
         act=approval.act, approval=approval, evidence=evidence, check=check,
-        clauses=tuple(clauses), blockers=tuple(blockers),
+        clauses=tuple(clauses), blockers=tuple(blockers), contradictions=tuple(contradictions),
     )  # fmt: skip
 
 
-def _identity_clauses(indexed: Indexed, acts: set[str]) -> dict[str, list[IdentityClause]]:
-    """Act → its qualifying intros, read only from pinned Lovtidend laws whose header lists it."""
+_Read = list[tuple[ArchiveIndex, Document]]
+
+
+def _identity_reads(
+    indexed: Indexed, entries: list[ApprovedIdentity]
+) -> tuple[dict[str, list[IdentityClause]], _Read]:
+    """In one pass per archive: act → its qualifying intros (only from pinned Lovtidend laws
+    whose header lists it), and every pinned law that may be published in an entry's window."""
+    acts = {a.act for a in entries}
     found: dict[str, list[IdentityClause]] = {}
+    windowed: _Read = []
     for path, index in indexed:
-        names = [m.name for m in index.members if _cites(m, acts)]
+        names = [m.name for m in index.members if _cites(m, acts) or _windowed(m, entries)]
         documents = read_members(path, names) if names else {}
         for name in sorted(documents):
             for act in sorted(acts & set(documents[name].header.changes_to_documents)):
                 found.setdefault(act, []).extend(_clauses_of(documents[name], act, index))
-    return found
+            windowed.append((index, documents[name]))
+    return found, windowed
+
+
+def _windowed(record: MemberRecord, entries: list[ApprovedIdentity]) -> bool:
+    """A pinned Lovtidend law that may be published from an entry's evidence to its target."""
+    if not (_is_law(record) and is_lovtidend_law(record.name)):
+        return False
+    day = _stamp_day(record.published_at)
+    return any(_within(day, a) for a in entries)
+
+
+def _within(day: date | None, approval: ApprovedIdentity) -> bool:
+    last = target_day(approval)
+    return day is None or (last is not None and approval.published <= day <= last)
+
+
+def _contradictions(read: _Read, approval: ApprovedIdentity) -> list[Citation]:
+    """Every name other than the approved one a read law cites the act by, case folded: the
+    laws that may fall in the window and those listing the act; the reading keeps the window."""
+    return [
+        Citation(
+            member=document.member,
+            member_sha256=document.sha256,
+            published=document.header.published_at,
+            name=name,
+            text_sha256=digest,
+        )
+        for _, document in read
+        for name, digest in cited_names(document, approval.act)
+        if name != approval.name
+    ]
 
 
 def _cites(record: MemberRecord, acts: set[str]) -> bool:

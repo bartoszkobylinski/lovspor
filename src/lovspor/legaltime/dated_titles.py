@@ -9,10 +9,12 @@ closed):
 - the member is in the pinned archives with exactly that sha256 and publication day, and its own
   intro still names the act by date, number and that parenthesised short title (``intro_name``);
 - the decision is the target decision, and the evidence was published before its day;
-- from the evidence's publication through the decision's day no pinned intro gives the act
-  another short title (or carries no date), no pinned law retitles it under rule A
-  (``retitle.retitled_acts``, unattributed retitlings included) and no pinned law member that
-  could fall in that window is unreadable.
+- from the evidence's publication through the decision's day no pinned law cites the act by
+  date and number with another parenthesised name, wherever it stands (an intro, an
+  "Endringer i følgende lover" list, a heading; ``cited_names``; an undated one may stand
+  there), no pinned law retitles it under rule A (``retitle.retitled_acts``, unattributed
+  retitlings included) and no pinned law member that could fall in that window is unreadable.
+  Such a citation can only refuse; only the approved member's own intro grants.
 
 No -lova/-loven normalisation and no alias: the 2004 nynorsk "(straffeprosesslova)" stays in the
 audit, outside the window. Identity only: no effective date, no historical text, no pre-2001
@@ -35,6 +37,7 @@ _INTRO = re.compile(
     r"(?:om|for)\s+(?P<long>[^():]+?)\s+\((?P<name>[A-Za-zÆØÅæøå-]+)\)\s+"
     r"(?:gjøres|gjerast|skal|blir|vert)\b(?P<tail>[^():]*):"
 )
+_TITLED = re.compile(r"\s+(?:om|for)\s+(?P<span>[^():§]*?)\((?P<name>[^()]+)\)")
 _OTHER_LAW = re.compile(r"\blov(?:en|a|ene|ane)?\b", re.I)  # a second act in the same intro
 _INTRO_KINDS = frozenset({"paragraph", "ledd"})
 _DECISION = re.compile(r"forskrift/(\d{4})-(\d{2})-(\d{2})-\d+")
@@ -47,7 +50,7 @@ NOT_NAMED = "the approved member's intro does not give the act the approved shor
 NOT_TARGET = "not the approved target decision"
 NO_DECISION_DATE = "the decision states no date"
 NOT_BEFORE = "the evidence is not published before the decision's day"
-CONFLICT = "a pinned intro from the evidence to the decision gives another or no date: "
+CONTRADICTED = "a pinned law from the evidence to the decision cites the act by another name: "
 BLOCKED = "a pinned law from the evidence to the decision may change the act's title: "
 RETITLES = "retitles the act"
 UNREADABLE = "unreadable"
@@ -99,6 +102,17 @@ class Blocker(Frozen):
     reason: str
 
 
+class Citation(Frozen):
+    """A pinned law's text citing the act by date and number with a parenthesised name other
+    than the approved one, anywhere: a list, a heading, any intro. It can refuse, never grant."""
+
+    member: str
+    member_sha256: str
+    published: datetime | None
+    name: str
+    text_sha256: str
+
+
 class DatedTitle(Frozen):
     """One approved identity with its verification, and the act's every intro and blocker."""
 
@@ -108,6 +122,7 @@ class DatedTitle(Frozen):
     check: str | None = None  # why the approved evidence does not verify
     clauses: tuple[IdentityClause, ...] = ()
     blockers: tuple[Blocker, ...] = ()
+    contradictions: tuple[Citation, ...] = ()
 
 
 class DatedReading(Frozen):
@@ -151,6 +166,38 @@ def intro_names(document: Document, act: str) -> list[tuple[str, str]]:
 
 def _node_name(node: Node, act: str) -> str | None:
     return intro_name(node.text, act) if node.kind in _INTRO_KINDS else None
+
+
+def cited_names(document: Document, act: str) -> list[tuple[str, str]]:
+    """(name, text digest) for every parenthesised name the law's text gives ``act`` right after
+    citing it by date and number: its title, its part headings and every node, any kind.
+
+    Case is folded ("(Straffeprosessloven)" is "straffeprosessloven"); nothing else is.
+    """
+    texts = [document.header.title, *(p.label for p in document.parts)]
+    texts += [node.text for part in document.parts for node in part.nodes]
+    return [
+        (name, hashlib.sha256(collapse(text).encode()).hexdigest())
+        for text in texts
+        for name in _names_after_citation(collapse(text), act)
+    ]
+
+
+def _names_after_citation(text: str, act: str) -> list[str]:
+    found = []
+    for citation in ACT_CITATION.finditer(text):
+        titled = _TITLED.match(text, citation.end())
+        if act_refid(citation.group(0)) != act or titled is None:
+            continue
+        if ACT_CITATION.search(titled.group("span")) is None:  # the name is not another act's
+            found.append(collapse(titled.group("name")).lower())
+    return found
+
+
+def target_day(approval: ApprovedIdentity) -> date | None:
+    """The target decision's refid date: the latest day its window can reach."""
+    match = _DECISION.fullmatch(approval.decision)
+    return _day(*match.groups()) if match else None
 
 
 def member_day(member: str) -> date | None:
@@ -218,23 +265,19 @@ def reading(record: DatedTitle, decision: Document) -> DatedReading:
     if isinstance(day, str):
         return found.model_copy(update={"refusal": day})
     since = record.approval.published
-    conflicting = _conflicting(record.clauses, record.approval.name, since, day)
-    if conflicting:
-        return found.model_copy(update={"refusal": CONFLICT + ", ".join(conflicting)})
+    contradicted = _in_interval(record.contradictions, since, day)
+    if contradicted:
+        return found.model_copy(update={"refusal": CONTRADICTED + ", ".join(contradicted)})
     blocking = _blocking(record.blockers, since, day)
     if blocking:
         return found.model_copy(update={"refusal": BLOCKED + ", ".join(blocking)})
     return found.model_copy(update={"name": record.approval.name})
 
 
-def _conflicting(clauses: Iterable[IdentityClause], name: str, since: date, day: date) -> list[str]:
-    """Every intro in the window giving another short title, and every undated one."""
+def _in_interval(citations: Iterable[Citation], since: date, day: date) -> list[str]:
+    """Every citation by another name from the evidence's day through the decision's, or undated."""
     return sorted(
-        {
-            c.member
-            for c in clauses
-            if c.published is None or (c.name != name and since <= c.published.date() <= day)
-        }
+        {c.member for c in citations if c.published is None or since <= c.published.date() <= day}
     )
 
 
