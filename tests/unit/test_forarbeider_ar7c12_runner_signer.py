@@ -5,8 +5,10 @@ AR7c-7 and AR7c-8 produce and verify the attempt-bound
 only through the abstract ``Signer``: every signature so far came from the
 test-only ``KeySigner``. :func:`~lovspor.forarbeider.github_runner_signer.load_runner_signer`
 is the concrete one a runner host uses: its own OpenSSH Ed25519 key file,
-``ssh-keygen -Y sign`` (the tool the engine verifies with), the runner-identity
-namespace only.
+the armored SSHSIG the engine verifies with ``ssh-keygen -Y verify`` (byte for
+byte what ``ssh-keygen -Y sign`` writes), the runner-identity namespace only.
+It signs in-process from the bytes it checked: no executable, no pathname
+reopened (review findings F1, F2).
 
 The chain under test is the real one, offline:
 
@@ -19,6 +21,7 @@ pins are set by ``monkeypatch`` (``forarbeider_runner_wiring_support``). No
 signature verifier or authorization verdict is replaced.
 """
 
+import base64
 import os
 import subprocess
 from collections.abc import Iterator
@@ -50,7 +53,6 @@ from lovspor.forarbeider.policy_trust import (
     check_signature,
 )
 from lovspor.forarbeider.publication_execute import Production, execute, next_attempt_id
-from lovspor.ssh_signature import ssh_sign
 from tests.unit.forarbeider_authorization_support import Key, new_key, signer_line
 from tests.unit.forarbeider_execution_support import KeySigner
 from tests.unit.forarbeider_github_api_fixture import Pki, make_pki
@@ -480,29 +482,96 @@ def test_no_agent_signs_for_the_runner(stage: Stage, monkeypatch: pytest.MonkeyP
     assert found == KeySigner("runner", key_of(stage)).sign(payload, RUNNER_IDENTITY_NAMESPACE)
 
 
-def test_ssh_sign_that_cannot_sign_answers_none(tmp_path: Path) -> None:
-    assert ssh_sign(str(tmp_path / "absent"), RUNNER_IDENTITY_NAMESPACE, b"payload") is None
-
-
-def test_ssh_keygen_failing_refuses_without_a_signature(
-    stage: Stage, monkeypatch: pytest.MonkeyPatch
+def test_a_key_file_whose_secret_is_not_its_named_key_is_refused(
+    stage: Stage, tmp_path: Path
 ) -> None:
-    signer = load_runner_signer(str(key_of(stage).path))
-    monkeypatch.setattr(github_runner_signer, "ssh_sign", lambda *_: None)
+    """The header names one key and the private section holds another: never a signer."""
+    held, other = key_of(stage), key_of(stage, "foreign")
+    lines = held.path.read_text("ascii").strip().splitlines()
+    blob = base64.b64decode("".join(lines[1:-1]))
+    named = github_runner_signer._public_blob(held.path.read_bytes())
+    foreign = github_runner_signer._public_blob(other.path.read_bytes())
+    assert named is not None and foreign is not None
+    body = base64.b64encode(blob.replace(named, foreign, 1)).decode("ascii")
+    path = tmp_path / "mixed"
+    path.write_text("\n".join([lines[0], body, lines[-1], ""]), "ascii")
+    path.chmod(0o600)
 
-    detail = refusal(lambda: signer.sign(b"payload", RUNNER_IDENTITY_NAMESPACE))
+    detail = refusal(lambda: load_runner_signer(str(path)))
 
-    assert detail == "runner_signer: ssh-keygen did not sign"
+    assert detail == "runner_signer: not an unencrypted OpenSSH Ed25519 private key"
+    assert private_body(held) not in detail
 
 
-def test_a_signature_by_another_key_is_refused(
-    stage: Stage, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("signing", ["runner", "rotated", "foreign", "unbound"])
+@pytest.mark.parametrize("payload", [b"", b"\x00\xff" * 3, b"r" * 70_000])
+def test_every_key_and_payload_signs_exactly_as_ssh_keygen(
+    stage: Stage, signing: str, payload: bytes
 ) -> None:
-    """Whatever produced it, a signature not naming the file's key is never returned."""
+    key = key_of(stage, signing)
+
+    found = load_runner_signer(str(key.path)).sign(payload, RUNNER_IDENTITY_NAMESPACE)
+
+    assert found == KeySigner(signing, key).sign(payload, RUNNER_IDENTITY_NAMESPACE)
+
+
+# --- review findings: no executable chosen by PATH (F1), no key reopened by name (F2) ------------
+
+
+def test_a_substituted_ssh_keygen_on_path_never_runs_nor_sees_the_key(
+    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F1: an ``ssh-keygen`` first on ``PATH`` never runs and never learns where the key is."""
+    trap, ran = tmp_path / "trap", tmp_path / "ran"
+    trap.mkdir()
+    fake = trap / "ssh-keygen"
+    fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{ran}"\nexit 1\n', "ascii")
+    fake.chmod(0o700)
+    key = key_of(stage)
+    expected = KeySigner("runner", key).sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+    monkeypatch.setenv("PATH", f"{trap}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
+
+    found = load_runner_signer(str(key.path)).sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+
+    assert not ran.exists(), ran.read_text() if ran.exists() else ""
+    assert found == expected
+
+
+def test_no_process_is_started_to_sign(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """F1: signing starts no process at all, so no executable is ever chosen."""
     signer = load_runner_signer(str(key_of(stage).path))
-    other = KeySigner("runner", key_of(stage, "foreign"))
-    monkeypatch.setattr(github_runner_signer, "ssh_sign", lambda _, ns, data: other.sign(data, ns))
 
+    def refuse_process(*_: object, **__: object) -> None:
+        raise AssertionError("the signer started a process")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse_process)
+    found = signer.sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+
+    claimed = policy_trust.envelope(found)
+    assert claimed is not None and claimed.namespace == RUNNER_IDENTITY_NAMESPACE
+
+
+def test_a_key_swapped_after_the_last_check_never_signs(
+    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F2: the file is replaced right after its final check; the checked key still signs."""
+    key = new_key(tmp_path / "held", "held")
+    other = new_key(tmp_path / "swap", "swap")
+    held = KeySigner("held", key).sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+    swapped = KeySigner("swap", other).sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+    signer = load_runner_signer(str(key.path))
+    checked = github_runner_signer._read
+
+    def then_swap(location: str) -> Any:
+        found = checked(location)
+        other.path.replace(key.path)
+        return found
+
+    monkeypatch.setattr(github_runner_signer, "_read", then_swap)
+    found = signer.sign(b"payload", RUNNER_IDENTITY_NAMESPACE)
+
+    assert found == held
+    assert found != swapped
+    monkeypatch.setattr(github_runner_signer, "_read", checked)
     detail = refusal(lambda: signer.sign(b"payload", RUNNER_IDENTITY_NAMESPACE))
-
-    assert detail == "runner_signer: the signature is not the key file's"
+    assert detail == "runner_signer: key file changed since it was loaded"
