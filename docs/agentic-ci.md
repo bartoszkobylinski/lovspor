@@ -63,13 +63,19 @@ gh api "repos/bartoszkobylinski/lovspor/rulesets/rule-suites/$sid" \
 ```text
 Draft PR (opened as draft, every push)
   ├─ fast-ci        (ubuntu, 3.12: conflict-marker check, ruff, mypy, security scan,
-  │                  equivalents register check (#535), unit tests with -n auto)
-  ├─ Test           (existing workflow, matrix 3.12–3.14 — unchanged)
+  │                  equivalents register check (#535), the unit tests the diff reaches,
+  │                  -n auto — scripts/ci/unit_targets.py, the deep gate's scope rules; the
+  │                  whole unit suite on any .github/ change or doubt; a selector failure
+  │                  fails the step)
   └─ mutation       (trivial pass, required by name only)
+     Test does not run on a draft (docs/ci-performance.md).
      A newer push cancels a draft's running pipeline (cheap to redo).
 
 Marked "Ready for review" (or opened ready) — the author runs ONCE
-  ├─ fast-ci, Test, mutation (as above)
+  ├─ fast-ci, mutation (as above)
+  ├─ Test           (whole suite per interpreter, in file shards under -n 4: 3.12 ×4 with
+  │                  coverage, 3.13 ×3, 3.14 ×3; `test (3.x)` passes only when every shard
+  │                  passed and together they ran each collected test exactly once)
   ├─ diff-scope     (ubuntu: is every changed file under tests/? then no author round, #986)
   ├─ codex-author   (self-hosted `codex-lovspor` runner on the Mac mini: independent test author ONLY)
   │     └─ hands its work to the verdict lane as artifact `agent-tests-<head-sha>`
@@ -83,7 +89,7 @@ Later pushes to a ready PR (synchronize, the author's own push included)
   └─ fast-ci, Test, mutation, ready — no new author round.
 
 Merge (owner) → push to main
-  └─ fast-ci on the merged commit (post-merge check: combined breakage of two green PRs)
+  └─ fast-ci and Test on the merged commit (post-merge check: combined breakage of two green PRs)
 
 Nightly, 00:30 Europe/Oslo, dispatched by launchd on the Mac mini (not `schedule:`), 210 min budget
   └─ nightly-mutation (ubuntu, no LLM): scripts/mutmut-pr.sh over
@@ -96,7 +102,7 @@ Nightly, 00:30 Europe/Oslo, dispatched by launchd on the Mac mini (not `schedule
   `scripts/quality/verify-fast.sh` at commit, `scripts/quality/verify-deep.sh` at push
   (`docs/decisions.md` §9d; agent rules in `CLAUDE.md`). The push gate runs only the unit
   tests the push's changed paths reach (the full suite on a shared-infrastructure change
-  or `VERIFY_DEEP_FULL=1`, #864); fast-ci and the Test matrix run the full suite. The fast gate runs every fast-ci
+  or `VERIFY_DEEP_FULL=1`, #864); the Test matrix runs the full suite on every interpreter and fast-ci the PR's scope. The fast gate runs every fast-ci
   step by the same command, except those a test lists as push-time or CI-only (#558). No workflow installs git hooks,
   so neither gate runs on a CI lane; the lanes' own steps stay the gate there.
   Never invokes Codex manually for PR testing; never waits locally for mutation results.
@@ -566,8 +572,8 @@ box free — the agent session was never the expensive half.
 Hosted minutes are free on this public repository, so the verdict lanes cost nothing and
 run on 4 cores / 16 GB.
 
-**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the unit suite
-as fast-ci does, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
+**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the whole unit
+suite, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
 wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
 33 % of 24 640 tests in the old 30-minute job limit (PR #1062, run 46506444383). Under
 xdist, fast-ci's `Unit tests` took 573–1387 s over 52 green runs (to 2026-11-30).
