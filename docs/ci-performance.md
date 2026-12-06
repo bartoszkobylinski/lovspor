@@ -193,7 +193,27 @@ The wall-clock target (−50%) is met: −79% on the blocking path (64.7 → 13.
 push (median 2.5 Test runs per branch). Per ready SHA alone the saving is −40%. Phase 2 closes
 the rest.
 
-## 4. Owner decisions requested
+## 4. Owner decisions
+
+**Recorded 2026-12-06** (owner, after the audit report):
+
+| | decision | status in #1158 |
+|---|---|---|
+| D1 coverage on 3.12 only | ACCEPT | implemented |
+| D2 drafts skip the Test matrix | ACCEPT, conditional on proving draft → ready safe | proven in §9; implemented |
+| D3 / D9 fast-ci runs the diff's scope | ACCEPT, conditional on fixing selector error handling | fixed (a failed selector fails the step, with a test); implemented |
+| D4 post-merge reuse by tree identity | DEFER: full post-merge CI stays | not implemented |
+| D5 3.13 / 3.14 non-blocking | REJECT: all three interpreters stay blocking | unchanged |
+| D6 the agent round's critical path | shard the full codex-tests suite; do not narrow its contract | separate PR (P1) |
+| D7 fixture cost | ACCEPT, separate PR | separate PR (P2) |
+| D10 unit_scope v2/v3 | ACCEPT, separate PR, with always-run guards and the fallback | separate PR (P1) |
+| D11 incremental verdict for Codex commits | DEFER: no test verdict is reused for now | not implemented |
+
+Follow-up priorities, each in its own PR: P0 #1156 (deep-gate timeouts, slot release,
+dead-process detection; never kill another session's live run), P0 #1155 / #1157 (remove the
+causes of flakiness, never mask them), P1 D10 and the M1 deep gate, P1 D6, P2 D7.
+
+The proposals as they were put to the owner:
 
 - **D1. Coverage on 3.12 only** (implemented, revert = one matrix flag). Evidence: §2 point 3.
 - **D2. Drafts skip the Test matrix** (implemented). This follows the tiered-CI decision of
@@ -226,6 +246,10 @@ the rest.
 
 | risk | guard |
 |---|---|
+| a shard's evidence comes from another commit | each shard records `git rev-parse HEAD`; `test (3.x)` compares it with its own checkout of the same ref and fails on any difference (`suite_shards.py gate`, tested) |
+| a shard is missing, extra, unreadable or without coverage data | `gate` counts the reports against the planned shard count, needs the passed marker, junit, collection and sha in each, and on 3.12 a non-empty coverage file per shard; a corrupt junit or coverage file is an error, never fewer tests (tested) |
+| a re-run collides with or reuses stale evidence | `overwrite: true`; a re-run shard replaces its own evidence, and a shard that is not re-run keeps its passing evidence for the same commit. Observed in §9 |
+| a crashed fast-ci selector reads as "nothing to run" | the selector's output goes through a file under `set -e`; a test runs the workflow's own block with a failing stub and fails against the old process-substitution form |
 | a test falls between shards | `test (3.x)` requires every shard's `passed` marker and a junit holding each collected node id exactly once. Same collection hash on all shards. A missing or extra shard report is red |
 | a skipped or failed shard leaves a skipped (= passing) required check | the gate job runs on `!cancelled()` and fails without the evidence. A cancelled run is a cancelled (not passing) check |
 | a draft's skipped matrix counts as passing | observed on #1158: GitHub does not expand the matrix of a job skipped by its `if`, so a draft has no `test (3.12)`, `test (3.13)` or `test (3.14)` check at all, only one skipped `test (${{ matrix.python-version }})`. The required checks are missing, not passed. Marking the PR ready creates them on the head SHA |
@@ -368,3 +392,62 @@ every PR's merge ref until it was removed. No PR diff could have caused it.
 - **Not proposed:** selective runs as the merge gate for ordinary code changes. With the sharded
   full suite at ~13 min, the full gate costs little wall-clock, and the measured recall rests on
   too few real regressions to stand in for it.
+
+
+## 9. Draft ↔ ready: no window to merge without the full suite
+
+The ruleset counts a **skipped** required check as passing, so D2 is only safe if a draft can
+never carry a skipped `test (3.12)`, `test (3.13)` or `test (3.14)`. Experiment PR #1159 ran
+this branch's `test.yml` against `main`'s real ruleset. It used a 12-file suite, a sleep and
+the Codex round cancelled, which leaves the check semantics unchanged. A monitor recorded every
+~5 s what the required contexts showed on the head SHA (57 states,
+`docs/evidence/ci-performance-2026-12-06/transitions-monitor.jsonl`).
+
+| scenario | what the required `test (3.x)` contexts showed |
+|---|---|
+| draft, first push and synchronize | **absent**. GitHub does not expand the matrix of a job skipped by its `if`, so the only check is one skipped `test (${{ matrix.python-version }})` |
+| draft → ready (`ready_for_review`) | absent → queued → in progress → success. Satisfied only after the gate passed |
+| ready → draft → push → ready | the new SHA had no `test (3.x)` until the ready run created them |
+| one shard fails | each `test (3.x)` red, naming the shard (`test-shard-3.12-2: did not pass`, `no junit.xml`) |
+| `gh run rerun --failed` | the red checks vanished (context absent), then new attempt → success. No moment showed an old result |
+| run cancelled during the shards | the gate stayed unexpanded and `cancelled`; no `test (3.x)` context, so blocked. A full re-run then went green |
+| base changed away from `main` and back | no workflow ran, and the checks stayed on the head SHA |
+
+At no logged moment were the three `test (3.x)` contexts satisfied on a SHA before that SHA's
+gates passed. A draft cannot be merged at all, and its required test contexts are missing, not
+skipped. Merging is possible only after a `ready_for_review` or non-draft run passes.
+
+**Residual risk, pre-existing and unchanged by #1158: retarget.** A base change fires
+`edited`, which no workflow listens to (#572). The head SHA keeps checks computed against the
+old base's merge. That was already true of the serial matrix. A fix would rerun Test on
+`edited` only when `changes.base` is set. It needs a deliberate change to
+`test_test_workflow_never_assumes_the_base_is_main`, so it is left to its own PR.
+
+## 10. Throughput under the concurrent-job limit
+
+The account's plan is not visible to the token, so both GitHub limits were modelled: 20
+concurrent standard jobs (Free) and 40 (Pro). 4 days of real job arrivals were replayed
+through a FIFO pool (`concurrency-simulation.txt`). Each shard's duration was scaled by a
+random 0.85–1.6, and every Test run counted as ready (drafts not removed): both choices make
+the sharded design look worse, not better.
+
+| slots | Test run on a PR, median / p90 / max | job wait p95 / max | runner-minutes (4 days) |
+|---|---|---|---|
+| 20, today | 64.1 / 71.5 / 77.9 min | 0.0 / 1.0 min | 17 587 |
+| 20, sharded | 19.6 / 22.3 / 30.5 min | 6.7 / 12.6 min | 14 306 |
+| 40, sharded | 19.5 / 21.5 / 22.4 min | 0.0 / 0.0 min | 14 306 |
+
+A burst of k PRs all marked ready at once, 20 slots (minutes until the last / the mean PR's
+required checks):
+
+| k | today | sharded |
+|---|---|---|
+| 1 | 61.4 / 61.4 | 16.7 / 16.7 |
+| 3 | 61.6 / 61.5 | 26.7 / 19.9 |
+| 4 | 61.8 / 61.5 | 31.7 / 24.9 |
+| 6 | 82.8 / 65.2 | 44.4 / 36.5 |
+
+Sharding uses more slots per PR at once (13 jobs instead of 3) but fewer job-minutes overall, so
+other PRs queue behind it more often, and for less time. Under the 20-job cap, a burst of six
+simultaneous PRs still finishes sooner than today. The cost is a visible queue (p95 wait
+6.7 min) at busy moments, which the latency numbers above already include.
