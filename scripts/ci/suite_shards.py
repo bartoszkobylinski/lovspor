@@ -19,6 +19,11 @@ nothing falls between the shards, so this program does two things:
              shard that collected less than it was given, or a file run twice
              is a red check, not a quietly smaller suite.
 ``weights``  turns junit reports into the per-file seconds ``plan`` reads.
+``gate``     is ``test (3.x)``: given the directory of every shard's evidence, it
+             fails unless there are exactly the planned number of shards, each
+             passed and tested this commit (``sha.txt``), all collected the same
+             suite, coverage data is present where it is measured, and ``verify``
+             holds. Missing, extra, stale or unreadable evidence is a failure.
 
 Usage::
 
@@ -133,6 +138,43 @@ def verify(ids: list[str], reports: Iterable[Path]) -> list[str]:
     return problems
 
 
+REPORTS = ("junit.xml", "collected.txt", "sha.txt")
+
+
+def _shard_problems(shard: Path, sha: str, require_coverage: bool) -> list[str]:
+    """What is wrong with one shard's evidence directory, if anything."""
+    problems = [] if (shard / "passed").is_file() else [f"{shard.name}: did not pass"]
+    problems += [f"{shard.name}: no {name}" for name in REPORTS if not (shard / name).is_file()]
+    if (shard / "sha.txt").is_file():
+        tested = (shard / "sha.txt").read_text(encoding="utf-8").strip()
+        if tested != sha:
+            problems.append(f"{shard.name}: tested {tested[:8]}, not {sha[:8]}")
+    data = [path for path in shard.glob(".coverage.shard-*") if path.stat().st_size > 0]
+    if require_coverage and not data:
+        problems.append(f"{shard.name}: no coverage data")
+    return problems
+
+
+def _suite_problems(shards: list[Path]) -> list[str]:
+    """One collection for every shard, and each of its tests run exactly once."""
+    try:
+        collections = [_read_ids(shard / "collected.txt") for shard in shards]
+        if any(ids != collections[0] for ids in collections):
+            return ["the shards did not collect the same suite"]
+        return verify(collections[0], [shard / "junit.xml" for shard in shards])
+    except ShardError as exc:
+        return [str(exc)]
+
+
+def gate(root: Path, count: int, sha: str, *, require_coverage: bool = False) -> list[str]:
+    """Every problem with the shards' evidence for ``sha``; empty when the whole suite ran."""
+    shards = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
+    problems = [] if len(shards) == count else [f"{len(shards)} shard report(s) for {count} shards"]
+    for shard in shards:
+        problems += _shard_problems(shard, sha, require_coverage)
+    return problems or _suite_problems(shards)
+
+
 def _read_ids(path: Path) -> list[str]:
     return collected_ids(path.read_text(encoding="utf-8"))
 
@@ -168,6 +210,17 @@ def _cmd_weights(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_gate(args: argparse.Namespace) -> int:
+    problems = gate(args.dir, args.count, args.sha, require_coverage=args.require_coverage)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"FAIL: {len(problems)} problem(s) with the shards' evidence")
+        return 1
+    print(f"{args.count} shards on {args.sha[:12]}: every collected test ran exactly once")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -181,12 +234,22 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--out", type=Path, required=True)
         if name in ("verify", "weights"):
             command.add_argument("reports", type=Path, nargs="+")
+    command = sub.add_parser("gate")
+    command.add_argument("--dir", type=Path, required=True)
+    command.add_argument("--count", type=int, required=True)
+    command.add_argument("--sha", required=True)
+    command.add_argument("--require-coverage", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    commands = {"plan": _cmd_plan, "verify": _cmd_verify, "weights": _cmd_weights}
+    commands = {
+        "plan": _cmd_plan,
+        "verify": _cmd_verify,
+        "weights": _cmd_weights,
+        "gate": _cmd_gate,
+    }
     try:
         return commands[args.command](args)
     except ShardError as exc:

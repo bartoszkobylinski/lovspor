@@ -273,3 +273,132 @@ class TestCli:
 
         assert done.returncode == 0, done.stderr
         assert json.loads(out.read_text(encoding="utf-8")) == {"tests/unit/test_a.py": 2.5}
+
+
+SHA = "a" * 40
+IDS = ["tests/unit/test_a.py::t1", "tests/unit/test_b.py::t2"]
+
+
+def _shard(root: Path, index: int, **kw: object) -> Path:
+    """One shard's evidence directory as the workflow uploads it; ``kw`` breaks one part."""
+    shard = root / f"test-shard-3.12-{index}"
+    shard.mkdir(parents=True)
+    ids = kw.get("ids", IDS)
+    (shard / "collected.txt").write_text(
+        "\n".join([*ids, f"{len(ids)} tests collected in 0.1s"]) + "\n",
+        encoding="utf-8",  # type: ignore[arg-type]
+    )
+    case = {1: ("tests.unit.test_a", "t1"), 2: ("tests.unit.test_b", "t2")}[index]
+    _junit(shard / "junit.xml", kw.get("cases", [(*case, 0.1)]))  # type: ignore[arg-type]
+    (shard / "sha.txt").write_text(f"{kw.get('sha', SHA)}\n", encoding="utf-8")
+    if kw.get("passed", True):
+        (shard / "passed").write_text("passed\n", encoding="utf-8")
+    if kw.get("coverage", True):
+        (shard / f".coverage.shard-{index}").write_bytes(b"SQLite format 3\x00")
+    return shard
+
+
+def _gate(root: Path, count: int = 2, coverage: bool = True) -> list[str]:
+    return suite_shards.gate(root, count, SHA, require_coverage=coverage)
+
+
+class TestGate:
+    """`test (3.x)`: what it accepts as proof that the whole suite ran on this SHA."""
+
+    def test_complete_evidence_passes(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2)
+
+        assert _gate(tmp_path) == []
+
+    def test_a_missing_shard_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+
+        problems = _gate(tmp_path)
+
+        assert any("1 shard report(s) for 2 shards" in p for p in problems)
+
+    def test_an_extra_shard_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2)
+
+        assert any("2 shard report(s) for 1 shards" in p for p in _gate(tmp_path, count=1))
+
+    def test_a_shard_without_its_passed_marker_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2, passed=False)
+
+        assert any("test-shard-3.12-2: did not pass" in p for p in _gate(tmp_path))
+
+    @pytest.mark.parametrize("missing", ["junit.xml", "collected.txt", "sha.txt"])
+    def test_a_shard_missing_a_report_fails(self, tmp_path: Path, missing: str) -> None:
+        _shard(tmp_path, 1)
+        (_shard(tmp_path, 2) / missing).unlink()
+
+        assert any(f"test-shard-3.12-2: no {missing}" in p for p in _gate(tmp_path))
+
+    def test_evidence_from_another_commit_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2, sha="b" * 40)
+
+        assert any("test-shard-3.12-2: tested bbbbbbbb" in p for p in _gate(tmp_path))
+
+    def test_shards_that_collected_different_suites_fail(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2, ids=[*IDS, "tests/unit/test_c.py::t3"])
+
+        assert any("did not collect the same suite" in p for p in _gate(tmp_path))
+
+    def test_a_test_no_shard_ran_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2, cases=[])
+
+        assert "not run: tests.unit.test_b::t2" in _gate(tmp_path)
+
+    def test_a_corrupt_junit_fails(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        (_shard(tmp_path, 2) / "junit.xml").write_text("<testsuites", encoding="utf-8")
+
+        assert any("cannot read junit report" in p for p in _gate(tmp_path))
+
+    def test_a_missing_or_empty_coverage_file_fails_when_coverage_is_required(
+        self, tmp_path: Path
+    ) -> None:
+        _shard(tmp_path, 1, coverage=False)
+        (_shard(tmp_path, 2) / ".coverage.shard-2").write_bytes(b"")
+
+        problems = _gate(tmp_path)
+
+        assert "test-shard-3.12-1: no coverage data" in problems
+        assert "test-shard-3.12-2: no coverage data" in problems
+
+    def test_coverage_is_not_asked_of_an_interpreter_that_does_not_measure_it(
+        self, tmp_path: Path
+    ) -> None:
+        _shard(tmp_path, 1, coverage=False)
+        _shard(tmp_path, 2, coverage=False)
+
+        assert _gate(tmp_path, coverage=False) == []
+
+    def test_the_cli_exits_non_zero_on_any_problem(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        done = subprocess.run(
+            [sys.executable, str(HELPER), "gate", "--dir", str(tmp_path), "--count", "2",
+             "--sha", SHA, "--require-coverage"],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+
+        assert done.returncode == 1
+        assert "FAIL" in done.stdout
+
+    def test_the_cli_passes_complete_evidence(self, tmp_path: Path) -> None:
+        _shard(tmp_path, 1)
+        _shard(tmp_path, 2)
+        done = subprocess.run(
+            [sys.executable, str(HELPER), "gate", "--dir", str(tmp_path), "--count", "2",
+             "--sha", SHA, "--require-coverage"],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+
+        assert done.returncode == 0, done.stdout
+        assert "2 shards" in done.stdout

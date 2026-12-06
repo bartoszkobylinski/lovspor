@@ -107,6 +107,8 @@ jobs:
             echo "::error::shard ${{ matrix.shard }} of ${{ matrix.shards }} was given no test file"
             exit 1
           fi
+          # The commit this shard tested: `test (3.x)` refuses evidence from any other.
+          git rev-parse HEAD > "$OUT/sha.txt"
           uv run pytest "${files[@]}" -n 4 "${cov[@]}" --junitxml="$OUT/junit.xml"
           echo passed > "$OUT/passed"
 
@@ -117,9 +119,14 @@ jobs:
           name: test-shard-${{ matrix.python-version }}-${{ matrix.shard }}
           include-hidden-files: true
           if-no-files-found: ignore
+          # A re-run attempt replaces its own earlier evidence instead of failing
+          # on the name; a shard that is not re-run keeps its passing evidence for
+          # the same commit.
+          overwrite: true
           path: |
             ${{ runner.temp }}/shard/collected.txt
             ${{ runner.temp }}/shard/junit.xml
+            ${{ runner.temp }}/shard/sha.txt
             ${{ runner.temp }}/shard/passed
             ${{ runner.temp }}/shard/.coverage.shard-*
           retention-days: 7
@@ -167,35 +174,24 @@ jobs:
           pattern: test-shard-${{ matrix.python-version }}-*
           path: ${{ runner.temp }}/shards
 
-      - name: Every shard passed and together they ran the whole suite
+      - name: Every shard passed, on this commit, and together they ran the whole suite
+        # scripts/ci/suite_shards.py gate: exactly COUNT shard reports, each with
+        # its passed marker, junit, collection and the commit it tested (= this
+        # job's checkout), one collection for all, coverage data on 3.12, and
+        # each collected test run exactly once. Anything missing, extra, stale or
+        # unreadable is a failure.
         env:
-          VERSION: ${{ matrix.python-version }}
           COUNT: ${{ matrix.shards }}
+          COVERAGE: ${{ matrix.python-version == '3.12' && '--require-coverage' || '' }}
         run: |
           set -euo pipefail
-          SHARDS="$RUNNER_TEMP/shards"
           if [ -x scripts/ci/suite_shards.py ]; then :; else
             echo "::error::scripts/ci/suite_shards.py is missing; the shards cannot be checked"
             exit 1
           fi
-          for shard in $(seq 1 "$COUNT"); do
-            dir="$SHARDS/test-shard-$VERSION-$shard"
-            if [ ! -f "$dir/passed" ] || [ ! -f "$dir/junit.xml" ] || [ ! -f "$dir/collected.txt" ]; then
-              echo "::error::shard $shard of $COUNT did not pass"
-              exit 1
-            fi
-          done
-          if [ "$(find "$SHARDS" -mindepth 1 -maxdepth 1 -type d | wc -l)" -ne "$COUNT" ]; then
-            echo "::error::the shard reports do not match the $COUNT planned shards"
-            exit 1
-          fi
-          # The node ids only: the summary line carries the collection's duration.
-          if [ "$(for f in "$SHARDS"/*/collected.txt; do grep '::' "$f" | sha256sum; done | sort -u | wc -l)" -ne 1 ]; then
-            echo "::error::the shards did not collect the same suite"
-            exit 1
-          fi
-          uv run python scripts/ci/suite_shards.py verify \
-            --collected "$SHARDS/test-shard-$VERSION-1/collected.txt" "$SHARDS"/*/junit.xml
+          sha=$(git rev-parse HEAD)
+          uv run python scripts/ci/suite_shards.py gate --dir "$RUNNER_TEMP/shards" \
+            --count "$COUNT" --sha "$sha" $COVERAGE
 
       - name: Coverage threshold
         if: matrix.python-version == '3.12'
