@@ -28,6 +28,18 @@ VOLD = "lov/2001-04-20-13"
 STRPL = "lov/1981-05-22-25"
 TARGET = "lti/2020/sf-20201204-2592.xml"
 NYNORSK = "lti/2004/nl-20040702-061.xml"
+WINDOW = (date(2020, 4, 24), date(2020, 12, 4))
+AUDITED = {
+    NYNORSK,
+    "lti/2005/nl-20050520-028.xml",
+    "lti/2005/nl-20050617-087.xml",
+    "lti/2005/nl-20051221-131.xml",
+    "lti/2006/nl-20060630-053.xml",
+    "lti/2011/nl-20110624-032.xml",
+    "lti/2014/nl-20140829-062.xml",
+    "lti/2016/nl-20160812-077.xml",
+    "lti/2020/nl-20201218-149.xml",
+}
 
 pytestmark = pytest.mark.skipif(not ARCHIVE.exists(), reason="no pinned Lovtidend archive")
 
@@ -46,12 +58,14 @@ def test_the_approved_member_verifies_against_the_pinned_bytes(evidence: Evidenc
     assert record.evidence is not None
     assert record.evidence.member_sha256 == APPROVED[0].member_sha256
     assert (NYNORSK, "straffeprosesslova") in {(c.member, c.name) for c in record.clauses}
-    # Audited with provenance, both outside the window: 2004's part II intro and the nynorsk
-    # "Endringer i følgjande andre lover" list of lti/2005/nl-20051221-131 (sha256 926797f8…).
-    assert {(c.member, c.name) for c in record.contradictions} == {
-        (NYNORSK, "straffeprosesslova"),
-        ("lti/2005/nl-20051221-131.xml", "straffeprosesslova"),
-    }
+    # Audited with provenance, all outside the window (#1169: every text is read): 2004's part
+    # II intro, the nynorsk "Endringer i følgjande andre lover" list of lti/2005/nl-20051221-131
+    # (sha256 926797f8…), nynorsk and genitive forms and the "straffeprosessl." abbreviation.
+    assert {c.member for c in record.contradictions} == AUDITED
+    assert not any(
+        c.published is None or WINDOW[0] <= c.published.date() <= WINDOW[1]
+        for c in record.contradictions
+    )
 
 
 def test_the_target_decision_alone_reads_the_identity(evidence: Evidence) -> None:

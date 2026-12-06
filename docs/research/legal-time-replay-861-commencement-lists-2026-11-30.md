@@ -115,7 +115,11 @@ The allowlist, `dated_titles.APPROVED`, holds the one entry. The entry applies o
   - The source is never the "Endringer i følgende lover" list, a heading, an inserted title, a regulation, gjeldende-lover or a note.
 - **Target.** The decision's refid is `forskrift/2020-12-04-2592`. Every other decision, before or after it, is refused, so no identity is retroactive. The evidence must be published before the decision's day, which is the earlier of the refid's date and the publication day. A same-day intro never counts.
 - **Window, from 2020-04-24 through the decision's day.** The identity is refused when either of these holds:
-  - a pinned law in the window cites the act by date and number with another parenthesised name, wherever the citation stands: any intro (multi-act, not opening its node, a "lov om …" title), an "Endringer i følgende lover" list, a heading, or a law whose header omits the act. An undated law doing so also refuses, because it may lie in the window. Case is folded, so "(Straffeprosessloven)" matches the approved name; nothing else is folded. Such a citation can only refuse, never grant;
+  - a pinned law in the window carries, anywhere in its text, something that may name the act otherwise (#1169, fail closed). All of the member's text is read from its bytes: header, headings at any depth, inserted provisions, footnotes and editorial notes. The engine's own parse is unchanged. The finding is one of these:
+    - a citation of the act's date that is not another act by number, not this act by number without a name, and not a confirmation by the approved name. That covers another parenthesised name after the date, after "nr. 25" or after "om"/"for …", and a date with neither number nor name;
+    - any word sharing the approved name's stem ("straffeprosessl…") that is not the approved name: a nynorsk, genitive or abbreviated form.
+
+    An undated law that does so also refuses, because it may lie in the window. Case is folded; nothing else is. A finding can only refuse, never grant;
   - a pinned law in the window retitles the act under rule A (`retitle.retitled_acts`, which includes unattributed retitlings), or a pinned law member that is unreadable may be published in it. A path's day only bounds publication from below.
 
   Each refusal names its members.
@@ -131,6 +135,7 @@ Evidence (2026-12-01 pins):
   - Twelve laws carry the retitle flag, and rule A attributes a retitling of the act to none of them.
   - Of the four laws that list and amend the act (033, 2020-06-12-65, 2020-06-19-84, 2020-12-04-135), only 033's intro gives a short title.
 - **The 2004 intro.** "(straffeprosesslova)", from `lti/2004/nl-20040702-061.xml` part II (sha256 `11a42cf8b5b2e16835a3975ec8b475b914a5258218824248a7025fa48eab2f68`), is listed in the audit. It lies outside the window and refuses nothing.
+- **The full-text audit (#1169).** On the pins, the full-text scan audits 9 law members with another form, all outside the window: 2004-061, 2005-028, 2005-087, 2005-131, 2006-053, 2011-032, 2014-062, 2016-077 and 2020-149 (2020-12-18, after the decision). The forms are nynorsk "straffeprosesslova", genitive "straffeprosesslovens" and "straffeprosesslovene", "straffeprosesslov", and the abbreviation "straffeprosessl.". No law in the window carries one, so the grant for FOR-2020-12-04-2592 stands.
 
 Limitations:
 - A retitling is dated by its publication, never by its entry into force. One published before 2020-04-24 that took effect later is not in the window.

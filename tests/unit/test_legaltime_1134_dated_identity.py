@@ -733,7 +733,7 @@ def test_only_laws_in_the_window_or_listing_the_act_are_read_for_other_names(
     replays = _replays(tmp_path, extra)
     assert _alike(replays) == GRANTED
     (record,) = replays[STRL].dated_titles
-    assert [c.member for c in record.contradictions] == ["lti/2019/nl-20190601-071.xml"]
+    assert {c.member for c in record.contradictions} == {"lti/2019/nl-20190601-071.xml"}
 
 
 def test_an_undated_law_that_does_not_list_the_act_is_read_too(tmp_path: Path) -> None:
@@ -744,3 +744,133 @@ def test_an_undated_law_that_does_not_list_the_act_is_read_too(tmp_path: Path) -
     assert b"dateOfPublication" not in law
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: law})
     assert _alike(replays) == (None, CONTRADICTED + member)
+
+
+# #1169: every text a windowed law carries is read, and what cannot be classified refuses.
+CITED = "lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (straffeprosesslova)"
+
+
+def _future_article(text: str) -> str:
+    return (
+        '<section class="section"><h2>I</h2>'
+        f'<article class="legalP">{PART_I}</article>'
+        '<article class="futureLegalArticle" data-name="§1a"><h3>§ 1 a. Ny</h3>'
+        f'<article class="legalP">{text}</article></article></section>'
+    )
+
+
+def _nested_heading(text: str) -> str:
+    return (
+        '<section class="section"><h2>I</h2>'
+        f'<article class="legalP">{PART_I}</article>'
+        f'<section class="section"><h3>{text}</h3>'
+        '<article class="legalP">§ 1 oppheves.</article></section></section>'
+    )
+
+
+def _noted(css: str, text: str) -> str:
+    return _section("I", f'{PART_I}<span class="{css}">{text}</span>', "§ 1 oppheves.")
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        _windowed_law(
+            _section("I", PART_I, "§ 1 oppheves."),
+            lead="Endringer i følgende lover: Lov 22. mai 1981 nr. 25 (straffeprosesslova).",
+        ),
+        _windowed_law(
+            _section("I", PART_I, "§ 1 oppheves."),
+            lead="Endringer i følgende lover: Lov 22. mai 1981 om rettergangsmåten i "
+            "straffesaker (straffeprosesslova).",
+        ),
+        _windowed_law(
+            _section("I", PART_I, "§ 1 oppheves."),
+            lead="Endringer i følgende lover: Lov 22. mai 1981 nr. 25 for rettergangsmåten "
+            "(rettergangsloven).",
+        ),
+        _windowed_law(_future_article(f"Etter {CITED} gjeld dette.")),
+        _windowed_law(_nested_heading(f"Endringar i {CITED}")),
+        _windowed_law(_noted("footnotereference", f"Jf. {CITED}.")),
+        _windowed_law(_noted("changesToParent", f"Endra ved {CITED}.")),
+        _windowed_law(_section("I", PART_I, "Straffeprosesslova § 3 skal lyde:", "Ny tekst.")),
+        _windowed_law(_section("I", PART_I, "Endringane av 22. mai 1981 gjeld.", "§ 1 oppheves.")),
+    ],
+    ids=[
+        "no-om-or-for",
+        "no-nr",
+        "for-form",
+        "future-article",
+        "nested-heading",
+        "footnote",
+        "editorial-note",
+        "variant-word",
+        "unclassified-date",
+    ],
+)
+def test_every_text_of_a_windowed_law_is_read_and_fails_closed(tmp_path: Path, law: bytes) -> None:
+    """#1169: a citation the reader cannot classify as a confirmation, or another
+    straffeprosessl* word, wherever it stands in a windowed law, refuses with the member."""
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == (None, CONTRADICTED + WINDOWED)
+    assert _all_orphan(replays)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I lov 21. juni 2013 nr. 86 om endringer i straffeprosessloven mv. oppheves i del I om "
+        "endringer i lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker følgende:",
+        "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker skal § 67 lyde:",
+        "Etter lov 22. mai 1981 nr. 26 om noe annet (noeloven) gjeld dette.",
+        "Etter Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven).",
+        "Etter lov 22. mai 1981 om rettergangsmåten i straffesaker (straffeprosessloven) § 3.",
+        "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker og lov 28. mai 2010 "
+        "nr. 16 om behandling av opplysninger i politiet (politiregisterloven).",
+        "Etter lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker. Det gjelder også "
+        "andre lover (se over).",
+    ],
+    ids=[
+        "033-part-III",
+        "084-part-II",
+        "another-act-same-day",
+        "same-name",
+        "same-name-no-nr",
+        "next-act-s-name",
+        "next-sentence-s-parenthesis",
+    ],
+)
+def test_a_classifiable_citation_does_not_refuse(tmp_path: Path, text: str) -> None:
+    """Pinned shapes of the window (033 part III, 084 part II), another act of the same day and
+    a confirmation by the approved name: nothing refuses."""
+    law = _windowed_law(_section("I", PART_I, "§ 1 oppheves."), _section("II", text))
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == GRANTED
+
+
+@pytest.mark.parametrize(
+    ("published", "member"),
+    [
+        ("2020-04-24 15:00", "lti/2020/nl-20200424-071.xml"),
+        ("2020-12-04 09:00", "lti/2020/nl-20201204-071.xml"),
+    ],
+    ids=["evidence-day", "decision-day"],
+)
+def test_an_unlisting_law_on_a_window_boundary_is_read(
+    tmp_path: Path, published: str, member: str
+) -> None:
+    """A law that does not list the act is read only for its window: both days included."""
+    law = _windowed_law(_section("I", LOVA_INTRO, "§ 1 oppheves."), acts=("lov/1915-08-13-5",))
+    law = law.replace(b"2020-06-01 12:00", published.encode())
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: law})
+    assert _alike(replays) == (None, CONTRADICTED + member)
+
+
+def test_a_variant_word_in_a_windowed_law_s_title_refuses(tmp_path: Path) -> None:
+    """lti/2004/nl-20040702-061's title names "straffeprosesslova": a windowed law's header title
+    is read too."""
+    law = _windowed_law(_section("I", PART_I, "§ 1 oppheves.")).replace(
+        b"Lov om endringer", b"Lov om endringar i straffeprosesslova"
+    )
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), WINDOWED: law})
+    assert _alike(replays) == (None, CONTRADICTED + WINDOWED)

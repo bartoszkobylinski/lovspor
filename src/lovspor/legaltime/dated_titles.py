@@ -11,10 +11,13 @@ closed):
 - the decision is the target decision, and the evidence was published before its day;
 - from the evidence's publication through the decision's day no pinned law cites the act by
   date and number with another parenthesised name, wherever it stands (an intro, an
-  "Endringer i følgende lover" list, a heading; ``cited_names``; an undated one may stand
-  there), no pinned law retitles it under rule A (``retitle.retitled_acts``, unattributed
-  retitlings included) and no pinned law member that could fall in that window is unreadable.
-  Such a citation can only refuse; only the approved member's own intro grants.
+  "Endringer i følgende lover" list, a heading, an inserted provision, a note; an undated one
+  may stand there), or cites the act's date in a way that cannot be classified, or uses
+  another word of the approved name's stem (``contradictions_in``, #1169: every text the
+  member carries is read, fail closed); no pinned law retitles it under rule A
+  (``retitle.retitled_acts``, unattributed retitlings included) and no pinned law member that
+  could fall in that window is unreadable. Such a finding can only refuse; only the approved
+  member's own intro grants.
 
 No -lova/-loven normalisation and no alias: the 2004 nynorsk "(straffeprosesslova)" stays in the
 audit, outside the window. Identity only: no effective date, no historical text, no pre-2001
@@ -27,9 +30,12 @@ import re
 from collections.abc import Iterable
 from datetime import date, datetime
 
+from lxml import etree
+
 from lovspor.legaltime.document import Document, Frozen, Node
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.text import ACT_CITATION, MONTHS, act_refid, collapse
+from lovspor.parsing.xml_normalizer import safe_parser
 
 _MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 _INTRO = re.compile(
@@ -37,7 +43,11 @@ _INTRO = re.compile(
     r"(?:om|for)\s+(?P<long>[^():]+?)\s+\((?P<name>[A-Za-zÆØÅæøå-]+)\)\s+"
     r"(?:gjøres|gjerast|skal|blir|vert)\b(?P<tail>[^():]*):"
 )
-_TITLED = re.compile(r"\s+(?:om|for)\s+(?P<span>[^():§]*?)\((?P<name>[^()]+)\)")
+_NR = re.compile(r"\s*nr\.\s*(?P<number>\d+)", re.I)
+_NAMED = re.compile(r"\s*(?:(?:om|for)\s+(?P<span>[^():§]*?))?\((?P<name>[^()]+)\)", re.I)
+_SENTENCE_END = re.compile(r"[.;!?]\s+[A-ZÆØÅ«]")
+_ACT = re.compile(r"lov/(\d{4})-(\d{2})-(\d{2})-(\d+)")
+_TEXT_PARSER = safe_parser(remove_blank_text=False)
 _OTHER_LAW = re.compile(r"\blov(?:en|a|ene|ane)?\b", re.I)  # a second act in the same intro
 _INTRO_KINDS = frozenset({"paragraph", "ledd"})
 _DECISION = re.compile(r"forskrift/(\d{4})-(\d{2})-(\d{2})-\d+")
@@ -50,7 +60,11 @@ NOT_NAMED = "the approved member's intro does not give the act the approved shor
 NOT_TARGET = "not the approved target decision"
 NO_DECISION_DATE = "the decision states no date"
 NOT_BEFORE = "the evidence is not published before the decision's day"
-CONTRADICTED = "a pinned law from the evidence to the decision cites the act by another name: "
+CONTRADICTED = (
+    "a pinned law from the evidence to the decision cites the act by another name, or in a way "
+    "that cannot be classified: "
+)
+UNCLASSIFIED = "unclassified citation of "
 BLOCKED = "a pinned law from the evidence to the decision may change the act's title: "
 RETITLES = "retitles the act"
 UNREADABLE = "unreadable"
@@ -168,30 +182,59 @@ def _node_name(node: Node, act: str) -> str | None:
     return intro_name(node.text, act) if node.kind in _INTRO_KINDS else None
 
 
-def cited_names(document: Document, act: str) -> list[tuple[str, str]]:
-    """(name, text digest) for every parenthesised name the law's text gives ``act`` right after
-    citing it by date and number: its title, its part headings and every node, any kind.
-
-    Case is folded ("(Straffeprosessloven)" is "straffeprosessloven"); nothing else is.
-    """
-    texts = [document.header.title, *(p.label for p in document.parts)]
-    texts += [node.text for part in document.parts for node in part.nodes]
-    return [
-        (name, hashlib.sha256(collapse(text).encode()).hexdigest())
-        for text in texts
-        for name in _names_after_citation(collapse(text), act)
-    ]
+def member_text(body: bytes) -> str:
+    """Every text a member's bytes carry: header, headings at any depth, inserted provisions,
+    footnotes and editorial notes. Read only for this scan; the engine's parse is unchanged."""
+    root = etree.fromstring(body, parser=_TEXT_PARSER)
+    return collapse(" ".join(str(piece) for piece in root.itertext()))
 
 
-def _names_after_citation(text: str, act: str) -> list[str]:
+def contradictions_in(text: str, act: str, name: str) -> list[tuple[str, str]]:
+    """(claim, digest of the surrounding text) for every place the text may name the act
+    otherwise (#1169, fail closed): a citation of the act's date that is not this act by number,
+    nor gives the approved name, nor names it by number alone; and every word sharing the
+    approved name's stem that is not the approved name. Case is folded, nothing else is."""
+    found = [*_date_claims(text, act, name), *_variant_claims(text, name)]
+    return [(claim, _digest(text, at)) for claim, at in found]
+
+
+def _digest(text: str, at: int) -> str:
+    return hashlib.sha256(text[max(at - 120, 0) : at + 240].encode()).hexdigest()
+
+
+def _date_claims(text: str, act: str, name: str) -> list[tuple[str, int]]:
+    match = _ACT.fullmatch(act)
+    if match is None:
+        return []
+    year, month, day, number = match.groups()
+    spelled = next(word for word, value in MONTHS.items() if value == int(month))
+    cited = re.compile(rf"\b{int(day)}\.\s*{spelled}\s+{year}\b", re.I)
     found = []
-    for citation in ACT_CITATION.finditer(text):
-        titled = _TITLED.match(text, citation.end())
-        if act_refid(citation.group(0)) != act or titled is None:
-            continue
-        if ACT_CITATION.search(titled.group("span")) is None:  # the name is not another act's
-            found.append(collapse(titled.group("name")).lower())
+    for date_match in cited.finditer(text):
+        claim = _classify(text, date_match.end(), int(number), name)
+        if claim is not None:
+            found.append((claim, date_match.start()))
     return found
+
+
+def _classify(text: str, at: int, number: int, name: str) -> str | None:
+    """None when the citation is classified harmless: another act of that day by number, this
+    act by number without a name, or the approved name. Else what it claims."""
+    numbered = _NR.match(text, at)
+    if numbered is not None and int(numbered.group("number")) != number:
+        return None
+    named = _NAMED.match(text, numbered.end() if numbered else at)
+    span = named.group("span") or "" if named else ""
+    if named is not None and not ACT_CITATION.search(span) and not _SENTENCE_END.search(span):
+        claimed = collapse(named.group("name")).lower()
+        return None if claimed == name else claimed
+    return None if numbered is not None else UNCLASSIFIED + text[at - 20 : at].strip()
+
+
+def _variant_claims(text: str, name: str) -> list[tuple[str, int]]:
+    stem = name.removesuffix("loven") + "l" if name.endswith("loven") else name
+    words = re.finditer(rf"\b{re.escape(stem)}\w*", text, re.I)
+    return [(w.group(0).lower(), w.start()) for w in words if w.group(0).lower() != name]
 
 
 def target_day(approval: ApprovedIdentity) -> date | None:

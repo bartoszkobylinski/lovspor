@@ -27,9 +27,10 @@ from lovspor.legaltime.dated_titles import (
     Citation,
     DatedTitle,
     IdentityClause,
-    cited_names,
+    contradictions_in,
     intro_names,
     member_day,
+    member_text,
     target_day,
     verified,
 )
@@ -166,6 +167,17 @@ def read_members(archive: Path, names: Iterable[str]) -> dict[str, Document]:
     for member in iter_tarball_xml(archive):
         if member.name in wanted:
             found[member.name] = parse_document(member.content, member.name)
+    missing = wanted - set(found)
+    if missing:
+        raise LegalTimeInputError(f"members missing from {archive.name}: {sorted(missing)}")
+    return found
+
+
+def read_member_bytes(archive: Path, names: Iterable[str]) -> dict[str, bytes]:
+    """The raw bytes of exactly the named members in one pass; a name not found is an input
+    error. The later of duplicate names wins, as in ``read_members``."""
+    wanted = set(names)
+    found = {m.name: m.content for m in iter_tarball_xml(archive) if m.name in wanted}
     missing = wanted - set(found)
     if missing:
         raise LegalTimeInputError(f"members missing from {archive.name}: {sorted(missing)}")
@@ -333,7 +345,7 @@ def _dated(
     )  # fmt: skip
 
 
-_Read = list[tuple[ArchiveIndex, Document]]
+_Read = list[tuple[ArchiveIndex, Document, str]]
 
 
 def _identity_reads(
@@ -346,11 +358,12 @@ def _identity_reads(
     windowed: _Read = []
     for path, index in indexed:
         names = [m.name for m in index.members if _cites(m, acts) or _windowed(m, entries)]
-        documents = read_members(path, names) if names else {}
-        for name in sorted(documents):
-            for act in sorted(acts & set(documents[name].header.changes_to_documents)):
-                found.setdefault(act, []).extend(_clauses_of(documents[name], act, index))
-            windowed.append((index, documents[name]))
+        raw = read_member_bytes(path, names) if names else {}
+        for name in sorted(raw):
+            document = parse_document(raw[name], name)
+            for act in sorted(acts & set(document.header.changes_to_documents)):
+                found.setdefault(act, []).extend(_clauses_of(document, act, index))
+            windowed.append((index, document, member_text(raw[name])))
     return found, windowed
 
 
@@ -368,8 +381,8 @@ def _within(day: date | None, approval: ApprovedIdentity) -> bool:
 
 
 def _contradictions(read: _Read, approval: ApprovedIdentity) -> list[Citation]:
-    """Every name other than the approved one a read law cites the act by, case folded: the
-    laws that may fall in the window and those listing the act; the reading keeps the window."""
+    """Every finding of ``contradictions_in`` in the full text of a read law: the laws that may
+    fall in the window and those listing the act; the reading keeps the window."""
     return [
         Citation(
             member=document.member,
@@ -378,9 +391,8 @@ def _contradictions(read: _Read, approval: ApprovedIdentity) -> list[Citation]:
             name=name,
             text_sha256=digest,
         )
-        for _, document in read
-        for name, digest in cited_names(document, approval.act)
-        if name != approval.name
+        for _, document, text in read
+        for name, digest in contradictions_in(text, approval.act, approval.name)
     ]
 
 
