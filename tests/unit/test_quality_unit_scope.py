@@ -171,6 +171,23 @@ class TestFull:
         """v2 (D10): a helper is a module of the import graph, not a reason for everything."""
         assert _tests(us.compute_scope(tree, ["tests/unit/helper.py"])) == ["test_chain.py"]
 
+    def test_helper_selection_includes_direct_and_transitive_importers(self, tree: Path) -> None:
+        _write(tree, {"tests/unit/test_direct.py": "from tests.unit import helper\n"})
+
+        scope = us.compute_scope(tree, ["tests/unit/helper.py"])
+
+        assert _tests(scope) == ["test_chain.py", "test_direct.py"]
+
+    def test_unreached_helper_forces_full_even_when_another_change_selects_a_test(
+        self, tree: Path
+    ) -> None:
+        _write(tree, {"tests/unit/orphan.py": "X = 1\n"})
+
+        scope = us.compute_scope(tree, ["tests/unit/test_alone.py", "tests/unit/orphan.py"])
+
+        assert scope.full is not None
+        assert "tests/unit/orphan.py" in scope.full
+
     def test_a_unit_helper_no_test_imports_runs_everything(self, tree: Path) -> None:
         """Loaded by path, by name in a string the graph does not see, or not at all:
         the graph cannot say who uses it, so everything runs."""
