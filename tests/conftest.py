@@ -6,6 +6,7 @@ import pytest
 
 from lovspor.exclusive_workload import ENV_LOCK_PATH
 from lovspor.ssh_signature import clear_verify_cache
+from tests.quiet_git import TEMPLATE_VARIABLE, build_template
 from tests.scope_order import pytest_collection_modifyitems
 
 __all__ = ["pytest_collection_modifyitems"]
@@ -57,3 +58,18 @@ def _fresh_signature_answers() -> None:
     meet that stand-in, not an answer another test's real keys left behind.
     """
     clear_verify_cache()
+
+
+@pytest.fixture(scope="session")
+def _quiet_git_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return build_template(tmp_path_factory.mktemp("git-template"))
+
+
+@pytest.fixture(autouse=True)
+def _quiet_git_maintenance(_quiet_git_template: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every repository a test creates turns off background ``git maintenance`` (#1155).
+
+    See tests/quiet_git.py: the setting lives in each new repository's own config,
+    copied from this template, so it holds for Git run by the code under test too.
+    """
+    monkeypatch.setenv(TEMPLATE_VARIABLE, str(_quiet_git_template))
