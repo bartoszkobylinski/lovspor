@@ -20,6 +20,7 @@ intro, which gives no short title.
 
 from datetime import date
 from hashlib import sha256
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ from lovspor.legaltime.dated_titles import (
     BLOCKED,
     CONTRADICTED,
     NO_DECISION_DATE,
+    NO_MANIFEST,
     NOT_BEFORE,
     NOT_NAMED,
     NOT_PINNED,
@@ -46,8 +48,14 @@ from lovspor.legaltime.dated_titles import (
     intro_names,
     reading,
     titles_at,
+    window_mismatch,
 )
-from lovspor.legaltime.dated_window import WINDOW_2592
+from lovspor.legaltime.dated_window import (
+    WINDOW_2592,
+    WINDOW_2592_FILE,
+    WINDOW_2592_SHA256,
+    parse_manifest,
+)
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.scopes import ORPHAN
 from tests.unit.test_legaltime_861_act_named_lists import PART_I, REST, STRPL
@@ -181,7 +189,9 @@ def test_the_owner_approved_exactly_one_identity() -> None:
             window=WINDOW_2592,
         ),
     ) == APPROVED
-    assert len(WINDOW_2592) == 107
+    assert len(WINDOW_2592) == 1090
+    assert sum("/nl-" in member for member, _ in WINDOW_2592) == 107
+    assert sum("/sf-" in member for member, _ in WINDOW_2592) == 983
     assert ("lti/2020/nl-20200424-033.xml", APPROVED[0].member_sha256) in WINDOW_2592
 
 
@@ -251,21 +261,23 @@ def test_an_evidence_member_without_a_publication_date_refuses(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
-    ("published", "approved_day"),
+    ("published", "approved_day", "refusal"),
     [
-        ("2020-12-07 12:00", date(2020, 12, 7)),
-        ("2020-12-04 16:00", date(2020, 12, 4)),
-        ("2020-12-04 09:00", date(2020, 12, 4)),
+        ("2020-12-07 12:00", date(2020, 12, 7), NO_MANIFEST),
+        ("2020-12-04 16:00", date(2020, 12, 4), NOT_BEFORE),
+        ("2020-12-04 09:00", date(2020, 12, 4), NOT_BEFORE),
     ],
     ids=["later-day", "same-day-after", "same-day-before"],
 )
 def test_future_and_same_day_evidence_is_never_used(
-    tmp_path: Path, published: str, approved_day: date
+    tmp_path: Path, published: str, approved_day: date, refusal: str
 ) -> None:
+    """Evidence after the decision's day leaves an empty window, which carries no manifest and
+    refuses (#1180); evidence on the decision's day refuses as not published before it."""
     body = _evidence(published)
     approval = _approval(body, published=approved_day)
     replays = _replays(tmp_path, {EVIDENCE: body}, approved=(approval,))
-    assert _alike(replays) == (None, NOT_BEFORE)
+    assert _alike(replays) == (None, refusal)
     assert _all_orphan(replays)
 
 
@@ -1031,6 +1043,7 @@ NOT_A_SHAPE = [
     "Etter straffe prosesslova § 3 gjeld.",
     "Endrer lov/1981-05-22-25 Rettsområdestraffeprosesslova",
     "Sjå nl-19810522-025 (x).",
+    "Lov om endringer i rettargangslova og straffeprosessloven mv.",
     "Etter lov 22. mai 1981 nr. 025 om noe (x) gjeld.",
     "Etter lov 22. mai 1981 nr. 26 (x) gjeld.",
     "Etter lov 12. juni 1981 nr. 64 (x) gjeld.",
@@ -1120,7 +1133,9 @@ def test_the_approved_manifest_grants(tmp_path: Path) -> None:
     approval = _approval(_evidence(), window=window)
     replays = _replays(tmp_path, {EVIDENCE: _evidence()}, approved=(approval,))
     assert _alike(replays) == GRANTED
-    assert {member for member, _ in window} == {EVIDENCE, "lti/2020/nl-20201204-135.xml"}
+    assert {member for member, _ in window} == {EVIDENCE, "lti/2020/nl-20201204-135.xml", DECISION}
+    (record,) = replays[STRL].dated_titles
+    assert record.unscanned == 1  # the decision: a regulation, pinned by its bytes, not scanned
 
 
 @pytest.mark.parametrize("change", ["missing", "extra", "changed"])
@@ -1176,3 +1191,64 @@ def test_each_candidate_kind_is_reported(text: str, claim: str) -> None:
     """Each candidate kind names itself in the finding, so none hides behind another."""
     claims = {c for c, _ in contradictions_in(text, STRPL, NAMED[STRPL])}
     assert claim in claims
+
+
+# #1180: the manifest's file, its packaging, empty manifests, and the widened window.
+def test_the_manifest_file_is_the_pinned_one_and_ships_with_the_package() -> None:
+    data = resources.files("lovspor.legaltime").joinpath(WINDOW_2592_FILE).read_bytes()
+    assert sha256(data).hexdigest() == WINDOW_2592_SHA256
+    assert parse_manifest(data, WINDOW_2592_SHA256) == WINDOW_2592
+    assert parse_manifest(data + b"lti/x.xml," + b"0" * 64 + b"\n", WINDOW_2592_SHA256) == ()
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    assert 'packages = ["src/lovspor"]' in pyproject.read_text(encoding="utf-8")
+
+
+def test_an_approval_without_a_manifest_refuses() -> None:
+    entry = _approval(_evidence())
+    assert window_mismatch(entry, ()) == NO_MANIFEST  # even with an empty window observed
+    assert window_mismatch(entry, (("lti/2020/nl-20200424-033.xml", "0" * 64),)) == NO_MANIFEST
+
+
+def test_an_approval_without_a_manifest_refuses_in_the_replay(tmp_path: Path) -> None:
+    body = _evidence()
+    members = {
+        **_members(*THREE, law=_law(with_strpl=True), decision=_decision(f"{STRPL_LIST} {REST}")),
+        EVIDENCE: body,
+    }
+    archive = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", members)
+    evidence = collect(STRL, [archive], None, (_approval(body),))
+    (record,) = evidence.dated_titles
+    assert (reading(record, _target(evidence)).name, record.check) == (None, NO_MANIFEST)
+
+
+@pytest.mark.parametrize(
+    ("member", "refid"),
+    [
+        ("lti/2020/sf-20200601-0700.xml", "forskrift/2020-06-01-700"),
+        ("lti/2020/nl-20200601-070.xml", "forskrift/2020-06-01-70"),
+        ("lti/2020/other-20200601.xml", "lov/2020-06-01-70"),
+    ],
+    ids=["regulation", "law-path-other-refid", "other-path-shape"],
+)
+def test_any_new_member_in_the_window_is_extra(tmp_path: Path, member: str, refid: str) -> None:
+    """The observed window is every lti/ member of the window, whatever its refid or path."""
+    (tmp_path / "manifest").mkdir()
+    window = _synthetic_window(tmp_path)
+    head = _header(refid, "Noe", "2020-06-01 12:00", ())
+    extra = {EVIDENCE: _evidence(), member: (head + "</main></body></html>").encode()}
+    replays = _replays(tmp_path, extra, approved=(_approval(_evidence(), window=window),))
+    assert _alike(replays) == (None, f"{WINDOW_CHANGED}extra {member}")
+
+
+def test_a_member_outside_lovtidend_is_not_part_of_the_window(tmp_path: Path) -> None:
+    """The manifest pins the Lovtidend members (lti/); a consolidated text under nl/ in the same
+    archive is no member of the window and does not touch it."""
+    (tmp_path / "manifest").mkdir()
+    window = _synthetic_window(tmp_path)
+    head = _header("lov/2020-06-01-70", "Noe", "2020-06-01 12:00", ())
+    extra = {
+        EVIDENCE: _evidence(),
+        "nl/nl-20200601-070.xml": (head + "</main></body></html>").encode(),
+    }
+    replays = _replays(tmp_path, extra, approved=(_approval(_evidence(), window=window),))
+    assert _alike(replays) == GRANTED

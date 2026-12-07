@@ -323,7 +323,7 @@ def dated_titles(
     return tuple(
         _dated(
             a,
-            (clauses.get(a.act, []), _contradictions(cited, a), window_members(indexed, a)),
+            (clauses.get(a.act, []), _contradictions(cited, a), *_window(indexed, a)),
             pinned,
             [*_retitle_blockers(pinned, retitled.get(a.act, [])), *unreadable],
         )
@@ -333,16 +333,17 @@ def dated_titles(
 
 def _dated(
     approval: ApprovedIdentity,
-    read: tuple[list[IdentityClause], list[Citation], tuple[tuple[str, str], ...]],
+    read: tuple[list[IdentityClause], list[Citation], tuple[tuple[str, str], ...], int],
     pinned: dict[str, tuple[str, str | None]],
     blockers: list[Blocker],
 ) -> DatedTitle:
-    clauses, contradictions, observed = read
+    clauses, contradictions, observed, unscanned = read
     evidence, check = verified(approval, pinned.get(approval.member), clauses)
     check = check or window_mismatch(approval, observed)
     return DatedTitle(
         act=approval.act, approval=approval, evidence=evidence, check=check,
         clauses=tuple(clauses), blockers=tuple(blockers), contradictions=tuple(contradictions),
+        unscanned=unscanned,
     )  # fmt: skip
 
 
@@ -369,13 +370,27 @@ def _identity_reads(
 
 
 def window_members(indexed: Indexed, approval: ApprovedIdentity) -> tuple[tuple[str, str], ...]:
-    """#1179: every pinned Lovtidend law that may be published in the approval's window, with its
-    sha256, sorted: what its manifest must equal."""
+    """#1179, #1180: every pinned Lovtidend member (``lti/…``) that may be published in the
+    approval's window, whatever its refid or path shape, with its sha256, sorted: what its
+    manifest must equal. No law filter decides what the manifest sees."""
     return tuple(
         sorted(
-            (m.name, m.sha256) for _, i in indexed for m in i.members if _windowed(m, [approval])
+            (m.name, m.sha256)
+            for _, i in indexed
+            for m in i.members
+            if m.name.startswith("lti/") and _within(_stamp_day(m.published_at), approval)
         )
     )
+
+
+def _window(
+    indexed: Indexed, approval: ApprovedIdentity
+) -> tuple[tuple[tuple[str, str], ...], int]:
+    """The observed window, and how many of its members the scan does not read: regulations
+    and anything else that is not a Lovtidend law, pinned by their bytes only (#1180)."""
+    observed = window_members(indexed, approval)
+    scanned = {m.name for _, i in indexed for m in i.members if _windowed(m, [approval])}
+    return observed, sum(1 for member, _ in observed if member not in scanned)
 
 
 def _windowed(record: MemberRecord, entries: list[ApprovedIdentity]) -> bool:

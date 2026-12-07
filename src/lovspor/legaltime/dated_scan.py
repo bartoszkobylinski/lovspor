@@ -1,9 +1,11 @@
 """#1134 R2 (#1169, #1173, #1178, #1179): the scan of a windowed law, second to the manifest.
 
 The window manifest (``dated_window``) is the primary check: the grant stands only if the
-window's pinned laws are exactly the reviewed ones, byte for byte. This scan is the second
-layer, and fails closed by itself. Detection only: a finding can refuse an approved identity,
-never grant one, and nothing here normalises a name toward a grant.
+window's pinned members are exactly the reviewed ones, byte for byte. This scan is the second
+layer, and fails closed by itself. It reads the window's laws only; the window's regulations
+are pinned by their bytes in the manifest and not scanned (#1180, see ``dated_window``).
+Detection only: a finding can refuse an approved identity, never grant one, and nothing here
+normalises a name toward a grant.
 
 ``member_text`` reads every text a member's bytes carry (text and tails at any depth, notes,
 inserted provisions, every attribute value, comments and processing instructions inside and

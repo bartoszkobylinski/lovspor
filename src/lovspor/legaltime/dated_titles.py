@@ -51,7 +51,8 @@ UNDATED = "the approved member carries no publication date"
 WRONG_DAY = "the approved member's publication day differs: "
 NOT_NAMED = "the approved member's intro does not give the act the approved short title"
 NOT_TARGET = "not the approved target decision"
-WINDOW_CHANGED = "the window's pinned laws are not the approved manifest: "
+WINDOW_CHANGED = "the window's pinned members are not the approved manifest: "
+NO_MANIFEST = "the approval carries no window manifest"
 NO_DECISION_DATE = "the decision states no date"
 NOT_BEFORE = "the evidence is not published before the decision's day"
 CONTRADICTED = (
@@ -72,7 +73,7 @@ class ApprovedIdentity(Frozen):
     published: date
     decision: str
     name: str
-    window: tuple[tuple[str, str], ...] = ()  # #1179: every pinned law of the window, and sha256
+    window: tuple[tuple[str, str], ...] = ()  # #1179: the window's pinned members and sha256
 
 
 APPROVED: tuple[ApprovedIdentity, ...] = (
@@ -132,6 +133,7 @@ class DatedTitle(Frozen):
     clauses: tuple[IdentityClause, ...] = ()
     blockers: tuple[Blocker, ...] = ()
     contradictions: tuple[Citation, ...] = ()
+    unscanned: int = 0  # #1180: window members pinned by bytes, not scanned (regulations)
 
 
 class DatedReading(Frozen):
@@ -222,8 +224,11 @@ def verified(
 def window_mismatch(
     approval: ApprovedIdentity, observed: tuple[tuple[str, str], ...]
 ) -> str | None:
-    """#1179: why the laws observed in the window are not the approved manifest, byte for byte;
-    None when they are exactly it. Names every missing, extra and changed member."""
+    """#1179, #1180: why the members observed in the window are not the approved manifest,
+    byte for byte; None when they are exactly it. Names every missing, extra and changed member.
+    An approval without a manifest refuses, even when the window it observes is empty too."""
+    if not approval.window:
+        return NO_MANIFEST
     approved, seen = dict(approval.window), dict(observed)
     missing = sorted(set(approved) - set(seen))
     extra = sorted(set(seen) - set(approved))

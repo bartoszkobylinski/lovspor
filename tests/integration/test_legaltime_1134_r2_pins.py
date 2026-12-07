@@ -52,6 +52,7 @@ def test_the_approved_member_verifies_against_the_pinned_bytes(evidence: Evidenc
     (record,) = evidence.dated_titles
     assert record.approval == APPROVED[0]
     assert record.check is None  # the bytes and the window manifest (#1179) both verify
+    assert record.unscanned == 983  # #1180: the window's regulations, pinned by bytes, not scanned
     assert window_members([(ARCHIVE, index_archive(ARCHIVE, INDEX_CACHE))], APPROVED[0]) == tuple(
         sorted(WINDOW_2592)
     )
