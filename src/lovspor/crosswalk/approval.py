@@ -8,7 +8,9 @@ writes `approval.json.sig`), by a key listed in the trusted signers file shipped
 with this engine (`approval-signers`, OpenSSH allowed_signers format). That file
 names no key until the owner adds their own public key in a reviewed change; until
 then every approval is refused and no release candidate can be made or described.
-This tool never creates, chooses or adds a key.
+This tool never creates, chooses or adds a key. The signature is checked by the
+system's own `/usr/bin/ssh-keygen` under the policy of `lovspor.ssh_signature`
+(root's alone, no symlink, empty environment, never one found on `PATH`, #1167).
 
 A release_candidate file is proven, never trusted: it gets a manifest only when
 `promote(approved input, signed approval, capture)` reproduces it byte for byte.
@@ -28,6 +30,7 @@ from lovspor.crosswalk.cache import MANIFEST
 from lovspor.crosswalk.canonical import parse_records
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.release import Approval, promote
+from lovspor.ssh_signature import run_trusted_ssh_keygen
 
 NAMESPACE = "lovspor-crosswalk-approval"
 TRUSTED_SIGNERS = Path(__file__).with_name("approval-signers")
@@ -57,14 +60,13 @@ def _signer_lines(signers: Path) -> list[str]:
 
 
 def _ssh_keygen(args: list[str], stdin: bytes) -> str:
+    """``ssh-keygen -Y <args>``: the system's trusted program only, never one on ``PATH`` (#1167).
+
+    An untrusted or missing program, a failed start and a timeout are all "could
+    not be checked"; a nonzero exit is a refusal.
+    """
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["ssh-keygen", "-Y", *args],  # noqa: S607
-            input=stdin,
-            capture_output=True,
-            timeout=_SSH_KEYGEN_TIMEOUT,
-            check=False,
-        )
+        done = run_trusted_ssh_keygen(["-Y", *args], stdin, _SSH_KEYGEN_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CrosswalkError("approval signature could not be checked: ssh-keygen") from exc
     if done.returncode != 0:

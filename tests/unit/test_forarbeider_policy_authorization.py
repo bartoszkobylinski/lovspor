@@ -705,7 +705,7 @@ def test_only_the_trust_root_runs_ssh_keygen() -> None:
         for path in source.rglob("*.py")
         if "lovspor.ssh_signature" in path.read_text(encoding="utf-8")
     }
-    assert importers == {"forarbeider/policy_trust.py"}
+    assert importers == {"forarbeider/policy_trust.py", "crosswalk/approval.py"}
 
 
 @pytest.mark.parametrize("signed_at", [SIGNED_AT, CHECKED_AT])

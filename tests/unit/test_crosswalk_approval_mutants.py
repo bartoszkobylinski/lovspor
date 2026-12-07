@@ -1,12 +1,12 @@
 """Observable approval boundary behavior for the listed surviving mutations."""
 
 import locale
-import os
 import tracemalloc
 from pathlib import Path
 
 import pytest
 
+from lovspor import ssh_signature
 from lovspor.crosswalk.approval import (
     MAX_SIGNATURE_BYTES,
     _read_signature,
@@ -19,11 +19,25 @@ from tests.unit.crosswalk_signing import PRINCIPAL, new_signer, sign
 
 
 def verifier(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
-    """Replace the external executable, leaving the Python verification code real."""
+    """Replace the external executable, leaving the Python verification code real.
+
+    The verifier runs only ``ssh_signature.TRUSTED_SSH_KEYGEN``, never a program on
+    ``PATH`` (#1167), so the stand-in takes that place. A test cannot create a
+    root-owned file, so the trust check is answered for exactly this program and
+    its directories; the policy itself is tested on its own
+    (``test_crosswalk_trusted_ssh_keygen.py``, ``test_forarbeider_ar7c13_*``).
+    The stand-in runs as a real process in the verifier's empty environment.
+    """
     executable = tmp_path / "ssh-keygen"
     executable.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
     executable.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+    def trusted(program: Path, above: tuple[Path, ...], owner: int) -> bool:
+        assert (program, above, owner) == (executable, tuple(reversed(executable.parents)), 0)
+        return True
+
+    monkeypatch.setattr(ssh_signature, "TRUSTED_SSH_KEYGEN", executable)
+    monkeypatch.setattr(ssh_signature, "trusted_executable", trusted)
 
 
 @pytest.mark.parametrize(

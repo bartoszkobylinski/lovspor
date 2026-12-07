@@ -14,7 +14,7 @@ def test_verifier_enforces_its_thirty_second_timeout(
 ) -> None:
     # approval.py's _SSH_KEYGEN_TIMEOUT specifies 30 s. The real process finishes
     # after 31 s even if timeout enforcement is removed, so this cannot hang.
-    verifier(tmp_path, monkeypatch, "exec sleep 31")
+    verifier(tmp_path, monkeypatch, "exec /bin/sleep 31")
     with pytest.raises(CrosswalkError) as caught:
         _ssh_keygen(["find-principals"], b"")
     assert str(caught.value) == "approval signature could not be checked: ssh-keygen"

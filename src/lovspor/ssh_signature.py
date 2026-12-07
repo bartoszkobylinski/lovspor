@@ -21,8 +21,11 @@ can be:
   empty environment, so no variable (``PATH``, an agent socket, a locale)
   steers it. A Homebrew or user-installed ``ssh-keygen`` is never used.
 
-It answers with OpenSSH's own stdout; judging it is the caller's job. Only
-:mod:`lovspor.forarbeider.policy_trust` imports this module.
+It answers with OpenSSH's own stdout; judging it is the caller's job.
+:mod:`lovspor.forarbeider.policy_trust` uses :func:`ssh_verify`. The crosswalk
+approval check (:mod:`lovspor.crosswalk.approval`, #1167) runs its own
+``ssh-keygen -Y`` subcommands through :func:`run_trusted_ssh_keygen`, so both
+start exactly the same program under exactly the same policy.
 """
 
 import os
@@ -91,16 +94,37 @@ def _sole(path: Path, owner: int, kind: Callable[[int], bool]) -> os.stat_result
     return status if kind(mode) and status.st_uid == owner and not mode & _OTHERS_WRITE else None
 
 
-def _run(arguments: list[str], stdin: bytes) -> str | None:
-    """The trusted ``ssh-keygen`` with ``arguments``: None if it is not trusted or cannot run."""
+class UntrustedProgramError(OSError):
+    """:data:`TRUSTED_SSH_KEYGEN` is missing or fails :func:`trusted_executable`; it never runs."""
+
+
+def run_trusted_ssh_keygen(
+    arguments: list[str], stdin: bytes, timeout: float
+) -> subprocess.CompletedProcess[bytes]:
+    """The trusted ``ssh-keygen`` with ``arguments``, in an empty environment.
+
+    Raises:
+        UntrustedProgramError: the program is missing or not trusted; nothing ran.
+        OSError: it could not be started.
+        subprocess.TimeoutExpired: it ran longer than ``timeout`` seconds.
+    """
     program = TRUSTED_SSH_KEYGEN
     if not trusted_executable(program, tuple(reversed(program.parents)), _ROOT):
-        return None
-    argv = [str(program), *arguments]
+        raise UntrustedProgramError(f"untrusted or missing: {program}")
+    return subprocess.run(  # noqa: S603 - the trusted absolute program, fixed argv, no shell
+        [str(program), *arguments],
+        input=stdin,
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+        env={},
+    )
+
+
+def _run(arguments: list[str], stdin: bytes) -> str | None:
+    """The trusted ``ssh-keygen`` with ``arguments``: None if it is not trusted or cannot run."""
     try:
-        done = subprocess.run(  # noqa: S603 - the trusted absolute program, fixed argv, no shell
-            argv, input=stdin, capture_output=True, timeout=TIMEOUT_SECONDS, check=False, env={}
-        )
+        done = run_trusted_ssh_keygen(arguments, stdin, TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.decode(errors="replace") if done.returncode == 0 else ""
