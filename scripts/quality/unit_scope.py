@@ -18,7 +18,9 @@ reach:
   builds (an f-string, with module-level string constants filled in, or a glob
   literal), so a reader of ``f"lovverk-first-{name}.csv"`` or ``rglob("*.toml")``
   is selected too (#1188). A pattern with little literal text counts only when
-  the reader also names one of the changed file's directories.
+  the reader also names one of the changed file's directories. A basename the
+  repository tracks at several paths (``README.md``, ``__init__.py``) names a
+  nested file only for a reader that also names one of its directories (#1187).
 
 - a changed unit helper module runs the test files that import it (D10); an
   integration or property file runs the unit tests that name it, since CI runs
@@ -272,10 +274,26 @@ def _specific(pattern: str) -> bool:
     return len(re.findall(r"[A-Za-z0-9]", stem)) >= _SPECIFIC
 
 
-def names(reader: Reader, path: str, rare: frozenset[str]) -> bool:
-    """Whether ``reader`` names the repository file ``path``; ``rare``: its telling directories."""
+@dataclass
+class Readers:
+    """Each unit module's :class:`Reader`, built once, and the basenames at several paths."""
+
+    cache: dict[str, Reader]
+    shared: frozenset[str]
+
+
+def _by_basename(reader: Reader, path: str, shared: frozenset[str]) -> bool:
+    """A shared basename (``README.md``) names a nested file only beside one of its directories."""
+    *directories, name = path.split("/")
+    if name not in reader.text:
+        return False
+    return name not in shared or not directories or bool(reader.segments.intersection(directories))
+
+
+def names(reader: Reader, path: str, rare: frozenset[str], shared: frozenset[str]) -> bool:
+    """Whether ``reader`` names ``path``; ``rare``, ``shared``: see _named_by and Readers."""
     name = path.rsplit("/", 1)[-1]
-    if name in reader.text:
+    if _by_basename(reader, path, shared):
         return True
     near = bool(reader.segments & rare)
     for pattern in reader.patterns:
@@ -285,16 +303,33 @@ def names(reader: Reader, path: str, rare: frozenset[str]) -> bool:
     return False
 
 
-def _named_by(root: Path, graph: Graph, path: str, readers: dict[str, Reader]) -> set[str]:
+def shared_basenames(root: Path) -> frozenset[str]:
+    """Basenames at two or more paths: tracked ones in a repository, else every file under root."""
+    listed = _git(root, "ls-files")
+    paths = listed.splitlines() if listed is not None else _walk(root)
+    seen: dict[str, int] = {}
+    for path in paths:
+        name = path.rsplit("/", 1)[-1]
+        seen[name] = seen.get(name, 0) + 1
+    return frozenset(name for name, count in seen.items() if count > 1)
+
+
+def _walk(root: Path) -> list[str]:
+    found = (p.relative_to(root) for p in root.rglob("*") if p.is_file())
+    return [p.as_posix() for p in found if not any(part.startswith(".") for part in p.parts)]
+
+
+def _named_by(root: Path, graph: Graph, path: str, readers: Readers) -> set[str]:
     """The test files that name ``path``, directly or through a unit helper they import."""
     modules = {module: file for module, file in graph.files.items() if file.startswith(UNIT)}
+    cache = readers.cache
     for file in modules.values():
-        if file not in readers:
-            readers[file] = reader_of((root / file).read_text(encoding="utf-8"))
+        if file not in cache:
+            cache[file] = reader_of((root / file).read_text(encoding="utf-8"))
     directories = path.split("/")[:-1]
-    counts = {d: sum(d in readers[file].segments for file in modules.values()) for d in directories}
+    counts = {d: sum(d in cache[file].segments for file in modules.values()) for d in directories}
     rare = frozenset(d for d, count in counts.items() if count < _RARE)
-    named = {module for module, file in modules.items() if names(readers[file], path, rare)}
+    named = {m for m, file in modules.items() if names(cache[file], path, rare, readers.shared)}
     reached = reverse_closure(graph.imports, named)
     return {file for module, file in modules.items() if module in reached and _is_test_file(file)}
 
@@ -306,9 +341,10 @@ def _selection(root: Path, graph: Graph, changed: list[str]) -> tuple[set[str], 
     tests = {path for module, path in graph.files.items() if module in reached}
     tests = {path for path in tests if _is_test_file(path)}
     tests |= {path for path in changed if _is_test_file(path) and (root / path).is_file()}
-    readers: dict[str, Reader] = {}
+    elsewhere = [p for p in changed if not p.startswith((SRC, UNIT))]
+    readers = Readers({}, shared_basenames(root) if elsewhere else frozenset())
     unmapped: list[str] = []
-    for path in (p for p in changed if not p.startswith((SRC, UNIT))):
+    for path in elsewhere:
         named = _named_by(root, graph, path, readers)
         tests |= named
         if not named and path.endswith(".py") and not path.startswith(NON_UNIT_TESTS):
