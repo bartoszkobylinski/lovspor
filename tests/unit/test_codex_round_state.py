@@ -174,6 +174,16 @@ class TestWorkflowStep:
 
         assert rig.run()["state"] == "CHANGED"
 
+    @pytest.mark.parametrize("staged", [False, True])
+    def test_a_modified_tracked_file_is_changed(self, tmp_path: Path, staged: bool) -> None:
+        rig = Rig(tmp_path)
+        script = rig.work / "scripts" / "ci" / "codex_round_state.py"
+        script.write_text(script.read_text(encoding="utf-8") + "\n# modified\n", encoding="utf-8")
+        if staged:
+            _git(rig.work, "add", str(script))
+
+        assert rig.run()["state"] == "CHANGED"
+
     def test_a_checkout_on_another_commit_is_not_no_change(self, tmp_path: Path) -> None:
         rig = Rig(tmp_path)
         (rig.work / "later.txt").write_text("x")
@@ -226,6 +236,23 @@ class TestWiring:
 
     def test_the_classifier_reads_agent_outputs_from_the_environment_only(self) -> None:
         assert "${{" not in str(_step("Classify the author round")["run"])
+
+    def test_classifier_receives_the_author_and_event_outputs(self) -> None:
+        pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
+        job = pipeline["jobs"]["codex-tests"]
+        env = {**job["env"], **_step("Classify the author round")["env"]}
+
+        for field, expression in {
+            "AUTHOR_RESULT": "needs.codex-author.result",
+            "SKIP": "needs.codex-author.outputs.skip",
+            "PATCH": "needs.codex-author.outputs.patch",
+            "AUTHOR": "needs.codex-author.outputs.author",
+            "NOT_RUN": "needs.codex-author.outputs.not_run",
+            "BEFORE_SHA": "needs.codex-author.outputs.before_sha",
+            "HEAD_SHA": "github.event.pull_request.head.sha",
+            "DRAFT": "github.event.pull_request.draft",
+        }.items():
+            assert env[field] == "${{ " + expression + " }}"
 
     def test_the_shards_start_only_for_a_patch_that_is_not_explicitly_empty(self) -> None:
         pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
