@@ -2,8 +2,10 @@
 
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -248,3 +250,64 @@ class TestRememberedAnswersKeepTheTrustedProgramRule:
 
         assert ssh_verify(check, b"2", b"x") == "verified\n"
         assert len(calls) == 4
+
+
+class TestRememberedAnswersKeyOnWhatSshKeygenSees:
+    """Security review of D7: the key is the bytes and the rendered UTC time ssh-keygen gets."""
+
+    @pytest.fixture
+    def calls(self, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+        seen: list[list[str]] = []
+
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=b"verified\n")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(ssh_signature, "trusted_executable", lambda *_: True)
+        return seen
+
+    def test_two_instants_a_dst_fold_compares_equal_are_two_questions(
+        self, calls: list[list[str]]
+    ) -> None:
+        oslo = ZoneInfo("Europe/Oslo")
+        first = datetime(2026, 10, 25, 2, 30, tzinfo=oslo, fold=0)  # 00:30Z
+        second = datetime(2026, 10, 25, 2, 30, tzinfo=oslo, fold=1)  # 01:30Z
+        assert first == second and first.astimezone(UTC) != second.astimezone(UTC)
+
+        for moment in (first, second):
+            ssh_verify(SshVerification(b"s", b"r", "owner", "policy", moment), b"m", b"x")
+
+        assert len(calls) == 2
+        times = [argv[argv.index("-O") + 1] for argv in calls]
+        assert times == ["verify-time=20261025003000Z", "verify-time=20261025013000Z"]
+
+    def test_one_instant_in_two_zones_is_one_question(self, calls: list[list[str]]) -> None:
+        utc = datetime(2026, 11, 14, 10, 0, tzinfo=UTC)
+        oslo = utc.astimezone(ZoneInfo("Europe/Oslo"))
+
+        for moment in (utc, oslo):
+            ssh_verify(SshVerification(b"s", b"r", "owner", "policy", moment), b"m", b"x")
+
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize(
+        "failure", [subprocess.TimeoutExpired("ssh-keygen", 30), PermissionError("ssh-keygen")]
+    )
+    def test_no_could_not_run_answer_is_remembered(
+        self, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    ) -> None:
+        outcomes: list[Exception | None] = [failure, None]
+
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            outcome = outcomes.pop(0)
+            if outcome is not None:
+                raise outcome
+            return subprocess.CompletedProcess(argv, 0, stdout=b"verified\n")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(ssh_signature, "trusted_executable", lambda *_: True)
+        check = SshVerification(b"s", b"r", "owner", "policy", SIGNED_AT)
+
+        assert ssh_verify(check, b"m", b"x") is None
+        assert ssh_verify(check, b"m", b"x") == "verified\n"

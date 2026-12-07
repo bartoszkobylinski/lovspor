@@ -33,6 +33,8 @@ The policy checks asked the same question again and again (9 797 runs for
   holds for :data:`TRUSTED_SSH_KEYGEN`, checked on every call as before, so a
   program that stops being trusted makes every question unverifiable again;
 - a new revocation list, verify time, principal or namespace is a new question;
+  the time is keyed as the UTC ``verify-time`` ssh-keygen receives, so a DST
+  ``fold`` cannot make two instants one question;
 - at most :data:`REMEMBERED` answers are kept, oldest out first.
 
 It answers with OpenSSH's own stdout; judging it is the caller's job. Only
@@ -71,7 +73,11 @@ class SshVerification:
     verify_time: datetime
 
 
-_Question = tuple[SshVerification, bytes, bytes]
+#: Exactly what ``ssh-keygen -Y verify`` is given: signers, revocation list, principal,
+#: namespace, the rendered UTC ``verify-time``, message, signature. The rendered time,
+#: not the datetime: two instants an aware datetime compares equal (a DST ``fold``) are
+#: two questions, and two equal instants in different zones are one.
+_Question = tuple[bytes, bytes, str, str, str, bytes, bytes]
 _answers: OrderedDict[_Question, str] = OrderedDict()
 _lock = threading.Lock()
 
@@ -86,18 +92,27 @@ def ssh_verify(check: SshVerification, message: bytes, signature: bytes) -> str 
     """stdout of a successful verification, ``""`` if refused, None if it cannot run."""
     if not _program_trusted():
         return None
-    question = (check, bytes(message), bytes(signature))
+    question = _question(check, bytes(message), bytes(signature))
     with _lock:
         if question in _answers:
             _answers.move_to_end(question)
             return _answers[question]
-    answer = _ssh_verify_once(check, question[1], question[2])
+    answer = _ssh_verify_once(check, question[5], question[6])
     if answer is not None:
         with _lock:
             _answers[question] = answer
             while len(_answers) > REMEMBERED:
                 _answers.popitem(last=False)
     return answer
+
+
+def _verify_time(check: SshVerification) -> str:
+    return f"{check.verify_time.astimezone(UTC):%Y%m%d%H%M%SZ}"
+
+
+def _question(check: SshVerification, message: bytes, signature: bytes) -> _Question:
+    parts = (bytes(check.allowed_signers), bytes(check.revoked_keys), check.principal)
+    return (*parts, check.namespace, _verify_time(check), message, signature)
 
 
 def _program_trusted() -> bool:
@@ -111,10 +126,9 @@ def _ssh_verify_once(check: SshVerification, message: bytes, signature: bytes) -
         files = {"signers": check.allowed_signers, "revoked": check.revoked_keys, "sig": signature}
         for name, data in files.items():
             (directory / name).write_bytes(data)
-        moment = check.verify_time.astimezone(UTC)
         argv = ["-Y", "verify", "-f", str(directory / "signers")]
         argv += ["-I", check.principal, "-n", check.namespace, "-s", str(directory / "sig")]
-        argv += ["-r", str(directory / "revoked"), "-O", f"verify-time={moment:%Y%m%d%H%M%SZ}"]
+        argv += ["-r", str(directory / "revoked"), "-O", f"verify-time={_verify_time(check)}"]
         return _run(argv, message)
 
 
