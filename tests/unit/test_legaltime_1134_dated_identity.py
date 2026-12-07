@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.legaltime import run
-from lovspor.legaltime.archive import Evidence, collect
+from lovspor.legaltime.archive import Evidence, collect, index_archive, window_members
 from lovspor.legaltime.dated_scan import contradictions_in, member_text
 from lovspor.legaltime.dated_titles import (
     APPROVED,
@@ -37,6 +37,7 @@ from lovspor.legaltime.dated_titles import (
     NOT_PINNED,
     NOT_TARGET,
     UNDATED,
+    WINDOW_CHANGED,
     WRONG_DAY,
     WRONG_SHA,
     ApprovedIdentity,
@@ -46,6 +47,7 @@ from lovspor.legaltime.dated_titles import (
     reading,
     titles_at,
 )
+from lovspor.legaltime.dated_window import WINDOW_2592
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.scopes import ORPHAN
 from tests.unit.test_legaltime_861_act_named_lists import PART_I, REST, STRPL
@@ -100,8 +102,9 @@ def _evidence(published: str = "2020-04-24 12:00", intro: str = EVIDENCE_PART_I)
 
 
 def _approval(body: bytes, **changes: object) -> ApprovedIdentity:
-    """The owner's entry with the synthetic member's own digest, or with ``changes``."""
-    entry = APPROVED[0].model_copy(update={"member_sha256": sha256(body).hexdigest()})
+    """The owner's entry with the synthetic member's own digest, or with ``changes``; its
+    window manifest is the synthetic archive's own (``_replays``) unless ``changes`` gives one."""
+    entry = APPROVED[0].model_copy(update={"member_sha256": sha256(body).hexdigest(), "window": ()})
     return entry.model_copy(update=changes)
 
 
@@ -125,7 +128,16 @@ def _replays(
     archive = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", members)
     if approved is None:
         approved = (_approval(extra[EVIDENCE]),) if EVIDENCE in extra else ()
+    approved = tuple(_manifested(archive, a) for a in approved)
     return {act: collect(act, [archive], None, approved) for act in THREE}
+
+
+def _manifested(archive: Path, approval: ApprovedIdentity) -> ApprovedIdentity:
+    """The approval with the synthetic window as its manifest, unless it carries one."""
+    if approval.window:
+        return approval
+    indexed = [(archive, index_archive(archive))]
+    return approval.model_copy(update={"window": window_members(indexed, approval)})
 
 
 def _target(evidence: Evidence) -> Document:
@@ -166,8 +178,11 @@ def test_the_owner_approved_exactly_one_identity() -> None:
             published=date(2020, 4, 24),
             decision="forskrift/2020-12-04-2592",
             name="straffeprosessloven",
+            window=WINDOW_2592,
         ),
     ) == APPROVED
+    assert len(WINDOW_2592) == 107
+    assert ("lti/2020/nl-20200424-033.xml", APPROVED[0].member_sha256) in WINDOW_2592
 
 
 def test_the_approved_evidence_identifies_the_act_alike_in_every_replay(tmp_path: Path) -> None:
@@ -329,7 +344,9 @@ def test_the_2004_nynorsk_intro_stays_visible_and_outside_the_window(tmp_path: P
     }
     assert {(c.member, c.name) for c in record.contradictions} == {
         ("lti/2004/nl-20040702-061.xml", "name: straffeprosesslova"),
-        ("lti/2004/nl-20040702-061.xml", "date: 1981"),
+        ("lti/2004/nl-20040702-061.xml", "year: 1981"),
+        ("lti/2004/nl-20040702-061.xml", "number: nr. 25"),
+        ("lti/2004/nl-20040702-061.xml", "long title: rettergangsmåten"),
     }  # audited with its provenance, outside the window
     later = nynorsk.replace(b"2004-07-02 00:00", b"2021-02-01 12:00")
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), "lti/2021/nl-20210201-061.xml": later})
@@ -945,7 +962,7 @@ def test_harmless_forms_do_not_refuse(tmp_path: Path, markup: str) -> None:
 def test_a_finding_names_its_kind_and_text() -> None:
     text = "22. mai 1981 om noe, og så ein lengre tekst etter."
     (claim,) = {c for c, _ in contradictions_in(text, STRPL, NAMED[STRPL])}
-    assert claim == "date: 1981"
+    assert claim == "year: 1981"
 
 
 # #1178: an allow-list. Only the exact shapes the pins show are harmless; all else refuses.
@@ -989,6 +1006,35 @@ NOT_A_SHAPE = [
     "Etter straffeprosesslovens § 3 gjeld.",
     "Etter strpl. § 3 gjeld.",
     "Etter lova frå 22. mai i året 1981 gjeld.",
+    # #1179
+    "Etter lov 22. mai 1981 nr. 025 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 26 samt nr. 25 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 26 eller 25 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 26\u201425 (rettargangslova) gjeld.",
+    "Etter lov 22. mai 1981 nr. 26/25 (rettargangslova) gjeld.",
+    "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker skal § 5 nytt "
+    "straffeprosesslova ledd lyde:",
+    "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker skal § 5 nytt strpl ledd lyde:",
+    "Etter straffeprosessloven (lov 22. mai 1981 nr. 26) gjeld.",
+    "Etter straffeprosessloven gjeld dette.",
+    "Etter lov nr. 25/1981 (rettargangslova) gjeld.",
+    "Etter lov om rettergangsmåten i straffesaker (rettargangslova) gjeld.",
+    "Etter lova frå 22. mai, som blei vedteken av Stortinget i året 1981, gjeld.",
+    "Etter lova frå 1981, vedteken 22. mai, gjeld.",
+    "Sjå lov/1981/05/22/25 (rettargangslova).",
+    "Sjå 1981.05.22 (rettargangslova).",
+    "Etter strprl. § 3 gjeld.",
+    "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker gjøres følgende endringer: "
+    "Lova skal kallast rettargangslova.",
+    "Etter lov 22 May 1981 no. 25 (rettargangslova) gjeld.",
+    "Etter lov 22. mai \uff11\uff19\uff18\uff11 nr. 25 (rettargangslova) gjeld.",
+    "Etter straffe prosesslova § 3 gjeld.",
+    "Endrer lov/1981-05-22-25 Rettsområdestraffeprosesslova",
+    "Sjå nl-19810522-025 (x).",
+    "Etter lov 22. mai 1981 nr. 025 om noe (x) gjeld.",
+    "Etter lov 22. mai 1981 nr. 26 (x) gjeld.",
+    "Etter lov 12. juni 1981 nr. 64 (x) gjeld.",
+    "Lov om endringer i straffeprosesslova og straffeprosessloven.",
     "I lov 22. mai\u200b 1981 nr. 25 om rettergangsmåten i straffesaker gjøres følgende endringer:",
 ]
 
@@ -1014,6 +1060,16 @@ def test_anything_but_a_pinned_shape_refuses(tmp_path: Path, markup: str) -> Non
         f"I lov 21. juni 2013 nr. 86 oppheves i del I om endringer i {OURS} følgende: § 202 a.",
         "Etter lov 22. mai 1981 nr. 26 om noe annet (noeloven) gjeld dette.",
         "Etter § 81 i lova gjeld dette.",
+        "Etter lov 12. juni 1981 nr. 64 om tilskott til livssynssamfunn gjeld.",
+        "Sjå lov/1981-06-12-64.",
+        "Etter straffeprosessloven § 118 første ledd gjeld.",
+        "Reglene i straffeprosessloven kapittel 26 gjeld.",
+        "Lov 21. juni 2013 nr. 86 om endringer i straffeprosessloven mv. (x).",
+        "Rettsbok over forhandlinger i saker etter straffeprosessloven anses undertegnet.",
+        "Retten kan gi oppfriskning som om avgjørelsen var tatt under rettergang.",
+        "Lov 17. juni 2005 nr. 90 om mekling og rettergang i sivile tvister (tvisteloven).",
+        "I lov 17. juni 2005 nr. 90 om mekling og rettergang i sivile tvister skal § 1 lyde:",
+        "Lov om endringer i lakse- og innlandsfiskloven og straffeprosessloven (x).",
     ],
     ids=[
         "list-entry",
@@ -1023,6 +1079,16 @@ def test_anything_but_a_pinned_shape_refuses(tmp_path: Path, markup: str) -> Non
         "part-repeal",
         "other-act",
         "a-year-without-its-month",
+        "another-act-of-1981",
+        "another-act-s-identifier",
+        "name-before-section",
+        "name-before-chapter",
+        "pinned-2013-title",
+        "pinned-047-sentence",
+        "pinned-038-sentence",
+        "pinned-067-list",
+        "pinned-067-intro",
+        "title-naming-the-act",
     ],
 )
 def test_each_pinned_shape_is_harmless(tmp_path: Path, markup: str) -> None:
@@ -1035,3 +1101,78 @@ def test_an_unreadable_member_text_is_a_finding() -> None:
     assert contradictions_in(member_text(b"<html><body>broken"), STRPL, NAMED[STRPL]) == [
         ("unreadable member", contradictions_in("unreadable member", STRPL, NAMED[STRPL])[0][1])
     ]
+
+
+# #1179: the window manifest. The grant rests only on window laws whose bytes were reviewed.
+def _synthetic_window(tmp_path: Path) -> tuple[tuple[str, str], ...]:
+    body = _evidence()
+    members = {
+        **_members(*THREE, law=_law(with_strpl=True), decision=_decision(f"{STRPL_LIST} {REST}")),
+        EVIDENCE: body,
+    }
+    archive = _archive(tmp_path / "manifest" / "lovtidend-avd1-2001-2025.tar.bz2", members)
+    return window_members([(archive, index_archive(archive))], _approval(body))
+
+
+def test_the_approved_manifest_grants(tmp_path: Path) -> None:
+    (tmp_path / "manifest").mkdir()
+    window = _synthetic_window(tmp_path)
+    approval = _approval(_evidence(), window=window)
+    replays = _replays(tmp_path, {EVIDENCE: _evidence()}, approved=(approval,))
+    assert _alike(replays) == GRANTED
+    assert {member for member, _ in window} == {EVIDENCE, "lti/2020/nl-20201204-135.xml"}
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "changed"])
+def test_a_window_that_is_not_the_manifest_refuses(tmp_path: Path, change: str) -> None:
+    """A law of the window the manifest does not list, a listed one that is gone, or one whose
+    bytes changed: refused, whatever its text, naming the member."""
+    (tmp_path / "manifest").mkdir()
+    window = _synthetic_window(tmp_path)
+    extra: dict[str, bytes] = {EVIDENCE: _evidence()}
+    member = "lti/2020/nl-20201204-135.xml"
+    if change == "missing":
+        window = (*window, ("lti/2020/nl-20200601-999.xml", "0" * 64))
+        member = "lti/2020/nl-20200601-999.xml"
+    elif change == "extra":
+        member = "lti/2020/nl-20200601-070.xml"
+        extra[member] = _windowed_law(_section("I", "Ingen omtale av lova.", "§ 1 oppheves."))
+    else:
+        window = tuple((m, "0" * 64 if m == member else h) for m, h in window)
+    replays = _replays(tmp_path, extra, approved=(_approval(_evidence(), window=window),))
+    assert _alike(replays) == (None, f"{WINDOW_CHANGED}{change} {member}")
+    assert _all_orphan(replays)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<!-- straffeprosesslova --><html><body><main>x</main></body></html>",
+        b"<html><body><main>x</main></body></html><?x straffeprosesslova?>",
+    ],
+    ids=["comment-before-the-root", "instruction-after-the-root"],
+)
+def test_text_around_the_root_is_read(body: bytes) -> None:
+    """#1179: comments and processing instructions outside the root element are read too."""
+    claims = {claim for claim, _ in contradictions_in(member_text(body), STRPL, NAMED[STRPL])}
+    assert claims == {"name: straffeprosesslova"}
+
+
+@pytest.mark.parametrize(
+    ("text", "claim"),
+    [
+        ("Sjå nl-19810522-025.", "identifier: 19810522"),
+        ("Sjå lov/1981/05/22/25.", "identifier: 1981/05/22"),
+        ("Sjå 1981.05.22.", "identifier: 1981.05.22"),
+        ("Etter lov nr. 25/1981 gjeld.", "number/year: 25/1981"),
+        (
+            "Etter lov 22. mai \uff11\uff19\uff18\uff11 gjeld.",
+            "full-width digits: \uff11\uff19\uff18\uff11",
+        ),
+    ],
+    ids=["compact", "slashed", "dotted", "number-slash-year", "full-width"],
+)
+def test_each_candidate_kind_is_reported(text: str, claim: str) -> None:
+    """Each candidate kind names itself in the finding, so none hides behind another."""
+    claims = {c for c, _ in contradictions_in(text, STRPL, NAMED[STRPL])}
+    assert claim in claims

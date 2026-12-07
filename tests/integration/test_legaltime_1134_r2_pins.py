@@ -16,8 +16,15 @@ from pathlib import Path
 import pytest
 
 from lovspor.legaltime import run
-from lovspor.legaltime.archive import Evidence, collect, file_sha256
+from lovspor.legaltime.archive import (
+    Evidence,
+    collect,
+    file_sha256,
+    index_archive,
+    window_members,
+)
 from lovspor.legaltime.dated_titles import APPROVED, reading
+from lovspor.legaltime.dated_window import WINDOW_2592
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS = Path(os.environ.get("LOVSPOR_LEGALTIME_PINS", ROOT / "data/cache/legaltime"))
@@ -29,7 +36,7 @@ STRPL = "lov/1981-05-22-25"
 TARGET = "lti/2020/sf-20201204-2592.xml"
 NYNORSK = "lti/2004/nl-20040702-061.xml"
 WINDOW = (date(2020, 4, 24), date(2020, 12, 4))
-AUDITED_MEMBERS = 123  # #1178: every law listing the act, its candidates outside the shapes
+AUDITED_MEMBERS = 127  # #1178, #1179: laws listing the act with candidates outside the shapes
 
 pytestmark = pytest.mark.skipif(not ARCHIVE.exists(), reason="no pinned Lovtidend archive")
 
@@ -44,7 +51,10 @@ def evidence() -> Iterator[Evidence]:
 def test_the_approved_member_verifies_against_the_pinned_bytes(evidence: Evidence) -> None:
     (record,) = evidence.dated_titles
     assert record.approval == APPROVED[0]
-    assert record.check is None
+    assert record.check is None  # the bytes and the window manifest (#1179) both verify
+    assert window_members([(ARCHIVE, index_archive(ARCHIVE, INDEX_CACHE))], APPROVED[0]) == tuple(
+        sorted(WINDOW_2592)
+    )
     assert record.evidence is not None
     assert record.evidence.member_sha256 == APPROVED[0].member_sha256
     assert (NYNORSK, "straffeprosesslova") in {(c.member, c.name) for c in record.clauses}

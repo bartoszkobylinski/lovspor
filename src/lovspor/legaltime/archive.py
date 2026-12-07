@@ -32,6 +32,7 @@ from lovspor.legaltime.dated_titles import (
     member_day,
     target_day,
     verified,
+    window_mismatch,
 )
 from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
@@ -322,7 +323,7 @@ def dated_titles(
     return tuple(
         _dated(
             a,
-            (clauses.get(a.act, []), _contradictions(cited, a)),
+            (clauses.get(a.act, []), _contradictions(cited, a), window_members(indexed, a)),
             pinned,
             [*_retitle_blockers(pinned, retitled.get(a.act, [])), *unreadable],
         )
@@ -332,12 +333,13 @@ def dated_titles(
 
 def _dated(
     approval: ApprovedIdentity,
-    read: tuple[list[IdentityClause], list[Citation]],
+    read: tuple[list[IdentityClause], list[Citation], tuple[tuple[str, str], ...]],
     pinned: dict[str, tuple[str, str | None]],
     blockers: list[Blocker],
 ) -> DatedTitle:
-    clauses, contradictions = read
+    clauses, contradictions, observed = read
     evidence, check = verified(approval, pinned.get(approval.member), clauses)
+    check = check or window_mismatch(approval, observed)
     return DatedTitle(
         act=approval.act, approval=approval, evidence=evidence, check=check,
         clauses=tuple(clauses), blockers=tuple(blockers), contradictions=tuple(contradictions),
@@ -364,6 +366,16 @@ def _identity_reads(
                 found.setdefault(act, []).extend(_clauses_of(document, act, index))
             windowed.append((index, document, member_text(raw[name])))
     return found, windowed
+
+
+def window_members(indexed: Indexed, approval: ApprovedIdentity) -> tuple[tuple[str, str], ...]:
+    """#1179: every pinned Lovtidend law that may be published in the approval's window, with its
+    sha256, sorted: what its manifest must equal."""
+    return tuple(
+        sorted(
+            (m.name, m.sha256) for _, i in indexed for m in i.members if _windowed(m, [approval])
+        )
+    )
 
 
 def _windowed(record: MemberRecord, entries: list[ApprovedIdentity]) -> bool:

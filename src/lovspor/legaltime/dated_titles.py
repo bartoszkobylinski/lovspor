@@ -30,6 +30,7 @@ import re
 from collections.abc import Iterable
 from datetime import date, datetime
 
+from lovspor.legaltime.dated_window import WINDOW_2592
 from lovspor.legaltime.document import Document, Frozen, Node
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.text import ACT_CITATION, MONTHS, act_refid, collapse
@@ -50,6 +51,7 @@ UNDATED = "the approved member carries no publication date"
 WRONG_DAY = "the approved member's publication day differs: "
 NOT_NAMED = "the approved member's intro does not give the act the approved short title"
 NOT_TARGET = "not the approved target decision"
+WINDOW_CHANGED = "the window's pinned laws are not the approved manifest: "
 NO_DECISION_DATE = "the decision states no date"
 NOT_BEFORE = "the evidence is not published before the decision's day"
 CONTRADICTED = (
@@ -70,6 +72,7 @@ class ApprovedIdentity(Frozen):
     published: date
     decision: str
     name: str
+    window: tuple[tuple[str, str], ...] = ()  # #1179: every pinned law of the window, and sha256
 
 
 APPROVED: tuple[ApprovedIdentity, ...] = (
@@ -80,6 +83,7 @@ APPROVED: tuple[ApprovedIdentity, ...] = (
         published=date(2020, 4, 24),
         decision="forskrift/2020-12-04-2592",
         name="straffeprosessloven",
+        window=WINDOW_2592,
     ),
 )
 
@@ -213,6 +217,22 @@ def verified(
     if not own or {c.name for c in own} != {approval.name}:
         return None, NOT_NAMED
     return own[0], None
+
+
+def window_mismatch(
+    approval: ApprovedIdentity, observed: tuple[tuple[str, str], ...]
+) -> str | None:
+    """#1179: why the laws observed in the window are not the approved manifest, byte for byte;
+    None when they are exactly it. Names every missing, extra and changed member."""
+    approved, seen = dict(approval.window), dict(observed)
+    missing = sorted(set(approved) - set(seen))
+    extra = sorted(set(seen) - set(approved))
+    changed = sorted(m for m in set(approved) & set(seen) if approved[m] != seen[m])
+    if not (missing or extra or changed):
+        return None
+    parts = [f"{label} {', '.join(names)}" for label, names in
+             (("missing", missing), ("extra", extra), ("changed", changed)) if names]  # fmt: skip
+    return WINDOW_CHANGED + "; ".join(parts)
 
 
 def decision_day(decision: Document) -> date | None:

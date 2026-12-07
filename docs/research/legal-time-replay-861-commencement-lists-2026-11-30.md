@@ -135,22 +135,30 @@ Evidence (2026-12-01 pins):
   - Twelve laws carry the retitle flag, and rule A attributes a retitling of the act to none of them.
   - Of the four laws that list and amend the act (033, 2020-06-12-65, 2020-06-19-84, 2020-12-04-135), only 033's intro gives a short title.
 - **The 2004 intro.** "(straffeprosesslova)", from `lti/2004/nl-20040702-061.xml` part II (sha256 `11a42cf8b5b2e16835a3975ec8b475b914a5258218824248a7025fa48eab2f68`), is listed in the audit. It lies outside the window and refuses nothing.
-- **The window scan is an allow-list (#1169, #1173, #1178).** `dated_scan.py` reads four views of each windowed law: text and tails joined with spaces, the same joined without them, attribute values, and comments and processing instructions. Invisible characters are kept. Unresolved entities and an unreadable member are findings. In every view it takes as a candidate anything that may refer to the act, over-matching on purpose:
-  - the year ("1981", "81") with the month ("mai", "05", "5") within 25 characters before it;
-  - the ISO identifier ("1981-05-22", "19810522");
-  - any word of the approved name's stem, hyphenated or invisibly split;
-  - the abbreviation "strpl".
+- **The window manifest (#1179), the primary check.** The approved entry carries the exact set of pinned Lovtidend laws in its window (2020-04-24 to 2020-12-04): the 107 member paths and their sha256 in `dated_window.WINDOW_2592`. There are no undated ones on the pins. The grant stands only if the window observed in the archives equals the manifest. A missing member, an extra member or a changed sha256 refuses with `WINDOW_CHANGED`, naming each member. The manifest belongs to this one entry and grants nothing else.
+- **The window scan, the second layer (#1169, #1173, #1178, #1179).** `dated_scan.py` reads four views of each windowed law: text and tails joined with spaces, the same joined without them, attribute values, and comments and processing instructions inside and outside the root. Invisible characters are kept. Unresolved entities and an unreadable member are findings. In every view, anything that may refer to the act is a candidate, over-matching on purpose:
+  - any "1981", and a short "81" with the month just before it;
+  - "nr. 25" and "25/1981";
+  - any identifier of the date: 1981-05-22, 1981/05/22, 1981.05.22, 19810522;
+  - the name's stem, hyphenated, invisibly split or split by a space;
+  - the long title's stem "rett[ae]rgang", and "strpl" / "strprl";
+  - full-width digits.
 
-  A candidate is harmless only inside one of the closed, exact shapes in `dated_scan.HARMLESS`. The shapes were read from the census of the 107 window laws on the 2026-12-01 pins, which found 128 candidates, all in 4 laws (033, 065, 084, 135):
-  - the "Endringer i følgende lover" entry "Lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker (Straffeprosessloven).", followed by the next "Lov …" entry;
-  - the part intro "I lov 22. mai 1981 nr. 25 om rettergangsmåten i straffesaker [(straffeprosessloven)] gjøres følgende endringer:";
-  - the single-section intro "I lov … skal § <section> lyde:";
-  - "i del <roman> om endringer i lov … følgende:";
-  - another act of that day, cited with one number that is not 25 (an owner example; not on the pins);
-  - the header list "Endrer lov/… lov/1981-05-22-25 … Rettsområde";
-  - the approved name as a whole word, or in the joined view run into the next text.
+  A candidate is harmless only wholly inside one of the closed, exact shapes in `dated_scan.HARMLESS`, and a free slot in a shape never admits a candidate. The approved name is harmless only where a shape places it. The shapes come from the census of the 107 window laws on the 2026-12-01 pins:
+  - the list entry;
+  - the part intros, ending at their colon (the amendment text after the colon is read as text);
+  - the single-section intro, with ordinal words only;
+  - the part repeal;
+  - another act of that day by one number that is not 25 (0-padded included), then " om ";
+  - another act by its full date and number, then " om ";
+  - the header's "Endrer … Rettsområde" list with this act;
+  - another act's identifier;
+  - the name before "§"/"§§" or "kapittel";
+  - the legal-area path "Straffeprosess/straffeprosessloven";
+  - a law's title or short title naming the act;
+  - four exact pinned passages from 033, 038, 047 and 067.
 
-  Every other candidate refuses, with its view and a digest. There is no -lova/-loven folding and no alias. On the pins the window has 0 findings and the grant for FOR-2020-12-04-2592 stands. Outside the window, 123 law members that list the act carry candidates outside the shapes; they are audited and refuse nothing.
+  The #1178 census found 128 candidates in 9 members. The date and identifier candidates are in 033, 065, 084 and 135, and 5 more members hold only the exact approved name. With the broadened #1179 candidates, 18 members carry candidates; the other 1981 acts, "nr. 25" of other acts and "rettergang" in other contexts are all covered by the shapes above. On the pins the window has 0 findings and the grant for FOR-2020-12-04-2592 stands. Outside the window, laws listing the act carry candidates outside the shapes; they are audited and refuse nothing.
 
 Limitations:
 - A retitling is dated by its publication, never by its entry into force. One published before 2020-04-24 that took effect later is not in the window.
