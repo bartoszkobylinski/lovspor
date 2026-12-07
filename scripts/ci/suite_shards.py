@@ -152,7 +152,7 @@ def verify(ids: list[str], reports: Iterable[Path]) -> list[str]:
 REPORTS = ("junit.xml", "collected.txt", "sha.txt")
 
 
-def _shard_problems(shard: Path, sha: str, require_coverage: bool) -> list[str]:
+def _shard_problems(shard: Path, sha: str, require: tuple[str, ...]) -> list[str]:
     """What is wrong with one shard's evidence directory, if anything."""
     problems = [] if (shard / "passed").is_file() else [f"{shard.name}: did not pass"]
     problems += [f"{shard.name}: no {name}" for name in REPORTS if not (shard / name).is_file()]
@@ -161,9 +161,22 @@ def _shard_problems(shard: Path, sha: str, require_coverage: bool) -> list[str]:
         if tested != sha:
             problems.append(f"{shard.name}: tested {tested[:8]}, not {sha[:8]}")
     data = [path for path in shard.glob(".coverage.shard-*") if path.stat().st_size > 0]
-    if require_coverage and not data:
+    if "coverage" in require and not data:
         problems.append(f"{shard.name}: no coverage data")
+    if "status" in require and _verdict(shard) is None:
+        problems.append(f"{shard.name}: no test verdict in status.txt")
     return problems
+
+
+def _verdict(shard: Path) -> str | None:
+    """The shard's pytest status when it is a test verdict (0 or 1), else None.
+
+    codex-tests reads its combined status from these files, so a shard without
+    one would read as green; that shard is no evidence at all.
+    """
+    path = shard / "status.txt"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return text if text in ("0\n", "1\n") else None
 
 
 def _suite_problems(shards: list[Path]) -> list[str]:
@@ -177,12 +190,16 @@ def _suite_problems(shards: list[Path]) -> list[str]:
         return [str(exc)]
 
 
-def gate(root: Path, count: int, sha: str, *, require_coverage: bool = False) -> list[str]:
-    """Every problem with the shards' evidence for ``sha``; empty when the whole suite ran."""
+def gate(root: Path, count: int, sha: str, *, require: tuple[str, ...] = ()) -> list[str]:
+    """Every problem with the shards' evidence for ``sha``; empty when the whole suite ran.
+
+    ``require`` names extra evidence every shard must carry: ``coverage`` data,
+    or a ``status`` that is a test verdict.
+    """
     shards = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
     problems = [] if len(shards) == count else [f"{len(shards)} shard report(s) for {count} shards"]
     for shard in shards:
-        problems += _shard_problems(shard, sha, require_coverage)
+        problems += _shard_problems(shard, sha, require)
     return problems or _suite_problems(shards)
 
 
@@ -235,7 +252,8 @@ def _cmd_weights(args: argparse.Namespace) -> int:
 
 
 def _cmd_gate(args: argparse.Namespace) -> int:
-    problems = gate(args.dir, args.count, args.sha, require_coverage=args.require_coverage)
+    require = tuple(name for name in ("coverage", "status") if getattr(args, f"require_{name}"))
+    problems = gate(args.dir, args.count, args.sha, require=require)
     for problem in problems:
         print(problem)
     if problems:
@@ -271,6 +289,7 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--count", type=int, required=True)
     command.add_argument("--sha", required=True)
     command.add_argument("--require-coverage", action="store_true")
+    command.add_argument("--require-status", action="store_true")
     return parser
 
 

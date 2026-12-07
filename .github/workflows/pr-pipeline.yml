@@ -769,8 +769,9 @@ jobs:
         # D6: the shards' run counts only when suite_shards.py gate proves it is
         # the whole unit suite on this very tree (each shard's tree id against
         # this job's own, after the same apply and normalize). The gate admits
-        # only shards that reached a test verdict, so the combined status is 1 if
-        # any shard had a failing test, else 0.
+        # only shards whose status.txt is a test verdict (--require-status: exactly
+        # 0 or 1), so the combined status is 1 if any shard had a failing test,
+        # else 0; a shard without one is no evidence and the whole suite runs.
         # Any doubt falls through to the whole suite here, as before.
         run: |
           set +e
@@ -779,11 +780,11 @@ jobs:
           if [ "$SHARDS_RESULT" = "success" ] && [ -d "$SHARDS" ] && [ -x scripts/ci/suite_shards.py ]; then
             tree=$(GIT_INDEX_FILE="$RUNNER_TEMP/tree.index" sh -c 'git add -A && git write-tree')
             if uv run python scripts/ci/suite_shards.py gate --dir "$SHARDS" --count "$CODEX_SHARDS" \
-                --sha "$tree" &&
+                --sha "$tree" --require-status &&
               uv run python scripts/ci/suite_shards.py merge --out "$RUNNER_TEMP/codex-junit.xml" \
                 "$SHARDS"/*/junit.xml; then
               cat "$SHARDS"/*/pytest.log > "$RUNNER_TEMP/codex-pytest.log"
-              # gate admitted only shards that reached a test verdict (0 or 1).
+              # gate --require-status admitted only shards whose status.txt is 0 or 1.
               if grep -qx 1 "$SHARDS"/*/status.txt; then merged=1; else merged=0; fi
               echo "the whole unit suite ran in $CODEX_SHARDS shards on tree $tree (status $merged)"
             else

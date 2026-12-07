@@ -321,7 +321,53 @@ def _shard(root: Path, index: int, **kw: object) -> Path:
 
 
 def _gate(root: Path, count: int = 2, coverage: bool = True) -> list[str]:
-    return suite_shards.gate(root, count, SHA, require_coverage=coverage)
+    return suite_shards.gate(root, count, SHA, require=("coverage",) if coverage else ())
+
+
+class TestGateStatus:
+    """codex-tests: the combined verdict is read from every shard's ``status.txt``.
+
+    A shard that passed its marker but left no readable status would read as a
+    green suite to ``grep -qx 1 */status.txt``, so the gate refuses it and the
+    whole suite runs instead.
+    """
+
+    def _two(self, root: Path) -> Path:
+        for index in (1, 2):
+            (_shard(root, index, coverage=False) / "status.txt").write_text("0\n")
+        return root / "test-shard-3.12-2"
+
+    def test_status_zero_and_one_pass(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").write_text("1\n")
+
+        assert suite_shards.gate(tmp_path, 2, SHA, require=("status",)) == []
+
+    def test_a_missing_status_fails(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+
+        problems = suite_shards.gate(tmp_path, 2, SHA, require=("status",))
+
+        assert "test-shard-3.12-2: no test verdict in status.txt" in problems
+
+    @pytest.mark.parametrize("text", ["", "124\n", "2\n", "0\n1\n", "ok\n"])
+    def test_a_status_other_than_one_verdict_fails(self, tmp_path: Path, text: str) -> None:
+        (self._two(tmp_path) / "status.txt").write_text(text)
+
+        problems = suite_shards.gate(tmp_path, 2, SHA, require=("status",))
+
+        assert "test-shard-3.12-2: no test verdict in status.txt" in problems
+
+    def test_status_is_not_required_unless_asked(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+
+        assert suite_shards.gate(tmp_path, 2, SHA) == []
+
+    def test_the_cli_flag_requires_status(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+        argv = ["gate", "--dir", str(tmp_path), "--count", "2", "--sha", SHA]
+
+        assert suite_shards.main(argv) == 0
+        assert suite_shards.main([*argv, "--require-status"]) == 1
 
 
 class TestGate:
