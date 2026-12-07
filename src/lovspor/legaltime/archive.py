@@ -11,6 +11,8 @@ never leave the gitignored cache.
 
 import hashlib
 import json
+import re
+import tarfile
 from collections.abc import Iterable
 from datetime import date, datetime
 from pathlib import Path
@@ -21,6 +23,7 @@ from lovspor.legaltime.commencement import is_decision_for
 from lovspor.legaltime.dated_scan import contradictions_in, member_text
 from lovspor.legaltime.dated_titles import (
     APPROVED,
+    NONCANONICAL,
     RETITLES,
     UNREADABLE,
     ApprovedIdentity,
@@ -49,7 +52,7 @@ from lovspor.legaltime.titles import (
     title_of,
 )
 
-INDEX_VERSION = f"legaltime-index-4.{RETITLE_DIGEST[:12]}"  # #1134: the flag's detector
+INDEX_VERSION = f"legaltime-index-5.{RETITLE_DIGEST[:12]}"  # #1181: members not read as XML
 
 
 class MemberRecord(Frozen):
@@ -69,6 +72,7 @@ class ArchiveIndex(Frozen):
     index_version: str
     members: tuple[MemberRecord, ...]
     skipped: tuple[str, ...] = ()
+    others: tuple[str, ...] = ()  # #1181: regular members without an .xml suffix, never read
 
     @property
     def horizon(self) -> str | None:
@@ -141,6 +145,16 @@ def _scan(archive: Path) -> tuple[list[MemberRecord], list[str]]:
     return records, sorted(skipped)
 
 
+def _other_names(archive: Path) -> tuple[str, ...]:
+    """#1181: the regular members the XML reader passes over (no .xml suffix), by name only;
+    nothing is extracted. The R2 window refuses on any that looks like Lovtidend."""
+    try:
+        with tarfile.open(archive, mode="r:bz2") as tar:
+            return tuple(sorted(m.name for m in tar if m.isfile() and not m.name.endswith(".xml")))
+    except (tarfile.TarError, OSError) as exc:
+        raise LegalTimeInputError(f"unreadable archive {archive.name}: {exc}") from exc
+
+
 def index_archive(archive: Path, cache_dir: Path | None = None) -> ArchiveIndex:
     """Header index of every XML member, built once per archive digest."""
     if not archive.is_file():
@@ -153,7 +167,7 @@ def index_archive(archive: Path, cache_dir: Path | None = None) -> ArchiveIndex:
     records, skipped = _scan(archive)
     index = ArchiveIndex(
         archive=archive.name, sha256=digest, index_version=INDEX_VERSION,
-        members=tuple(records), skipped=tuple(skipped),
+        members=tuple(records), skipped=tuple(skipped), others=_other_names(archive),
     )  # fmt: skip
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(index.model_dump_json(indent=1), encoding="utf-8")
@@ -316,10 +330,7 @@ def dated_titles(
     entries = [a for a in approved if a.act in untitled]
     clauses, cited = _identity_reads(indexed, entries)
     pinned = {m.name: (m.sha256, m.published_at) for _, i in indexed for m in i.members}
-    unreadable = [
-        Blocker(member=name, day=member_day(name), reason=UNREADABLE)
-        for _, index in indexed for name in index.skipped if "/sf-" not in name
-    ]  # fmt: skip
+    unreadable = _unseen_blockers(indexed)
     return tuple(
         _dated(
             a,
@@ -329,6 +340,27 @@ def dated_titles(
         )
         for a in sorted(entries, key=lambda a: (a.act, a.decision, a.member))
     )
+
+
+_LOVTIDEND_LIKE = re.compile(r"(?:\./)*lti/", re.I)
+
+
+def _unseen_blockers(indexed: Indexed) -> list[Blocker]:
+    """#1181: every member the window cannot see: any unreadable member, whatever its type or
+    path, and every member that looks like Lovtidend (``lti/``, ``./lti/``, ``LTI/``) but is not
+    named canonically (``lti/….xml``). Each blocks unless its path's day proves it published
+    after the decision."""
+    found: list[Blocker] = []
+    for _, index in indexed:
+        odd = [*index.others, *(m.name for m in index.members if not _canonical(m.name))]
+        odd = [n for n in odd if _LOVTIDEND_LIKE.match(n)]
+        found += [Blocker(member=n, day=member_day(n), reason=UNREADABLE) for n in index.skipped]
+        found += [Blocker(member=n, day=member_day(n), reason=NONCANONICAL) for n in odd]
+    return found
+
+
+def _canonical(name: str) -> bool:
+    return name.startswith("lti/") and name.endswith(".xml")
 
 
 def _dated(

@@ -27,6 +27,7 @@ pinned archives and the reading depends on the act and the decision alone (stric
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime
 
@@ -62,6 +63,7 @@ CONTRADICTED = (
 BLOCKED = "a pinned law from the evidence to the decision may change the act's title: "
 RETITLES = "retitles the act"
 UNREADABLE = "unreadable"
+NONCANONICAL = "not named as a Lovtidend member"
 
 
 class ApprovedIdentity(Frozen):
@@ -103,9 +105,12 @@ class IdentityClause(Frozen):
 
 
 class Blocker(Frozen):
-    """A pinned law that retitles the act, or an unreadable law member; ``day`` None is undated.
-    A retitling is dated by publication; an unreadable member by its path's day, which is never
-    after its publication."""
+    """A pinned law that retitles the act, or a member the window cannot see (#1181): any
+    unreadable member, or a Lovtidend-looking member not named ``lti/….xml``; ``day`` None is
+    undated. A retitling is
+    dated by publication; an unreadable member by its path's day, which is never after its
+    publication, so it blocks from any day up to the decision's and only a path day after the
+    decision proves it outside the window."""
 
     member: str
     day: date | None
@@ -229,6 +234,9 @@ def window_mismatch(
     An approval without a manifest refuses, even when the window it observes is empty too."""
     if not approval.window:
         return NO_MANIFEST
+    twice = sorted(member for member, n in Counter(m for m, _ in observed).items() if n > 1)
+    if twice:
+        return WINDOW_CHANGED + "duplicate " + ", ".join(twice)  # #1181: no copy may hide
     approved, seen = dict(approval.window), dict(observed)
     missing = sorted(set(approved) - set(seen))
     extra = sorted(set(seen) - set(approved))

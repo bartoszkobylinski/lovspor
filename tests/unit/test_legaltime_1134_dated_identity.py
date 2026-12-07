@@ -396,15 +396,38 @@ def test_an_undated_law_citing_another_name_refuses(
         ("lti/2019/nl-20191220-100.xml", True),
         ("lti/2020/broken.xml", True),
         ("lti/2021/nl-20210105-001.xml", False),
-        ("lti/2020/sf-20200901-1000.xml", False),
+        ("lti/2020/sf-20200901-1000.xml", True),
+        ("lti/2019/sf-20191220-1000.xml", True),
+        ("lti/2021/sf-20210105-0001.xml", False),
+        ("lti/2020/sf-broken.xml", True),
+        ("nl/nl-20200901-100.xml", True),
+        ("lti/sf-extra/nl-20200601-915.xml", True),
+        ("./lti/2020/sf-20200601-0916.xml", True),
     ],
-    ids=["in-window", "evidence-day", "enacted-before", "undated", "after-decision", "regulation"],
+    ids=[
+        "in-window",
+        "evidence-day",
+        "enacted-before",
+        "undated",
+        "after-decision",
+        "regulation-in-window",
+        "regulation-enacted-before",
+        "regulation-after-decision",
+        "regulation-undated",
+        "outside-lovtidend",
+        "law-under-an-sf-folder",
+        "dot-slash-regulation",
+    ],
 )
-def test_an_unreadable_law_member_that_may_fall_in_the_window_refuses(
+def test_an_unreadable_member_that_may_fall_in_the_window_refuses(
     tmp_path: Path, member: str, refused: bool
 ) -> None:
-    """A path's day only bounds the publication from below, so an unreadable law enacted any
-    day up to the decision may be published inside the window. A regulation retitles no act."""
+    """#1181: the manifest cannot see a member it cannot read, so an unreadable Lovtidend
+    member of any type refuses unless its path proves it outside the window. A path's day only
+    bounds the publication from below: a member enacted any day up to the decision may be
+    published inside the window, one enacted after the decision cannot, and one with no day in
+    its path is undatable. Any unreadable member blocks, outside lti/ too: the archive is not
+    what was reviewed."""
     replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: b"<html><body>unreadable"})
     assert _alike(replays) == ((None, BLOCKED + member) if refused else GRANTED)
     assert _all_orphan(replays) is refused
@@ -1252,3 +1275,51 @@ def test_a_member_outside_lovtidend_is_not_part_of_the_window(tmp_path: Path) ->
     }
     replays = _replays(tmp_path, extra, approved=(_approval(_evidence(), window=window),))
     assert _alike(replays) == GRANTED
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "./lti/2020/nl-20200601-916.xml",
+        "LTI/2020/nl-20200601-917.xml",
+        "lti/2020/nl-20200601-918",
+        "lti/2020/nl-20200601-919.XML",
+    ],
+    ids=["dot-slash", "upper-case", "no-suffix", "upper-case-suffix"],
+)
+def test_a_lovtidend_name_out_of_its_canonical_shape_refuses(tmp_path: Path, member: str) -> None:
+    """#1181: a member that looks like Lovtidend but is not named ``lti/….xml`` is not invisible
+    to the window: it blocks, whatever its text, unless its path proves it after the decision."""
+    head = _header("lov/2020-06-01-91", "Lov om endringer", "2020-06-01 12:00", (STRPL,))
+    law = (head + _section("I", LOVA_INTRO, "§ 1 oppheves.") + "</main></body></html>").encode()
+    replays = _replays(tmp_path, {EVIDENCE: _evidence(), member: law})
+    assert _alike(replays) == (None, BLOCKED + member)
+
+
+def test_the_same_member_name_in_two_archives_refuses(tmp_path: Path) -> None:
+    """#1181: a second copy of a window member in another archive, whatever its bytes, refuses
+    before any comparison: no copy may hide behind the other."""
+    body = _evidence()
+    members = {
+        **_members(*THREE, law=_law(with_strpl=True), decision=_decision(f"{STRPL_LIST} {REST}")),
+        EVIDENCE: body,
+    }
+    first = _archive(tmp_path / "lovtidend-avd1-2001-2025.tar.bz2", members)
+    copy = "lti/2020/nl-20201204-135.xml"
+    second = _archive(tmp_path / "lovtidend-avd1-2026.tar.bz2", {copy: members[copy] + b" "})
+    approval = _approval(
+        body, window=window_members([(first, index_archive(first))], _approval(body))
+    )
+    evidence = collect(STRL, [first, second], None, (approval,))
+    (record,) = evidence.dated_titles
+    assert record.check == f"{WINDOW_CHANGED}duplicate {copy}"
+
+
+def test_unscanned_counts_every_window_member_that_is_no_law(tmp_path: Path) -> None:
+    """A member at a law's path whose refid is not a law is pinned but not scanned."""
+    head = _header("forskrift/2020-06-01-70", "Noe", "2020-06-01 12:00", ())
+    extra = {EVIDENCE: _evidence(), WINDOWED: (head + "</main></body></html>").encode()}
+    replays = _replays(tmp_path, extra)
+    assert _alike(replays) == GRANTED
+    (record,) = replays[STRL].dated_titles
+    assert record.unscanned == 2  # the decision and the forskrift at an nl- path
