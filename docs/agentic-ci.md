@@ -572,6 +572,14 @@ box free — the agent session was never the expensive half.
 Hosted minutes are free on this public repository, so the verdict lanes cost nothing and
 run on 4 cores / 16 GB.
 
+**Sharded, then verified (D6, 2026-12-06).** Four `codex-tests-shard` jobs start with the
+author's result. Each applies and normalizes the agent's tests as `codex-tests` does, records
+the tree it tested (`git write-tree` on a scratch index), and runs its file share of
+`tests/unit/` under `codex_suite.sh`. `codex-tests` then uses their merged junit only if
+`suite_shards.py gate` proves all four reached a test verdict on its own tree and together ran
+each collected test once. Otherwise it runs the whole suite itself, as below. The verdict, the
+escalations, the push and the advisory recheck are unchanged.
+
 **A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the whole unit
 suite, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
 wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached

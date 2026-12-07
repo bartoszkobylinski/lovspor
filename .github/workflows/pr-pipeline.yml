@@ -551,8 +551,111 @@ jobs:
   # lovspor is public, so hosted minutes are free and its 4 cores / 16 GB cost
   # nothing — and a lane that does not share a machine with the agent survives
   # the failure mode it has to report (issue #193).
-  codex-tests:
+  # D6 (owner decision 2026-12-06): the verdict lane's whole unit suite, split by
+  # file across four runners, so codex-tests stops spending ~19 min of the READY
+  # path on one. Each shard applies and normalizes the agent's tests exactly as
+  # codex-tests does, records the tree it tested, and runs its share under the
+  # same bounded codex_suite.sh. codex-tests accepts the shards only if their
+  # evidence proves the whole suite ran on the very tree it verifies itself;
+  # otherwise it runs the whole suite on its own, as before. Read-only: no push
+  # token, no escalation, no verdict here.
+  codex-tests-shard:
+    name: codex-tests shard (${{ matrix.shard }}/${{ matrix.shards }})
     needs: [codex-author]
+    if: ${{ !cancelled() && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shard: 1, shards: 4}
+          - {shard: 2, shards: 4}
+          - {shard: 3, shards: 4}
+          - {shard: 4, shards: 4}
+    env:
+      UV_PYTHON: "3.12"
+      BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      CODEX_SHARD_BUDGET_SECONDS: "1500"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-tests-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Apply the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        run: git apply --index --whitespace=nowarn "$RUNNER_TEMP/agent-tests.patch"
+
+      - name: Normalize and lint Codex output
+        run: scripts/ci/normalize_agent_tests.sh tests/
+
+      - name: Run this shard of the unit suite
+        # A red test is evidence, not a failure of this job: the status goes into
+        # the evidence and codex-tests reaches the verdict. `passed` here means
+        # "pytest reached a test verdict" (status 0 or 1); anything else leaves no
+        # marker, and codex-tests then runs the whole suite itself.
+        run: |
+          set +e
+          OUT="$RUNNER_TEMP/codex-shard"
+          mkdir -p "$OUT"
+          if [ -x scripts/ci/suite_shards.py ] && [ -x scripts/ci/codex_suite.sh ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py or codex_suite.sh is missing; codex-tests runs the whole suite"
+            exit 0
+          fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/tree.index"
+          git add -A && git write-tree > "$OUT/sha.txt"
+          unset GIT_INDEX_FILE
+          uv run pytest tests/unit/ --collect-only -q -p no:cacheprovider > "$OUT/collected.txt" &&
+            uv run python scripts/ci/suite_shards.py plan --collected "$OUT/collected.txt" \
+              --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
+          if [ $? -ne 0 ]; then
+            echo "::error::the shard could not be planned; codex-tests runs the whole suite"
+            exit 0
+          fi
+          mapfile -t files < "$OUT/plan/shard-${{ matrix.shard }}.txt"
+          scripts/ci/codex_suite.sh "$CODEX_SHARD_BUDGET_SECONDS" "$OUT/pytest.log" \
+            "${files[@]}" -n 4 --junitxml="$OUT/junit.xml"
+          status=$?
+          echo "$status" > "$OUT/status.txt"
+          if [ "$status" -eq 0 ] || [ "$status" -eq 1 ]; then echo passed > "$OUT/passed"; fi
+
+      - name: Upload the shard's evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-shard-${{ github.event.pull_request.head.sha }}-${{ matrix.shard }}
+          if-no-files-found: ignore
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/codex-shard/collected.txt
+            ${{ runner.temp }}/codex-shard/junit.xml
+            ${{ runner.temp }}/codex-shard/sha.txt
+            ${{ runner.temp }}/codex-shard/passed
+            ${{ runner.temp }}/codex-shard/status.txt
+            ${{ runner.temp }}/codex-shard/pytest.log
+          retention-days: 7
+
+  codex-tests:
+    needs: [codex-author, codex-tests-shard]
     # `!cancelled()` rather than `success()`: when the agent lane dies with its
     # box this job must still run, because it is the escalation path for exactly
     # that. A fork PR skips `codex-author`, and a skipped need is not a failure.
@@ -578,6 +681,8 @@ jobs:
       # class, took 573-1387 s over 52 green runs to 2026-11-30. Serially the
       # suite reached 33 % of 24 640 tests in 30 minutes (run 46506444383).
       CODEX_SUITE_BUDGET_SECONDS: "2400"
+      CODEX_SHARDS: "4"
+      SHARDS_RESULT: ${{ needs.codex-tests-shard.result }}
       # The authoring lane's HEAD. Every scope check, diff and squash below is
       # anchored to it, and it was recorded on another machine.
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
@@ -643,6 +748,14 @@ jobs:
       # The log lives in RUNNER_TEMP, never the workspace: the push step squashes
       # with `git add -A`, so a workspace file WILL end up committed to the
       # branch (issue #98).
+      - name: Download the shards' evidence
+        if: needs.codex-author.outputs.skip != 'true' && needs.codex-tests-shard.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: codex-shard-${{ github.event.pull_request.head.sha }}-*
+          path: ${{ runner.temp }}/codex-shards
+
       - name: Run tests on Codex additions
         id: codex-pytest
         if: needs.codex-author.outputs.skip != 'true'
@@ -653,9 +766,34 @@ jobs:
         # budget with status 124, which the verdict reads as a pipeline error.
         # Guarded for one release cycle (#381): this job checks out the PR head,
         # and a head that predates the script runs the same bounded command inline.
+        # D6: the shards' run counts only when suite_shards.py gate proves it is
+        # the whole unit suite on this very tree (each shard's tree id against
+        # this job's own, after the same apply and normalize). The gate admits
+        # only shards whose status.txt is a test verdict (--require-status: exactly
+        # 0 or 1), so the combined status is 1 if any shard had a failing test,
+        # else 0; a shard without one is no evidence and the whole suite runs.
+        # Any doubt falls through to the whole suite here, as before.
         run: |
           set +e
-          if [ -x scripts/ci/codex_suite.sh ]; then
+          SHARDS="$RUNNER_TEMP/codex-shards"
+          merged=""
+          if [ "$SHARDS_RESULT" = "success" ] && [ -d "$SHARDS" ] && [ -x scripts/ci/suite_shards.py ]; then
+            tree=$(GIT_INDEX_FILE="$RUNNER_TEMP/tree.index" sh -c 'git add -A && git write-tree')
+            if uv run python scripts/ci/suite_shards.py gate --dir "$SHARDS" --count "$CODEX_SHARDS" \
+                --sha "$tree" --require-status &&
+              uv run python scripts/ci/suite_shards.py merge --out "$RUNNER_TEMP/codex-junit.xml" \
+                "$SHARDS"/*/junit.xml; then
+              cat "$SHARDS"/*/pytest.log > "$RUNNER_TEMP/codex-pytest.log"
+              # gate --require-status admitted only shards whose status.txt is 0 or 1.
+              if grep -qx 1 "$SHARDS"/*/status.txt; then merged=1; else merged=0; fi
+              echo "the whole unit suite ran in $CODEX_SHARDS shards on tree $tree (status $merged)"
+            else
+              echo "::warning::the shards' evidence does not prove the whole suite on this tree; running it here"
+            fi
+          fi
+          if [ -n "$merged" ]; then
+            (exit "$merged")
+          elif [ -x scripts/ci/codex_suite.sh ]; then
             scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-pytest.log" \
               tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
           else

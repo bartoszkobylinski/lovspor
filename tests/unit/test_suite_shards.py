@@ -321,7 +321,53 @@ def _shard(root: Path, index: int, **kw: object) -> Path:
 
 
 def _gate(root: Path, count: int = 2, coverage: bool = True) -> list[str]:
-    return suite_shards.gate(root, count, SHA, require_coverage=coverage)
+    return suite_shards.gate(root, count, SHA, require=("coverage",) if coverage else ())
+
+
+class TestGateStatus:
+    """codex-tests: the combined verdict is read from every shard's ``status.txt``.
+
+    A shard that passed its marker but left no readable status would read as a
+    green suite to ``grep -qx 1 */status.txt``, so the gate refuses it and the
+    whole suite runs instead.
+    """
+
+    def _two(self, root: Path) -> Path:
+        for index in (1, 2):
+            (_shard(root, index, coverage=False) / "status.txt").write_text("0\n")
+        return root / "test-shard-3.12-2"
+
+    def test_status_zero_and_one_pass(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").write_text("1\n")
+
+        assert suite_shards.gate(tmp_path, 2, SHA, require=("status",)) == []
+
+    def test_a_missing_status_fails(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+
+        problems = suite_shards.gate(tmp_path, 2, SHA, require=("status",))
+
+        assert "test-shard-3.12-2: no test verdict in status.txt" in problems
+
+    @pytest.mark.parametrize("text", ["", "124\n", "2\n", "0\n1\n", "ok\n"])
+    def test_a_status_other_than_one_verdict_fails(self, tmp_path: Path, text: str) -> None:
+        (self._two(tmp_path) / "status.txt").write_text(text)
+
+        problems = suite_shards.gate(tmp_path, 2, SHA, require=("status",))
+
+        assert "test-shard-3.12-2: no test verdict in status.txt" in problems
+
+    def test_status_is_not_required_unless_asked(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+
+        assert suite_shards.gate(tmp_path, 2, SHA) == []
+
+    def test_the_cli_flag_requires_status(self, tmp_path: Path) -> None:
+        (self._two(tmp_path) / "status.txt").unlink()
+        argv = ["gate", "--dir", str(tmp_path), "--count", "2", "--sha", SHA]
+
+        assert suite_shards.main(argv) == 0
+        assert suite_shards.main([*argv, "--require-status"]) == 1
 
 
 class TestGate:
@@ -424,3 +470,61 @@ class TestGate:
 
         assert done.returncode == 0, done.stdout
         assert "2 shards" in done.stdout
+
+
+class TestMerge:
+    """One junit for codex_convergence from the shards' reports (D6)."""
+
+    def test_every_case_of_every_report_is_in_the_merged_report(self, tmp_path: Path) -> None:
+        one = _junit(tmp_path / "1.xml", [("tests.unit.test_a", "t1", 0.1)])
+        two = _junit(
+            tmp_path / "2.xml", [("tests.unit.test_b", "t2", 0.2), ("tests.unit.test_b", "t3", 0.3)]
+        )
+        out = tmp_path / "merged.xml"
+
+        suite_shards.merge([one, two], out)
+
+        assert (
+            suite_shards.verify(
+                [
+                    "tests/unit/test_a.py::t1",
+                    "tests/unit/test_b.py::t2",
+                    "tests/unit/test_b.py::t3",
+                ],
+                [out],
+            )
+            == []
+        )
+
+    def test_failures_survive_the_merge(self, tmp_path: Path) -> None:
+        report = tmp_path / "1.xml"
+        report.write_text(
+            '<?xml version="1.0"?><testsuites><testsuite name="pytest">'
+            '<testcase classname="tests.unit.test_a" name="t1"><failure message="boom"/></testcase>'
+            "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        out = tmp_path / "merged.xml"
+
+        suite_shards.merge([report], out)
+
+        assert '<failure message="boom"' in out.read_text(encoding="utf-8")
+
+    def test_an_unreadable_report_is_refused(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.xml"
+        bad.write_text("<testsuites", encoding="utf-8")
+
+        with pytest.raises(suite_shards.ShardError, match="bad.xml"):
+            suite_shards.merge([bad], tmp_path / "merged.xml")
+
+    def test_the_cli_writes_the_merged_report(self, tmp_path: Path) -> None:
+        one = _junit(tmp_path / "1.xml", [("tests.unit.test_a", "t1", 0.1)])
+        out = tmp_path / "merged.xml"
+
+        done = subprocess.run(
+            [sys.executable, str(HELPER), "merge", "--out", str(out), str(one)],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+
+        assert done.returncode == 0, done.stderr
+        assert 'name="t1"' in out.read_text(encoding="utf-8")
