@@ -294,3 +294,114 @@ class TestScopeForPush:
 
     def test_a_push_runs_the_tests_its_diff_reaches(self, repo: Path) -> None:
         assert _tests(us.scope_for_push(repo, {})) == ["test_a.py", "test_b.py"]
+
+
+class TestComputedNames:
+    """#1188: a reader that builds a file's name (f-string, glob) is selected when it changes."""
+
+    def _scope(self, tree: Path, files: dict[str, str], changed: str) -> list[str]:
+        _write(tree, files)
+        return _tests(us.compute_scope(tree, [changed]))
+
+    def test_an_fstring_with_a_module_constant_names_the_file(self, tree: Path) -> None:
+        reader = 'STEM = "crosswalk-audit-2026"\nPATH = f"{STEM}.md"\n'
+
+        selected = self._scope(
+            tree, {"tests/unit/test_fs.py": reader}, "docs/crosswalk-audit-2026.md"
+        )
+
+        assert selected == ["test_fs.py"]
+
+    def test_an_fstring_with_a_specific_literal_part_names_the_file(self, tree: Path) -> None:
+        reader = 'def rows(name):\n    return f"lovverk-first-{name}-2026-10-14.csv"\n'
+        files = {"tests/unit/test_rows.py": reader}
+
+        selected = self._scope(tree, files, "docs/data/lovverk-first-100-2026-10-14.csv")
+
+        assert selected == ["test_rows.py"]
+
+    def test_a_glob_literal_with_a_rare_directory_names_the_file(self, tree: Path) -> None:
+        reader = 'ROOT = "mutation-equivalents"\nFOUND = sorted(p for p in ROOT.rglob("*.toml"))\n'
+        files = {"tests/unit/test_register.py": reader}
+
+        selected = self._scope(tree, files, "mutation-equivalents/pkg.mod/key-1.toml")
+
+        assert selected == ["test_register.py"]
+
+    def test_a_generic_pattern_without_the_directory_names_nothing(self, tree: Path) -> None:
+        reader = 'def path(stem):\n    return f"{stem}.md"\n'
+
+        selected = self._scope(tree, {"tests/unit/test_any.py": reader}, "docs/notes/x.md")
+
+        assert selected == []
+
+    def test_a_directory_many_readers_name_is_not_telling(self, tree: Path) -> None:
+        fixtures = {
+            f"tests/unit/test_fix{i}.py": 'D = "evidence"\nP = f"{D}/{1}.json"\n' for i in range(10)
+        }
+
+        selected = self._scope(tree, fixtures, "docs/evidence/run/x.json")
+
+        assert selected == []
+
+    def test_a_helper_that_names_the_file_reaches_the_tests_importing_it(self, tree: Path) -> None:
+        files = {
+            "tests/unit/data_support.py": 'NAME = "ledger-2026-10-14.csv"\n',
+            "tests/unit/test_uses_support.py": "from tests.unit.data_support import NAME\n",
+        }
+
+        selected = self._scope(tree, files, "docs/data/ledger-2026-10-14.csv")
+
+        assert selected == ["test_uses_support.py"]
+
+    def test_a_pattern_with_no_literal_text_names_nothing(self, tree: Path) -> None:
+        reader = 'X = "rare-dir"\ndef p(a, b):\n    return f"{a}{b}"\n'
+
+        selected = self._scope(tree, {"tests/unit/test_blank.py": reader}, "rare-dir/y.json")
+
+        assert selected == []
+
+    def test_an_unparsable_reader_still_names_by_basename(self, tree: Path) -> None:
+        files = {"tests/unit/test_broken_reader.py": "NAME = 'plain.json'\ndef (:\n"}
+
+        assert us.reader_of(files["tests/unit/test_broken_reader.py"]).patterns == frozenset()
+        assert us.names(
+            us.reader_of(files["tests/unit/test_broken_reader.py"]), "d/plain.json", frozenset()
+        )
+
+
+# Every case the docs-only study found selecting no test (#1188), on this repository.
+REAL_READERS = [
+    (
+        "docs/research/legislative-crosswalk-20-act-audit-2026-10-14.md",
+        "tests/unit/test_legislative_crosswalk_audit.py",
+    ),
+    (
+        "docs/research/data/lovverk-first-100-audit-outcomes-2026-10-14.csv",
+        "tests/unit/test_lovverk_first_audit_data.py",
+    ),
+    (
+        "docs/evidence/ar7c4b/installation-scope-live.json",
+        "tests/unit/test_ar7c4b_installation_evidence.py",
+    ),
+    (
+        "docs/evidence/ar7c4b/suspension-live.json",
+        "tests/unit/test_ar7c4b_installation_evidence.py",
+    ),
+    (
+        # The register changes as mutants are registered; any one of its entries will do.
+        min(
+            p.relative_to(REPO).as_posix() for p in (REPO / "mutation-equivalents").rglob("*.toml")
+        ),
+        "tests/unit/test_mutation_equivalents_assumptions.py",
+    ),
+]
+
+
+@pytest.mark.parametrize(("changed", "reader"), REAL_READERS)
+def test_the_repository_reader_of_a_computed_name_is_selected(changed: str, reader: str) -> None:
+    assert (REPO / changed).is_file(), changed
+    scope = us.compute_scope(REPO, [changed])
+
+    assert scope.full is None
+    assert reader in scope.tests

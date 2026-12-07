@@ -13,7 +13,12 @@ reach:
   read with ``ast``; a dotted module name in a string counts, for
   ``importlib.import_module`` and monkeypatch targets);
 - a changed data file under ``src/lovspor`` counts as a change to its package;
-- any other changed file runs the test files that name it.
+- any other changed file runs the test files that name it, and the tests of the
+  unit helpers that name it: by its basename, or by a filename pattern the file
+  builds (an f-string, with module-level string constants filled in, or a glob
+  literal), so a reader of ``f"lovverk-first-{name}.csv"`` or ``rglob("*.toml")``
+  is selected too (#1188). A pattern with little literal text counts only when
+  the reader also names one of the changed file's directories.
 
 - a changed unit helper module runs the test files that import it (D10); an
   integration or property file runs the unit tests that name it, since CI runs
@@ -34,11 +39,14 @@ Usage::
 from __future__ import annotations
 
 import ast
+import glob
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 _GIT = shutil.which("git") or "git"
@@ -188,9 +196,107 @@ def _is_test_file(path: str) -> bool:
     return path.startswith(UNIT) and path.rsplit("/", 1)[-1].startswith("test_")
 
 
-def _named_by(root: Path, tests: Iterable[str], path: str) -> set[str]:
+# A filename pattern needs this many letters or digits outside its extension to
+# name a file on its own; "*.toml" or f"{stem}.md" also need the reader to name
+# one of the file's directories, and only a directory few modules name says
+# anything ("docs" or "evidence" appear in dozens of fixtures) (#1188).
+_SPECIFIC = 6
+_RARE = 10
+_GLOB_LITERAL = re.compile(r"^[\w.*?/-]*[*?][\w.*?/-]*$")
+
+
+@dataclass(frozen=True)
+class Reader:
+    """What a unit module's source says about the repository files it reads."""
+
+    text: str
+    patterns: frozenset[str]
+    segments: frozenset[str]
+
+
+def _constants(tree: ast.Module) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for node in tree.body:
+        target = (
+            node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None
+        )
+        target = node.target if isinstance(node, ast.AnnAssign) else target
+        value = getattr(node, "value", None)
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        ):
+            found[target.id] = value.value
+    return found
+
+
+def _fstring_pattern(node: ast.JoinedStr, constants: Mapping[str, str]) -> str:
+    parts = []
+    for part in node.values:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            parts.append(glob.escape(part.value))
+            continue
+        value = part.value if isinstance(part, ast.FormattedValue) else None
+        plain = (
+            isinstance(part, ast.FormattedValue) and part.conversion == -1 and not part.format_spec
+        )
+        known = isinstance(value, ast.Name) and value.id in constants and plain
+        parts.append(glob.escape(constants[value.id]) if known else "*")  # type: ignore[union-attr]
+    return "".join(parts)
+
+
+def reader_of(text: str) -> Reader:
+    """The patterns and path segments in a unit module's source (unparsable: text only)."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return Reader(text, frozenset(), frozenset())
+    constants = _constants(tree)
+    strings = [
+        n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+    patterns = {
+        _fstring_pattern(n, constants) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr)
+    }
+    patterns |= {value for value in strings if _GLOB_LITERAL.match(value)}
+    patterns = {p for p in patterns if re.search(r"[\w-]", p.replace("[*]", "").replace("[?]", ""))}
+    segments = {part for value in strings for part in value.split("/") if part}
+    return Reader(text, frozenset(patterns), frozenset(segments))
+
+
+def _specific(pattern: str) -> bool:
+    """Whether the file-name part of ``pattern`` names a file without a telling directory."""
+    literal = re.sub(r"\[.\]", "x", pattern.rsplit("/", 1)[-1]).replace("*", "").replace("?", "")
+    stem = literal.rsplit(".", 1)[0] if "." in literal else literal
+    return len(re.findall(r"[A-Za-z0-9]", stem)) >= _SPECIFIC
+
+
+def names(reader: Reader, path: str, rare: frozenset[str]) -> bool:
+    """Whether ``reader`` names the repository file ``path``; ``rare``: its telling directories."""
     name = path.rsplit("/", 1)[-1]
-    return {test for test in tests if name in (root / test).read_text(encoding="utf-8")}
+    if name in reader.text:
+        return True
+    near = bool(reader.segments & rare)
+    for pattern in reader.patterns:
+        hit = fnmatchcase(path, f"*{pattern}") if "/" in pattern else fnmatchcase(name, pattern)
+        if hit and (near or _specific(pattern)):
+            return True
+    return False
+
+
+def _named_by(root: Path, graph: Graph, path: str, readers: dict[str, Reader]) -> set[str]:
+    """The test files that name ``path``, directly or through a unit helper they import."""
+    modules = {module: file for module, file in graph.files.items() if file.startswith(UNIT)}
+    for file in modules.values():
+        if file not in readers:
+            readers[file] = reader_of((root / file).read_text(encoding="utf-8"))
+    directories = path.split("/")[:-1]
+    counts = {d: sum(d in readers[file].segments for file in modules.values()) for d in directories}
+    rare = frozenset(d for d, count in counts.items() if count < _RARE)
+    named = {module for module, file in modules.items() if names(readers[file], path, rare)}
+    reached = reverse_closure(graph.imports, named)
+    return {file for module, file in modules.items() if module in reached and _is_test_file(file)}
 
 
 def _selection(root: Path, graph: Graph, changed: list[str]) -> tuple[set[str], list[str]]:
@@ -200,10 +306,10 @@ def _selection(root: Path, graph: Graph, changed: list[str]) -> tuple[set[str], 
     tests = {path for module, path in graph.files.items() if module in reached}
     tests = {path for path in tests if _is_test_file(path)}
     tests |= {path for path in changed if _is_test_file(path) and (root / path).is_file()}
-    every_test = [path for path in graph.files.values() if _is_test_file(path)]
+    readers: dict[str, Reader] = {}
     unmapped: list[str] = []
     for path in (p for p in changed if not p.startswith((SRC, UNIT))):
-        named = _named_by(root, every_test, path)
+        named = _named_by(root, graph, path, readers)
         tests |= named
         if not named and path.endswith(".py") and not path.startswith(NON_UNIT_TESTS):
             unmapped.append(path)
