@@ -75,6 +75,28 @@ def test_an_amendment_list_heading_without_a_marker_is_not_proven(mine: tuple[st
     assert (section.verdict, section.detail) == ("unresolved", _elided(1, len(mine)))
 
 
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Endringar i andre lover",
+        "Ikrafttredelse og endringer i andre lover",
+        "Endring i andre lover",
+    ],
+    ids=["nynorsk", "mid-heading", "singular"],
+)
+def test_every_amendment_heading_form_is_not_proven(heading: str) -> None:
+    """Nynorsk and a phrase after other words are amendment headings too, not plain text."""
+    oracle = Provision(key="§1", label="§1", heading=heading, ledd=_ledd((INTRO,)))
+    mine = ProvisionState(key="§1", label="§1", heading=heading, ledd=_ledd((INTRO,)))
+    state = ReplayState(
+        act=ACT, at=date(2023, 1, 1), status="replayed", provisions=(mine,),
+        applied=(), future=(), pending=(), unresolved=(), act_level_problems=(),
+    )  # fmt: skip
+    (section,) = verify(state, _act().model_copy(update={"provisions": (oracle,)})).sections
+    assert section.verdict == "unresolved"
+    assert section.verdict not in PROVEN
+
+
 def test_an_exact_raw_match_under_an_amendment_heading_is_not_proven() -> None:
     oracle = Provision(key="§1", label="§1", heading=HEADING, ledd=_ledd((INTRO,)))
     mine = ProvisionState(key="§1", label="§1", heading=HEADING, ledd=_ledd((INTRO,)))
