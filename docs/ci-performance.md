@@ -688,3 +688,52 @@ with it.
   Each is an owner decision, not an engineering gap.
 
 No ruleset, production or deploy change was made.
+
+## 20. D4 in shadow: would a post-merge reuse have been sound? (2026-12-07)
+
+Owner decision 2026-12-07: D4 is analysis and shadow mode only. No test is skipped. The full study, with the per-merge table, is in
+`docs/evidence/ci-performance-2026-12-06/d4-shadow-2026-12-07.md`. It covers 66 merges to `main` (#1024 to #1186, since 2026-11-23), each with one green PR Test run and one `main` Test run.
+
+- **What a PR run tests.** It checks out `refs/pull/N/merge`, GitHub's merge of the head into `main` as `main` stood then, not the PR head. `main`'s tree equals that tested tree in **49 of 66** merges, and the PR head's tree in only 30.
+- **One divergence, in the identical-tree class.** #1150, merge `3fc89392`: the PR run 47643825712 passed on commit `6b227cd`, and `main`'s run 47649953530 failed on all three interpreters. Everything else was identical:
+  - the tree `9f5382e4…` (verified independently);
+  - the runner image 20261129.15.1;
+  - the Python patches and uv 0.10.0.
+  
+  The two runs were 1.1 h apart. The failing test was `test_cli_invalidate_and_prune_run`, the clock-dependent test of #1162: a fixed date met a real-clock 30-day expiry at 2026-12-06 12:00 UTC. **A reused verdict would have published a false green.** The 17 different-tree pairs had no divergences.
+- **Environment.** `ubuntu-latest` floats, and a single run can mix image versions across its jobs. Every job had the same image in the PR and `main` runs in only 30 of the 49 identical-tree pairs.
+- **Git context.** No test was found that reads the commit SHA, message, branch or the event's `GITHUB_*` variables. This holds by convention and is not enforced.
+- **Possible gain, with hindsight**, as a share of 8,679 `main` Test runner-minutes in the window:
+  - same tested tree and the same image on every job: 47.0%;
+  - the same, without #1150: 45.1%;
+  - same tree, any image: 74.6%.
+
+**Conclusion.** Tree and environment identity are not enough. The one disagreement satisfied every structural condition. Before any reuse could be proposed:
+- tests must stop depending on the real clock unseen, either through an injected or frozen clock or through a guard;
+- hypothesis must be derandomized in CI;
+- the image must be checked per job;
+- the git-context property must become a structural test;
+- a shadow job must run the suite anyway, record the would-reuse verdict next to the real one, and file every disagreement as an issue.
+
+The `test (3.x)` gate refuses any SHA other than HEAD today, which is the correct fail-closed default. Nothing here changes it. Reuse stays an owner decision.
+
+## 21. PRs that change only documentation (2026-12-07)
+
+Owner request 2026-12-07: study the cost, accounting for documentation that is a contract or that structural tests read. Nothing was implemented. The full study is in
+`docs/evidence/ci-performance-2026-12-06/docs-only-gate-2026-12-07.md`.
+
+- **Frequency and cost.** Over 21 days, 6 of 146 PRs were docs-only by `unit_scope.docs_only()`: #1186, #1177, #1144, #997, and the drafts #959 and #960. None had a red check. Together they used 967 of 54,133 PR runner-minutes, **1.8%**. On current CI one costs about 128 runner-minutes: 89 for the Test shards and 31 for the codex shards that re-ran the suite after an author round that wrote nothing (#1189).
+- **Saving.** A reduced path would save about 100–120 runner-minutes per such PR, roughly 900–1,000 a month (about 1.2%). These are hosted minutes, free on a public repository. The real gain is a faster green and one Codex slot.
+- **Documentation that is a contract.**
+  - `docs/` holds 47 data files (json, csv, gz, jsonl, log, txt) that tests read, and one test pins two of them by sha256.
+  - About 16 unit test files assert on Markdown in this repository. For example, `docs/crosswalk-producer.md` has a parsed table, and #1144, a docs-only PR, changed exactly that file. `docs/mcp.md` is pinned to constants in `site/routes.py`.
+  - `.github/codex/*.md` are prompts that the workflows pass to the agent.
+  - `src/` never reads `docs/` or any `.md` in the repository at runtime.
+- **Selection misses** (#1188). A test that builds a doc or data filename (f-string or glob) is never selected by the name match in `unit_scope`, so 5 measured paths select 0 tests. Today the required `test (3.x)` covers them, so a reduced docs path cannot rest on name matching. The same rule also over-selects on `README.md` (#1187).
+- **Design sketch, not implemented.**
+  - Classify fail-closed and rename-aware: only `*.md` outside `.github/`, `tests/` and other non-doc folders, never data under `docs/`.
+  - On such a diff, run a committed list of docs-contract tests, kept complete by a guard test in the `always_run.txt` pattern.
+  - Keep the required `test (3.x)` names always reported.
+  - Skip the Codex author as for tests-only PRs, with a guard for a PR that gains code after it is marked ready.
+  
+  Whether `test (3.13)` may be green on that reduced run is the owner's decision.
