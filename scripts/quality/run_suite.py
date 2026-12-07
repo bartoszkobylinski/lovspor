@@ -11,6 +11,14 @@ these runs at a time across every worktree, each at a lower nice value (nice 10)
 Not the network-marked tests: they answer for the operator's third-party
 credential, not for the change being pushed (issue #359).
 
+A change that reaches everything (shared infrastructure, a doubt) no longer runs
+the whole unit suite here (owner decision D8, 2026-12-06): it took 75-110 min
+serially on the contended dev Mac, and CI runs it anyway, fast-ci on the pull
+request and the required ``test (3.x)`` before merge. Here such a push runs the
+changed unit test files and the repository-wide list
+(``scripts/quality/always_run.txt``). ``VERIFY_DEEP_FULL=1`` still runs the
+whole suite locally.
+
 CI runs the whole suite on every PR and stays authoritative.
 
 Usage::
@@ -112,9 +120,34 @@ def run_pytest(argv: list[str]) -> int:
     return subprocess.run(argv, cwd=ROOT, check=False).returncode  # noqa: S603 -- list argv, no shell
 
 
-def main(env: Mapping[str, str]) -> int:
+def handed_to_ci(scope: Scope, changed: list[str], always: tuple[str, ...]) -> Scope:
+    """A whole-suite scope as the local gate runs it (D8): changed tests and the always-run list."""
+    tests = {path for path in changed if path.startswith(unit_scope.UNIT) and path.endswith(".py")}
+    tests = {path for path in tests if path.rsplit("/", 1)[-1].startswith("test_")}
+    tests |= set(always)
+    kept = tuple(sorted(path for path in tests if (ROOT / path).is_file()))
+    return Scope(full=None, tests=kept, changed=scope.changed, python_changed=True)
+
+
+def local_scope(env: Mapping[str, str]) -> Scope:
+    """The push's scope; a whole-suite one is left to CI unless VERIFY_DEEP_FULL=1."""
     scope = unit_scope.scope_for_push(ROOT, env)
     print(scope_line(scope), flush=True)
+    if scope.full is None or env.get("VERIFY_DEEP_FULL") == "1":
+        return scope
+    changed = unit_scope.changed_paths(ROOT, env) or []
+    local = handed_to_ci(scope, changed, unit_scope.always_run(ROOT))
+    print(
+        f"deep gate: the whole unit suite runs in CI (fast-ci, then test (3.x) before merge);"
+        f" here {len(local.tests)} files: the changed tests and {unit_scope.ALWAYS_RUN}."
+        " VERIFY_DEEP_FULL=1 runs everything here (D8).",
+        flush=True,
+    )
+    return local
+
+
+def main(env: Mapping[str, str]) -> int:
+    scope = local_scope(env)
     if scope.full is None and not scope.tests:
         return 0
     with acquire_slot(slot_dir(), slot_count(env)):

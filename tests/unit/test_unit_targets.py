@@ -52,6 +52,43 @@ def test_a_diff_outside_ci_configuration_keeps_its_scope(scope: Scope) -> None:
     assert unit_targets.ci_scope(["src/lovspor/x.py", "docs/a.md", "github/x"], scope) == scope
 
 
+ALWAYS = ("tests/unit/test_quality_ratchets.py", "tests/unit/test_gone_from_disk.py")
+
+
+def test_a_narrow_scope_gets_the_repository_wide_tests() -> None:
+    widened = unit_targets.with_always_run(["src/lovspor/x.py"], FILES_SCOPE, ALWAYS)
+
+    assert widened.full is None
+    assert widened.tests == (*TWO_FILES, "tests/unit/test_quality_ratchets.py")
+
+
+def test_an_empty_scope_of_a_code_change_still_gets_them() -> None:
+    widened = unit_targets.with_always_run(["scripts/x.json"], NO_SCOPE, ALWAYS)
+
+    assert widened.tests == ("tests/unit/test_quality_ratchets.py",)
+
+
+def test_mixed_docs_and_code_adds_always_run_without_duplicates() -> None:
+    scope = Scope(
+        full=None, tests=("tests/unit/test_quality_ratchets.py",), changed=2, python_changed=True
+    )
+
+    widened = unit_targets.with_always_run(["docs/a.md", "src/lovspor/x.py"], scope, ALWAYS)
+
+    assert widened.tests == ("tests/unit/test_quality_ratchets.py",)
+    assert widened.changed == 2
+    assert widened.python_changed is True
+
+
+@pytest.mark.parametrize("changed", [["docs/a.md"], ["README.md", "docs/b/c.md"], [], None])
+def test_a_docs_only_or_unknown_diff_gets_nothing_extra(changed: list[str] | None) -> None:
+    assert unit_targets.with_always_run(changed, NO_SCOPE, ALWAYS) == NO_SCOPE
+
+
+def test_a_full_scope_stays_full() -> None:
+    assert unit_targets.with_always_run(["src/lovspor/x.py"], FULL_SCOPE, ALWAYS) == FULL_SCOPE
+
+
 def test_an_unknown_diff_keeps_whatever_the_deep_gate_decided() -> None:
     assert unit_targets.ci_scope(None, FULL_SCOPE) == FULL_SCOPE
 

@@ -15,10 +15,16 @@ reach:
 - a changed data file under ``src/lovspor`` counts as a change to its package;
 - any other changed file runs the test files that name it.
 
+- a changed unit helper module runs the test files that import it (D10); an
+  integration or property file runs the unit tests that name it, since CI runs
+  those suites whole.
+
 The whole suite runs when the diff touches shared infrastructure (dependencies,
-a conftest, a test helper or fixture, the quality scripts, the hook config),
-when a source file does not parse, when a Python change reaches no test, when
-git cannot say what changed, and when ``VERIFY_DEEP_FULL=1``.
+a conftest, a test fixture or data file, a test module outside ``tests/unit``
+and the two suites above, the quality scripts, the hook config), when a source
+file does not parse, when a Python change reaches no test, when a changed unit
+helper is imported by no test, when git cannot say what changed, and when
+``VERIFY_DEEP_FULL=1``.
 
 Usage::
 
@@ -41,6 +47,9 @@ SHARED_FILES = frozenset({"pyproject.toml", "uv.lock", ".pre-commit-config.yaml"
 SRC = "src/lovspor/"
 UNIT = "tests/unit/"
 CONFTESTS = ("tests/conftest.py", "tests/unit/conftest.py")
+# Suites CI runs whole on every interpreter; a change to them reaches no unit test
+# except one that names the file (D10, docs/ci-performance.md §8).
+NON_UNIT_TESTS = ("tests/integration/", "tests/property/")
 
 
 @dataclass(frozen=True)
@@ -63,7 +72,12 @@ def full_trigger(path: str) -> str | None:
     name = path.rsplit("/", 1)[-1]
     if name in SHARED_FILES or path.startswith("scripts/quality/"):
         return f"{path} is shared infrastructure"
-    if path.startswith("tests/") and not (name.startswith("test_") and name.endswith(".py")):
+    if path.endswith(".py") and path.startswith((UNIT, *NON_UNIT_TESTS)):
+        # A unit helper is a module of the import graph (unreached ones run
+        # everything, in compute_scope); integration and property files reach
+        # the unit tests that name them.
+        return None
+    if path.startswith("tests/"):
         return f"{path} is a test helper or fixture"
     return None
 
@@ -191,9 +205,24 @@ def _selection(root: Path, graph: Graph, changed: list[str]) -> tuple[set[str], 
     for path in (p for p in changed if not p.startswith((SRC, UNIT))):
         named = _named_by(root, every_test, path)
         tests |= named
-        if not named and path.endswith(".py"):
+        if not named and path.endswith(".py") and not path.startswith(NON_UNIT_TESTS):
             unmapped.append(path)
     return tests, unmapped
+
+
+def unreached_helpers(root: Path, graph: Graph, changed: list[str]) -> list[str]:
+    """Changed unit helper modules that no unit test reaches through the import graph."""
+    unreached = []
+    for path in changed:
+        module = module_name(path)
+        if module is None or not path.startswith(UNIT) or _is_test_file(path):
+            continue
+        if not (root / path).is_file():
+            continue
+        reached = reverse_closure(graph.imports, {module})
+        if not any(_is_test_file(graph.files[m]) for m in reached if m in graph.files):
+            unreached.append(path)
+    return unreached
 
 
 def _full(changed: list[str], reason: str) -> Scope:
@@ -212,10 +241,28 @@ def compute_scope(root: Path, changed: list[str]) -> Scope:
     tests, unmapped = _selection(root, graph, changed)
     if unmapped:
         return _full(changed, f"no unit test names {unmapped[0]}")
+    lonely = unreached_helpers(root, graph, changed)
+    if lonely:
+        return _full(changed, f"no unit test imports {lonely[0]}")
     python_changed = any(path.endswith(".py") for path in changed)
     if not tests and any(path.startswith(SRC) for path in changed):
         return _full(changed, "no unit test imports the changed source")
     return Scope(None, tuple(sorted(tests)), len(changed), python_changed)
+
+
+ALWAYS_RUN = Path("scripts/quality/always_run.txt")
+
+
+def always_run(root: Path) -> tuple[str, ...]:
+    """The repository-wide unit test files fast-ci adds to any non-docs scope (D10)."""
+    lines = (root / ALWAYS_RUN).read_text(encoding="utf-8").splitlines()
+    return tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
+
+
+def docs_only(changed: Iterable[str]) -> bool:
+    """Whether every changed path is documentation, which no test reads as code."""
+    paths = list(changed)
+    return bool(paths) and all(p.endswith(".md") or p.startswith("docs/") for p in paths)
 
 
 def _git(root: Path, *args: str) -> str | None:

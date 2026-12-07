@@ -239,4 +239,72 @@ class TestMain:
         monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
         monkeypatch.setattr(rs, "run_pytest", lambda argv: 5)
 
-        assert rs.main({}) == 5
+        assert rs.main({"VERIFY_DEEP_FULL": "1"}) == 5
+
+
+FULL = Scope(
+    full="pyproject.toml is shared infrastructure", tests=(), changed=3, python_changed=True
+)
+
+
+class TestFullScopeHandedToCi:
+    """D8 (owner decision 2026-12-06): the whole unit suite runs in CI, not on the dev Mac."""
+
+    def test_the_local_run_is_the_changed_tests_and_the_always_run_list(self) -> None:
+        changed = [
+            "pyproject.toml",
+            "tests/unit/test_quality_run_suite.py",
+            "tests/unit/forarbeider_audit_support.py",
+            "tests/unit/test_deleted_long_ago.py",
+            "src/lovspor/cli.py",
+        ]
+        always = ("tests/unit/test_quality_ratchets.py", "tests/unit/test_not_on_disk.py")
+
+        local = rs.handed_to_ci(FULL, changed, always)
+
+        assert local.full is None
+        assert local.tests == (
+            "tests/unit/test_quality_ratchets.py",
+            "tests/unit/test_quality_run_suite.py",
+        )
+
+    def test_a_full_scope_is_handed_to_ci_and_says_so(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: FULL)
+        monkeypatch.setattr(rs.unit_scope, "changed_paths", lambda root, env: ["pyproject.toml"])
+
+        local = rs.local_scope({})
+
+        assert local.full is None
+        assert "tests/unit/test_quality_ratchets.py" in local.tests
+        out = capsys.readouterr().out
+        assert "unit scope: full (pyproject.toml is shared infrastructure)" in out
+        assert "the whole unit suite runs in CI" in out
+
+    def test_verify_deep_full_still_runs_everything_here(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        forced = Scope(full="VERIFY_DEEP_FULL=1", tests=(), changed=0, python_changed=True)
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: forced)
+
+        assert rs.local_scope({"VERIFY_DEEP_FULL": "1"}) == forced
+
+    def test_a_narrow_scope_is_untouched(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        narrow = Scope(full=None, tests=("tests/unit/test_a.py",), changed=1, python_changed=True)
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: narrow)
+
+        assert rs.local_scope({}) == narrow
+
+    def test_main_runs_files_not_the_unit_directory_for_a_full_scope(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[list[str]] = []
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: FULL)
+        monkeypatch.setattr(rs.unit_scope, "changed_paths", lambda root, env: None)
+        monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
+        monkeypatch.setattr(rs, "run_pytest", lambda argv: seen.append(argv) or 0)
+
+        assert rs.main({}) == 0
+        assert "tests/unit/" not in seen[0]
+        assert "tests/unit/test_quality_ratchets.py" in seen[0]
