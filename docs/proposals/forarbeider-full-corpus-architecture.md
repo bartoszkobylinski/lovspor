@@ -2248,7 +2248,7 @@ Remaining gaps, classified:
 - **Failure.** There is no search and no fallback. An untrusted or missing program is "cannot run" (`None`), which `check_signature` reports as `signature_unverifiable`, as it already did for a program that could not start or timed out. A Homebrew or user-installed `ssh-keygen` is never used.
 - **Environment.** The program runs with an empty environment, so `PATH`, an agent socket and the locale cannot steer it.
 - **Unchanged.** The argv (only `argv[0]` is now absolute), stdin, timeout, temporary files and output contract are the same, and the trust-root semantics are untouched.
-- **Residual assumptions.** Root, and whoever can write `/usr/bin` as root, decides what `/usr/bin/ssh-keygen` is; the check runs just before the exec, so a swap in that window needs root. A host without `/usr/bin/ssh-keygen` verifies nothing (every signature is `signature_unverifiable`). `crosswalk.approval` has the same `PATH` pattern; it is outside forarbeider and tracked as #1167.
+- **Residual assumptions.** Root, and whoever can write `/usr/bin` as root, decides what `/usr/bin/ssh-keygen` is; the check runs just before the exec, so a swap in that window needs root. A host without `/usr/bin/ssh-keygen` verifies nothing (every signature is `signature_unverifiable`). `crosswalk.approval` had the same `PATH` pattern (#1167); it now runs its `ssh-keygen -Y find-principals` and `verify` through the same policy, via `ssh_signature.run_trusted_ssh_keygen`.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

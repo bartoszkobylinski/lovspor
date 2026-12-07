@@ -14,6 +14,7 @@ from typing import Any
 from lovspor.legaltime.archive import Evidence, pins
 from lovspor.legaltime.baseline import Commencement, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
+from lovspor.legaltime.dated_titles import reading
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
@@ -21,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-16"  # #1134 owner ruling R1: four pinned heading sentences
+REPLAY_VERSION = "legaltime-replay-17"  # #1134 R2: the approved dated identity (R1 was 16)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -72,6 +73,7 @@ def decisions_for(evidence: Evidence) -> Decisions:
         documents=evidence.decisions, chapter_of=chapter_map(evidence),
         host_acts=evidence.hosts, host_decisions=evidence.host_decisions,
         short_titles={t.act: t.name for t in evidence.titles if t.name is not None},
+        dated_titles=evidence.dated_titles,
     )  # fmt: skip
 
 
@@ -213,11 +215,18 @@ def _archive_records(evidence: Evidence) -> list[dict[str, Any]]:
 
 
 def _sources(evidence: Evidence) -> dict[str, Any]:
-    """The archives, the members read, and each amended act's title with its digests (#1134)."""
+    """The archives, the members read, each amended act's title with its digests (#1134), and
+    each owner-approved dated identity with its audit and its reading for every decision (R2)."""
     return {
         "archives": _archive_records(evidence),
         "members": _members(evidence),
         "short_titles": [t.model_dump(mode="json") for t in evidence.titles],
+        "dated_titles": [t.model_dump(mode="json") for t in evidence.dated_titles],
+        "dated_readings": [  # each approved identity against each decision, refusals with reasons
+            reading(t, d).model_dump(mode="json")
+            for d in evidence.decisions
+            for t in evidence.dated_titles
+        ],
     }
 
 

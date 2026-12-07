@@ -7,7 +7,11 @@ scope, in one of a few machine-wide slots, at nice 10.
 
 import fcntl
 import importlib.util
+import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -77,52 +81,183 @@ class TestArgv:
 
 
 class TestRunPytest:
-    def test_the_qos_prefix_runs_ahead_of_the_pytest_argv(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_the_qos_prefix_runs_ahead_of_the_pytest_argv_in_its_own_session(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         """A missing or reordered prefix would start pytest at full priority,
-        exactly the contention issue #864 moved the suite out of."""
-        monkeypatch.setattr(rs, "qos_prefix", lambda: ["/usr/bin/nice", "-n", "10"])
-        seen: dict[str, object] = {}
+        exactly the contention issue #864 moved the suite out of; its own session
+        is what lets a stalled run be stopped as a group and nothing else."""
+        record = tmp_path / "argv"
+        script = (
+            "import sys, os; "
+            f"open({str(record)!r}, 'w').write(repr((sys.argv[1:], os.getsid(0) == os.getpid())))"
+        )
+        monkeypatch.setattr(rs, "qos_prefix", lambda: [sys.executable, "-c", script])
 
-        def fake_run(argv: list[str], cwd: Path, check: bool) -> object:
-            seen["argv"] = argv
-            seen["cwd"] = cwd
-            seen["check"] = check
-
-            class Result:
-                returncode = 0
-
-            return Result()
-
-        monkeypatch.setattr(rs.subprocess, "run", fake_run)
-
-        code = rs.run_pytest([sys.executable, "-m", "pytest", "tests/unit/test_a.py"])
+        code = rs.run_pytest(["-m", "pytest", "tests/unit/test_a.py"], 30, 30)
 
         assert code == 0
-        assert seen["argv"] == [
-            "/usr/bin/nice",
-            "-n",
-            "10",
-            sys.executable,
-            "-m",
-            "pytest",
-            "tests/unit/test_a.py",
-        ]
-        assert seen["cwd"] == rs.ROOT
-        assert seen["check"] is False
+        assert record.read_text() == repr((["-m", "pytest", "tests/unit/test_a.py"], True))
 
     def test_the_exit_code_is_the_subprocess_returncode(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(rs, "qos_prefix", list)
 
-        class Result:
-            returncode = 7
+        assert rs.run_pytest([sys.executable, "-c", "raise SystemExit(7)"], 30, 30) == 7
 
-        monkeypatch.setattr(rs.subprocess, "run", lambda *a, **k: Result())
+    def test_the_output_is_passed_on(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(rs, "qos_prefix", list)
 
-        assert rs.run_pytest(["anything"]) == 7
+        rs.run_pytest(["sh", "-c", "echo dots; echo errors >&2"], 30, 30)
+
+        out = capfd.readouterr().out
+        assert "dots" in out and "errors" in out
+
+    def test_a_slow_run_that_keeps_printing_is_not_stopped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#1156: a wall-clock limit stopped a whole-suite run still printing at 90 min."""
+        monkeypatch.setattr(rs, "qos_prefix", list)
+        script = "for i in 1 2 3 4 5 6; do echo .; sleep 0.4; done"
+
+        assert rs.run_pytest(["sh", "-c", script], 30, 1.5) == 0
+
+    def test_a_run_that_prints_nothing_is_stopped_with_everything_it_started(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """#1156: a hung run held a machine-wide slot for hours. The run's whole
+        process group goes, and a process outside it is untouched."""
+        monkeypatch.setattr(rs, "qos_prefix", list)
+        monkeypatch.setattr(rs, "GRACE_SECONDS", 2.0)
+        pids = tmp_path / "pids"
+        outsider = subprocess.Popen(["sleep", "30"])
+        script = f"echo started; sleep 30 & echo $! > {pids}; sleep 30"
+        try:
+            code = rs.run_pytest(["sh", "-c", script], 60, 1.0)
+
+            assert code == rs.TIMED_OUT
+            assert _gone(int(pids.read_text()))
+            assert outsider.poll() is None
+            out = capsys.readouterr().out
+            assert "printed nothing for 1 s" in out and "its slot is free" in out
+        finally:
+            outsider.kill()
+            outsider.wait()
+
+    def test_the_total_limit_stops_even_a_run_that_prints(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(rs, "qos_prefix", list)
+        monkeypatch.setattr(rs, "GRACE_SECONDS", 2.0)
+
+        code = rs.run_pytest(["sh", "-c", "while true; do echo .; sleep 0.2; done"], 1.0, 30)
+
+        assert code == rs.TIMED_OUT
+        assert "passed 1 s in all" in capsys.readouterr().out
+
+
+def _gone(pid: int, wait: float = 5.0) -> bool:
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if not rs.alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class TestTimeoutSetting:
+    @pytest.mark.parametrize(
+        ("value", "expected"), [(None, 14400.0), ("60", 60.0), ("0", 14400.0), ("soon", 14400.0)]
+    )
+    def test_the_total_comes_from_the_environment(self, value: str | None, expected: float) -> None:
+        env = {} if value is None else {"LOVSPOR_SUITE_TIMEOUT_SECONDS": value}
+
+        assert rs.timeout_seconds(env) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "expected"), [(None, 1200.0), ("90", 90.0), ("-1", 1200.0), ("idle", 1200.0)]
+    )
+    def test_the_idle_limit_comes_from_the_environment(
+        self, value: str | None, expected: float
+    ) -> None:
+        env = {} if value is None else {"LOVSPOR_SUITE_IDLE_SECONDS": value}
+
+        assert rs.idle_seconds(env) == expected
+
+
+class TestHolderRecords:
+    def test_a_held_slot_names_its_holder_and_drops_the_record_on_release(
+        self, tmp_path: Path
+    ) -> None:
+        scope = Scope(full=None, tests=("tests/unit/test_a.py",), changed=1, python_changed=True)
+        handle = rs.acquire_slot(tmp_path, 1, poll=0.0, sleep=lambda _: None)
+        record = tmp_path / "slot-0.holder.json"
+
+        with rs.recorded(handle, scope):
+            data = json.loads(record.read_text(encoding="utf-8"))
+            assert data["pid"] == os.getpid()
+            assert data["scope"] == "unit scope: 1 test files from 1 changed paths"
+
+        assert not record.exists()
+        assert handle.closed
+
+    def test_the_record_goes_even_when_the_run_raises(self, tmp_path: Path) -> None:
+        scope = Scope(full="x", tests=(), changed=0, python_changed=True)
+        handle = rs.acquire_slot(tmp_path, 1, poll=0.0, sleep=lambda _: None)
+
+        with pytest.raises(KeyboardInterrupt), rs.recorded(handle, scope):
+            raise KeyboardInterrupt
+
+        assert not (tmp_path / "slot-0.holder.json").exists()
+
+    def test_a_live_holder_is_described(self, tmp_path: Path) -> None:
+        record = tmp_path / "slot-0.holder.json"
+        record.write_text(json.dumps({"pid": os.getpid(), "started": 0, "cwd": "/w", "scope": "s"}))
+
+        line = rs.describe_holder(record, now=600.0)
+
+        assert line == f"slot-0.holder.json: pid {os.getpid()}, 10 min, running, /w, s"
+
+    def test_a_holder_whose_process_is_gone_is_called_stale(self, tmp_path: Path) -> None:
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        record = tmp_path / "slot-1.holder.json"
+        record.write_text(json.dumps({"pid": dead.pid, "started": 0, "cwd": "/w", "scope": "s"}))
+
+        assert "process gone (stale record)" in rs.describe_holder(record, now=60.0)
+
+    def test_an_unreadable_record_is_said_to_be_unreadable(self, tmp_path: Path) -> None:
+        record = tmp_path / "slot-0.holder.json"
+        record.write_text("{", encoding="utf-8")
+
+        assert rs.describe_holder(record, now=0.0) == "slot-0.holder.json: unreadable holder record"
+
+    def test_waiting_names_the_holders_at_once_and_every_minute(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        held = _hold(tmp_path / "slot-0.lock")
+        (tmp_path / "slot-0.holder.json").write_text(
+            json.dumps({"pid": os.getpid(), "started": 0, "cwd": "/other", "scope": "s"})
+        )
+        monkeypatch.setattr(rs, "REPORT_EVERY_SECONDS", 10.0)
+        sleeps: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            if len(sleeps) == 25:
+                held.close()  # type: ignore[attr-defined]
+
+        rs.acquire_slot(tmp_path, 1, poll=1.0, sleep=sleep)
+
+        out = capsys.readouterr().out
+        assert out.count("held: slot-0.holder.json") == 3
+        assert "/other" in out
 
 
 class TestScopeLine:
@@ -202,6 +337,33 @@ class TestSlots:
 
 
 class TestMain:
+    def test_timeout_settings_reach_runner_and_timeout_releases_slot(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scope = Scope(full=None, tests=("tests/unit/test_a.py",), changed=1, python_changed=True)
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: scope)
+        monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
+        seen: list[tuple[float, float]] = []
+
+        def timed_out(argv: list[str], timeout: float, idle: float) -> int:
+            seen.append((timeout, idle))
+            assert (tmp_path / "slot-0.holder.json").is_file()
+            return rs.TIMED_OUT
+
+        monkeypatch.setattr(rs, "run_pytest", timed_out)
+        env = {
+            "LOVSPOR_SUITE_SLOTS": "1",
+            "LOVSPOR_SUITE_TIMEOUT_SECONDS": "42",
+            "LOVSPOR_SUITE_IDLE_SECONDS": "7",
+        }
+
+        assert rs.main(env) == rs.TIMED_OUT
+        assert seen == [(42.0, 7.0)]
+        assert not (tmp_path / "slot-0.holder.json").exists()
+        handle = rs.try_slot(tmp_path, 1)
+        assert handle is not None
+        handle.close()
+
     def test_nothing_to_run_exits_zero_without_a_slot(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -225,7 +387,9 @@ class TestMain:
         seen: list[list[str]] = []
         monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: scope)
         monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
-        monkeypatch.setattr(rs, "run_pytest", lambda argv: seen.append(argv) or pytest_code)
+        monkeypatch.setattr(
+            rs, "run_pytest", lambda argv, timeout, idle: seen.append(argv) or pytest_code
+        )
 
         assert rs.main({}) == expected
         assert seen[0][-1] == "tests/unit/test_a.py"
@@ -237,7 +401,7 @@ class TestMain:
         scope = Scope(full="x", tests=(), changed=0, python_changed=True)
         monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: scope)
         monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
-        monkeypatch.setattr(rs, "run_pytest", lambda argv: 5)
+        monkeypatch.setattr(rs, "run_pytest", lambda argv, timeout, idle: 5)
 
         assert rs.main({"VERIFY_DEEP_FULL": "1"}) == 5
 
@@ -303,7 +467,7 @@ class TestFullScopeHandedToCi:
         monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: FULL)
         monkeypatch.setattr(rs.unit_scope, "changed_paths", lambda root, env: None)
         monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
-        monkeypatch.setattr(rs, "run_pytest", lambda argv: seen.append(argv) or 0)
+        monkeypatch.setattr(rs, "run_pytest", lambda argv, timeout, idle: seen.append(argv) or 0)
 
         assert rs.main({}) == 0
         assert "tests/unit/" not in seen[0]

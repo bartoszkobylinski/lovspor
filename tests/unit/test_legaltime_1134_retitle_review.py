@@ -177,7 +177,7 @@ def test_the_index_version_names_the_retitle_detector() -> None:
     digest = hashlib.sha256(f"{pattern.pattern}\x1f{pattern.flags}".encode()).hexdigest()
     assert digest == titles.RETITLE_DIGEST
     assert digest[:12] == "90da887272cf"
-    assert f"legaltime-index-4.{digest[:12]}" == INDEX_VERSION
+    assert f"legaltime-index-5.{digest[:12]}" == INDEX_VERSION
     assert pattern.flags & re.I
 
 

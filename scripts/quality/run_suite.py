@@ -19,6 +19,17 @@ changed unit test files and the repository-wide list
 (``scripts/quality/always_run.txt``). ``VERIFY_DEEP_FULL=1`` still runs the
 whole suite locally.
 
+A run that stops making progress is stopped (#1156). pytest -q prints as it goes,
+so a hung test is a run with no output: after ``LOVSPOR_SUITE_IDLE_SECONDS``
+(default 20 min) without one byte, or ``LOVSPOR_SUITE_TIMEOUT_SECONDS`` in all
+(default 4 h, a backstop), this step stops its own pytest process group, frees
+its slot and fails with a message saying so. A plain wall-clock limit was tried
+first and stopped a whole-suite run that was still printing at 90 min.
+
+While it waits for a slot it names every holder every minute:
+pid, age, worktree, scope, and whether that process is still alive. It never
+stops a process it did not start; another session's run is that session's to end.
+
 CI runs the whole suite on every PR and stays authoritative.
 
 Usage::
@@ -29,14 +40,18 @@ Usage::
 from __future__ import annotations
 
 import fcntl
+import json
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import IO, TextIO
 
 import unit_scope
 from unit_scope import Scope
@@ -45,6 +60,14 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 5.0
 NO_TESTS_COLLECTED = 5
+# The longest unit test takes ~30 s on a hosted runner; 20 min without output is
+# no test running slowly. The total is only a backstop: whole-suite serial runs on
+# the contended dev Mac passed 90 min while still printing (#1156).
+DEFAULT_IDLE_SECONDS = 1200
+DEFAULT_TIMEOUT_SECONDS = 14400
+TIMED_OUT = 124
+GRACE_SECONDS = 10.0
+REPORT_EVERY_SECONDS = 60.0
 
 __all__ = ["Scope", "main"]
 
@@ -94,10 +117,85 @@ def acquire_slot(
     handle = try_slot(directory, count)
     if handle is None:
         print(f"waiting for a test slot ({count} busy)", flush=True)
+        report_holders(directory, count)
+    waited = 0.0
     while handle is None:
         sleep(poll)
+        waited += poll
         handle = try_slot(directory, count)
+        if handle is None and waited >= REPORT_EVERY_SECONDS:
+            report_holders(directory, count)
+            waited = 0.0
     return handle
+
+
+def holder_path(lock: Path) -> Path:
+    return lock.with_suffix(".holder.json")
+
+
+def alive(pid: int) -> bool:
+    """Whether ``pid`` is a running process (signal 0 checks, sends nothing)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def describe_holder(record: Path, now: float) -> str:
+    """One line about a slot's recorded holder; a record whose process is gone says so."""
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+        pid, started = int(data["pid"]), float(data["started"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"{record.name}: unreadable holder record"
+    state = "running" if alive(pid) else "process gone (stale record)"
+    minutes = (now - started) / 60
+    where = f"{data.get('cwd')}, {data.get('scope')}"
+    return f"{record.name}: pid {pid}, {minutes:.0f} min, {state}, {where}"
+
+
+def report_holders(directory: Path, count: int, now: Callable[[], float] = time.time) -> None:
+    for index in range(count):
+        record = holder_path(directory / f"slot-{index}.lock")
+        if record.is_file():
+            print(f"  held: {describe_holder(record, now())}", flush=True)
+
+
+@contextmanager
+def recorded(handle: TextIO, scope: Scope) -> Iterator[None]:
+    """Hold the slot with a record of who holds it; the record goes when the slot does."""
+    record = holder_path(Path(handle.name))
+    data = {
+        "pid": os.getpid(),
+        "started": time.time(),
+        "cwd": str(ROOT),
+        "scope": scope_line(scope),
+    }
+    record.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        yield
+    finally:
+        record.unlink(missing_ok=True)
+        handle.close()
+
+
+def _seconds(env: Mapping[str, str], name: str, default: float) -> float:
+    try:
+        value = float(env.get(name, default))
+    except ValueError:
+        return float(default)
+    return value if value > 0 else float(default)
+
+
+def timeout_seconds(env: Mapping[str, str]) -> float:
+    return _seconds(env, "LOVSPOR_SUITE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)
+
+
+def idle_seconds(env: Mapping[str, str]) -> float:
+    return _seconds(env, "LOVSPOR_SUITE_IDLE_SECONDS", DEFAULT_IDLE_SECONDS)
 
 
 def pytest_argv(scope: Scope) -> list[str]:
@@ -115,9 +213,63 @@ def scope_line(scope: Scope) -> str:
     return "unit scope: nothing to run (no Python change)"
 
 
-def run_pytest(argv: list[str]) -> int:
+def run_pytest(
+    argv: list[str],
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    idle: float = DEFAULT_IDLE_SECONDS,
+) -> int:
+    """pytest's exit code, or TIMED_OUT after stopping its whole process group.
+
+    Its own session, so the group holds pytest and whatever it started, and
+    nothing of any other session. Its output is passed on as it arrives.
+    """
     argv = [*qos_prefix(), *argv]
-    return subprocess.run(argv, cwd=ROOT, check=False).returncode  # noqa: S603 -- list argv, no shell
+    process = subprocess.Popen(  # noqa: S603 -- list argv, no shell
+        argv, cwd=ROOT, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    stalled = pump(process.stdout, timeout, idle) if process.stdout else None
+    if stalled is None:
+        return process.wait()
+    stop_group(process)
+    print(
+        f"\ndeep gate: the unit run {stalled} and was stopped; its slot is free. Re-run the"
+        " push, or raise LOVSPOR_SUITE_IDLE_SECONDS / LOVSPOR_SUITE_TIMEOUT_SECONDS (#1156).",
+        flush=True,
+    )
+    return TIMED_OUT
+
+
+def pump(stream: IO[bytes], timeout: float, idle: float) -> str | None:
+    """Copy the run's output until it ends; why it was stalled, or None when it finished."""
+    started = last = time.monotonic()
+    while True:
+        ready, _, _ = select.select([stream], [], [], 1.0)
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(stream.fileno(), 65536)
+            if not chunk:
+                return None
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.flush()
+            last = now
+        if now - last > idle:
+            return f"printed nothing for {idle:.0f} s"
+        if now - started > timeout:
+            return f"passed {timeout:.0f} s in all"
+
+
+def stop_group(process: subprocess.Popen[bytes]) -> None:
+    """SIGTERM to the run's own process group, SIGKILL after a grace period."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=GRACE_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def handed_to_ci(scope: Scope, changed: list[str], always: tuple[str, ...]) -> Scope:
@@ -150,8 +302,8 @@ def main(env: Mapping[str, str]) -> int:
     scope = local_scope(env)
     if scope.full is None and not scope.tests:
         return 0
-    with acquire_slot(slot_dir(), slot_count(env)):
-        code = run_pytest(pytest_argv(scope))
+    with recorded(acquire_slot(slot_dir(), slot_count(env)), scope):
+        code = run_pytest(pytest_argv(scope), timeout_seconds(env), idle_seconds(env))
     # A scope whose files hold only network-marked tests collects nothing; a
     # full run that collects nothing is broken.
     return 0 if code == NO_TESTS_COLLECTED and scope.full is None else code
