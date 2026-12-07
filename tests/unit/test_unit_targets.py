@@ -68,6 +68,18 @@ def test_an_empty_scope_of_a_code_change_still_gets_them() -> None:
     assert widened.tests == ("tests/unit/test_quality_ratchets.py",)
 
 
+def test_mixed_docs_and_code_adds_always_run_without_duplicates() -> None:
+    scope = Scope(
+        full=None, tests=("tests/unit/test_quality_ratchets.py",), changed=2, python_changed=True
+    )
+
+    widened = unit_targets.with_always_run(["docs/a.md", "src/lovspor/x.py"], scope, ALWAYS)
+
+    assert widened.tests == ("tests/unit/test_quality_ratchets.py",)
+    assert widened.changed == 2
+    assert widened.python_changed is True
+
+
 @pytest.mark.parametrize("changed", [["docs/a.md"], ["README.md", "docs/b/c.md"], [], None])
 def test_a_docs_only_or_unknown_diff_gets_nothing_extra(changed: list[str] | None) -> None:
     assert unit_targets.with_always_run(changed, NO_SCOPE, ALWAYS) == NO_SCOPE
