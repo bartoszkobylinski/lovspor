@@ -396,7 +396,8 @@ def test_oracle_omission_marker_is_an_editorial_class_not_a_difference() -> None
     assert verdicts["§4"] == "text_differs"
 
 
-def test_omitted_tail_spanning_whole_ledd_is_still_editorial() -> None:
+def test_omitted_tail_spanning_whole_ledd_is_unread_not_editorial() -> None:
+    """#1200: the replay ledd behind the marker are never compared, so nothing is proven."""
     oracle = load("consolidated.xml")
     trimmed = oracle.model_copy(
         update={
@@ -419,8 +420,9 @@ def test_omitted_tail_spanning_whole_ledd_is_still_editorial() -> None:
         locations="§ 1",
     )  # fmt: skip
     state = _run([_event(sub)])
-    verdicts = {s.key: s.verdict for s in verify(state, trimmed).sections}
-    assert verdicts["§1"] == "editorial_omission"
+    sections = {s.key: s for s in verify(state, trimmed).sections}
+    assert sections["§1"].verdict == "unresolved"
+    assert sections["§1"].detail.startswith("oracle elides replay ledd 2 to ")
 
 
 def test_oracle_annex_keys_are_counted_apart_from_missing_sections() -> None:

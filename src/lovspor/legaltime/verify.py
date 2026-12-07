@@ -76,21 +76,23 @@ def _difference(replayed: ProvisionState, oracle: Provision) -> str:
     return f"ledd {', '.join(differing)} differ" if differing else "text identical"
 
 
-def _omitted(replayed: ProvisionState, oracle: Provision) -> bool:
-    """Lovdata prints three en dashes where its consolidation leaves announced text out.
+def _shown(replayed: ProvisionState, oracle: Provision) -> int | None:
+    """How many replay ledd an elided oracle shows; None when it is not an elided prefix.
 
-    The omitted tail may span whole ledd, so the oracle is compared as a prefix of the replay.
-    A closing "Endringer i andre lover" section is omitted without any marker.
+    Lovdata prints three en dashes where its consolidation leaves announced text out, and
+    omits a closing "Endringer i andre lover" list without any marker. The shown ledd, the
+    marker removed, are compared with the replay's first ledd; the replay ledd after them are
+    not read at all, so they are counted, never taken as agreement (#1200).
     """
     heading, ledd = _texts(oracle)
     marked = any(_OMISSION in text for text in ledd) or bool(
         _AMENDMENT_LIST_HEADING.search(heading)
     )
     if heading != replayed.heading or not marked:
-        return False
+        return None
     stripped = tuple(" ".join(text.replace(_OMISSION, "").split()) for text in ledd)
     mine = tuple(ledd.text for ledd in replayed.ledd)
-    return stripped == mine[: len(stripped)] and len(mine) >= len(stripped)
+    return len(stripped) if stripped == mine[: len(stripped)] else None
 
 
 def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
@@ -102,18 +104,27 @@ def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
         return "exact_raw"
     if _texts(replayed) == _texts(oracle):
         return "exact_normalized"
-    if _omitted(replayed, oracle):
-        return "editorial_omission"
-    return "text_differs"
+    shown = _shown(replayed, oracle)
+    if shown is None:
+        return "text_differs"
+    # Proof needs every replayed ledd compared: an elided tail is unread, not agreement.
+    return "editorial_omission" if shown == len(replayed.ledd) else "unresolved"
+
+
+def _detail(verdict: Verdict, replayed: ProvisionState, oracle: Provision) -> str:
+    if verdict == "not_in_force":
+        return f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
+    if verdict == "unresolved" and replayed.status != "unresolved":  # only an elided tail
+        unread = f"{len(oracle.ledd) + 1} to {len(replayed.ledd)}"
+        return f"oracle elides replay ledd {unread}: not compared"
+    return _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
 
 
 def _verdict(replayed: ProvisionState, oracle: Provision) -> SectionVerdict:
     verdict = _classify(replayed, oracle)
-    detail = _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
-    if verdict == "not_in_force":
-        detail = f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
     return SectionVerdict(
-        key=replayed.key, verdict=verdict, detail=detail, applied=replayed.applied,
+        key=replayed.key, verdict=verdict, detail=_detail(verdict, replayed, oracle),
+        applied=replayed.applied,
         pending=replayed.pending, problems=replayed.problems, oracle_notes=len(oracle.notes),
     )  # fmt: skip
 
