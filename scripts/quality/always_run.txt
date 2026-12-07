@@ -72,5 +72,6 @@ tests/unit/test_site_build.py
 tests/unit/test_site_fingerprint.py
 tests/unit/test_site_fixture.py
 tests/unit/test_site_probe.py
+tests/unit/test_temp_cleanup.py
 tests/unit/test_tool_surface.py
 tests/unit/test_unit_targets.py

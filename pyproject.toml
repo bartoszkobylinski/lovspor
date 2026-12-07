@@ -223,6 +223,14 @@ disallow_untyped_defs = false
 # ---------- Pytest ----------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Every run cleans up after itself. pytest's default keeps every test's tmp_path
+# from the last 3 sessions: on the dev Mac, where many sessions run, that grew
+# to 6 GB in pytest-of-<user> (measured 2026-12-06; ~46 MB per 99 tests, so
+# ~12 GB for one whole-suite session). Only a failed test's directory is kept,
+# for debugging, and only from the latest session.
+# tests/unit/test_temp_cleanup.py guards this.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 addopts = [
     "-ra",
     "--strict-markers",

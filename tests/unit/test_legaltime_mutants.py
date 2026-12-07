@@ -9,7 +9,6 @@ reads the messages), not decoration.
 import io
 import json
 import tarfile
-import tempfile
 from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -158,22 +157,22 @@ def test_member_record_has_exactly_these_keys_and_counts_unattributed_only_for_a
     assert run._member_record(unsupported, "amending")["published_at"] is None
 
 
-def test_members_roles_in_order() -> None:
+def test_members_roles_in_order(tmp_path: Path) -> None:
     archive = load("enacting.xml")
-    evidence = collect_fixture()
+    evidence = collect_fixture(tmp_path)
     roles = [m["role"] for m in run._members(evidence)]
     assert roles == ["enacting", "amending", "decision", "decision"]
     assert run._members(evidence)[0]["member"] != archive.member
 
 
-def collect_fixture(tmp: Path | None = None) -> object:
-    base = Path(tempfile.mkdtemp()) if tmp is None else tmp
-    archive = make_archive(base / "lovtidend-avd1-2001-2025.tar.bz2")
+def collect_fixture(tmp: Path) -> object:
+    """The test's own ``tmp_path``: a ``mkdtemp()`` here was left behind on every run."""
+    archive = make_archive(tmp / "lovtidend-avd1-2001-2025.tar.bz2")
     return collect(ACT, [archive])
 
 
-def test_event_state_and_archive_records_are_exact() -> None:
-    evidence = collect_fixture()
+def test_event_state_and_archive_records_are_exact(tmp_path: Path) -> None:
+    evidence = collect_fixture(tmp_path)
     events = run.events_for(evidence)
     first = run._event_record(events[0])
     assert set(first) == {"law", "member", "published_at", "operation", "timing"}
@@ -1031,9 +1030,9 @@ def test_move_destination_at_the_end_and_insert_section_without_key() -> None:
 ENACTED_TEXT_FIRST = "Loven gjelder prøving av fylkesmannen. Den gjelder også retting."
 
 
-def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not_stop_early() -> (
-    None
-):
+def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not_stop_early(
+    tmp_path: Path,
+) -> None:
     body = (
         '<html><body><header><dl><dd class="refid">lov/2020-01-01-1</dd></dl></header><main>'
         '<section class="section"><h2>I</h2><article class="defaultP">§ 1 skal lyde:</article>'
@@ -1044,7 +1043,7 @@ def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not
     assert run._unattributed(document) == 1
     assert run._member_record(document, "amending")["unattributed_operations"] == 1
     assert run._member_record(document, "decision")["unattributed_operations"] == 0
-    evidence = collect_fixture()
+    evidence = collect_fixture(tmp_path)
     assert len(run.events_for(evidence)) == 5
     state = _run([_event(_op("repeal_section", Address(section="§9")))])
     assert run._state_record(state)["unresolved"] == [["x#I:0.0", "target provision missing"]]
