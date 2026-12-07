@@ -562,7 +562,9 @@ jobs:
   codex-tests-shard:
     name: codex-tests shard (${{ matrix.shard }}/${{ matrix.shards }})
     needs: [codex-author]
-    if: ${{ !cancelled() && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    # #1189: an explicitly empty patch leaves nothing of the agent's to shard; if
+    # codex-tests then cannot prove NO_CHANGE it runs the whole suite itself.
+    if: ${{ !cancelled() && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true' && needs.codex-author.outputs.patch != 'false' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -745,11 +747,54 @@ jobs:
         if: needs.codex-author.outputs.skip != 'true'
         run: scripts/ci/normalize_agent_tests.sh tests/
 
+      # #1189: a round that wrote nothing leaves nothing of the agent's to
+      # verify, and re-running the whole suite on the PR head repeats the
+      # required test (3.x) matrix on the same commit. The suite is skipped only
+      # on a proven NO_CHANGE (scripts/ci/codex_round_state.py); FAILURE,
+      # UNKNOWN, a missing output, another head or a draft keep the full run.
+      - name: Classify the author round
+        id: round
+        if: needs.codex-author.outputs.skip != 'true'
+        env:
+          AUTHOR_RESULT: ${{ needs.codex-author.result }}
+          SKIP: ${{ needs.codex-author.outputs.skip }}
+          PATCH: ${{ needs.codex-author.outputs.patch }}
+          AUTHOR: ${{ needs.codex-author.outputs.author }}
+          NOT_RUN: ${{ needs.codex-author.outputs.not_run }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          CHECKOUT_SHA="$(git rev-parse HEAD)"
+          CLEAN=false
+          if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA" HEAD; then
+            CLEAN=true
+          fi
+          export CHECKOUT_SHA CLEAN
+          if [ -x scripts/ci/codex_round_state.py ]; then
+            python3 scripts/ci/codex_round_state.py | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "state=UNKNOWN" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record a round that changed nothing
+        if: steps.round.outputs.state == 'NO_CHANGE'
+        env:
+          REASON: ${{ steps.round.outputs.reason }}
+        run: |
+          {
+            echo "### codex-tests: NO_CHANGE"
+            echo ""
+            echo "The author round completed on this head and wrote no tests ($REASON)."
+            echo "Nothing of the agent's to verify: the whole unit suite on this commit is the required"
+            echo "\`test (3.x)\` matrix's (#1189). No earlier verdict is reused."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::codex-tests NO_CHANGE: the author wrote no tests; the suite is the required matrix's (#1189)"
+
       # The log lives in RUNNER_TEMP, never the workspace: the push step squashes
       # with `git add -A`, so a workspace file WILL end up committed to the
       # branch (issue #98).
       - name: Download the shards' evidence
-        if: needs.codex-author.outputs.skip != 'true' && needs.codex-tests-shard.result == 'success'
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && needs.codex-tests-shard.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -758,7 +803,7 @@ jobs:
 
       - name: Run tests on Codex additions
         id: codex-pytest
-        if: needs.codex-author.outputs.skip != 'true'
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE'
         # Never fails on its own: a red suite here is evidence, not a verdict.
         # The convergence step below decides whether the failures block (#248).
         # -n auto as in fast-ci, which runs the same suite parallel-safe; serially
@@ -814,7 +859,7 @@ jobs:
       # commit, so the comment is the only durable record.
       - name: Convergence verdict
         id: verdict
-        if: needs.codex-author.outputs.skip != 'true'
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CODEX_BLOCKING_CAP: ${{ vars.CODEX_BLOCKING_CAP || '3' }}
@@ -945,7 +990,7 @@ jobs:
       # and the advisory body never contains the counted BLOCKED phrase, so it
       # sits in the history without inflating the round count.
       - name: Report advisory proposals
-        if: needs.codex-author.outputs.skip != 'true' && steps.verdict.outputs.advisory != '0'
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && steps.verdict.outputs.advisory != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
