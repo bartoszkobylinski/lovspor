@@ -617,3 +617,31 @@ Merge order: #1170 first. #1172, #1174, #1175 and #1176 are stacked on it and re
 ### Decisions deferred, and what would bring them back
 
 - **D4 (post-merge reuse by tree identity)** and **D11 (incremental verdict for agent test commits).** Both reuse a test verdict, which the owner ruled out for now. The measured preconditions are in §2 (18 of 40 merges had a tree identical to the PR head) and §8 (378 agent commits, all tests-only, ~13% of the unit minutes each). Both become safe to revisit once #1155 and #1157 have kept the suite free of flakes for a stretch of runs. A selective rerun is only as trustworthy as the tests it skips.
+
+## 13. D6: the agent round's suite in shards
+
+Owner decision 2026-12-06: shard the full codex-tests suite and keep its contract. Four
+`codex-tests-shard` jobs (read-only, no push token) start when the author finishes. Each repeats
+the same patch application and normalization and records `git write-tree` of the result. Each
+runs one file share of the whole `tests/unit/` under the same bounded `codex_suite.sh` and
+uploads its collection, junit, status and tree.
+
+`codex-tests` keeps every step it had. In "Run tests on Codex additions" it computes its own
+tree the same way and accepts the shards only if `suite_shards.py gate` holds:
+- four reports,
+- each with a test verdict (status 0 or 1),
+- each on this tree,
+- one collection,
+- each collected test run exactly once.
+
+It then merges the junits (`suite_shards.py merge`) for `codex_convergence`, unchanged, with
+status 1 if any shard had a failing test, else 0. In any other case (a shard job that did not
+succeed, a missing or extra shard, another tree, a status without a verdict) it runs the whole
+suite itself, exactly as before. So the verdict is always over the whole unit suite, and the
+fast path only removes a repetition. `tests/unit/test_codex_shards.py` runs that block under
+bash in a real repository for each case.
+
+Expected effect, from the 3.12 shard timings of §2 (no coverage, 4 shards: 7.5–12.2 min per job
+including setup): the suite part of the READY path goes from ~19 min (codex-tests median) to
+~10 min. That is an estimate, not a measurement. The first real author round after merge
+measures it; it is not claimed here.
