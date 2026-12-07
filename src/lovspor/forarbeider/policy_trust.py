@@ -47,7 +47,7 @@ the revocation list and the stated time.
 
 import base64
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -347,6 +347,28 @@ def check_signature(
         return SignatureCheck(False, refusal or "signer_not_in_trust_root", namespace, entry)
     reason = _ssh_verdict(root, signed, _Claim(entry, namespace, at))
     return SignatureCheck(reason == "signature_verified", reason, namespace, entry)
+
+
+def check_historical_signature(
+    root: TrustRoot, signed: SignedBytes, namespace: str, at: datetime
+) -> SignatureCheck:
+    """The cryptographic integrity of a *past* signature, made at ``at`` (#1040).
+
+    Exactly :func:`check_signature`, except that a key revoked since is judged as
+    if it were not revoked: neither ``revoked_blobs`` nor the revocation list
+    handed to ``ssh-keygen -r`` takes part. A revocation in the trust root carries
+    no time, so it cannot make a mathematically valid signature invalid, and it
+    cannot say the key was good either: whether the key was revoked before the
+    publication is an *authorization* question, which an untimed revocation
+    leaves ``authorization_unknown`` (``publication_integrity.authorization``).
+    The listed key, its namespace and its validity window at ``at`` still decide.
+
+    Only recovery's integrity checks of a publication that already happened use
+    it. Every live gate (authorizing, sending, attesting) uses
+    :func:`check_signature`, which refuses a revoked key.
+    """
+    unrevoked = replace(root, revoked=b"", revoked_blobs=frozenset())
+    return check_signature(unrevoked, signed, namespace, at)
 
 
 def _key_refusal(

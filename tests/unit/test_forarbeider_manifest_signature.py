@@ -369,8 +369,10 @@ def test_after_publication_the_runners_record_is_no_evidence(rig: Rig, change: s
     assert not publication_attempts.latched(rig.workspace)
 
 
-def test_a_bot_key_revoked_after_publication_never_verifies_the_manifest(rig: Rig) -> None:
-    """Fail-closed: the published anomaly is receipted and halts; it is never never-published."""
+def test_a_bot_key_revoked_after_publication_leaves_authorization_unknown(rig: Rig) -> None:
+    """#1040: the valid manifest signature keeps integrity; the untimed revocation
+    leaves the authorization unknown. Still fail-closed: receipted, latched, never
+    authorized and never never-published."""
     adapters = published(rig)
     root = root_with(rig, revoked=True)
 
@@ -379,7 +381,10 @@ def test_a_bot_key_revoked_after_publication_never_verifies_the_manifest(rig: Ri
     receipt = outcome.receipt
     assert receipt is not None
     (found,) = [c for c in receipt.integrity_checks if c.name == CHECK]
-    assert (found.status, found.reasons) == ("failed", ("manifest_signature:signer_key_revoked",))
-    assert receipt.classification == "halted_integrity_failed"
-    assert outcome.classification != "not_published"
+    assert (found.status, found.reasons) == ("passed", ())
+    assert receipt.integrity == "integrity_verified"
+    assert receipt.authorization == "authorization_unknown"
+    assert "untimed_key_revocation" in receipt.authorization_reasons
+    assert receipt.classification == "published_authorization_unknown"
+    assert outcome.classification not in ("not_published", "published_authorized")
     assert publication_attempts.latched(rig.workspace)

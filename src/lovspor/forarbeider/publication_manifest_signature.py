@@ -34,20 +34,25 @@ requires the signed bytes to be the transaction's manifest by digest and every
 field the two share to agree.
 
 **The verifier** (:func:`verify_manifest_signature`) is the only one; the
-authorization, the final check before the send and recovery all call it. It
+authorization, the final check before the send and recovery all use its rules. It
 requires, each refusal named: a signature at all; bytes that are the
 transaction's manifest, canonical and readable; each binding equal to the
 transaction's, the sealed plan's policy and the configured repository; and an
 SSHSIG that ``ssh-keygen -Y verify`` accepts for a key the trust root lists as
 the configured bot, in ``lovspor-forarbeider-release``, unrevoked and inside its
 validity window at the time given (:func:`~lovspor.forarbeider.policy_trust.check_signature`).
+Recovery alone asks about a publication that already happened, through
+:func:`verify_published_manifest_signature`: a key revoked since is then judged
+as unrevoked (:func:`~lovspor.forarbeider.policy_trust.check_historical_signature`),
+because an untimed revocation is an authorization question, never an integrity
+failure (#1040). The authorization and the final check before the send never use it.
 No owner key is involved; nothing here invents cryptography.
 """
 
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from hashlib import sha256
@@ -61,8 +66,10 @@ from lovspor.forarbeider.corpus_leaves import directory, read_leaf, write_leaf
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_trust import (
     RELEASE_NAMESPACE,
+    SignatureCheck,
     SignedBytes,
     TrustRoot,
+    check_historical_signature,
     check_signature,
 )
 from lovspor.forarbeider.publication_models import PublicationTransaction, ReleaseManifestFile
@@ -277,11 +284,33 @@ def verify_manifest_signature(
     at: datetime,
 ) -> ManifestSignature:
     """Whether ``signed`` is the bot's genuine signature on the transaction's manifest at ``at``."""
+    return _judged(claim, signed, lambda: check_signature(root, signed, RELEASE_NAMESPACE, at))
+
+
+def verify_published_manifest_signature(
+    claim: ManifestClaim,
+    signed: SignedBytes,
+    root: TrustRoot,
+    at: datetime,
+) -> ManifestSignature:
+    """:func:`verify_manifest_signature` for a publication that already happened (#1040).
+
+    Recovery only: a key revoked since is judged as unrevoked
+    (:func:`~lovspor.forarbeider.policy_trust.check_historical_signature`).
+    """
+    return _judged(
+        claim, signed, lambda: check_historical_signature(root, signed, RELEASE_NAMESPACE, at)
+    )
+
+
+def _judged(
+    claim: ManifestClaim, signed: SignedBytes, verify: Callable[[], SignatureCheck]
+) -> ManifestSignature:
     if not signed.signature:
         return ManifestSignature(("manifest_signature_missing",), None, None)
     digest = sha256(signed.signature).hexdigest()
     reasons = _content_reasons(signed.message, claim)
-    check = check_signature(root, signed, RELEASE_NAMESPACE, at)
+    check = verify()
     entry = check.entry
     if not check.verified:
         reasons.append(f"manifest_signature:{check.reason}")
