@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import Field
 
 from lovspor.legaltime.attribution import INTRO
+from lovspor.legaltime.dated_titles import DatedTitle, titles_at
 from lovspor.legaltime.document import Document, Frozen, Node, list_statements
 from lovspor.legaltime.instructions import Operation, classify
 from lovspor.legaltime.scopes import (
@@ -148,6 +149,7 @@ class Decisions(Frozen):
     host_acts: tuple[Document, ...] = ()  # #893: nested-amendment hosts' enacting announcements
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, kept apart
     short_titles: dict[str, str] = Field(default_factory=dict)  # #861/#1134: act → short title
+    dated_titles: tuple[DatedTitle, ...] = ()  # #1134 R2: identity as of each decision
 
 
 DecisionsLike = tuple[Document, ...] | Decisions
@@ -659,9 +661,9 @@ def resolve_timings(
     decisions: DecisionsLike,
 ) -> dict[str, Timing]:
     """Every operation's timing from the law, its clause, and the decisions citing it."""
-    timings = clause_timings(law, clauses, operations)
+    timings, context = clause_timings(law, clauses, operations), _decisions(decisions)
     for read in _citing(law, decisions):
-        read.bind(operations, _decisions(decisions).short_titles)
+        read.bind(operations, titles_at(context.short_titles, context.dated_titles, read.document))
         _apply_decision(read, operations, timings, law.header.refid)
     return timings
 

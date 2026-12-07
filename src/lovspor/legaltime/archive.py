@@ -11,19 +11,39 @@ never leave the gitignored cache.
 
 import hashlib
 import json
+import re
+import tarfile
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from lovspor.errors import ExtractionError
 from lovspor.extraction.tarball import iter_tarball_xml
 from lovspor.legaltime.commencement import is_decision_for
+from lovspor.legaltime.dated_scan import contradictions_in, member_text
+from lovspor.legaltime.dated_titles import (
+    APPROVED,
+    NONCANONICAL,
+    RETITLES,
+    UNREADABLE,
+    ApprovedIdentity,
+    Blocker,
+    Citation,
+    DatedTitle,
+    IdentityClause,
+    intro_names,
+    member_day,
+    target_day,
+    verified,
+    window_mismatch,
+)
 from lovspor.legaltime.document import Document, Frozen, parse_document
 from lovspor.legaltime.errors import LegalTimeDocumentError, LegalTimeInputError
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.retitle import retitled_acts
 from lovspor.legaltime.titles import (
+    NO_MEMBER,
     RETITLE_DIGEST,
     Claim,
     ShortTitle,
@@ -32,7 +52,7 @@ from lovspor.legaltime.titles import (
     title_of,
 )
 
-INDEX_VERSION = f"legaltime-index-4.{RETITLE_DIGEST[:12]}"  # #1134: the flag's detector
+INDEX_VERSION = f"legaltime-index-5.{RETITLE_DIGEST[:12]}"  # #1181: members not read as XML
 
 
 class MemberRecord(Frozen):
@@ -52,6 +72,7 @@ class ArchiveIndex(Frozen):
     index_version: str
     members: tuple[MemberRecord, ...]
     skipped: tuple[str, ...] = ()
+    others: tuple[str, ...] = ()  # #1181: regular members without an .xml suffix, never read
 
     @property
     def horizon(self) -> str | None:
@@ -69,6 +90,7 @@ class Evidence(Frozen):
     hosts: tuple[Document, ...] = ()  # #893: enacting announcements of nested-amendment hosts
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, apart
     titles: tuple[ShortTitle, ...] = ()  # #1134: every amended act's short title, or why none
+    dated_titles: tuple[DatedTitle, ...] = ()  # #1134 R2: date-scoped identity of the untitled
 
 
 Indexed = list[tuple[Path, ArchiveIndex]]
@@ -123,6 +145,16 @@ def _scan(archive: Path) -> tuple[list[MemberRecord], list[str]]:
     return records, sorted(skipped)
 
 
+def _other_names(archive: Path) -> tuple[str, ...]:
+    """#1181: the regular members the XML reader passes over (no .xml suffix), by name only;
+    nothing is extracted. The R2 window refuses on any that looks like Lovtidend."""
+    try:
+        with tarfile.open(archive, mode="r:bz2") as tar:
+            return tuple(sorted(m.name for m in tar if m.isfile() and not m.name.endswith(".xml")))
+    except (tarfile.TarError, OSError) as exc:
+        raise LegalTimeInputError(f"unreadable archive {archive.name}: {exc}") from exc
+
+
 def index_archive(archive: Path, cache_dir: Path | None = None) -> ArchiveIndex:
     """Header index of every XML member, built once per archive digest."""
     if not archive.is_file():
@@ -135,7 +167,7 @@ def index_archive(archive: Path, cache_dir: Path | None = None) -> ArchiveIndex:
     records, skipped = _scan(archive)
     index = ArchiveIndex(
         archive=archive.name, sha256=digest, index_version=INDEX_VERSION,
-        members=tuple(records), skipped=tuple(skipped),
+        members=tuple(records), skipped=tuple(skipped), others=_other_names(archive),
     )  # fmt: skip
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(index.model_dump_json(indent=1), encoding="utf-8")
@@ -149,6 +181,17 @@ def read_members(archive: Path, names: Iterable[str]) -> dict[str, Document]:
     for member in iter_tarball_xml(archive):
         if member.name in wanted:
             found[member.name] = parse_document(member.content, member.name)
+    missing = wanted - set(found)
+    if missing:
+        raise LegalTimeInputError(f"members missing from {archive.name}: {sorted(missing)}")
+    return found
+
+
+def read_member_bytes(archive: Path, names: Iterable[str]) -> dict[str, bytes]:
+    """The raw bytes of exactly the named members in one pass; a name not found is an input
+    error. The later of duplicate names wins, as in ``read_members``."""
+    wanted = set(names)
+    found = {m.name: m.content for m in iter_tarball_xml(archive) if m.name in wanted}
     missing = wanted - set(found)
     if missing:
         raise LegalTimeInputError(f"members missing from {archive.name}: {sorted(missing)}")
@@ -239,30 +282,211 @@ def _read_evidence(
     return amenders, decisions, base[baseline[1]]
 
 
-def collect(act: str, archives: list[Path], cache_dir: Path | None = None) -> Evidence:
-    """Everything the archives hold about ``act``: its text, its amenders, their decisions."""
+def collect(
+    act: str,
+    archives: list[Path],
+    cache_dir: Path | None = None,
+    approved: tuple[ApprovedIdentity, ...] = APPROVED,
+) -> Evidence:
+    """Everything the archives hold about ``act``: its text, its amenders, their decisions.
+    ``approved`` is the R2 evidence allowlist, the owner's ``APPROVED`` unless a test gives one."""
     indexed: Indexed = [(path, index_archive(path, cache_dir)) for path in archives]
     baseline = _baseline(indexed, act)
     amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
     hosts, host_decisions = _host_evidence(indexed, amenders)
     amended = {act} | {op.act for a in amenders for op in interpret(a).operations if op.act}
+    retitled = _retitlings(indexed)
+    titles = short_titles(indexed, amended, retitled)
     return Evidence(
         act=act, archives=tuple(i for _, i in indexed), baseline=enacting,
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
-        titles=short_titles(indexed, amended),
+        titles=titles, dated_titles=dated_titles(indexed, titles, retitled, approved),
     )  # fmt: skip
 
 
-def short_titles(indexed: Indexed, acts: set[str]) -> tuple[ShortTitle, ...]:
+def short_titles(
+    indexed: Indexed, acts: set[str], retitled: dict[str, list[str]] | None = None
+) -> tuple[ShortTitle, ...]:
     """#1134: each act's short title from the pinned Lovtidend archives alone, the same way for
     every act, whichever act is replayed; an uncertain title is left out with its reason."""
-    retitled = _retitlings(indexed)
+    retitled = _retitlings(indexed) if retitled is None else retitled
     unreadable = [name for _, index in indexed for name in index.skipped]
     return tuple(
         title_of(act, _claims(indexed, act), unreadable, retitled.get(act, []))
         for act in sorted(acts)
     )
+
+
+def dated_titles(
+    indexed: Indexed,
+    titles: Iterable[ShortTitle],
+    retitled: dict[str, list[str]],
+    approved: Iterable[ApprovedIdentity] = APPROVED,
+) -> tuple[DatedTitle, ...]:
+    """#1134 R2: each owner-approved identity of an act without a pinned enacting member, with
+    its verification, every pinned intro naming the act and every pinned law that may retitle it."""
+    untitled = {t.act for t in titles if t.refusal == NO_MEMBER}
+    entries = [a for a in approved if a.act in untitled]
+    clauses, cited = _identity_reads(indexed, entries)
+    pinned = {m.name: (m.sha256, m.published_at) for _, i in indexed for m in i.members}
+    unreadable = _unseen_blockers(indexed)
+    return tuple(
+        _dated(
+            a,
+            (clauses.get(a.act, []), _contradictions(cited, a), *_window(indexed, a)),
+            pinned,
+            [*_retitle_blockers(pinned, retitled.get(a.act, [])), *unreadable],
+        )
+        for a in sorted(entries, key=lambda a: (a.act, a.decision, a.member))
+    )
+
+
+_LOVTIDEND_LIKE = re.compile(r"(?:\./)*lti/", re.I)
+
+
+def _unseen_blockers(indexed: Indexed) -> list[Blocker]:
+    """#1181: every member the window cannot see: any unreadable member, whatever its type or
+    path, and every member that looks like Lovtidend (``lti/``, ``./lti/``, ``LTI/``) but is not
+    named canonically (``lti/….xml``). Each blocks unless its path's day proves it published
+    after the decision."""
+    found: list[Blocker] = []
+    for _, index in indexed:
+        odd = [*index.others, *(m.name for m in index.members if not _canonical(m.name))]
+        odd = [n for n in odd if _LOVTIDEND_LIKE.match(n)]
+        found += [Blocker(member=n, day=member_day(n), reason=UNREADABLE) for n in index.skipped]
+        found += [Blocker(member=n, day=member_day(n), reason=NONCANONICAL) for n in odd]
+    return found
+
+
+def _canonical(name: str) -> bool:
+    return name.startswith("lti/") and name.endswith(".xml")
+
+
+def _dated(
+    approval: ApprovedIdentity,
+    read: tuple[list[IdentityClause], list[Citation], tuple[tuple[str, str], ...], int],
+    pinned: dict[str, tuple[str, str | None]],
+    blockers: list[Blocker],
+) -> DatedTitle:
+    clauses, contradictions, observed, unscanned = read
+    evidence, check = verified(approval, pinned.get(approval.member), clauses)
+    check = check or window_mismatch(approval, observed)
+    return DatedTitle(
+        act=approval.act, approval=approval, evidence=evidence, check=check,
+        clauses=tuple(clauses), blockers=tuple(blockers), contradictions=tuple(contradictions),
+        unscanned=unscanned,
+    )  # fmt: skip
+
+
+_Read = list[tuple[ArchiveIndex, Document, str]]
+
+
+def _identity_reads(
+    indexed: Indexed, entries: list[ApprovedIdentity]
+) -> tuple[dict[str, list[IdentityClause]], _Read]:
+    """In one pass per archive: act → its qualifying intros (only from pinned Lovtidend laws
+    whose header lists it), and every pinned law that may be published in an entry's window."""
+    acts = {a.act for a in entries}
+    found: dict[str, list[IdentityClause]] = {}
+    windowed: _Read = []
+    for path, index in indexed:
+        names = [m.name for m in index.members if _cites(m, acts) or _windowed(m, entries)]
+        raw = read_member_bytes(path, names) if names else {}
+        for name in sorted(raw):
+            document = parse_document(raw[name], name)
+            for act in sorted(acts & set(document.header.changes_to_documents)):
+                found.setdefault(act, []).extend(_clauses_of(document, act, index))
+            windowed.append((index, document, member_text(raw[name])))
+    return found, windowed
+
+
+def window_members(indexed: Indexed, approval: ApprovedIdentity) -> tuple[tuple[str, str], ...]:
+    """#1179, #1180: every pinned Lovtidend member (``lti/…``) that may be published in the
+    approval's window, whatever its refid or path shape, with its sha256, sorted: what its
+    manifest must equal. No law filter decides what the manifest sees."""
+    return tuple(
+        sorted(
+            (m.name, m.sha256)
+            for _, i in indexed
+            for m in i.members
+            if m.name.startswith("lti/") and _within(_stamp_day(m.published_at), approval)
+        )
+    )
+
+
+def _window(
+    indexed: Indexed, approval: ApprovedIdentity
+) -> tuple[tuple[tuple[str, str], ...], int]:
+    """The observed window, and how many of its members the scan does not read: regulations
+    and anything else that is not a Lovtidend law, pinned by their bytes only (#1180)."""
+    observed = window_members(indexed, approval)
+    scanned = {m.name for _, i in indexed for m in i.members if _windowed(m, [approval])}
+    return observed, sum(1 for member, _ in observed if member not in scanned)
+
+
+def _windowed(record: MemberRecord, entries: list[ApprovedIdentity]) -> bool:
+    """A pinned Lovtidend law that may be published from an entry's evidence to its target."""
+    if not (_is_law(record) and is_lovtidend_law(record.name)):
+        return False
+    day = _stamp_day(record.published_at)
+    return any(_within(day, a) for a in entries)
+
+
+def _within(day: date | None, approval: ApprovedIdentity) -> bool:
+    last = target_day(approval)
+    return day is None or (last is not None and approval.published <= day <= last)
+
+
+def _contradictions(read: _Read, approval: ApprovedIdentity) -> list[Citation]:
+    """Every finding of ``contradictions_in`` in the full text of a read law: the laws that may
+    fall in the window and those listing the act; the reading keeps the window."""
+    return [
+        Citation(
+            member=document.member,
+            member_sha256=document.sha256,
+            published=document.header.published_at,
+            name=name,
+            text_sha256=digest,
+        )
+        for _, document, text in read
+        for name, digest in contradictions_in(text, approval.act, approval.name)
+    ]
+
+
+def _cites(record: MemberRecord, acts: set[str]) -> bool:
+    listed = acts & set(record.changes_to_documents)
+    return bool(listed) and _is_law(record) and is_lovtidend_law(record.name)
+
+
+def _clauses_of(document: Document, act: str, index: ArchiveIndex) -> list[IdentityClause]:
+    published = document.header.published_at  # None stays: an undated intro refuses, never drops
+    return [
+        IdentityClause(
+            member=document.member,
+            member_sha256=document.sha256,
+            archive=index.archive,
+            archive_sha256=index.sha256,
+            published=published,
+            name=name,
+            clause_sha256=digest,
+        )
+        for name, digest in intro_names(document, act)
+    ]
+
+
+def _retitle_blockers(
+    pinned: dict[str, tuple[str, str | None]], members: list[str]
+) -> list[Blocker]:
+    """Each law that retitles the act, dated by its publication; undated when it carries none."""
+    return [
+        Blocker(member=name, day=_stamp_day(pinned.get(name, ("", None))[1]), reason=RETITLES)
+        for name in sorted(members)
+    ]
+
+
+def _stamp_day(stamp: str | None) -> date | None:
+    return datetime.fromisoformat(stamp).date() if stamp else None
 
 
 def _claims(indexed: Indexed, act: str) -> list[Claim]:

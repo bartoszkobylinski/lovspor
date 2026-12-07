@@ -347,7 +347,7 @@ def test_the_index_flag_stays_the_broad_detector() -> None:
     heading = _doc(("I", _l(VOLD_INTRO) + _p("§ 3 overskriften skal lyde:") + _p("Ny.")))
     assert titles.mentions_retitling(heading) is True
     assert retitle.retitled_acts(heading) == set()
-    assert f"legaltime-index-4.{titles.RETITLE_DIGEST[:12]}" == INDEX_VERSION
+    assert f"legaltime-index-5.{titles.RETITLE_DIGEST[:12]}" == INDEX_VERSION
     assert titles.RETITLE_DIGEST[:12] == "90da887272cf"
     assert re.search(titles.RETITLE, "paragrafoverskriftene") is not None
 
