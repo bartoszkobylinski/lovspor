@@ -311,6 +311,25 @@ def test_an_instruction_whose_payload_is_a_whole_section_refuses() -> None:
     assert _texts(state) == _texts(replay.replay(_act(*_splice(8, 9, section)), ENACTED, [], AT))
 
 
+def test_a_longer_instruction_sharing_the_unit_is_not_the_target() -> None:
+    """Only "<unit> skal lyde:" exactly: a wider instruction in item 16 names another target."""
+    longer = "§ 5 annet ledd annet punktum og tredje punktum skal lyde:"
+    state = _state(host=_splice(7, 8, _p(longer)))
+    _refused(state, f"nested target: §18-2 nr. 16: «{NESTED_2}» in 0 places in the item")
+    assert _texts(state) == ENACTED_TEXTS
+
+
+def test_an_earlier_change_of_markup_only_before_the_target_refuses() -> None:
+    """The ledd up to the target must be the enacted ones in markup too, not only in text."""
+    marked = '<span class="x">Femten.</span>'
+    state = _state(articles=(_p("§ 18-2 annet ledd skal lyde:"), _t(marked), *AMENDMENT))
+    reason = "nested target: §18-2's ledd up to the target are not the enacted ones"
+    assert _section(state).problems == (f"{LAW}#0:II:3.0: {reason}",)
+    assert _texts(state) == ENACTED_TEXTS
+    assert _section(state).ledd[1].xml == marked
+    assert state.act_level_problems == ()
+
+
 def test_a_host_section_printed_twice_refuses() -> None:
     state = replay.replay(_act(*HOST, twice=True), ENACTED, _events(*AMENDMENT), AT)
     _refused(state, "nested target: §18-2 in 2 places in the enacted text")
