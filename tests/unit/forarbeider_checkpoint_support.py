@@ -41,6 +41,7 @@ from lovspor.forarbeider.witness_checkpoint_models import (
     SignedCheckpoint,
     checkpoint_bytes,
 )
+from tests.quiet_git import template_env
 from tests.unit.forarbeider_authorization_support import (
     BOT_NAMESPACES,
     CHECKED_AT,
@@ -68,6 +69,7 @@ def key_fingerprint(key: Key) -> str:
 def git(directory: Path, *argv: str) -> str:
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
+        **template_env(),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_AUTHOR_NAME": "t",

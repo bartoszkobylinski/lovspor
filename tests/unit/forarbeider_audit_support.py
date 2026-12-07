@@ -45,6 +45,7 @@ from lovspor.forarbeider.publication_models import (
 from lovspor.forarbeider.publication_path_a import headline_for
 from lovspor.forarbeider.publication_remote_recovery import recover
 from lovspor.forarbeider.version_models import canonical_text
+from tests.quiet_git import template_env
 from tests.unit.forarbeider_authorization_support import Key, sign
 from tests.unit.forarbeider_execution_support import APP, NOW, KeySigner, Rig
 from tests.unit.forarbeider_publication_support import git
@@ -156,6 +157,7 @@ def commit_files(
 def _git_in(work: Path, argv: tuple[str, ...], stdin: bytes | None = None) -> bytes:
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
+        **template_env(),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
