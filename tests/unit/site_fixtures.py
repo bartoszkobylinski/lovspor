@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from lovspor.site.capabilities import Checkout, Observation, derive_state
+from tests.quiet_git import template_env
 
 TREE = "1" * 64
 ENVIRONMENT = "2" * 64
@@ -177,7 +178,7 @@ def git_env(**stamp: str) -> dict[str, str]:
     its own temp repository, never the caller's.
     """
     kept = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return {**kept, **stamp}
+    return {**kept, **stamp, **template_env()}
 
 
 CORPUS_DOC = """---
