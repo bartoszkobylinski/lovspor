@@ -23,6 +23,7 @@ tests/unit/test_embedding_cache_staging.py
 tests/unit/test_embedding_cache_vanished_root_boundary.py
 tests/unit/test_embedding_cache_wire_boundaries.py
 tests/unit/test_eval_fixtures.py
+tests/unit/test_forarbeider_ar1040_historical_authorization.py
 tests/unit/test_forarbeider_batch_cli.py
 tests/unit/test_forarbeider_boundary.py
 tests/unit/test_forarbeider_corpus_staging_boundary.py
