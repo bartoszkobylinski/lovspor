@@ -345,6 +345,16 @@ def test_an_earlier_change_before_the_target_refuses() -> None:
     assert state.act_level_problems == ()
 
 
+def test_an_earlier_insertion_before_the_target_refuses_without_overwriting() -> None:
+    earlier = (_p("§ 18-2 nytt annet ledd skal lyde:"), _t("Innsatt."))
+    state = _state(articles=(*earlier, *AMENDMENT))
+    reason = "nested target: §18-2's ledd up to the target are not the enacted ones"
+    assert _section(state).problems == (f"{LAW}#0:II:3.0: {reason}",)
+    assert _texts(state) == [ENACTED_TEXTS[0], "Innsatt.", *ENACTED_TEXTS[1:]]
+    assert state.applied == (f"{LAW}#0:II:1.0",)
+    assert state.act_level_problems == ()
+
+
 def test_a_repealed_host_refuses() -> None:
     state = _state(articles=(_p("§ 18-2 oppheves."), *AMENDMENT))
     host = _section(state)
