@@ -494,13 +494,23 @@ def _attestation(
     :func:`~lovspor.forarbeider.publication_attestation.attest` may make it) or
     ``invalid``; any other publication is ``not_attestable``, and an attestation
     found for one is ``invalid``. ``invalid`` sets the stop latch.
+
+    For any other publication only the presence of an attestation is asked. Its
+    facts are not re-derived: the reader judges keys as of ``at``, so a key
+    revoked since (an ``authorization_unknown`` publication, #1040) would read
+    as an invalid proof although no attestation exists.
     """
     receipt = outcome.receipt
     if receipt is None or not receipt.published:
         return None
     expected = Expected(request.root, request.inputs.settings)
-    proof = verify_publication(public_source(environment, expected), expected, receipt.commit, at)
-    state = _state(request, receipt, proof)
+    source = public_source(environment, expected)
+    if receipt.classification != "published_authorized":
+        state: AttestationState = (
+            "not_attestable" if source.attestations.read(receipt.commit, at) is None else "invalid"
+        )
+    else:
+        state = _state(request, receipt, verify_publication(source, expected, receipt.commit, at))
     if state == "invalid":
         _halt(request, (f"attestation_invalid:{receipt.commit}",), at)
     return state

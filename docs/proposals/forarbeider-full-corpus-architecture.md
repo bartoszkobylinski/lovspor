@@ -1384,7 +1384,7 @@ Remaining gaps, classified:
   - `ar6_release_manifest_signature` is a real check in both modes and is no longer waivable in simulation. On path A it verifies the proposed bytes only, never a commit GitHub has not made; on path B it runs besides, never instead of, the local commit's `bot_signature` check.
   - The evidence seals the signature's digest (`release_manifest_signature_sha256`). `_still_current` verifies the held signature again under the locks and requires it to be the evidence's (`authorization_stale:manifest_signature:<why>`).
   - Any failure denies before `prepared_to_send`, so nothing is recorded as sent and no remote mutation runs.
-- **Recovery** (as AR6a shipped it; since AR6b the signature is read from the commit, below). `manifest_signature_check` verifies the *published* manifest bytes against the runner's record for that manifest digest, at the `prepared_to_send` time (else the remote event's, else recovery's clock). A bot key revoked since fails it, as the path B commit's `signature_class` already does in practice (`ssh-keygen` is given the revocation list, although its docstring says otherwise: #1040, owner decision); the commit is then a halted published anomaly, fail-closed. A signature that fails is `failed`. None held is `unavailable` (`manifest_signature_not_held_ar6b_pending`), and `WAIVABLE_INTEGRITY` is now empty, so neither is ever `integrity_verified`. Such a commit stays a published anomaly (`halted_integrity_failed`, receipted, latch set), never `not_published`; existing receipts are not rewritten.
+- **Recovery** (as AR6a shipped it; since AR6b the signature is read from the commit, below). `manifest_signature_check` verifies the *published* manifest bytes against the runner's record for that manifest digest, at the `prepared_to_send` time (else the remote event's, else recovery's clock). Since #1040, a bot key revoked since does not fail it: the check is cryptographic (`check_historical_signature`), and the untimed revocation leaves the authorization unknown (`published_authorization_unknown`, latched, never attested, settlement withheld); see the #1040 status below. A signature that fails is `failed`. None held is `unavailable` (`manifest_signature_not_held_ar6b_pending`), and `WAIVABLE_INTEGRITY` is now empty, so neither is ever `integrity_verified`. Such a commit stays a published anomaly (`halted_integrity_failed`, receipted, latch set), never `not_published`; existing receipts are not rewritten.
 - **Remaining AR6 dependencies.**
   - **AR6b** (below): publishing the manifest signature with the commit, the bot-signed publication attestation (`lovspor-forarbeider-publication`), and a receipt naming the bot key fingerprint.
   - **Later AR6 / AR8:** the independent auditor that re-verifies every new `main` commit from the remote alone.
@@ -1435,7 +1435,7 @@ Remaining gaps, classified:
 
   Receipts stay immutable, and the budget is settled exactly once, by recovery as before. A missing attestation never becomes integrity-valid independent proof.
 - **Limitations.**
-  - Keys are judged at the time the reader gives. A bot key revoked or expired since fails historical verification: that is #1040's decision, not decided here.
+  - Keys are judged at the time the reader gives, with the full revocation list. A bot key revoked or expired since makes the proof `invalid` (reason `signer_key_revoked` or `signer_key_outside_validity`): fail-closed, never `attested`. #1040 changed recovery's integrity checks only, not the reader.
   - The tag store can withhold. Absence reads as `unattested`, and append-only behaviour on GitHub rests on rulesets AR7 must verify.
   - The policy record is not published, so the reader cannot verify the owner's policy signature (AR8).
   - The reader walks at most 1024 commits back from `main`.
@@ -1445,7 +1445,7 @@ Remaining gaps, classified:
 
 - **Trust contract** (`publication_audit.AuditRequest`, recorded in the report's `scope` and `boundary`):
   - the repository, branch and path come from the expected settings, and the trust root is named by its SHA-256;
-  - the audit time is the time keys are judged at (#1040 stays open);
+  - the audit time is the time keys are judged at, with the full revocation list (#1040 changed recovery only; a key revoked since is still `release_invalid` here, fail-closed);
   - the traversal limit defaults to 1024 commits;
   - the **boundary** is a commit the caller supplies, optionally with the canonical bytes of a prior report that ended there.
 - **The boundary is never trusted** (`boundary.trusted: false`). The audit proves only that the boundary is an ancestor of the observed head.
@@ -2249,6 +2249,27 @@ Remaining gaps, classified:
 - **Environment.** The program runs with an empty environment, so `PATH`, an agent socket and the locale cannot steer it.
 - **Unchanged.** The argv (only `argv[0]` is now absolute), stdin, timeout, temporary files and output contract are the same, and the trust-root semantics are untouched.
 - **Residual assumptions.** Root, and whoever can write `/usr/bin` as root, decides what `/usr/bin/ssh-keygen` is; the check runs just before the exec, so a swap in that window needs root. A host without `/usr/bin/ssh-keygen` verifies nothing (every signature is `signature_unverifiable`). `crosswalk.approval` had the same `PATH` pattern (#1167); it now runs its `ssh-keygen -Y find-principals` and `verify` through the same policy, via `ssh_signature.run_trusted_ssh_keygen`.
+
+**#1040 status: cryptographic integrity of a past publication versus its authorization.** Production stays denied; no live gate changes.
+
+- **The contradiction.** Recovery's path B `signature_class` was documented as judging a key revoked since "as if not revoked", because a revocation in the trust root carries no time. It emptied `revoked_blobs` but still handed `root.revoked` to `ssh-keygen -Y verify -r`, so a revoked bot key failed integrity (`bot_signature:signature_invalid`). AR6a's recovery `manifest_signature_check` failed it too (`manifest_signature:signer_key_revoked`). Reproduced on `0cac6584` with throwaway keys, on both paths: publish, then recover with a root that revokes the bot key. The result was `integrity_failed` (`ar6_release_manifest_signature`) and `halted_integrity_failed`. The `untimed_key_revocation` authorization verdict was recorded but never decided anything, because integrity is judged first.
+- **Decided semantics** (owner goal for #1040, option (b)):
+  - A mathematically valid historical signature is not made invalid by a later, untimed revocation.
+  - An untimed revocation never establishes authorization. Any revoked key leaves the authorization `authorization_unknown` (`untimed_key_revocation`), so the publication is `published_authorization_unknown`: latched, `not_attestable`, settlement withheld, and `execute` answers `verification_required`.
+  - Live execution still refuses a revoked key.
+- **The primitive.** `policy_trust.check_historical_signature` is `check_signature` on the same root with no revocation, neither `revoked_blobs` nor the `-r` list. The listed key, its role and namespace, its validity window at the publication's time and OpenSSH's verdict still decide. An altered message is still `signature_invalid`, junk is `signature_malformed`, and a stranger, the wrong role, the wrong namespace or a time outside the window are refused.
+- **Where it is used.** Only in recovery's integrity checks of a publication that already happened:
+  - path B `signature_class` (`publication_remote._signature_reasons`, at the commit's stated time);
+  - `manifest_signature_check` (`verify_published_manifest_signature`, at the `prepared_to_send` time).
+
+  Path A's `signature_class` is GitHub's verification and never involved the trust root. A test pins the importers (`publication_remote`, `publication_manifest_signature`) and the single caller of `verify_published_manifest_signature` (`publication_integrity`).
+- **Live gates unchanged.** These keep `check_signature` and refuse a revoked key: the authorization's `ar6_release_manifest_signature`, `_still_current` before the send, path B's `verify_commit`, `_publisher`, the policy and control records, attesting, the runner report, the observer and witness checks. A revoked bot key is still `denied`, latched, with nothing sent, on both paths.
+- **Recovery attestation.** For a publication that is not `published_authorized`, recovery now asks only whether an attestation exists: none is `not_attestable`, one is `invalid` (latched). It no longer re-derives the facts through the reader, which judges keys at recovery's time and would call a publication with a key revoked since an invalid proof when no attestation exists. `published_authorized` is unchanged.
+- **Unchanged and fail-closed.**
+  - The reader (`verify_publication`), `attest` and the AR6c auditor still judge keys at their own time with the full revocation list. A key revoked since is an `invalid` proof or `release_invalid`, never `attested` or `verified_window`.
+  - A receipt is immutable. A key revoked after a `published_authorized` receipt makes its re-derivation differ, so recovery refuses with `receipt_conflict` and sets the latch; the receipt is not rewritten.
+  - A key *expired* since is judged at the publication's time in recovery (as before) and at their own time by the reader and auditor (as before).
+- **Not here:** timed revocations of keys (a signed revocation time that could make a past publication `authorized` or `unauthorized`), and the reader's and auditor's vocabulary for unknown authorization. Both are AR8 questions.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

@@ -29,7 +29,7 @@ from lovspor.forarbeider.policy_trust import (
     RELEASE_NAMESPACE,
     SignedBytes,
     TrustRoot,
-    check_signature,
+    check_historical_signature,
 )
 from lovspor.forarbeider.publication_execution_models import PublicationSettings
 from lovspor.forarbeider.publication_sandbox import SimulatedGitHub
@@ -146,14 +146,16 @@ def _signature_reasons(
 ) -> tuple[str, ...]:
     """The bot-key class: a key the root lists for the bot, valid at the stated time.
 
-    A key revoked since is judged as if not revoked here: the revocation carries
-    no time, so whether it came before the commit is an authorization question.
+    A key revoked since is judged as if not revoked here
+    (:func:`~lovspor.forarbeider.policy_trust.check_historical_signature`): the
+    revocation carries no time, so whether it came before the commit is an
+    authorization question (#1040).
     """
     if stated is None:
         return ("commit_time_unreadable",)
     payload, signature = publication_path_b.split_signature(raw)
-    unrevoked = TrustRoot(root.signers, root.revoked, root.entries, frozenset())
-    check = check_signature(unrevoked, SignedBytes(payload, signature), RELEASE_NAMESPACE, stated)
+    signed = SignedBytes(payload, signature)
+    check = check_historical_signature(root, signed, RELEASE_NAMESPACE, stated)
     if not check.verified:
         return (f"bot_signature:{check.reason}",)
     entry = check.entry
