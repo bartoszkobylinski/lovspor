@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.exclusive_workload import ENV_LOCK_PATH
+from lovspor.ssh_signature import clear_verify_cache
 from tests.scope_order import pytest_collection_modifyitems
 
 __all__ = ["pytest_collection_modifyitems"]
@@ -46,3 +47,13 @@ def _hermetic_exclusive_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     against the real workload for the length of a test.
     """
     monkeypatch.setenv(ENV_LOCK_PATH, str(tmp_path / "exclusive-workload.lock"))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_signature_answers() -> None:
+    """Each test starts with no remembered ``ssh-keygen -Y verify`` answer (D7).
+
+    A test that stands in for the OpenSSH process (unavailable, refusing) must
+    meet that stand-in, not an answer another test's real keys left behind.
+    """
+    clear_verify_cache()
