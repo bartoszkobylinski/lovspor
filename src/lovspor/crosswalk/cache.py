@@ -22,6 +22,7 @@ from lovspor.errors import LovsporError
 from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
     INNST_O_PARSER_VERSION,
+    LOVTIDEND_MEMBER_SELECTION_VERSION,
     ODELSTING_PARSER_VERSION,
     LovtidendMember,
     cited_innst_o,
@@ -46,6 +47,11 @@ LAW_PARSER_VERSIONS = {
     "lovtidend_identity": CHAIN_PARSER_VERSION,
     "lovtidend_besl_o": ODELSTING_PARSER_VERSION,
 }
+# A capture records the member selection it ran under (#1093); one written before
+# the field existed reads as unknown, never as the current version.
+MEMBER_SELECTION = "lovtidend_member_selection"
+SELECTION_UNKNOWN = "unknown"
+CURRENT_MEMBER_SELECTION = LOVTIDEND_MEMBER_SELECTION_VERSION
 Manifest = dict[str, Any]
 Entry = dict[str, Any]
 _LISTING_PARSERS: dict[str, Callable[[ListingSnapshot], Any]] = {
@@ -60,6 +66,12 @@ def load_manifest(cache: Path) -> Manifest:
     except (OSError, json.JSONDecodeError) as exc:
         raise CrosswalkError(f"capture manifest unreadable in {cache}") from exc
     return loaded
+
+
+def member_selection(manifest: Manifest) -> str:
+    """The selection version the capture recorded, or `unknown` for an older capture."""
+    recorded = manifest.get(MEMBER_SELECTION)
+    return recorded if isinstance(recorded, str) and recorded else SELECTION_UNKNOWN
 
 
 def write_manifest(cache: Path, manifest: Manifest) -> None:

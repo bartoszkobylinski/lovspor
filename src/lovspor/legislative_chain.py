@@ -21,6 +21,12 @@ from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.stortinget_case_source import CaseMetadata, LawDecision, Status, resolve_publication
 
 CHAIN_PARSER_VERSION = "lovtidend-identity-1"
+# Which archive members are read for an act (#1059, #1093), apart from how a kept
+# member's header is parsed (CHAIN_PARSER_VERSION). Bump it with any change to
+# what `read_lovtidend_members` keeps: `_member_pattern`, `_claimants`,
+# `_declares_another_kind`, and `_header_value`, which the selection shares with
+# identity parsing, so a change there may move both versions.
+LOVTIDEND_MEMBER_SELECTION_VERSION = "lovtidend-member-selection-1"
 _MEMBER_LIMIT = 2_000_000
 _LAW_ID = re.compile(r"LOV-(\d{4})-(\d{2})-(\d{2})-([1-9]\d*)")
 _CITATION = re.compile(r"\bLovvedtak\s+(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I)
