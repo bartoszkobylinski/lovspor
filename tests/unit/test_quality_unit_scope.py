@@ -366,7 +366,10 @@ class TestComputedNames:
 
         assert us.reader_of(files["tests/unit/test_broken_reader.py"]).patterns == frozenset()
         assert us.names(
-            us.reader_of(files["tests/unit/test_broken_reader.py"]), "d/plain.json", frozenset()
+            us.reader_of(files["tests/unit/test_broken_reader.py"]),
+            "d/plain.json",
+            frozenset(),
+            frozenset(),
         )
 
 
@@ -405,3 +408,70 @@ def test_the_repository_reader_of_a_computed_name_is_selected(changed: str, read
 
     assert scope.full is None
     assert reader in scope.tests
+
+
+class TestSharedBasenames:
+    """#1187: a basename at several paths names a nested file only beside one of its directories."""
+
+    FIXTURE_WRITER = 'def make(repo):\n    (repo / "README.md").write_text("x")\n'
+
+    def _scope(self, tree: Path, files: dict[str, str], changed: str) -> list[str]:
+        _write(tree, {"README.md": "top\n", "docs/notes/README.md": "notes\n", **files})
+        return _tests(us.compute_scope(tree, [changed]))
+
+    def test_a_fixture_that_writes_the_name_is_not_a_reader_of_a_nested_file(
+        self, tree: Path
+    ) -> None:
+        files = {"tests/unit/test_fixture_repo.py": self.FIXTURE_WRITER}
+
+        assert self._scope(tree, files, "docs/notes/README.md") == []
+
+    def test_a_reader_naming_a_directory_of_the_file_is_selected(self, tree: Path) -> None:
+        reader = 'NOTES = ROOT / "docs" / "notes" / "README.md"\n'
+
+        assert self._scope(tree, {"tests/unit/test_notes.py": reader}, "docs/notes/README.md") == [
+            "test_notes.py"
+        ]
+
+    def test_a_top_level_shared_name_keeps_the_basename_rule(self, tree: Path) -> None:
+        files = {"tests/unit/test_fixture_repo.py": self.FIXTURE_WRITER}
+
+        assert self._scope(tree, files, "README.md") == ["test_fixture_repo.py"]
+
+    def test_a_name_at_one_path_needs_no_directory(self, tree: Path) -> None:
+        files = {
+            "tests/unit/test_once.py": 'NAME = "only-once.json"\n',
+            "docs/deep/only-once.json": "{}",
+        }
+
+        assert self._scope(tree, files, "docs/deep/only-once.json") == ["test_once.py"]
+
+    def test_outside_a_repository_every_file_under_root_counts(self, tree: Path) -> None:
+        _write(tree, {"a/x.txt": "", "b/x.txt": "", "c/y.txt": "", ".hidden/y.txt": ""})
+
+        shared = us.shared_basenames(tree)
+
+        assert "x.txt" in shared
+        assert "y.txt" not in shared
+
+    def test_in_a_repository_only_tracked_files_count(self, repo: Path) -> None:
+        _write(repo, {"one/dup.md": "", "two/dup.md": ""})
+
+        assert "dup.md" not in us.shared_basenames(repo)
+        _git(repo, "add", ".")
+
+        assert "dup.md" in us.shared_basenames(repo)
+
+
+def test_a_nested_readme_here_selects_no_fixture_writer() -> None:
+    scope = us.compute_scope(REPO, ["docs/evidence/ci-performance-2026-12-06/README.md"])
+
+    assert scope.full is None
+    assert "tests/unit/test_agentic_ci_scripts.py" not in scope.tests
+    assert "tests/unit/test_promotion_readme.py" not in scope.tests
+
+
+def test_a_real_reader_of_a_nested_readme_here_is_still_selected() -> None:
+    scope = us.compute_scope(REPO, ["deploy/digitalocean/README.md"])
+
+    assert "tests/unit/test_deploy_provision.py" in scope.tests
