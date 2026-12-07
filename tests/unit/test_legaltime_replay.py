@@ -371,7 +371,8 @@ def test_pending_operations_are_recorded_on_their_target_provisions() -> None:
     assert {s.key: s.pending for s in result.sections}["§2"] == ("x#I:0.0",)
 
 
-def test_oracle_omission_marker_is_an_editorial_class_not_a_difference() -> None:
+def test_oracle_omission_marker_is_never_proven_and_not_a_difference() -> None:
+    """#1200: agreement on the shown text leaves the elided text unread."""
     oracle = load("consolidated.xml")
     omitted = oracle.model_copy(
         update={
@@ -392,7 +393,7 @@ def test_oracle_omission_marker_is_an_editorial_class_not_a_difference() -> None
     )
     state = _run([], date(2023, 1, 1))
     verdicts = {s.key: s.verdict for s in verify(state, omitted).sections}
-    assert verdicts["§2"] == "editorial_omission"
+    assert verdicts["§2"] == "unresolved"
     assert verdicts["§4"] == "text_differs"
 
 
@@ -422,7 +423,7 @@ def test_omitted_tail_spanning_whole_ledd_is_unread_not_editorial() -> None:
     state = _run([_event(sub)])
     sections = {s.key: s for s in verify(state, trimmed).sections}
     assert sections["§1"].verdict == "unresolved"
-    assert sections["§1"].detail.startswith("oracle elides replay ledd 2 to ")
+    assert sections["§1"].detail.startswith("oracle elides text: 1 shown of ")
 
 
 def test_oracle_annex_keys_are_counted_apart_from_missing_sections() -> None:

@@ -22,7 +22,6 @@ _AMENDMENT_LIST_HEADING = re.compile(r"endring\w*\s+i\s+andre\s+lover", re.I)
 Verdict = Literal[
     "exact_raw",
     "exact_normalized",
-    "editorial_omission",
     "text_differs",
     "unresolved",
     "not_in_force",
@@ -30,7 +29,7 @@ Verdict = Literal[
     "only_in_replay",
     "oracle_annex",
 ]
-PROVEN = frozenset({"exact_raw", "exact_normalized", "editorial_omission"})
+PROVEN = frozenset({"exact_raw", "exact_normalized"})
 
 
 class SectionVerdict(Frozen):
@@ -76,23 +75,23 @@ def _difference(replayed: ProvisionState, oracle: Provision) -> str:
     return f"ledd {', '.join(differing)} differ" if differing else "text identical"
 
 
-def _shown(replayed: ProvisionState, oracle: Provision) -> int | None:
-    """How many replay ledd an elided oracle shows; None when it is not an elided prefix.
+def _elides(oracle: Provision) -> bool:
+    """Lovdata leaves announced text out of this section, so the oracle cannot show all of it.
 
-    Lovdata prints three en dashes where its consolidation leaves announced text out, and
-    omits a closing "Endringer i andre lover" list without any marker. The shown ledd, the
-    marker removed, are compared with the replay's first ledd; the replay ledd after them are
-    not read at all, so they are counted, never taken as agreement (#1200).
+    It prints three en dashes where it leaves text out, and omits a closing "Endringer i
+    andre lover" list without any marker. The elided text is compared by nobody: the replay
+    either holds it unread or, where the reader keeps no ledd for it, lacks it too (#1200).
     """
     heading, ledd = _texts(oracle)
-    marked = any(_OMISSION in text for text in ledd) or bool(
-        _AMENDMENT_LIST_HEADING.search(heading)
-    )
-    if heading != replayed.heading or not marked:
-        return None
+    return any(_OMISSION in text for text in ledd) or bool(_AMENDMENT_LIST_HEADING.search(heading))
+
+
+def _shown_agrees(replayed: ProvisionState, oracle: Provision) -> bool:
+    """The oracle's shown ledd, the marker removed, are the replay's first ledd."""
+    heading, ledd = _texts(oracle)
     stripped = tuple(" ".join(text.replace(_OMISSION, "").split()) for text in ledd)
     mine = tuple(ledd.text for ledd in replayed.ledd)
-    return len(stripped) if stripped == mine[: len(stripped)] else None
+    return heading == replayed.heading and stripped == mine[: len(stripped)]
 
 
 def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
@@ -100,23 +99,21 @@ def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
         return "unresolved"
     if replayed.in_force != "in_force":
         return "not_in_force"  # text exists at D, the unit does not yet have legal effect
+    if _elides(oracle):  # never proven: a shown disagreement is still a real difference
+        return "unresolved" if _shown_agrees(replayed, oracle) else "text_differs"
     if _raw(replayed) == _raw(oracle):
         return "exact_raw"
     if _texts(replayed) == _texts(oracle):
         return "exact_normalized"
-    shown = _shown(replayed, oracle)
-    if shown is None:
-        return "text_differs"
-    # Proof needs every replayed ledd compared: an elided tail is unread, not agreement.
-    return "editorial_omission" if shown == len(replayed.ledd) else "unresolved"
+    return "text_differs"
 
 
 def _detail(verdict: Verdict, replayed: ProvisionState, oracle: Provision) -> str:
     if verdict == "not_in_force":
         return f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
-    if verdict == "unresolved" and replayed.status != "unresolved":  # only an elided tail
-        unread = f"{len(oracle.ledd) + 1} to {len(replayed.ledd)}"
-        return f"oracle elides replay ledd {unread}: not compared"
+    if verdict == "unresolved" and replayed.status != "unresolved":  # only an elided oracle
+        shown = f"{len(oracle.ledd)} shown of {len(replayed.ledd)} replayed ledd"
+        return f"oracle elides text: {shown} agree, the rest unread"
     return _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
 
 

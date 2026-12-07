@@ -98,17 +98,14 @@ def test_blanket_preserves_diagnostic_counts_but_proves_no_sections_or_ledd() ->
     "oracle_ledd,verdict",
     [
         ((Ledd(xml="<em>En.</em>", text="En."),), "exact_normalized"),
-        (
-            (Ledd(xml="En. \u2013 \u2013 \u2013", text="En. \u2013 \u2013 \u2013"),),
-            "editorial_omission",
-        ),
+        ((Ledd(xml="En.", text="En."),), "exact_raw"),
     ],
 )
 def test_text_equivalence_never_overrides_commencement_in_ledd_counts(
     oracle_ledd: tuple[Ledd, ...], verdict: str
 ) -> None:
     """The new subunit accounting must honor flags for every proven text class."""
-    ledd = (Ledd(xml="En.", text="En."),)  # #1200: an elided tail would leave it unresolved
+    ledd = (Ledd(xml="En.", text="En."),)
     mine = ProvisionState(key="§1", label="§1", heading="", ledd=ledd, ledd_not_in_force=(1,))
     oracle = _act().model_copy(
         update={"provisions": (Provision(key="§1", label="§1", heading="", ledd=oracle_ledd),)}
