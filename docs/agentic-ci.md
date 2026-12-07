@@ -580,6 +580,28 @@ the tree it tested (`git write-tree` on a scratch index), and runs its file shar
 each collected test once. Otherwise it runs the whole suite itself, as below. The verdict, the
 escalations, the push and the advisory recheck are unchanged.
 
+**A round that changed nothing (#1189, owner decision 2026-12-07).** When the author round
+wrote no tests, the suite run would re-test the PR head itself, which the required
+`test (3.x)` matrix tests on the same commit. 22 of 228 real rounds in the 30 days to
+2026-12-07 handed over an empty patch, using 457 runner-minutes of codex-tests. The shards
+do not start for an explicitly empty patch (`patch == 'false'`). `codex-tests` runs
+"Classify the author round" (`scripts/ci/codex_round_state.py`) and skips its suite, the
+verdict and the advisory report only on **NO_CHANGE**. NO_CHANGE needs all of the following:
+- the author job succeeded, was not stopped by the anti-loop check, and executed commands;
+- the author is `codex` or `claude`, and the patch output is explicitly `false`;
+- the SHA the round recorded is the event's head and the verifier's checkout;
+- the PR is not a draft, so the required matrix tests that commit;
+- the checkout is clean and its tree is that head's.
+
+Every other state keeps the whole suite as before:
+- **CHANGED:** a patch, or a tree other than the head's;
+- **ANTILOOP:** the head is the agent's own commit;
+- **FAILURE:** a failed or cancelled author job, or a round that executed no command;
+- **UNKNOWN:** a missing or malformed output, another head, a draft, or a head without the script.
+
+A NO_CHANGE round says so in the job summary. No earlier verdict is read or reused, and the
+escalation and push steps are unchanged.
+
 **A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the whole unit
 suite, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
 wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
