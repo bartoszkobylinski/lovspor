@@ -25,7 +25,7 @@ def test_ssh_verify_passes_exact_bytes_and_removes_temporary_files(
         assert revoked.read_bytes() == check.revoked_keys
         assert signature.read_bytes() == b"signature\r\n"
         assert argv == [
-            "ssh-keygen",
+            "/usr/bin/ssh-keygen",
             "-Y",
             "verify",
             "-f",
@@ -46,6 +46,7 @@ def test_ssh_verify_passes_exact_bytes_and_removes_temporary_files(
             "capture_output": True,
             "timeout": TIMEOUT_SECONDS,
             "check": False,
+            "env": {},
         }
         return subprocess.CompletedProcess(argv, 0, stdout=b"verified\n")
 
