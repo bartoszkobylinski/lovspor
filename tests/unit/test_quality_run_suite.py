@@ -337,6 +337,33 @@ class TestSlots:
 
 
 class TestMain:
+    def test_timeout_settings_reach_runner_and_timeout_releases_slot(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scope = Scope(full=None, tests=("tests/unit/test_a.py",), changed=1, python_changed=True)
+        monkeypatch.setattr(rs.unit_scope, "scope_for_push", lambda root, env: scope)
+        monkeypatch.setattr(rs, "slot_dir", lambda: tmp_path)
+        seen: list[tuple[float, float]] = []
+
+        def timed_out(argv: list[str], timeout: float, idle: float) -> int:
+            seen.append((timeout, idle))
+            assert (tmp_path / "slot-0.holder.json").is_file()
+            return rs.TIMED_OUT
+
+        monkeypatch.setattr(rs, "run_pytest", timed_out)
+        env = {
+            "LOVSPOR_SUITE_SLOTS": "1",
+            "LOVSPOR_SUITE_TIMEOUT_SECONDS": "42",
+            "LOVSPOR_SUITE_IDLE_SECONDS": "7",
+        }
+
+        assert rs.main(env) == rs.TIMED_OUT
+        assert seen == [(42.0, 7.0)]
+        assert not (tmp_path / "slot-0.holder.json").exists()
+        handle = rs.try_slot(tmp_path, 1)
+        assert handle is not None
+        handle.close()
+
     def test_nothing_to_run_exits_zero_without_a_slot(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
