@@ -34,6 +34,7 @@ from lovspor.legaltime.items import (
     address_problem,
     edit_item_punktum,
 )
+from lovspor.legaltime.nested_target import nested_target
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -122,6 +123,7 @@ class _Working:
         self, baseline: Document, commencement: Commencement | None = None, at: date | None = None
     ) -> None:
         self.commencement, self.at = commencement, at
+        self.baseline = baseline  # its printed list items locate a nested target (#1192)
         self.order = [p.key for p in baseline.provisions]
         self.map = {
             p.key: _Provision(p, self.unit_state(p.key, p.chapter, (p.part or "",)))
@@ -343,6 +345,21 @@ class _Working:
         return None
 
     apply_replace_item_punktum = apply_repeal_item_punktum = _item_punktum
+
+    def apply_replace_nested_amendment(self, op: Operation) -> str | None:
+        """#1192: the one ledd a host's list item amends another act with, replaced whole."""
+        target, section = self._target(op.address.section), op.address.section or ""
+        if target is None or target.repealed or len(op.ledd) != 1:
+            return "target provision missing or repealed, or the payload is not one ledd"
+        if target.unit.flagged:
+            return "host provision has ledd dated apart"
+        found = nested_target(self.baseline, section, op.address.item or "", op.instruction)
+        if isinstance(found, str):
+            return f"nested target: {found}"
+        if target.ledd[: len(found)] != list(found):
+            return f"nested target: {section}'s ledd up to the target are not the enacted ones"
+        target.ledd[len(found) - 1] = op.ledd[0]
+        return None
 
     def apply_substitute_term(self, op: Operation) -> str | None:
         places = _locations(op.locations)

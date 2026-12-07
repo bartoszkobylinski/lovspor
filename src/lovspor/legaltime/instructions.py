@@ -10,7 +10,7 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, payload_list
+from lovspor.legaltime import attribution, nested_target, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.text import (
@@ -28,7 +28,7 @@ OpKind = Literal[
     "replace_section", "insert_section", "replace_ledd", "insert_ledd", "replace_punktum",
     "insert_punktum", "replace_bokstav", "insert_bokstav", "repeal_bokstav", "repeal_section",
     "repeal_ledd", "repeal_punktum", "move_ledd", "renumber", "replace_heading", "substitute_term",
-    "replace_item_punktum", "repeal_item_punktum", "unsupported",
+    "replace_item_punktum", "repeal_item_punktum", "replace_nested_amendment", "unsupported",
 ]  # fmt: skip
 
 _SEC = (  # "i" is the preposition, not a letter; ``§ 9 A-1`` carries a spaced chapter letter
@@ -111,6 +111,7 @@ _RULES: list[tuple[OpKind, re.Pattern[str]]] = [
     ("repeal_section", re.compile(rf"^(?P<sec>{_SEC})\s+{_REPEAL}$")),
     ("replace_item_punktum", re.compile(rf"{_IN_ITEM}{_LYDE}$")),
     ("repeal_item_punktum", re.compile(rf"{_IN_ITEM}oppheves\.$")),
+    ("replace_nested_amendment", nested_target.AMENDMENT),  # #1192: I § X nr. N skal endringen i
     (
         "move_ledd",
         re.compile(

@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-17"  # #1134 R2: the approved dated identity (R1 was 16)
+REPLAY_VERSION = "legaltime-replay-18"  # #1192 B1: a nested list-item target (17 was #1134 R2)
 
 
 def _stamp(value: datetime | None) -> str | None:
