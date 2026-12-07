@@ -10,6 +10,7 @@ here was produced by the scripts in `scripts.tar.gz` and was not edited by hand.
 | `single-runner-results.txt` | wave 1 and 2 single-runner configurations: wall, CPU, memory, outcomes vs the reference, coverage | `ci/summarize.py` over the downloaded artifacts of runs 47625845364 and 47629223807 |
 | `concurrency-simulation.txt` | 4 days of real arrivals replayed through 20 and 40 hosted slots, old vs sharded job shapes | `ci/simulate.py` |
 | `transitions-monitor.jsonl`, `transitions-events.log` | experiment PR #1159: what the required checks showed every ~5 s across draft → ready, ready → draft → push → ready, injected shard failure + `rerun --failed`, cancel + rerun, and a base change | `trans/monitor.py` and the logged commands |
+| `after-integration-2026-12-07.txt` | real PRs after every PR of the plan merged: Test and PR Pipeline runner-minutes and wall per SHA, the first D6 author round, local M1 push times (§19) | `gh api .../actions/runs/<id>/jobs` per run, jq sum of job durations; push times from `date` around `git push` |
 | `tia-ratio.json.gz` | 150 merged PRs: selection by v1 and v2, whole-suite fallbacks, test-minutes | `tia/ratio.py`, `tia/ratio2.py` |
 | `tia-eval_failures.json.gz` | every failed Test / fast-ci / codex-tests job on a PR with logs still held (2026-08-09 → 2026-12-05): PR-level recall of v1 and v2 | `tia/collect_failures.py`, `tia/eval_failures.py` |
 | `tia-eval_incremental.json.gz` | the same failures against their most recent green ancestor | `tia/green_runs.py`, `tia/eval_incremental.py` |

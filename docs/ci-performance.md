@@ -645,3 +645,46 @@ Expected effect, from the 3.12 shard timings of §2 (no coverage, 4 shards: 7.5�
 including setup): the suite part of the READY path goes from ~19 min (codex-tests median) to
 ~10 min. That is an estimate, not a measurement. The first real author round after merge
 measures it; it is not claimed here.
+
+## 19. After integration: measured on ordinary pull requests (2026-12-07)
+
+Every PR of the plan is on `main`: #1158, #1164, #1170 (D10, D8), #1176 (D7), #1172, #1174 (#1156),
+#1175 (#1155), #1177 and #1165 (D6). The figures below are read from the GitHub Actions jobs API for
+successful runs on 2026-12-07. They come from real PRs, not experiments. Raw lines are in
+`docs/evidence/ci-performance-2026-12-06/after-integration-2026-12-07.txt`. Baseline is §2.
+
+| | baseline | after integration |
+|---|---|---|
+| required `test (3.x)` green, wall | 64.7 min | 9.9–14.1 min (9 runs) |
+| Test matrix runner-minutes per SHA | 156.3 | 77.8–116.3; median of the 8 runs after D7 merged: 86.1 (**−45%**) |
+| Test + PR Pipeline per SHA, no author round | 188.6 | 89.3 (#1093), 99.1 (#1174), 101.8 (#1175), 105.5 (`main` 09820f85): **−44% to −53%** |
+| fast-ci, docs-only diff | 16–21 min | 0.7–0.9 min |
+| fast-ci, narrow `src/` diff (#1093) | 16–21 min | 7.0 min |
+| fast-ci, shared-infrastructure diff (conftest, workflows, `run_suite.py`, `pyproject.toml`) | 16–21 min | 12–25 min: the whole unit suite, by design (D10) |
+| local push on the M1, whole-suite scope | 75–110 min serial | 508 s (#1175, conftest) and 551 s (#1165 rebase, workflows), D8 |
+| local push on the M1, narrow scope | (same) | 107 s (#1165 fix) |
+
+**D6, the first real author round** (run 47814428826, #1165 at ea83178c): the codex suite part
+(4 shards + verdict) took **9.2 min wall** against the ~19 min median of §2. It used **28.3
+runner-minutes** against ~19 for the single job. So D6 buys about 10 minutes on the READY path
+for about 9 extra runner-minutes per author round, which is roughly once per PR.
+
+**The independent author found a real gap in D6 in that same round.** A failing shard whose
+`status.txt` was missing read as a green suite, because the combined status came only from the
+files that existed. `suite_shards.py gate --require-status` now refuses such a shard and the whole
+suite runs (ccb103fd). The author's test is kept as written. It fails without the fix and passes
+with it.
+
+**Against the targets:**
+- Blocking wall-clock: −81% to −85%. Met.
+- Draft feedback: drafts get fast-ci only, 0.7–7 min unless the diff reaches shared infrastructure. Met.
+- Full gate: 10–14 min. Met.
+- M1 load: one whole-suite run per push became 8.5–9 min, from 75–110 min. Met.
+- Runner-minutes: −45% on the Test matrix and −44% to −53% per SHA. **Not met as a floor.** The
+  measured levers that remain are the ones the owner kept:
+  - three blocking interpreters (D5);
+  - no verdict reuse after merge, or for agent test commits (D4 and D11, deferred);
+  - a docs-only PR still pays the full Test matrix, ~87 runner-minutes.
+  Each is an owner decision, not an engineering gap.
+
+No ruleset, production or deploy change was made.
