@@ -7,7 +7,8 @@ is required to merge. So fast-ci runs what the change can reach, chosen by the
 deep gate's own rules (scripts/quality/unit_scope.py): the whole unit suite on
 a shared-infrastructure change, an unparsable source, a Python change no test
 reaches, a diff git cannot list, or any change under ``.github/``; otherwise the
-test files that import, or name, what changed.
+test files that import, or name, what changed, plus the repository-wide tests
+listed in ``scripts/quality/always_run.txt`` whenever the diff is not docs only.
 
 Reads the diff from ``PRE_COMMIT_FROM_REF`` to ``PRE_COMMIT_TO_REF`` (the
 names the deep gate already reads). Prints one path per line for pytest, and
@@ -42,6 +43,19 @@ def targets(scope: Scope) -> list[str]:
 CI_CONFIG = ".github/"
 
 
+def with_always_run(changed: list[str] | None, scope: Scope, always: tuple[str, ...]) -> Scope:
+    """A narrow scope plus the repository-wide tests (D10), unless the diff is docs only.
+
+    Those tests read src/ as text, walk it or run the quality scripts, so a change can
+    break them without being imported by them; the import graph would never select
+    them (the one real miss on history, docs/ci-performance.md §8).
+    """
+    if scope.full is not None or not changed or unit_scope.docs_only(changed):
+        return scope
+    tests = tuple(sorted(set(scope.tests) | {path for path in always if (ROOT / path).is_file()}))
+    return Scope(full=None, tests=tests, changed=scope.changed, python_changed=scope.python_changed)
+
+
 def ci_scope(changed: list[str] | None, scope: Scope) -> Scope:
     """``scope``, widened to the whole unit suite when the diff touches CI configuration.
 
@@ -60,6 +74,7 @@ def ci_scope(changed: list[str] | None, scope: Scope) -> Scope:
 def main() -> int:
     changed = unit_scope.changed_paths(ROOT, os.environ)
     scope = ci_scope(changed, unit_scope.scope_for_push(ROOT, os.environ))
+    scope = with_always_run(changed, scope, unit_scope.always_run(ROOT))
     print(scope_line(scope), file=sys.stderr)
     for path in targets(scope):
         print(path)
