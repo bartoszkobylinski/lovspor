@@ -162,6 +162,27 @@ def test_a_world_readable_chapter_page_never_establishes_normalized_equality(
     assert read_source_run(run_file).fetched_normalized == frozenset()
 
 
+def test_a_chapter_with_incorrect_recorded_size_has_no_normalized_entry(
+    httpx_mock: HTTPXMock, tmp_path: Path
+) -> None:
+    run_file = _published(httpx_mock, tmp_path / "fetch")
+    _rewrite(run_file, lambda data: _chapter_record(data).update(size=len(CHAPTER) + 1))
+
+    assert read_source_run(run_file).fetched_normalized == frozenset()
+
+
+def test_a_symlinked_chapter_page_has_no_normalized_entry(
+    httpx_mock: HTTPXMock, tmp_path: Path
+) -> None:
+    run_file = _published(httpx_mock, tmp_path / "fetch")
+    stored = run_file.parent / f"{hashlib.sha256(CHAPTER).hexdigest()}.html"
+    target = run_file.parent / "chapter-copy.html"
+    stored.rename(target)
+    stored.symlink_to(target)
+
+    assert read_source_run(run_file).fetched_normalized == frozenset()
+
+
 def test_a_consistent_chapter_page_is_listed_by_its_recomputed_digest(
     httpx_mock: HTTPXMock, tmp_path: Path
 ) -> None:
