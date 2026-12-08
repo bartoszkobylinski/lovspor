@@ -18,14 +18,15 @@ from lovspor.legaltime.document import Ledd, Node
 from lovspor.legaltime.text import ordinal, section_key_of, split_sentences
 
 Classify = Callable[[str], tuple[str, dict[str, str | None]]]  # ``instructions.classify``
+Grammar = tuple[Classify, Callable[[str], bool]]  # ``classify`` and ``_clause_like``, passed in
 _SPANS = ("l2", "p2")  # ``fjerde og femte``: two units; ``(2)`` and ``siste`` leave l1/p1 unset
 
 
-def _stated(instruction: str, classify: Classify) -> str | None:
+def _stated(instruction: str, grammar: Grammar) -> str | None:
     """``§12-11/ledd/6/setning/4``: the one punktum a plain ``… skal lyde:`` names, else None."""
     if not instruction.endswith(" skal lyde:"):  # the anchored grammar reads one sentence
         return None
-    kind, groups = classify(instruction)
+    kind, groups = grammar[0](instruction)
     first_ledd, first_punktum, section = groups.get("l1"), groups.get("p1"), groups.get("sec")
     if kind != "replace_punktum" or any(groups.get(key) for key in _SPANS):
         return None
@@ -57,44 +58,54 @@ def _instructs(text: str, classify: Classify) -> bool:
     return opens or classify(text)[0] != "unsupported"
 
 
-def _payload_refusal(run: list[Node], classify: Classify) -> str | None:
+def _text_refusal(text: str, grammar: Grammar) -> str | None:
+    """Why the paragraph's text is not one new sentence; None when it is."""
+    if not any(char.isalnum() for char in text):  # ``split_sentences("")`` is [""]
+        return "empty payload"
+    if _instructs(text, grammar[0]):
+        return "the paragraph instructs"
+    if grammar[1](text):  # the reader files it under clauses, never as a payload
+        return "the paragraph is a commencement clause"
+    return "not one sentence" if len(split_sentences(text)) != 1 else None
+
+
+def _payload_refusal(run: list[Node], grammar: Grammar) -> str | None:
     if not run or run[0].kind != "paragraph":  # only a ``defaultP`` is read as a paragraph
         return "no paragraph follows"
     if len(run) != 1:
         return "not one paragraph"
-    if _instructs(run[0].text, classify):
-        return "the paragraph instructs"
-    if len(split_sentences(run[0].text)) != 1:
-        return "not one sentence"
+    refused = _text_refusal(run[0].text, grammar)
+    if refused is not None:
+        return refused
     return "read incomplete" if run[0].as_ledd is None else None
 
 
-def refusal(nodes: list[Node], start: int, act: str | None, classify: Classify) -> str | None:
+def refusal(nodes: list[Node], start: int, act: str | None, grammar: Grammar) -> str | None:
     """Why the paragraph after ``nodes[start - 1]`` is not its payload; None when it is.
 
     ``act`` is the act the reader's intro bound; the change address must name that act.
     """
     instruction = nodes[start - 1]
-    stated = _stated(instruction.text, classify)
+    stated = _stated(instruction.text, grammar)
     if stated is None:
         return "not one punktum rewrite"
     if instruction.change is None:
         return "no change article"
-    refused = _payload_refusal(_run(nodes, start, instruction.change), classify)
+    refused = _payload_refusal(_run(nodes, start, instruction.change), grammar)
     if refused is not None:
         return refused
     confirmed = act is not None and instruction.change_part == (f"{act}/{stated}",)
     return None if confirmed else "address not confirmed"
 
 
-def extend(nodes: list[Node], span: tuple[int, int], act: str | None, classify: Classify) -> int:
+def extend(nodes: list[Node], span: tuple[int, int], act: str | None, grammar: Grammar) -> int:
     """Where the payload of ``nodes[start - 1]`` ends, ``span`` being (start, stop) as scanned.
 
     The scan stops at every paragraph, so a paragraph ``refusal`` accepts at ``start`` is
     where it stopped; that one paragraph is taken in.
     """
     start, stop = span
-    return start + 1 if refusal(nodes, start, act, classify) is None else stop
+    return start + 1 if refusal(nodes, start, act, grammar) is None else stop
 
 
 def ledd_of(payload: tuple[Node, ...]) -> tuple[Ledd, ...]:

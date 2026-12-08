@@ -30,7 +30,7 @@ import pytest
 from lovspor.legaltime import default_payload, replay, run
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.document import Document, Node, parse_document
-from lovspor.legaltime.instructions import Address, Operation, classify, interpret
+from lovspor.legaltime.instructions import Address, Operation, _clause_like, classify, interpret
 from lovspor.legaltime.replay import Event, ReplayState
 from lovspor.legaltime.verify import verify
 
@@ -367,13 +367,48 @@ def test_a_nested_change_article_breaks_the_run_after_an_instruction() -> None:
     ]
 
 
+BLANKS = ["", "   ", "\u00a0", "\u2013"]  # empty, spaces, a no-break space, a lone dash
+CLAUSE = "Endringen trer i kraft 1. juli 2024."
+
+
+@pytest.mark.parametrize("blank", BLANKS)
+def test_a_paragraph_without_a_word_is_no_payload(blank: str) -> None:
+    ops = _ops(_change(WHERE_173, _p(INSTRUCTION_173), _p(blank)))
+    (named,) = [op for op in ops if op.instruction == INSTRUCTION_173]
+    assert named.ledd == ()  # a missing payload refuses; it never deletes the sentence
+
+
+@pytest.mark.parametrize("blank", BLANKS)
+def test_a_blank_paragraph_never_edits_the_named_sentence(blank: str) -> None:
+    state = _state(DATED, _change(WHERE_173, _p(INSTRUCTION_173), _p(blank)))
+    assert _ledd(state, "§17-3", 2) == " ".join(OLD_173) or state.act_level_problems
+
+
+@pytest.mark.parametrize("blank", BLANKS)
+def test_a_blank_paragraph_is_refused_by_name(blank: str) -> None:
+    assert _reason(_change(WHERE_173, _p(INSTRUCTION_173), _p(blank))) == "empty payload"
+
+
+def test_a_commencement_clause_in_the_change_article_stays_a_clause() -> None:
+    law = _law(_amendment(_change(WHERE_173, _p(INSTRUCTION_173), _p(CLAUSE))))
+    reading = interpret(law)
+    assert CLAUSE in reading.clauses
+    (named,) = [op for op in reading.operations if op.instruction == INSTRUCTION_173]
+    assert named.ledd == ()
+
+
+def test_a_commencement_clause_is_refused_by_name() -> None:
+    reason = _reason(_change(WHERE_173, _p(INSTRUCTION_173), _p(CLAUSE)))
+    assert reason == "the paragraph is a commencement clause"
+
+
 # --- the reasons the module names --------------------------------------------------------------
 
 
 def _reason(*children: str, intro: str = INTRO, act: str | None = ACT) -> str | None:
     nodes: list[Node] = list(_law(_amendment(*children, intro=intro)).parts[0].nodes)
     start = 1 + next(i for i, n in enumerate(nodes) if n.text.endswith(":") and "§" in n.text)
-    return default_payload.refusal(nodes, start, act, classify)
+    return default_payload.refusal(nodes, start, act, (classify, _clause_like))
 
 
 @pytest.mark.parametrize(

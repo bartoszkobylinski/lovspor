@@ -303,7 +303,7 @@ def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> 
         node = nodes[index]
         closes = _unbound_intro(node.text) or attribution.opens_block(node.text)
         if _instruction_like(node) or closes or node.host_section != host:
-            return default_payload.extend(nodes, (start, index), act, classify)
+            return default_payload.extend(nodes, (start, index), act, (classify, _clause_like))
     return len(nodes)
 
 
