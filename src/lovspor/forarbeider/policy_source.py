@@ -61,6 +61,7 @@ class SourceFault(StrEnum):
     SOURCE_PROOF_MISSING = "source_proof_missing"
     SOURCE_PROOF_STALE = "source_proof_stale"
     TERMS_CHANGED = "terms_changed"
+    TERMS_LOCUS_CHANGED = "terms_locus_changed"
     TERMS_NOT_PUBLISHED = "terms_not_published"
     TERMS_URL_CHANGED = "terms_url_changed"
 
@@ -175,7 +176,17 @@ def source_faults(
     faults |= _page(signed_terms, source.terms, terms)
     if source.terms is not None and source.terms.requested_url != policy.terms_url:
         faults.add(SourceFault.TERMS_URL_CHANGED)
+    if policy.terms_basis == "none_identified":
+        faults = _as_locus(faults)
     return tuple(sorted(faults))
+
+
+def _as_locus(faults: set[SourceFault]) -> set[SourceFault]:
+    """Under ``none_identified`` the terms page is the locus: any change of it is one fault."""
+    changed = {SourceFault.TERMS_CHANGED, SourceFault.TERMS_URL_CHANGED}
+    if faults & changed:
+        return (faults - changed) | {SourceFault.TERMS_LOCUS_CHANGED}
+    return faults
 
 
 def _freshness(source: CurrentSource, at: datetime) -> set[SourceFault]:

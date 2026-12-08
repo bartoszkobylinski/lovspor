@@ -2273,7 +2273,7 @@ Remaining gaps, classified:
   - A key *expired* since is judged at the publication's time in recovery (as before) and at their own time by the reader and auditor (as before).
 - **Not here:** timed revocations of keys (a signed revocation time that could make a past publication `authorized` or `unauthorized`), and the reader's and auditor's vocabulary for unknown authorization. Both are AR8 questions.
 
-**FC1b status: nonce-normalized comparison of HTML evidence (#738, D4; §3.3).** The first slice of roadmap M5. FC2 (`none_identified`, the terms search record and the locus) is not in it.
+**FC1b and FC2 status (#738, D4; §3.2, §3.3).** Roadmap M5. FC1b compares HTML evidence by its nonce-normalized digest. FC2 adds `terms_basis: none_identified`, with an owner-confirmed terms search and the terms locus.
 
 - **Where it compares:**
   - `policy_source.source_faults`: the signed terms copy against the terms page a current fetch run read;
@@ -2283,6 +2283,20 @@ Remaining gaps, classified:
   - on the chapter side, only from saved page bytes that hash to the staged `source_sha256`;
   - on the run side, it is the record's `normalized_sha256` (`SourceRun.fetched_normalized`).
 - **Fail-closed and unchanged:** any byte change outside the nonce values, or a nonce outside the grammar, still denies (`terms_changed`, `page_not_fetched`). robots.txt is always compared raw. A schema 2 run record has no normalized digest and is compared raw, as before. Pages stay stored and named by their raw digest, and no record schema changes.
+- **FC2, the record.** `TermsSearchRecord`, stored under `terms_searches/` by digest and confirmed by the owner with a typed phrase (`policy terms-search --request`). It holds:
+  - the terms locus and the digest of the owner's locus copy;
+  - the pages searched with their read dates (the locus among them, none read after the search);
+  - the method;
+  - the finding `no_text_reuse_terms_identified`;
+  - `grants_licence: false` and `rights_basis: åndsverkloven § 14`;
+  - an expiry at most 30 days after the search, or up to 90 with a recorded `extended_validity_decision`.
+- **FC2, the policy.** `policy sign-none-identified` writes a schema 2 policy (`terms_basis: none_identified`, `terms_search_sha256`). Its `terms_url` is the search's locus, and its `terms_page` evidence must be the locus copy the search hashed. The search may neither outlive the policy nor be decided after it. Schema 1 (page basis) records serialize byte for byte as before.
+- **FC2, the clearance.** Every evaluation re-reads the search. Faults:
+  - `terms_search_expired` at or after the expiry;
+  - `terms_search_invalid` if the search contradicts the policy;
+  - `terms_locus_changed` when the current proof's locus differs from the signed copy beyond its nonces, or comes from another URL.
+
+  A missing or edited search refuses.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 

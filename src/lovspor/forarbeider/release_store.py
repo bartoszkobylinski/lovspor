@@ -47,6 +47,7 @@ Folder = Literal[
     "withdrawals",
     "policies",
     "policy_revocations",
+    "terms_searches",
     "batch_plans",
     "batch_confirmations",
     "batch_releases",

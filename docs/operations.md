@@ -3307,6 +3307,53 @@ uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy
 
 Then `show` judges the **current source proof** (Amendment 1 point 8). `--source-proof` names a `forarbeider-fetch` run record; show reads it (absolute, owner-only, outside every Git checkout), re-hashes the robots.txt and terms bytes stored beside it and refuses (`release_record_corrupt: source_proof <reason>`, or `release_invalid: source_proof` for a malformed record) if they changed. It also refuses a record no fetch run writes (`release_record_corrupt: source_proof source_proof_inconsistent: <fault>`, see `forarbeider-fetch`). These checks are integrity, not authentication: a consistent record whose bytes re-hash proves the record is intact and could have come from a fetch run, never that regjeringen.no served it. Anyone who can write the owner-only staging directory can write such a record, so that directory is the trust boundary. It makes no network request. It prints `source proof missing` or `source proof run <start> <kind> <state> <sha256> ...`, then `source matches` or `source faults <codes>`: `source_proof_missing`, `source_proof_stale` (the oldest page is more than 24 hours older than `--at`, or a page was read after `--at`), `robots_not_published` / `terms_not_published` (absent, refused, unreadable, or no terms page read), `robots_changed` / `terms_changed` (the digest differs from the signed evidence), `terms_url_changed` (the proof read the terms from another URL than the policy names, whatever their bytes). The last line is `automatic clearance allowed` only when the record has no fault and the source matches; otherwise `automatic clearance denied`. Intact local files never stand in for the current proof: a changed terms page denies until the owner fetches it and signs again.
 
+**FC1b: nonce-normalized comparison (D4, architecture §3.3).** regjeringen.no puts a fresh CSP nonce in every page. `show`, and the batch plan below, therefore accept the terms page, or a chapter page, whose raw digest differs from the signed or staged one, but only when the two pages differ in nothing except those nonce values. Both pages must then carry the same `normalized_sha256` under the current rule (`regjeringen-csp-nonce/1`, recorded by `forarbeider-fetch`):
+- the normalized digest of a signed copy is taken only while its bytes still hash to the policy's raw digest;
+- the normalized digest of a chapter page is taken only from saved bytes that hash to its staged `source_sha256`.
+
+Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.txt is always compared raw. A run record from before schema 3 is compared raw.
+
+### Documented absence of terms (FC2, D4, architecture §3.2)
+
+regjeringen.no publishes no text-reuse terms. A policy can rest on that documented absence, `terms_basis: none_identified`, only with an owner-confirmed terms search. **The absence of terms is never a licence or a legal clearance:** the record says so (`grants_licence: false`, `rights_basis: åndsverkloven § 14`), and the D10 legal assessment is still required before public release.
+
+1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/`. Its stored `terms-<sha256>.html` is the locus copy.
+2. Write a private JSON request, owner-only and outside every Git checkout:
+   ```json
+   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/",
+    "locus_copy": "<fetch out>/terms-<sha256>.html",
+    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/", "read_at": "2026-12-08T10:00:00+01:00"},
+              {"url": "https://www.regjeringen.no/no/om-nettstedet/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
+    "method": "read the locus and every page it links to on reuse; site search for vilkår",
+    "expires_at": "2027-01-07T10:30:00+01:00"}
+   ```
+   Then record it at a terminal:
+   ```bash
+   ... policy terms-search --request /abs/terms-search.json --decided <handle>@2026-12-08T10:30:00+01:00
+   ```
+   It refuses:
+   - a locus that is not among the pages;
+   - a page outside `www.regjeringen.no`, or read after `--decided`;
+   - an empty method;
+   - an expiry that is not after the search;
+   - an expiry more than **30 days** after the search. Up to **90 days** is allowed only with `"extended_validity_decision": "<the owner's own decision, quoted>"`.
+
+   The owner types `record terms search <sha12> until <expiry in UTC>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
+3. Sign the policy with the search's digest:
+   ```bash
+   ... policy sign-none-identified --evidence ... --evidence terms_page=<fetch out>/terms-<sha256>.html \
+     --terms-search <terms search sha256> --decided <handle>@<ISO-8601> --valid <FROM/UNTIL>
+   ```
+   - The policy's `terms_url` is the search's locus, and `terms_page` must be the very locus copy the search hashed (`terms_search_copy_mismatch`).
+   - The search must not outlive the policy (`terms_search_outlives_policy`), nor be decided after it (`terms_search_after_policy`).
+   - The record is a schema 2 policy with `terms_basis: none_identified` and `terms_search_sha256`. `policy sign` (the page basis) is unchanged, and its records are schema 1, byte for byte as before.
+4. `show` prints `terms_basis <basis>` and adds three faults:
+   - `terms_search_expired` from the search's expiry;
+   - `terms_search_invalid` for a search that contradicts the policy;
+   - `terms_locus_changed` in place of `terms_changed` or `terms_url_changed` when a current proof's locus differs beyond its nonces.
+
+   A missing or edited search record refuses (`release_record_missing`, `release_record_corrupt`).
+
 ## Forarbeider: private batch plan (issue #738, contract Amendment 1, A2b)
 
 [Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) points 2–4 and 7. `batch plan` decides, for at most 25 propositions, which chapters a later batch release could carry and by which path. **It publishes, authorizes, confirms and applies nothing**: the plan states `publication_authorized: false`, `writes_corpus: false`, `applies: false` and `owner_confirmation: required_not_given` by type, and no command reads a plan to write anything. `batch preflight` (B1a, below) re-checks a plan read-only; `batch release-clone apply` (B1b, below) is the one command that confirms and writes it.
