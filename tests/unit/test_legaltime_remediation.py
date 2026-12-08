@@ -253,7 +253,8 @@ def test_omitted_amendment_tail_without_marker() -> None:
         key=p.key, label=p.label, heading=p.heading, ledd=p.ledd, status="replayed"
     )
     oracle = p.model_copy(update={"ledd": ()})
-    assert verify._omitted(state, oracle)
+    assert verify._elides(oracle) and verify._shown_agrees(state, oracle)
+    assert verify._classify(state, oracle) == "unresolved"  # #1200: never proven
 
 
 def test_unknown_commencement_message_and_unrelated_decision() -> None:

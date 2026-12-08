@@ -98,10 +98,7 @@ def test_blanket_preserves_diagnostic_counts_but_proves_no_sections_or_ledd() ->
     "oracle_ledd,verdict",
     [
         ((Ledd(xml="<em>En.</em>", text="En."),), "exact_normalized"),
-        (
-            (Ledd(xml="En. \u2013 \u2013 \u2013", text="En. \u2013 \u2013 \u2013"),),
-            "editorial_omission",
-        ),
+        ((Ledd(xml="En.", text="En."),), "exact_raw"),
     ],
 )
 def test_text_equivalence_never_overrides_commencement_in_ledd_counts(
@@ -109,8 +106,6 @@ def test_text_equivalence_never_overrides_commencement_in_ledd_counts(
 ) -> None:
     """The new subunit accounting must honor flags for every proven text class."""
     ledd = (Ledd(xml="En.", text="En."),)
-    if verdict == "editorial_omission":
-        ledd += (Ledd(xml="Utelatt hale.", text="Utelatt hale."),)
     mine = ProvisionState(key="§1", label="§1", heading="", ledd=ledd, ledd_not_in_force=(1,))
     oracle = _act().model_copy(
         update={"provisions": (Provision(key="§1", label="§1", heading="", ledd=oracle_ledd),)}
@@ -137,11 +132,11 @@ def test_text_equivalence_never_overrides_commencement_in_ledd_counts(
     assert blanket.ledd_counts == {"oracle_ledd": 1, "ledd_unresolved": 1}
 
 
-@pytest.mark.parametrize("flagged,proven", [((2,), 1), ((1, 2), 0)])
+@pytest.mark.parametrize("flagged", [(), (2,), (1, 2)])
 def test_omitted_tail_commencement_flags_do_not_inflate_oracle_ledd_counts(
-    flagged: tuple[int, ...], proven: int
+    flagged: tuple[int, ...],
 ) -> None:
-    """_ledd_counts partitions oracle ledd, including when replay has an omitted tail."""
+    """_ledd_counts partitions oracle ledd; an elided replay tail is never proven (#1200)."""
     mine = ProvisionState(
         key="§1", label="§1", heading="",
         ledd=(Ledd(xml="En.", text="En."), Ledd(xml="Hale.", text="Hale.")),
@@ -160,9 +155,5 @@ def test_omitted_tail_commencement_flags_do_not_inflate_oracle_ledd_counts(
         }
     )
     result = verify(_state(mine), oracle)
-    assert result.counts == {"editorial_omission": 1}
-    assert result.ledd_counts == {
-        "oracle_ledd": 1,
-        "ledd_proven": proven,
-        "ledd_not_in_force": 1 - proven,
-    }
+    assert result.counts == {"unresolved": 1}
+    assert result.ledd_counts == {"oracle_ledd": 1, "ledd_unresolved": 1}

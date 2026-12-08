@@ -22,7 +22,6 @@ _AMENDMENT_LIST_HEADING = re.compile(r"endring\w*\s+i\s+andre\s+lover", re.I)
 Verdict = Literal[
     "exact_raw",
     "exact_normalized",
-    "editorial_omission",
     "text_differs",
     "unresolved",
     "not_in_force",
@@ -30,7 +29,7 @@ Verdict = Literal[
     "only_in_replay",
     "oracle_annex",
 ]
-PROVEN = frozenset({"exact_raw", "exact_normalized", "editorial_omission"})
+PROVEN = frozenset({"exact_raw", "exact_normalized"})
 
 
 class SectionVerdict(Frozen):
@@ -76,21 +75,23 @@ def _difference(replayed: ProvisionState, oracle: Provision) -> str:
     return f"ledd {', '.join(differing)} differ" if differing else "text identical"
 
 
-def _omitted(replayed: ProvisionState, oracle: Provision) -> bool:
-    """Lovdata prints three en dashes where its consolidation leaves announced text out.
+def _elides(oracle: Provision) -> bool:
+    """Lovdata leaves announced text out of this section, so the oracle cannot show all of it.
 
-    The omitted tail may span whole ledd, so the oracle is compared as a prefix of the replay.
-    A closing "Endringer i andre lover" section is omitted without any marker.
+    It prints three en dashes where it leaves text out, and omits a closing "Endringer i
+    andre lover" list without any marker. The elided text is compared by nobody: the replay
+    either holds it unread or, where the reader keeps no ledd for it, lacks it too (#1200).
     """
     heading, ledd = _texts(oracle)
-    marked = any(_OMISSION in text for text in ledd) or bool(
-        _AMENDMENT_LIST_HEADING.search(heading)
-    )
-    if heading != replayed.heading or not marked:
-        return False
+    return any(_OMISSION in text for text in ledd) or bool(_AMENDMENT_LIST_HEADING.search(heading))
+
+
+def _shown_agrees(replayed: ProvisionState, oracle: Provision) -> bool:
+    """The oracle's shown ledd, the marker removed, are the replay's first ledd."""
+    heading, ledd = _texts(oracle)
     stripped = tuple(" ".join(text.replace(_OMISSION, "").split()) for text in ledd)
     mine = tuple(ledd.text for ledd in replayed.ledd)
-    return stripped == mine[: len(stripped)] and len(mine) >= len(stripped)
+    return heading == replayed.heading and stripped == mine[: len(stripped)]
 
 
 def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
@@ -98,22 +99,29 @@ def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
         return "unresolved"
     if replayed.in_force != "in_force":
         return "not_in_force"  # text exists at D, the unit does not yet have legal effect
+    if _elides(oracle):  # never proven: a shown disagreement is still a real difference
+        return "unresolved" if _shown_agrees(replayed, oracle) else "text_differs"
     if _raw(replayed) == _raw(oracle):
         return "exact_raw"
     if _texts(replayed) == _texts(oracle):
         return "exact_normalized"
-    if _omitted(replayed, oracle):
-        return "editorial_omission"
     return "text_differs"
+
+
+def _detail(verdict: Verdict, replayed: ProvisionState, oracle: Provision) -> str:
+    if verdict == "not_in_force":
+        return f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
+    if verdict == "unresolved" and replayed.status != "unresolved":  # only an elided oracle
+        shown = f"{len(oracle.ledd)} shown of {len(replayed.ledd)} replayed ledd"
+        return f"oracle elides text: {shown} agree, the rest unread"
+    return _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
 
 
 def _verdict(replayed: ProvisionState, oracle: Provision) -> SectionVerdict:
     verdict = _classify(replayed, oracle)
-    detail = _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
-    if verdict == "not_in_force":
-        detail = f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
     return SectionVerdict(
-        key=replayed.key, verdict=verdict, detail=detail, applied=replayed.applied,
+        key=replayed.key, verdict=verdict, detail=_detail(verdict, replayed, oracle),
+        applied=replayed.applied,
         pending=replayed.pending, problems=replayed.problems, oracle_notes=len(oracle.notes),
     )  # fmt: skip
 
