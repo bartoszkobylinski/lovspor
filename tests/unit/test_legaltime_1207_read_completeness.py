@@ -384,7 +384,7 @@ def test_an_unread_replay_section_blocks_proof_whatever_the_oracle_holds() -> No
 
 
 def test_the_replay_version_moves_with_the_verdicts() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-20"
+    assert run.REPLAY_VERSION == "legaltime-replay-21"
 
 
 def test_text_after_excluded_metadata_is_still_counted_as_unread() -> None:

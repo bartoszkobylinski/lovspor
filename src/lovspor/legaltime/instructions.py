@@ -10,7 +10,7 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, nested_target, payload_list
+from lovspor.legaltime import attribution, default_payload, nested_target, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.text import (
@@ -296,14 +296,14 @@ def _unbound_intro(text: str) -> bool:
     return _UNIT_LED.match(text) is None or names_act
 
 
-def _next_instruction(nodes: list[Node], start: int) -> int:
-    """Where an instruction's payload ends: the next instruction, intro or article (#856)."""
+def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> int:
+    """Where a payload ends: the next instruction, intro or article (#856), or #1197's paragraph."""
     host = nodes[start - 1].host_section
     for index in range(start, len(nodes)):
         node = nodes[index]
         closes = _unbound_intro(node.text) or attribution.opens_block(node.text)
         if _instruction_like(node) or closes or node.host_section != host:
-            return index
+            return default_payload.extend(nodes, (start, index), act, (classify, _clause_like))
     return len(nodes)
 
 
@@ -345,7 +345,7 @@ class _Reader:
             if read is None:
                 seen_instruction = True
             elif _instruction_like(read):
-                end = _next_instruction(nodes, index + 1)
+                end = _next_instruction(nodes, index + 1, self.act)
                 consumed = self._paragraph(part, index, read, tuple(nodes[index + 1 : end]))
                 seen_instruction = True
                 if consumed:
@@ -582,7 +582,7 @@ def _operation(
         id=op_id, kind=kind, act=act, address=_address(groups), instruction=sentence, part=label,
         destination=section_key_of(dest) if (dest := groups.get("dest")) is not None else None,
         new_provision=provisions[0] if provisions else None,
-        ledd=tuple(n.ledd for n in payload if n.ledd is not None),
+        ledd=default_payload.ledd_of(payload),
         title=next((n.text for n in payload if n.kind == "title"), None),
         change_part=change_part, host_section=host,
     )  # fmt: skip
