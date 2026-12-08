@@ -5,8 +5,9 @@ to pass the count check for a single punktum and replace the sentence with nothi
 ``insert_punktum`` with no payload inserted an empty sentence. ADR-0020 D7 is fail-closed: a
 rewrite whose new text was not read leaves its target ``unresolved`` with a named problem,
 and the operation stays in the state's audit trail. A payload with no letter or digit (only
-whitespace, invisible format characters or punctuation) is no text either. The target is
-located first, so a missing target keeps its own reason. Every text here is synthetic.
+whitespace, invisible format characters or punctuation) is no text either, and neither is a
+payload one of whose sentences holds no letter or digit (#1220). The target is located
+first, so a missing target keeps its own reason. Every text here is synthetic.
 """
 
 import pytest
@@ -20,6 +21,7 @@ from lovspor.legaltime.verify import PROVEN, verify
 from tests.unit.test_legaltime_replay import ENACTED_TEXT, _event, _op, _run, load, texts
 
 NO_PAYLOAD = "no payload supplied"
+INCOMPLETE = "incomplete payload: a supplied sentence holds no letter or digit"
 OP_ID = "x#I:0.0"
 LAST = "Loven gjelder fra den tid Kongen bestemmer."
 EMPTY_PAYLOADS = [
@@ -43,6 +45,15 @@ TEXT_PAYLOADS = [
     ("2).",),
     ("Ny.", "\u200b"),
     ("A. (B) C.",),
+    ("Ny. 12",),
+    ("Ny. (2)",),
+    ("Ny.", "\u2013 \u2013 \u2013"),
+]
+PARTLY_UNREADABLE = [
+    ("Ny.", "(\u2026)"),
+    ("Ny. \u00ab\u00bb",),
+    ("Ny.", "\u00ab\u00bb"),
+    ("Ny. (.)",),
 ]
 PUNKTUM_KINDS: list[OpKind] = ["replace_punktum", "insert_punktum"]
 
@@ -130,6 +141,39 @@ def test_a_payload_over_two_ledd_is_two_sentences() -> None:
 def test_a_payload_with_text_is_split_as_before(payload: tuple[str, ...]) -> None:
     op = _op("replace_punktum", Address(section="§1", ledd=1, punktum=2), payload)
     assert _supplied(op) == split_sentences(" ".join(payload))
+
+
+@pytest.mark.parametrize("kind", PUNKTUM_KINDS)
+@pytest.mark.parametrize("payload", PARTLY_UNREADABLE)
+def test_a_payload_with_one_sentence_without_text_edits_nothing(
+    kind: OpKind, payload: tuple[str, ...]
+) -> None:
+    assert len(split_sentences(" ".join(payload))) == 2  # one readable, one not
+    op = _op(kind, Address(section="§1", ledd=1, punktum=1, punktum_end=2), payload)
+    state = _run([_event(op)])
+    assert (state.unresolved, state.applied) == (((OP_ID, INCOMPLETE),), ())
+    assert texts(state, "§1") == ENACTED_TEXT
+    assert _section(state, "§1").problems == (f"{OP_ID}: {INCOMPLETE}",)
+
+
+@pytest.mark.parametrize("mark", ["\u2013 \u2013 \u2013", "\u200b"])
+def test_a_mark_the_splitter_absorbs_into_a_sentence_with_text_is_kept(mark: str) -> None:
+    """The omission mark or a U+200B after "Ny." joins it: one sentence with text, kept."""
+    op = _op("replace_punktum", Address(section="§1", ledd=1, punktum=2), ("Ny.", mark))
+    assert _supplied(op) == [f"Ny. {mark}"]
+    state = _run([_event(op)])
+    assert state.applied == (OP_ID,)
+    assert texts(state, "§1")[0] == f"Loven gjelder prøving av fylkesmannen. Ny. {mark}"
+
+
+def test_a_sentence_of_digits_only_is_text() -> None:
+    """Letter-or-digit, not E1's two-letter word: ``12`` can be a whole punktum (a number)."""
+    op = _op(
+        "replace_punktum", Address(section="§1", ledd=1, punktum=1, punktum_end=2), ("Ny. 12",)
+    )
+    state = _run([_event(op)])
+    assert state.applied == (OP_ID,)
+    assert texts(state, "§1")[0] == "Ny. 12"
 
 
 @pytest.mark.parametrize("payload", [("§ 3.",), ("Dette gjelder også (se § 2).",), ("2).",)])
