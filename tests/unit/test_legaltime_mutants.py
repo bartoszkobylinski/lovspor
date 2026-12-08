@@ -217,7 +217,7 @@ def test_build_report_pins_oracle_sorted_inputs_and_json_mode(tmp_path: Path) ->
     report = run.build_report(evidence, [date(2023, 1, 1)], oracle, [first, second])
     assert [p["filename"] for p in report["inputs"]] == [second.name, first.name]
     assert report["oracle"] == {"member": "nl/x.xml", "sha256": oracle.sha256}
-    assert report["replay_version"] == "legaltime-replay-20"
+    assert report["replay_version"] == "legaltime-replay-21"
     assert report["verification"][0]["at"] == "2023-01-01"
     assert isinstance(report["verification"][0]["counts"], dict)
     json.dumps(report)
@@ -381,7 +381,8 @@ def test_node_kinds_and_classes() -> None:
     classed = _node(etree.fromstring('<p class="gazettenote">N</p>'))
     assert classed.css_class == "gazettenote" and classed.kind == "other"
     paragraph = _node(etree.fromstring('<article class="defaultP">P</article>'))
-    assert paragraph == Node(kind="paragraph", css_class="defaultP", text="P")
+    read = Ledd(xml="P", text="P")  # #1197: a paragraph carries its whole reading as a ledd
+    assert paragraph == Node(kind="paragraph", css_class="defaultP", text="P", as_ledd=read)
 
 
 def test_part_uses_h2_or_h3_and_ledd_continuation_drops_the_tail() -> None:

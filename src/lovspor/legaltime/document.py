@@ -117,6 +117,8 @@ class Node(Frozen):
     ledd: Ledd | None = None
     change_part: tuple[str, ...] = ()
     host_section: str | None = None  # the act's own § this node sits in, for embedded amendments
+    change: str | None = None  # the change article it sits in, by tree path (#1197)
+    as_ledd: Ledd | None = None  # a defaultP read whole as a ledd; None if text would be lost
 
 
 class Part(Frozen):
@@ -306,6 +308,24 @@ def _provisions(main: etree._Element) -> tuple[Provision, ...]:
     return tuple(_provision(a) for a in main.iter("article") if _css(a) == "legalArticle")
 
 
+def _as_ledd(element: etree._Element) -> Ledd | None:
+    """The paragraph as the ledd reader would read it, only when that holds all of it (#1197).
+
+    A paragraph with block markup, or with material text the ledd would not hold (#1207), is
+    never read as one.
+    """
+    ledd = _ledd(element)
+    if any(child.tag in _BLOCK_TAGS for child in element) or _unread(element, (ledd,)):
+        return None
+    return ledd
+
+
+def _in_change(nodes: list[Node], change: etree._Element) -> list[Node]:
+    """Stamp each node with the change article it sits in; a nested one keeps its own."""
+    path = change.getroottree().getpath(change)
+    return [n if n.change else n.model_copy(update={"change": path}) for n in nodes]
+
+
 def _node(element: etree._Element) -> Node:
     css = _css(element)
     if css == "futureLegalArticle":
@@ -315,7 +335,8 @@ def _node(element: etree._Element) -> Node:
     if css == "futuretitle":
         return Node(kind="title", css_class=css, text=element_text(element))
     if css == "defaultP":
-        return Node(kind="paragraph", css_class=css, text=element_text(element))
+        read = _as_ledd(element)
+        return Node(kind="paragraph", css_class=css, text=element_text(element), as_ledd=read)
     return Node(kind="other", css_class=css or element.tag, text=element_text(element))
 
 
@@ -326,7 +347,7 @@ def _nodes(
     for element in elements:
         if _css(element) == "change":
             parts = tuple((element.get("data-change-part") or "").split())
-            nodes.extend(_nodes(list(element), parts, host))
+            nodes.extend(_in_change(_nodes(list(element), parts, host), element))
         elif _css(element) == "legalArticle":
             nodes.extend(_nodes(list(element), change_part, element.get("data-name") or host))
         elif _css(element) in _TRANSPARENT or element.tag in _LIST_TAGS:
