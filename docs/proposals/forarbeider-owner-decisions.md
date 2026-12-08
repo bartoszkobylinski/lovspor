@@ -1,6 +1,6 @@
-# Forarbeider full corpus: owner decision gate (PROPOSED / PENDING)
+# Forarbeider full corpus: owner decision gate (DECIDED 2026-12-07, see §9)
 
-**Status:** every decision below is **PROPOSED / PENDING** until the owner explicitly approves it. This document authorizes no fetch, signature, repository, release or code.
+**Status:** the owner decided on 2026-12-07 (§9). D1, D2, D3, D4, D6, D8, D9, D11 and Q8 are confirmed as recommended in §7. D10 is decided with changes. D5 stays deferred to FC11, and D7 stays superseded by D11. Sections 1–8 are kept unchanged as the record of what was proposed on 2026-11-12; §9 is the binding text, and where the two differ §9 wins. This document still authorizes no fetch, signature, repository, release, code or production GO.
 **Date:** 2026-11-12
 **Tracking:** [#738](https://github.com/bartoszkobylinski/lovspor/issues/738)
 **Architecture:** [full-corpus architecture](forarbeider-full-corpus-architecture.md) (#892, merged as the proposed direction), the [PR3B contract and Amendment 1](forarbeider-pr3b-release-contract.md), ADR-0018, ADR-0017, ADR-0019.
@@ -299,7 +299,7 @@ None of these is answered here, and no slice may assume an answer:
 
 **Not in FC1a:** any change to `policy_source`, policy signing or the release path.
 
-## 7. Answers received 2026-11-12 (recommended; PENDING owner confirmation)
+## 7. Answers received 2026-11-12 (recommended; confirmed on 2026-12-07 except D10, see §9)
 
 These answers arrived in session under the headings "Rekomendacja" and "Rekomendowana odpowiedź". They are recorded as **recommended answers**, not as approvals. They become the owner's decisions when the owner confirms them, for example by merging this PR or by a comment on #738.
 
@@ -320,4 +320,26 @@ These answers arrived in session under the headings "Rekomendacja" and "Rekomend
 
 - Nothing is fetched, signed, created, released or merged by this document.
 - A1–B2 behaviour, labels (`normative: false`, `source_license: null`, § 14, NOT enacted law) and private staging are unchanged until the AR slices land. Releases are authorized by owner-signed policy (D11), never by a per-release owner act. Owner-only merging still governs *engine* changes, including trust roots.
-- Every decision above stays **PROPOSED / PENDING** until the owner approves it in writing (a comment on #738, the merge of this PR, or the successor ADR merge).
+- Every decision above stayed **PROPOSED / PENDING** until the owner approved it in writing. The owner did so on 2026-12-07 (§9), in a written decision recorded in #738. The 2026-11-13 merge of PR #895 was not read as approval: its title and body said PROPOSED, and later code and documents treated the decisions as pending.
+
+## 9. Owner decisions of 2026-12-07 (binding)
+
+The owner decided the items below in writing in a working session on 2026-12-07, after reading the FC10 decision package (state of `main` at `5e5692e9`). They are recorded in [#738](https://github.com/bartoszkobylinski/lovspor/issues/738) and in ADR-0025 (lovspor-notebook, PROPOSED as text; the decisions themselves are the owner's). Nothing here grants production GO, creates a credential or repository, or changes a ruleset.
+
+**Earlier binding decisions are unchanged.** ADR-0018 (accepted 2026-11-01) stays in force except where ADR-0025 supersedes its release model: per-release owner merges (and the 2026-11-09 batch confirmation of lovspor-notebook PR #168) give way to D11's policy-driven automation, as the owner directed on 2026-11-12. The #1037 rulings of 2026-11-26 and the #1040 decision (PR #1185) stand.
+
+| # | Decision (owner's words, condensed) | Effect |
+|---|---|---|
+| 1 | **Confirm the §7 recommendations** for D1/D2, D3, D4, D6, D8, D9, D11 and Q8. D5 is deferred to FC11. D7 remains superseded. | §7's rows for those IDs are decided as written; ADR-0025 is the successor ADR (D2). |
+| 2 | **D10:** a completed written legal assessment is mandatory before public release. Start preparation now. The documented option of an **owner-authored signed assessment** is preserved. Independent external review remains recommended, particularly before mass publication. **No unresolved legal question is deemed cleared by this decision.** Prefer a first candidate without unresolved third-party quotations, privacy issues or problematic attachments. | Changes the §7 D10 row (which required an *independent* assessment before FC10): an owner-authored, signed assessment now suffices for FC10; external review is recommended, above all before mass publication. Every [L] question in §5 stays unresolved until an assessment answers it. |
+| 3 | **D11 pilot limits:** one document and one batch per day, at most 100 files or 25 MB per batch. These are configurable signed policy limits, not permanent product restrictions. The remaining daily budgets and **measurable** anomaly thresholds are determined before the policy is signed. **Never automatically publish `publication_incomplete` documents.** Preserve §9.4 failure isolation: document-local failures quarantine that document; global trust, policy and source failures halt publication. No global STOP for every document-local issue. | Answers OD §2 D11's open question (no) and Q5's batch bound; budgets and thresholds are a named task before policy signing (roadmap M15a). |
+| 4 | **Ledger v2**, exactly within the bounded proposal in the architecture's AR5d-3 status ("Bounded proposal (ledger schema v2, owner decision)"): `consume`, `account_withheld`, immutable authorization classification, separate RESUME and ledger succession. No automatic clearance of unauthorized publications. | Ledger v2 becomes a mandatory engineering slice (roadmap M14). |
+| 5 | **Witness pins** are protected independently, in a separate private owner repository. Publisher credentials have no write access to it. The witness process runs under the owner's authority, not the runner's. | Fixes the production AR7 pin authority's location (roadmap M9). |
+| 6 | **Confirm** the default witness of #1029 and the `observer-app-<id>` identity binding. **Defer** #1057 and AR5d-2 until after FC10 unless concrete evidence shows a production blocker. | #1029 and the observer binding are decided; #1057 and AR5d-2 are post-FC10 hardening. |
+| 7 | **Path A** is the initial production target. **Path B remains disabled.** | Production work targets path A only. |
+| 8 | Before FC10, require the **minimum independent read-only auditor** that verifies the actual publication and its authorization. Full AR8 expansion may follow FC10. Reconcile this with D11 and §9.7. | A minimal auditor is a mandatory FC10 prerequisite (roadmap M10b). It verifies each new publication's historical authorization from independently verifiable evidence, including the owner-signed policy record and its binding to the manifest; only broader historical coverage may follow FC10. It is a detective control: it holds no write credential and approves nothing, so it adds no per-release approval (D11), and it is the "independent auditor (read-only)" that §9.7 already names. |
+| 9 | **Production GO is NOT granted.** It remains a separate, final owner decision. | `production_execution_disabled` stays until that decision (roadmap M16). |
+
+The FC10 roadmap that follows from these decisions, and the owner's provisioning checklist, are in [`forarbeider-fc10-roadmap.md`](forarbeider-fc10-roadmap.md) and [`../forarbeider-fc10-owner-checklist.md`](../forarbeider-fc10-owner-checklist.md).
+
+**Code is not changed by this record.** The literals that encode D6/D11 as `proposed_not_accepted` and D10 as `unresolved_not_verifiable` (`policy_authorization_models.py`, `policy_authorization.py` `ALWAYS_BLOCKING`, `release_gates.py`) are replaced by evidence-driven checks in later slices (roadmap M11). A decision is not evidence: D6 and D11 can pass only on the signed trust material and records they require, and D10 only on a signed assessment.

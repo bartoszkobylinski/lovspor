@@ -370,6 +370,8 @@ The criterion is never redefined, and choosing a different candidate is a new FC
 
 ## 7. Open owner and legal decisions
 
+**Since 2026-12-07** the owner decided the items below as listed in [owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding). That page numbers them differently: item 6 is D4, item 7 is D5, item 8 is D6 and item 9 is D3. Items 1, 6, 8 and 9 are decided. Item 7 is deferred to FC11. Item 10 belongs to a later family gate (D9). The [L] items 2–5 stay **unresolved**: the owner's D10 decision requires a written assessment before public release and clears none of them. The list below is kept as written. The FC10 plan is in [`forarbeider-fc10-roadmap.md`](forarbeider-fc10-roadmap.md).
+
 1. **[D]** Adopt this direction (full corpus, explicit gaps) as ADR-0018 Amendment 2, or as a successor ADR.
 2. **[L]** § 14 first paragraph coverage of each family (Prop. L/LS/S, NOU, Ot.prp., Innst.).
 3. **[L]** The § 24 position of regjeringen.no and stortinget.no as databases, for discovery-scale extraction, given § 24's "§ 14 gjelder tilsvarende".
@@ -391,7 +393,7 @@ The criterion is never redefined, and choosing a different candidate is a new FC
 
 ## 9. Amendment A: policy-driven automatic publication (PROPOSED)
 
-**Status:** PROPOSED. It records the owner's direction of 2026-11-12, stated in session: *manual approval of each document, batch, PR or merge is rejected; human approval is required for source-level policy, legal scope, security trust roots and material policy changes, not routine releases.* Formal approval is pending (decision D11 in [the owner decision gate](forarbeider-owner-decisions.md)).
+**Status:** decided by the owner on 2026-12-07 (D11 confirmed; [owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding), ADR-0025); PROPOSED until then. Production GO is a separate owner decision that has not been given. It records the owner's direction of 2026-11-12, stated in session: *manual approval of each document, batch, PR or merge is rejected; human approval is required for source-level policy, legal scope, security trust roots and material policy changes, not routine releases.* Formal approval was pending until 2026-12-07 (decision D11 in [the owner decision gate](forarbeider-owner-decisions.md)).
 
 This amendment replaces §5.3 and the owner-act steps of §2.6 ("Release (owner act)", "Owner commit + merge = publication"). Nothing else in §§1–8 changes. Rights, privacy, provenance and integrity gates are unchanged, and **unresolved content is never published**.
 
