@@ -385,3 +385,12 @@ def test_an_unread_replay_section_blocks_proof_whatever_the_oracle_holds() -> No
 
 def test_the_replay_version_moves_with_the_verdicts() -> None:
     assert run.REPLAY_VERSION == "legaltime-replay-20"
+
+
+def test_text_after_excluded_metadata_is_still_counted_as_unread() -> None:
+    note = '<article class="changesToParent">Editorial note.</article>'
+    article = _article("§9", _legal("A."), note + "  Actual\n text.  ")
+    amount = _letters("Actual text.")
+    assert _provision(article).unread == amount
+    section = _check(article, article)
+    assert (section.verdict, section.detail) == ("unresolved", _unread(amount, amount))
