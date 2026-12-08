@@ -191,8 +191,8 @@ def _preview(policy: StandingPolicy, sha: str) -> str:
     lines = [f"policy {sha[:12]} source {policy.source_provider} types {_types(policy)}"]
     lines.append(f"valid {window}")
     lines.append(f"terms_url {policy.terms_url}")
-    lines.append(f"terms_basis {policy.terms_basis}")
-    if policy.terms_search_sha256 is not None:
+    if policy.terms_search_sha256 is not None:  # schema 1 previews are unchanged
+        lines.append(f"terms_basis {policy.terms_basis}")
         lines.append(f"terms_search {policy.terms_search_sha256[:12]}")
     lines += [f"evidence {item.kind.value} {item.sha256[:12]}" for item in policy.evidence]
     return "\n".join(lines)
@@ -470,7 +470,8 @@ def policy_show_impl(scope: ReleaseScope, policy: str, at: str, proof: Path | No
     record, faults, sourced = policy_clearance(workspace, sha, source, moment)
     window = f"{record.valid_from.isoformat()}/{record.valid_until.isoformat()}"
     lines = [f"policy {sha} {record.source_provider} {_types(record)} valid {window}"]
-    lines.append(f"terms_basis {record.terms_basis}")
+    if record.terms_search_sha256 is not None:  # schema 1 output is unchanged
+        lines.append(f"terms_basis {record.terms_basis}")
     lines += [f"evidence {item.kind.value} {item.sha256}" for item in record.evidence]
     state = f"faults {','.join(faults)}" if faults else "usable"
     lines += [f"state {state}; identity_authenticated=false", _source_line(source)]
