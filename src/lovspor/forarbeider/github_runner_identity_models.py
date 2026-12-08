@@ -185,8 +185,8 @@ class RunnerInstallationApproval(Frozen):
             )
         if self.repository_ids != (self.repository_id,):
             raise ValueError("the runner installation covers exactly the publication repository")
-        if (
-            not self.approved_at
+        if not (
+            self.approved_at
             < self.valid_until
             <= self.approved_at + timedelta(days=MAX_APPROVAL_DAYS)
         ):

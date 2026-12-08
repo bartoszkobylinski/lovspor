@@ -46,6 +46,7 @@ tests/unit/test_mutation_equivalents_assumptions.py
 tests/unit/test_mutation_ledger.py
 tests/unit/test_mutation_ledger_boundaries.py
 tests/unit/test_mutation_release_boundaries.py
+tests/unit/test_mutmut_generated_syntax.py
 tests/unit/test_mutmut_pr_script.py
 tests/unit/test_observatory_imports.py
 tests/unit/test_observatory_robots.py
