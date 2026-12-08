@@ -71,12 +71,21 @@ def test_every_machine_specific_value_is_a_placeholder(job: dict[str, Any]) -> N
     machine_specific = [
         job["ProgramArguments"][0],
         job["EnvironmentVariables"]["LOVSPOR_OBSERVATORY_ROOT"],
+        job["EnvironmentVariables"]["LOVSPOR_OBSERVATORY_ENGINE"],
         job["EnvironmentVariables"]["LOVSPOR_OBSERVATORY_HEARTBEAT_URL"],
         job["StandardOutPath"],
         job["StandardErrorPath"],
     ]
 
     assert all("__" in value for value in machine_specific), machine_specific
+
+
+def test_it_runs_the_launcher_and_names_the_engine_separately(job: dict[str, Any]) -> None:
+    """Pointing the job at the engine's own `.venv/bin/lovspor` is what made a
+    deleted worktree an EX_CONFIG launchd swallowed for four weeks (issue
+    #1222). The launcher lives outside the worktree and fails loudly instead."""
+    assert job["ProgramArguments"][0] == "__LAUNCHER__"
+    assert job["EnvironmentVariables"]["LOVSPOR_OBSERVATORY_ENGINE"] == "__ENGINE_DIR__"
 
 
 def test_the_heartbeat_endpoint_has_a_slot(job: dict[str, Any]) -> None:

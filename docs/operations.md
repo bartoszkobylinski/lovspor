@@ -2369,12 +2369,44 @@ number of watchers closes that; it moves.
 
 ### Installing the job
 
+The job runs two things that live in different places (issue #1222):
+
+- **the engine**: a detached git worktree on a merged `main` commit, by default
+  `~/lovspor-ops/observatory-engine`. It is locked (`git worktree lock`), so `git worktree
+  prune` and `git worktree remove` leave it alone, and it lives outside `.claude/worktrees/`,
+  the directory agent sessions create and clean up;
+- **the launcher**: `deploy/launchd/observatory-nightly-launcher.sh`, copied to a path
+  outside every worktree, by default `~/lovspor-ops/bin/observatory-nightly`. The plist
+  runs the launcher, never the engine's `.venv/bin/lovspor`. It checks that the engine
+  named by `LOVSPOR_OBSERVATORY_ENGINE` and its virtualenv exist, then `exec`s the engine.
+  When they do not, it prints `ENGINE MISSING` and the repair on stderr, pings the
+  heartbeat's `/fail` endpoint, and exits 78.
+
+Why: the plist used to point straight at the engine worktree's `.venv/bin/lovspor`. In
+November 2026 that worktree (`.claude/worktrees/nightly`) disappeared. launchd had no
+program to start and failed with `78: EX_CONFIG` before any of our code ran, so there was
+no run record, no log line and no `/fail` ping. The observatory took no capture for four
+weeks.
+
+One idempotent command creates the engine, recreates it after it was deleted, and moves
+the pin after a merge. Run it from any checkout of the repository:
+
+```bash
+deploy/launchd/install-observatory-engine.sh                       # pin origin/main
+deploy/launchd/install-observatory-engine.sh --commit <merged-sha> # pin a given merged commit
+```
+
+It refuses a commit that is not on `origin/main` and an engine with local changes. It runs
+`uv sync --frozen`, checks that `lovspor` starts, and reinstalls the launcher from the pinned
+commit. It never touches launchd: a pin move needs no reload and takes effect at the next
+start. Do not `kickstart -k` to deploy, because that kills a running sweep.
+
 `deploy/launchd/no.lovspor.observatory.nightly.plist` is a template. Replace every
 `__PLACEHOLDER__`, then:
 
 ```bash
 cp deploy/launchd/no.lovspor.observatory.nightly.plist ~/Library/LaunchAgents/
-# edit __LOVSPOR_BIN__, __OBSERVATORY_ROOT__, __LOG_DIR__, __HEARTBEAT_URL__
+# edit __LAUNCHER__, __ENGINE_DIR__, __OBSERVATORY_ROOT__, __LOG_DIR__, __HEARTBEAT_URL__
 launchctl load ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
 launchctl list | grep lovspor          # confirm it is registered
 launchctl start no.lovspor.observatory.nightly   # one manual run, to prove the wiring
@@ -2398,10 +2430,12 @@ refuses to run from an engine checkout that is on a branch or has local changes,
 the bootstrap lane worker does, and records the refusal as `engine_not_pinned` (issue
 #219 — the nightly worktree was found on a feature branch within an hour of being
 installed). Every run record names the commit that produced it (`engine_commit`), and
-`observatory status` shows it. Move the pin only to a merged `main` commit:
+`observatory status` shows it. Move the pin only to a merged `main` commit, with the
+installer above. It checks that the commit is merged, refuses a dirty engine, and runs
+`uv sync --frozen`, which the earlier bare `git checkout --detach` left out:
 
 ```bash
-git -C <nightly worktree> fetch origin && git -C <nightly worktree> checkout --detach origin/main
+deploy/launchd/install-observatory-engine.sh --commit <merged-sha>
 ```
 
 `StartCalendarInterval`, not `StartInterval` or cron: if the machine is asleep at 03:00,
