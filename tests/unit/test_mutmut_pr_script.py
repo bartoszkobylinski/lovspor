@@ -874,3 +874,35 @@ class TestResumeFromLedger:
         assert (repo / "run-args.txt").read_text(encoding="utf-8").split()[0] == (
             "lovspor.mod.x_answer__mutmut_*"
         )
+
+
+class TestNightlyLaneInputsStayOutOfTheSuite:
+    """#1221: mutmut's stats pass runs this suite inside the nightly step, whose
+    environment carries the lane's MUTMUT_PR_* inputs. From 2026-11-22 the
+    re-measure file of #984 reached the legacy carve-out test's mutmut-pr.sh
+    run, added the claimed functions to its run arguments, failed the stats
+    pass and ended every night as tool_failure."""
+
+    def test_a_test_of_the_script_passes_under_the_nightly_environment(
+        self, tmp_path: Path
+    ) -> None:
+        claims = tmp_path / "remeasure-patterns.txt"
+        claims.write_text("lovspor.forarbeider.release_lock.x__claim__mutmut_*\n", encoding="utf-8")
+        lane = {
+            "MUTMUT_PR_REMEASURE_FILE": str(claims),
+            "MUTMUT_PR_RESUME_ARCHIVE": str(tmp_path / "mutation-ledger.tar.gz"),
+            "MUTMUT_PR_TOTAL_BUDGET_SECONDS": "12600",
+        }
+        target = f"{Path(__file__).relative_to(REPO_ROOT)}::{TestLegacyCarveOut.__name__}"
+
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", target],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, **lane},
+            timeout=600,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
