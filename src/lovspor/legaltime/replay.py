@@ -41,6 +41,7 @@ from lovspor.parsing.xml_normalizer import safe_parser
 ProvisionStatus = Literal["replayed", "unresolved"]
 StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
+NO_PAYLOAD = "no payload supplied"  # #1212: a punktum rewrite whose new text was not read
 _SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
 _LEDD_REF = re.compile(
     rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
@@ -108,6 +109,11 @@ class _Provision:
             ledd_not_in_force=tuple(i for i in self.unit.flagged if i <= len(self.ledd)),
             unread=self.unread,
         )  # fmt: skip
+
+
+def _supplied(op: Operation) -> list[str]:
+    """The payload's sentences; none when no text was read (``split_sentences("")`` is ``[""]``)."""
+    return [s for s in split_sentences(" ".join(ledd.text for ledd in op.ledd)) if s]
 
 
 def _ledd_from_text(text: str) -> Ledd:
@@ -255,12 +261,12 @@ class _Working:
         return target, index, split_sentences(target.ledd[index - 1].text)
 
     def apply_replace_punktum(self, op: Operation) -> str | None:
-        found = self._sentences(op)
+        supplied = _supplied(op)
+        found = self._sentences(op) if supplied else NO_PAYLOAD
         if isinstance(found, str):
             return found
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences))
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= end <= len(sentences) or len(supplied) != end - start + 1:
             return f"punktum {start}-{end}: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : end] = supplied
@@ -268,12 +274,12 @@ class _Working:
         return None
 
     def apply_insert_punktum(self, op: Operation) -> str | None:
-        found = self._sentences(op)
+        supplied = _supplied(op)
+        found = self._sentences(op) if supplied else NO_PAYLOAD
         if isinstance(found, str):
             return found
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences) + 1)  # may follow the last
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= len(sentences) + 1 or len(supplied) != end - start + 1:
             return f"punktum {start} insertion: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : start - 1] = supplied
