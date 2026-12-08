@@ -38,6 +38,7 @@ from tests.unit.forarbeider_execution_support import (
     ledger_bytes,
     make_rig,
 )
+from tests.unit.test_forarbeider_publication_ledger import reasons_of
 from tests.unit.test_forarbeider_withheld_accounting import (
     LATER,
     account,
@@ -228,3 +229,25 @@ def test_the_halt_reads_the_ledger_not_a_workspace_latch(rig: Rig, shared: Rig) 
     assert publication_ledger.withheld_unresolved(ledger_bytes(rig)) == (
         rig.transaction.transaction_id,
     )
+
+
+def test_another_workspace_attempting_its_whole_publication_is_denied_end_to_end(
+    rig: Rig, shared: Rig
+) -> None:
+    """A: unknown authorization, accounted by the owner. B: reserve, then publish, as usual."""
+    elsewhere, _ = withheld(rig)
+    assert account(rig, elsewhere, signed(rig, instruction(rig, elsewhere))).status == "consumed"
+    halted = f"ledger_withheld_unresolved:{rig.transaction.transaction_id}"
+    other = endpoint(shared)
+
+    try:
+        reserved = publication_ledger.reserve(shared.request(), LATER).status
+    except ForarbeiderRefusedError as error:
+        reserved = error.detail
+    outcome = execute(shared.request(), sim(other, LATER))
+
+    assert halted in reserved
+    assert outcome.status == "denied"
+    assert halted in reasons_of(outcome, "budget")
+    assert other.calls == []
+    assert operations(rig) == ["reserve", "consume"]

@@ -380,11 +380,18 @@ def _ledger_entries(context: AuthorizationContext) -> tuple[bytes, ...] | str:
 
 
 def _unsettled(context: AuthorizationContext, held: tuple[bytes, ...]) -> list[str]:
-    """AR5c: another release's open reservation, from any workspace, blocks spending."""
+    """AR5c: another release's open reservation, from any workspace, blocks spending.
+
+    M14: so does a withheld publication the ledger consumed, its own included,
+    until a separate owner decision resolves it (architecture §9.3a).
+    """
     if context.ledger is None:
         return []
     pending = publication_ledger.outstanding(held, context.inputs.transaction.transaction_id)
-    return [f"ledger_settlement_pending:{other}" for other in pending]
+    halted = publication_ledger.withheld_unresolved(held)
+    return [f"ledger_settlement_pending:{other}" for other in pending] + [
+        f"ledger_withheld_unresolved:{release}" for release in halted
+    ]
 
 
 def _budget(
