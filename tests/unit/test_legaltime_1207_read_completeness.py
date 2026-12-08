@@ -228,6 +228,24 @@ def test_a_list_inside_a_ledd_is_read_with_it() -> None:
     assert _check(article, article).verdict == "exact_raw"
 
 
+def test_a_read_as_long_as_the_walk_but_with_other_text_is_incomplete() -> None:
+    """Equal length is no proof: the ledd print a footnote body the walk leaves out, the walk
+    takes an unread paragraph of exactly that length instead."""
+    padding = _legal("x" * _letters(FOOTNOTE), "defaultP")
+    padded = _article("§9", _legal(f"A.{FOOTER}"), padding)
+    assert _provision(padded).unread == 1  # same length on both sides, different text
+    assert _check(padded, padded).verdict == "unresolved"
+
+
+def test_unread_text_does_not_turn_a_markup_only_difference_into_a_text_difference() -> None:
+    """The unread rule judges agreement on text, as exact_normalized does, not on markup."""
+    extra = _legal("Ny tekst.", "defaultP")
+    oracle = _article("§9", _legal('Den <a href="lov/2005-04-01-15">lov</a> gjelder.'), extra)
+    enacting = _article("§9", _legal("Den lov gjelder."), extra)
+    section = _check(enacting, oracle)
+    assert (section.verdict, section.detail) == ("unresolved", _unread(8, 8))
+
+
 def test_a_ledd_that_holds_a_footnote_body_reads_more_than_the_walk_and_fails_closed() -> None:
     """The walk leaves footnote bodies out; a ledd that prints one is not a clean read."""
     article = _article("§9", _legal(f"A.{FOOTER}"))
@@ -332,6 +350,25 @@ def test_a_ledd_edit_keeps_the_unread_text_of_the_section() -> None:
     )
     assert working.apply_replace_ledd(op) is None
     assert working.map["§9"].freeze("§9").unread == _letters("Ny tekst.")
+
+
+def test_an_inserted_ledd_keeps_the_unread_text_of_the_section() -> None:
+    working = _working(INCOMPLETE)
+    op = _replace(_provision(COMPLETE), "insert_ledd").model_copy(
+        update={"address": Address(section="§9", ledd=2), "ledd": _provision(COMPLETE).ledd}
+    )
+    assert working.apply_insert_ledd(op) is None
+    assert working.map["§9"].freeze("§9").unread == _letters("Ny tekst.")
+
+
+def test_a_new_heading_keeps_the_unread_text_of_the_section() -> None:
+    working = _working(INCOMPLETE)
+    op = _replace(_provision(COMPLETE), "replace_heading").model_copy(
+        update={"address": Address(section="§9"), "title": "Ny overskrift"}
+    )
+    assert working.apply_replace_heading(op) is None
+    frozen = working.map["§9"].freeze("§9")
+    assert (frozen.heading, frozen.unread) == ("Ny overskrift", _letters("Ny tekst."))
 
 
 def test_an_unread_replay_section_blocks_proof_whatever_the_oracle_holds() -> None:
