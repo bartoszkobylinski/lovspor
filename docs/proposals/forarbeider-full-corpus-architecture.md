@@ -2273,6 +2273,17 @@ Remaining gaps, classified:
   - A key *expired* since is judged at the publication's time in recovery (as before) and at their own time by the reader and auditor (as before).
 - **Not here:** timed revocations of keys (a signed revocation time that could make a past publication `authorized` or `unauthorized`), and the reader's and auditor's vocabulary for unknown authorization. Both are AR8 questions.
 
+**FC1b status: nonce-normalized comparison of HTML evidence (#738, D4; §3.3).** The first slice of roadmap M5. FC2 (`none_identified`, the terms search record and the locus) is not in it.
+
+- **Where it compares:**
+  - `policy_source.source_faults`: the signed terms copy against the terms page a current fetch run read;
+  - `batch_clearance`: a staged chapter's page against the pages the proof run fetched (`PAGE_NOT_FETCHED`).
+- **The rule:** a raw match still matches. Otherwise the two normalized digests must be equal under the current rule (`regjeringen-csp-nonce/1`, FC1a):
+  - on the policy side, the digest is computed only from signed bytes that still hash to the policy's raw digest;
+  - on the chapter side, only from saved page bytes that hash to the staged `source_sha256`;
+  - on the run side, it is the record's `normalized_sha256` (`SourceRun.fetched_normalized`).
+- **Fail-closed and unchanged:** any byte change outside the nonce values, or a nonce outside the grammar, still denies (`terms_changed`, `page_not_fetched`). robots.txt is always compared raw. A schema 2 run record has no normalized digest and is compared raw, as before. Pages stay stored and named by their raw digest, and no record schema changes.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).

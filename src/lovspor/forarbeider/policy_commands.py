@@ -58,6 +58,7 @@ from lovspor.forarbeider.release_store import (
     write_record,
 )
 from lovspor.forarbeider.staging import private_directory_exists
+from lovspor.regjeringen_fetch.normalize import normalized_sha256
 
 _EVIDENCE = re.compile(r"(?P<kind>[a-z_]+)=(?P<path>/.+)")
 _RECORD_NAME = re.compile(r"[0-9a-f]{64}\.json")
@@ -277,7 +278,18 @@ def policy_clearance(
         ForarbeiderRefusedError: the policy is not stored, or was edited.
     """
     record, faults = policy_state(workspace, sha, at)
-    return record, faults, source_faults(record, source, at)
+    return record, faults, source_faults(record, source, at, _signed_terms_normalized(record))
+
+
+def _signed_terms_normalized(policy: StandingPolicy) -> str | None:
+    """The signed terms copy's normalized digest, while its bytes are the signed ones (FC1b)."""
+    item = next((e for e in policy.evidence if e.kind is PolicyEvidenceKind.TERMS_PAGE), None)
+    if item is None:
+        return None
+    payload = _evidence_bytes(Path(item.path), item.kind.value)
+    if payload is None or digest(payload) != item.sha256:
+        return None
+    return normalized_sha256(payload)
 
 
 def policy_show_impl(scope: ReleaseScope, policy: str, at: str, proof: Path | None) -> str:
