@@ -312,10 +312,10 @@ def test_stored_evidence_is_still_verified_by_its_raw_digest(
         verified_source_bytes(out, run.terms)
 
 
-def test_a_nonce_only_terms_change_still_denies_automatic_clearance(
+def test_a_nonce_only_terms_change_no_longer_denies_automatic_clearance(
     httpx_mock: HTTPXMock, tmp_path: Path
 ) -> None:
-    """FC1a changes no comparison: the policy still compares raw digests (FC1b, after D4)."""
+    """FC1a recorded the normalized digest; FC1b (D4) compares it for the terms page."""
     signed_run = _published(httpx_mock, tmp_path / "signed", _page("QUJD"))
     desk = _desk_bound_to(tmp_path, signed_run)
     sha = desk.signed()
@@ -324,9 +324,10 @@ def test_a_nonce_only_terms_change_still_denies_automatic_clearance(
     current = FetchRun.model_validate_json(later.read_bytes()).terms
     assert signed is not None and current is not None
     assert signed.normalized_sha256 == current.normalized_sha256
+    assert signed.sha256 != current.sha256
     result = _show(desk, sha, later)
-    assert said("source faults terms_changed", result.output)
-    assert said("automatic clearance denied", result.output)
+    assert said("source matches", result.output)
+    assert said("automatic clearance allowed", result.output)
 
 
 def test_the_rule_written_is_a_rule_the_reader_accepts() -> None:

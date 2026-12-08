@@ -47,10 +47,13 @@ from lovspor.forarbeider.corpus_commands import (
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.pilot_audit import pilot_audit_impl
 from lovspor.forarbeider.policy_commands import (
+    LocusGrant,
     PolicyGrant,
     policy_revoke_impl,
     policy_show_impl,
     policy_sign_impl,
+    policy_sign_none_identified_impl,
+    terms_search_impl,
 )
 from lovspor.forarbeider.publication import AttestRequest, attest_impl
 from lovspor.forarbeider.release_commands import (
@@ -319,6 +322,43 @@ def policy_sign(
     grant = PolicyGrant(evidence=tuple(evidence), terms_url=terms_url, decided=decided, valid=valid)
     scope = click.get_current_context().obj
     _echo(lambda: policy_sign_impl(scope, grant))
+
+
+@policy_app.command("sign-none-identified")
+def policy_sign_none_identified(
+    evidence: Annotated[
+        list[str],
+        typer.Option(
+            help="KIND=/absolute/private/file, once per kind; terms_page is the locus copy."
+        ),
+    ],
+    terms_search: Annotated[str, typer.Option(help="The sha256 `policy terms-search` printed.")],
+    decided: _Actor,
+    valid: Annotated[str, typer.Option(help="FROM/UNTIL, ISO 8601 with offsets.")],
+) -> None:
+    """Sign a policy on a documented absence of terms (FC2). Its terms locus is the search's."""
+    grant = LocusGrant(
+        evidence=tuple(evidence), terms_search=terms_search, decided=decided, valid=valid
+    )
+    scope = click.get_current_context().obj
+    _echo(lambda: policy_sign_none_identified_impl(scope, grant))
+
+
+@policy_app.command("terms-search")
+def policy_terms_search(
+    request: Annotated[
+        Path,
+        typer.Option(
+            help="A private JSON file: locus_url, locus_copy, pages [{url, read_at}], method, "
+            "expires_at (at most 30 days after --decided) and an optional "
+            "extended_validity_decision (up to 90 days)."
+        ),
+    ],
+    decided: _Actor,
+) -> None:
+    """Record, at a terminal, a search that found no text-reuse terms (FC2). Never a licence."""
+    scope = click.get_current_context().obj
+    _echo(lambda: terms_search_impl(scope, request, decided))
 
 
 @policy_app.command("revoke")

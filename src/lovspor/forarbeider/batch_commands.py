@@ -90,7 +90,9 @@ def _policy_verdict(workspace: Path, ask: BatchPlanRequest, at: datetime) -> Pol
     sha = digest_option(ask.policy, "policy")
     run = read_source_run(ask.source_proof)
     policy, faults, sourced = policy_clearance(workspace, sha, run.source, at)
-    return PolicyVerdict(sha, policy, (*faults, *sourced), run.sha256, run.fetched)
+    return PolicyVerdict(
+        sha, policy, (*faults, *sourced), run.sha256, run.fetched, run.fetched_normalized
+    )
 
 
 def _report(workspace: Path, item: DocumentRequest) -> Stored[PreflightReport] | None:

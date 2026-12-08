@@ -385,6 +385,29 @@ def verified_source_bytes(out: Path, evidence: SourceEvidence) -> bytes:
     return body
 
 
+def verified_page_bytes(out: Path, record: FetchRecord) -> bytes:
+    """The stored bytes of a fetched listed page, re-hashed against their record (FC1b).
+
+    Raises:
+        RegjeringenFetchError: the page was not stored, or the stored file is
+            missing, not a private regular file, or not the recorded bytes.
+    """
+    if record.outcome is not FetchOutcome.FETCHED or record.sha256 is None:
+        raise RegjeringenFetchError("page_not_stored", record.url)
+    name = f"{record.sha256}.html"
+    path = out / name
+    try:
+        mode = path.lstat().st_mode
+        body = path.read_bytes()
+    except OSError as error:
+        raise RegjeringenFetchError("page_missing", name) from error
+    if not stat.S_ISREG(mode) or mode & _PRIVATE_BITS:
+        raise RegjeringenFetchError("page_not_private", name)
+    if hashlib.sha256(body).hexdigest() != record.sha256 or len(body) != record.size:
+        raise RegjeringenFetchError("page_mismatch", name)
+    return body
+
+
 def check_source_proof(run: FetchRun) -> None:
     """Refuse a run record that no ``forarbeider-fetch`` run writes.
 
@@ -415,7 +438,8 @@ def _check_normalized(run: FetchRun) -> None:
     """Schema 3: a normalized digest on every stored HTML page and nowhere else; schema 2: none.
 
     Checked last, so every fault above keeps its precedence. Only presence is
-    checked: the value is a comparison digest no check uses yet (FC1a).
+    checked here. A reader that compares the value (FC1b, ``policy_source``)
+    recomputes it from the verified stored bytes and never trusts the record's.
     """
     html = [
         (page.outcome is FetchOutcome.FETCHED and page.sha256 is not None, page)
