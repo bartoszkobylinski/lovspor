@@ -237,4 +237,4 @@ def test_no_positive_class_is_left_for_an_elided_oracle() -> None:
 
 
 def test_the_replay_version_is_bumped_for_the_stricter_verdict() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-19"
+    assert run.REPLAY_VERSION == "legaltime-replay-20"

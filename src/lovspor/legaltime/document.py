@@ -25,6 +25,16 @@ _NOTE_CLASSES = frozenset({"changesToParent", "footnotereference", "footnoteLabe
 _TRANSPARENT = frozenset({"document-change", "listArticle"})
 _LIST_TAGS = frozenset({"ul", "ol", "li"})
 _LEDD_CLASSES = frozenset({"legalP", "numberedLegalP"})
+# Not text of the law: the heading block (compared on its own), change notes, footnotes.
+_METADATA = frozenset(
+    {
+        "legalArticleHeader",
+        "futureLegalArticleHeader",
+        "changesToParent",
+        "footnotes",
+        "footnotereference",
+    }
+)
 # The renderer's rule: whitespace between inline elements is text, so it is kept.
 _PARSER = safe_parser(remove_blank_text=False)
 _BLOCK_TAGS = frozenset({"article", "p", "ul", "ol", "li", "div", "section", "h2", "h3", "h4"})
@@ -93,6 +103,7 @@ class Provision(Frozen):
     heading: str
     ledd: tuple[Ledd, ...]
     notes: tuple[str, ...] = ()
+    unread: int = 0  # the article's material characters, whitespace aside, no ledd holds (#1207)
     chapter: str | None = None  # the enclosing chapter section's data-name (``kap16``)
     part: str | None = None  # the enclosing top-level part's data-name (``del1``)
     enclosures: tuple[Enclosure, ...] = ()  # every section/article ancestor, nearest first
@@ -217,6 +228,27 @@ def _ledd_of(article: etree._Element) -> tuple[Ledd, ...]:
     return tuple(ledd)
 
 
+def _material(element: etree._Element) -> str:
+    """Every text node under the element, metadata subtrees left out, whitespace dropped.
+
+    A plain walk over the raw subtree that takes everything, so it does not share the ledd
+    reader's choice of classes and can tell when that choice lost text (#1207).
+    """
+    pieces = [element.text or ""]
+    for child in element:
+        if _css(child) not in _METADATA:
+            pieces.append(_material(child))
+        pieces.append(child.tail or "")
+    return "".join("".join(pieces).split())
+
+
+def _unread(article: etree._Element, ledd: tuple[Ledd, ...]) -> int:
+    """Material characters the ledd do not hold; any mismatch is at least one (fail-closed)."""
+    material = _material(article)
+    read = "".join("".join(item.text.split()) for item in ledd)
+    return 0 if read == material else max(1, len(material) - len(read))
+
+
 _CHAPTER_NAME = re.compile(r"kap\d+[a-z]?")
 _PART_NAME = re.compile(r"del\d+")
 
@@ -243,22 +275,27 @@ def _enclosures(article: etree._Element) -> tuple[Enclosure, ...]:
     )
 
 
+def _notes(article: etree._Element) -> tuple[str, ...]:
+    return tuple(
+        collapse("".join(str(t) for t in c.itertext()))
+        for c in article
+        if _css(c) == "changesToParent"
+    )
+
+
 def _provision(article: etree._Element) -> Provision:
     key = article.get("data-name") or ""
     chapter, part = _enclosing(article)
     values = [e for e in article.iter("span") if _css(e) == "legalArticleValue"]
     titles = [e for e in article.iter("span") if _css(e) == "legalArticleTitle"]
-    notes = tuple(
-        collapse("".join(str(t) for t in c.itertext()))
-        for c in article
-        if _css(c) == "changesToParent"
-    )
+    ledd = _ledd_of(article)
     return Provision(
         key=key,
         label=element_text(values[0]) if values else key,
         heading=element_text(titles[0]) if titles else "",
-        ledd=_ledd_of(article),
-        notes=notes,
+        ledd=ledd,
+        notes=_notes(article),
+        unread=_unread(article, ledd),
         chapter=chapter,
         part=part,
         enclosures=_enclosures(article),
