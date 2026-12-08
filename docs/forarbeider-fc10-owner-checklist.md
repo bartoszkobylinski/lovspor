@@ -25,7 +25,8 @@ The order follows the dependencies. Steps in the same phase can be done in any o
   - Create `bartoszkobylinski/lovverk-forarbeider`, **private**, with `main` as its only long-lived branch.
   - Add the rulesets of architecture §9.7: R-integrity, R-writers, and the tag ruleset on `refs/tags/forarbeider-attestation-*` that blocks update and delete, with **no bypass actor**.
   - Record the initial commit's SHA. Engineering puts it in FC9b's per-repository trusted root (M4).
-  - Making the repository public is a later owner act. It is not part of FC10's preparation.
+  - With engineering, confirm that every required rule is supported and enforced on your account and plan (roadmap §2a). Linear history, signed commits and R-writers with the App as bypass actor were not part of the 2026-11-30 live probe. If a rule cannot be enforced, stop here.
+  - Making the repository public is a separate, later owner act (Phase 7). It is not part of FC10's preparation.
 - [ ] **M9, witness pin repository** (owner decision 5).
   - Create a **separate private** repository under the owner's account for the witness pins.
   - The publisher (runner) App is **not** installed on it and gets no access.
@@ -33,9 +34,9 @@ The order follows the dependencies. Steps in the same phase can be done in any o
 
 **Done when:** both repositories exist and are private. The publisher App has no access to the pin repository. The root commit of `lovverk-forarbeider` is recorded.
 
-## Phase 2: key ceremony (M7, after M1)
+## Phase 2: key generation (M7, after M1, in parallel with Phase 1)
 
-Generate each key offline as Ed25519, on the host where it will be used. Give engineering only the public key line, with its principal and namespaces.
+Generate each key offline as Ed25519, on the host where it will be used. **Register nothing yet.** The observer and runner keys are bound to App ids (`observer-app-<id>`, `runner-app-<id>`) that exist only after Phase 3.
 
 | Key | Purpose (namespaces) | Holder and host | Storage |
 |---|---|---|---|
@@ -46,22 +47,35 @@ Generate each key offline as Ed25519, on the host where it will be used. Give en
 | Observer signing key | the observation namespace, principal `observer-app-<id>` (owner decision 6) | the observer host | not on the runner user |
 
 - [ ] Generate the keys above, each with `ssh-keygen -t ed25519` on its own host.
-- [ ] Hand engineering the public lines. Engineering opens a PR that adds them to `trust/policy-signers` and updates `ENGINE_TRUST_ROOT_SHA256`; the owner reviews and merges it.
 
-**Done when:** the trust-root pin test passes on `main`, and every private key is on its own host only.
+**Done when:** every private key exists on its own host only. No public line is registered yet.
 
-## Phase 3: GitHub Apps (M8, after M3 and M7)
+## Phase 3: GitHub App registration (M8, after M3)
 
-Follow [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md) steps 1–5 for the **reader** and the **runner**. The runner App is the path-A publisher: Contents: write and Metadata: read, on `lovverk-forarbeider` only. Then:
+Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md) steps 1 and 3 (App creation, installation, private key) for the **reader** and the **runner**. The runner App is the path-A publisher: Contents: write and Metadata: read, on `lovverk-forarbeider` only. Then:
 
 - [ ] **Observer App** (protection observer, AR7c-2).
   - Administration: write and Metadata: read, used GET-only.
   - Installed on `lovverk-forarbeider` only.
   - Its PEM lives on the observer host, never the runner's.
-- [ ] Record each App's id, slug and installation id. Engineering writes `trust/github-reader` and `trust/runner-installation` with their pins; the owner merges.
-- [ ] **#1046 probe (M12).** Once, on the private repository, let engineering run the Git Data API publish probe with the runner App token, and record the result.
+- [ ] Record each App's id, slug and installation id.
 
-**Done when:** `send_recheck` reads every §9.7 rule as `verified` from the observer's signed evidence. The runner installation approval is pinned and valid for at most 90 days.
+**Done when:** the three Apps exist, each installed on `lovverk-forarbeider` only with its stated permissions, and their ids are recorded.
+
+## Phase 3b: trust-root finalization (M7b, after Phases 2 and 3)
+
+- [ ] Hand engineering the public key lines, with the App ids for `observer-app-<id>` and `runner-app-<id>`, and the App records.
+- [ ] Engineering opens one PR. It adds the lines to `trust/policy-signers`, sets `ENGINE_TRUST_ROOT_SHA256`, and writes `trust/github-reader` and `trust/runner-installation` with their pins (provisioning doc steps 2, 4 and 5). You review and merge it.
+- [ ] **#1046 probe (M12).** Authorize, explicitly and in writing, one **isolated test repository** for the probe. Engineering runs it there with **synthetic material only**:
+  - a GraphQL `createCommitOnBranch` publication;
+  - a Git Data API attestation tag.
+
+  No real corpus content is published before production GO.
+
+**Done when:**
+- the pin tests pass on `main`;
+- `send_recheck` reads every §9.7 rule as `verified` from the observer's signed evidence;
+- the runner installation approval is pinned and valid for at most 90 days.
 
 ## Phase 4: hosts (M13)
 
@@ -84,7 +98,13 @@ Follow [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md) step
 
 ## Phase 6: final decision (M16, not now)
 
-- [ ] **Production GO**: a separate, written owner decision, given only when every M-item is done and every check passes on path A. Until then `production_execution_disabled` stays in force.
+- [ ] **Production GO**: a separate, written owner decision, given only when every M-item is done and every check passes on path A. Until then `production_execution_disabled` stays in force. GO does not make the repository public.
+
+## Phase 7: repository visibility (M16a, separate owner action)
+
+- [ ] **Private → public**: a separate, written owner action, required before any public release. Neither GO nor an FC10 run implies it.
+  - Before it, the D10 conditions for public release must hold and the AR7 verifier must read the rulesets as enforced.
+  - After it, the verifier reads visibility and rulesets again on the next run.
 
 ## Recurring after FC10
 
