@@ -94,13 +94,31 @@ def _shown_agrees(replayed: ProvisionState, oracle: Provision) -> bool:
     return heading == replayed.heading and stripped == mine[: len(stripped)]
 
 
+def _unread(replayed: ProvisionState, oracle: Provision) -> bool:
+    """Either side holds text no ledd took, so agreement on the ledd covers part of it (#1207)."""
+    return bool(oracle.unread or replayed.unread)
+
+
+def _never_proven(replayed: ProvisionState, oracle: Provision) -> Verdict | None:
+    """Text nobody compares: an elided oracle, or text outside the ledd on either side.
+
+    Agreement on what was compared is `unresolved`; a shown disagreement is still a real
+    difference. None when the whole text is compared.
+    """
+    if _elides(oracle):
+        return "unresolved" if _shown_agrees(replayed, oracle) else "text_differs"
+    if _unread(replayed, oracle):
+        return "unresolved" if _texts(replayed) == _texts(oracle) else "text_differs"
+    return None
+
+
 def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
     if replayed.status == "unresolved":
         return "unresolved"
     if replayed.in_force != "in_force":
         return "not_in_force"  # text exists at D, the unit does not yet have legal effect
-    if _elides(oracle):  # never proven: a shown disagreement is still a real difference
-        return "unresolved" if _shown_agrees(replayed, oracle) else "text_differs"
+    if (withheld := _never_proven(replayed, oracle)) is not None:
+        return withheld
     if _raw(replayed) == _raw(oracle):
         return "exact_raw"
     if _texts(replayed) == _texts(oracle):
@@ -111,10 +129,17 @@ def _classify(replayed: ProvisionState, oracle: Provision) -> Verdict:
 def _detail(verdict: Verdict, replayed: ProvisionState, oracle: Provision) -> str:
     if verdict == "not_in_force":
         return f"{replayed.in_force}; commencement {replayed.effective or 'undated'}"
-    if verdict == "unresolved" and replayed.status != "unresolved":  # only an elided oracle
+    if verdict == "unresolved" and replayed.status != "unresolved":  # elided or not fully read
+        return _withheld(replayed, oracle)
+    return _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
+
+
+def _withheld(replayed: ProvisionState, oracle: Provision) -> str:
+    if _elides(oracle):
         shown = f"{len(oracle.ledd)} shown of {len(replayed.ledd)} replayed ledd"
         return f"oracle elides text: {shown} agree, the rest unread"
-    return _difference(replayed, oracle) if verdict in {"text_differs", "unresolved"} else ""
+    amounts = f"{oracle.unread} oracle and {replayed.unread} replay characters"
+    return f"read incomplete: {amounts} outside the ledd"
 
 
 def _verdict(replayed: ProvisionState, oracle: Provision) -> SectionVerdict:

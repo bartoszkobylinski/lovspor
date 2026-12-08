@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-19"  # #1200: an elided oracle tail is unresolved (18: #1192)
+REPLAY_VERSION = "legaltime-replay-20"  # #1207: text no ledd holds blocks proof (19: #1200)
 
 
 def _stamp(value: datetime | None) -> str | None:

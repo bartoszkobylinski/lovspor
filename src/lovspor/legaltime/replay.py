@@ -66,6 +66,7 @@ class ProvisionState(Frozen):
     in_force: InForce = "in_force"  # the unit's legal effectiveness at D (Decision 3b)
     effective: date | None = None  # the unit's proven commencement day, when it has one
     ledd_not_in_force: tuple[int, ...] = ()  # ledd dated apart and not yet in force at D
+    unread: int = 0  # material characters of its source text that no ledd holds (#1207)
 
 
 class ReplayState(Frozen):
@@ -90,6 +91,7 @@ _IN_FORCE = UnitState(in_force="in_force", effective=None, flagged=(), problems=
 class _Provision:
     def __init__(self, source: Provision, unit: UnitState = _IN_FORCE) -> None:
         self.label, self.heading, self.ledd = source.label, source.heading, list(source.ledd)
+        self.unread = source.unread  # text outside the ledd stays unread whatever edits the ledd
         self.repealed = False
         self.unit = unit
         self.problems: list[str] = list(unit.problems)
@@ -104,6 +106,7 @@ class _Provision:
             problems=tuple(self.problems), applied=tuple(self.applied), pending=tuple(self.pending),
             in_force=self.unit.in_force, effective=self.unit.effective,
             ledd_not_in_force=tuple(i for i in self.unit.flagged if i <= len(self.ledd)),
+            unread=self.unread,
         )  # fmt: skip
 
 
@@ -159,9 +162,10 @@ class _Working:
             return "target provision missing or no replacement text"
         if op.new_provision.key != op.address.section:
             return f"replacement text is headed {op.new_provision.key}, not {op.address.section}"
-        target.heading, target.ledd, target.repealed = (
+        target.heading, target.ledd, target.unread, target.repealed = (
             op.new_provision.heading,
             list(op.new_provision.ledd),
+            op.new_provision.unread,
             False,
         )
         return None
@@ -182,7 +186,7 @@ class _Working:
         target = self._target(op.address.section)
         if target is None:
             return "target provision missing"
-        target.repealed, target.heading, target.ledd = True, "(Opphevet)", []
+        target.repealed, target.heading, target.ledd, target.unread = True, "(Opphevet)", [], 0
         return None
 
     def apply_replace_heading(self, op: Operation) -> str | None:
