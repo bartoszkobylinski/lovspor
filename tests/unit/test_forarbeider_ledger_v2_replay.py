@@ -328,6 +328,30 @@ def test_the_constraints_gate_counts_consumed_usage_against_the_day() -> None:
     assert not exceeded & codes(nothing, "constraints")
 
 
+def test_the_constraints_gate_adds_committed_and_consumed_usage() -> None:
+    from lovspor.forarbeider.release_contract_models import BudgetUsage  # noqa: PLC0415
+    from tests.unit.test_forarbeider_release_gates import (  # noqa: PLC0415
+        codes,
+        evaluated,
+        ledger_evidence,
+    )
+
+    half = BudgetUsage(documents=250, files=1_000, bytes=100_000_000, commits=10)
+    exceeded = {
+        "budget_documents_exceeded",
+        "budget_files_exceeded",
+        "budget_bytes_exceeded",
+        "budget_commits_exceeded",
+    }
+    committed = evaluated(ledger=ledger_evidence(committed=half))
+    consumed = evaluated(ledger=ledger_evidence(consumed=half))
+    combined = evaluated(ledger=ledger_evidence(committed=half, consumed=half))
+
+    assert not exceeded & codes(committed, "constraints")
+    assert not exceeded & codes(consumed, "constraints")
+    assert exceeded <= codes(combined, "constraints")
+
+
 def test_a_consumed_release_is_never_released_again() -> None:
     from tests.unit.test_forarbeider_release_gates import (  # noqa: PLC0415
         codes,
