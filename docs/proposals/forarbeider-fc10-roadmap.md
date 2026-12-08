@@ -99,7 +99,7 @@ Kinds: **O** owner act, **E** engineering, **L** legal assessment. Size: **S** o
   - a trust, policy or source failure halts and alerts;
   - the normal run has no manual step.
 - **M14:**
-  - an `authorization_unknown` publication can be closed by one signed `account_withheld` instruction, which `verify_ledger` reports apart from settled usage (slice 1: implemented, in review);
+  - an `authorization_unknown` publication can be closed by one signed `account_withheld` instruction, which `verify_ledger` reports apart from settled usage. The ledger stays halted for every workspace until a separate owner decision resolves it (slice 1: implemented, in review);
   - new limits continue by succession, not by a broken replay (slice 2: specified in [ledger v2](forarbeider-ledger-v2.md) §4, not implemented).
 - **M15a:** every threshold is a number with a unit and a measurement source.
 - **M16:**

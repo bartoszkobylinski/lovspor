@@ -23,19 +23,26 @@ then the witness (a leaf), never taken from the caller:
    parent and pipeline commit (as :func:`~lovspor.forarbeider.publication_ledger.settle`
    binds it); its classification and commit are the signed ones, and it is
    not ``published_authorized`` (that one is settled, never consumed);
-4. the ledger verifies against its witness, its head and the reservation's
-   bytes are the signed ones, and the reservation is open, for this batch.
+4. the ledger verifies against its witness (``verified``, or ``pending_anchor``
+   with the pending entry set apart), the witnessed chain's head and the
+   reservation's bytes are the signed ones, and the reservation is open, for
+   this batch.
 
 **Writes.** One ``consume`` entry, through the ledger's own write path
-(append, read back, anchor). A crash leaves ``pending_anchor``; the same
-instruction completes it, verified as of the pending entry's time, and finds
-an anchored one ``already_consumed``. Another instruction for a consumed
-reservation is refused.
+(append, read back, anchor). An anchored ``consume`` of the same instruction is
+``already_consumed``, verified as of its anchored time. A ``pending_anchor``
+one is local bytes that prove nothing, its ``recorded_at`` included: it is
+completed only after the whole proof above runs again now, against the
+witnessed chain before it, and only if its bytes are exactly what that proof
+would append, at a time within the instruction's validity. After the
+instruction expires it stays pending, and the ledger stays halted (fail
+closed). Another instruction for a consumed reservation is refused.
 
 **What it never does.** The receipt and its classification are untouched, so
 RESUME still refuses on it (``unresolved:<classification>``); no latch or STOP
-is cleared; nothing is authorized. Closing the reservation only lifts the
-ledger's ``ledger_reservation_open``.
+is cleared; nothing is authorized. The ledger itself keeps every workspace
+halted (``ledger_withheld_unresolved``): accounting does not let another
+workspace of the ledger proceed.
 """
 
 from datetime import datetime
@@ -103,16 +110,32 @@ def account_withheld(
         return _account(held, offered, now)
 
 
+class _Ledger(NamedTuple):
+    """The witnessed chain, the one unanchored entry past it, and this instruction's digest."""
+
+    witnessed: tuple[bytes, ...]
+    pending: bytes | None
+    digest: str
+
+
 def _account(held: _Held, offered: SignedRecord, now: datetime) -> AccountingOutcome:
     """:func:`account_withheld` under the workspace and ledger locks it holds."""
-    digest = sha256(offered.record).hexdigest()
-    prior = _prior(held, digest)
-    at = now if prior is None else prior.recorded_at
-    order = _instruction(held.request, offered, at)
-    if prior is None:
-        _receipt(held.request, order)
-        _reservation_open(held, order)
-    done = _entered(held, _operation(held, order, digest, at), at)
+    found = publication_ledger.anchored_entries(
+        held.ledger, held.budget, held.request.inputs.settings.repository
+    )
+    if isinstance(found, str):
+        raise _refused(f"anchor:{found}")
+    book = _Ledger(*found, sha256(offered.record).hexdigest())
+    prior = _prior(held, book)
+    if prior is not None:
+        # Anchored: the witness holds these bytes, recorded_at included.
+        _instruction(held.request, offered, prior.recorded_at)
+        return AccountingOutcome("already_consumed", prior)
+    order = _instruction(held.request, offered, now)
+    _receipt(held.request, order)
+    slot = _reservation_open(held, order, book.witnessed)
+    at = _pending_time(held, book, order, now) or max(now, slot.recorded_at)
+    done = _entered(held, _operation(held, order, book.digest, (slot, at)), now)
     status: Literal["consumed", "already_consumed"] = (
         "already_consumed" if done.status == "already_applied" else "consumed"
     )
@@ -123,19 +146,54 @@ def _account(held: _Held, offered: SignedRecord, now: datetime) -> AccountingOut
 # --- the instruction ---------------------------------------------------------------------------
 
 
-def _prior(held: _Held, digest: str) -> ConsumeEntry | None:
-    """The transaction's ``consume`` already on disk (anchored or pending), if this one's."""
+def _consumes(raw: bytes, tid: str) -> ConsumeEntry | None:
+    try:
+        entry = entry_from_json(raw)
+    except ValueError:
+        return None
+    return entry if isinstance(entry, ConsumeEntry) and entry.release_id == tid else None
+
+
+def _prior(held: _Held, book: _Ledger) -> ConsumeEntry | None:
+    """The transaction's anchored ``consume`` of this instruction, if there is one.
+
+    A ``consume`` of another instruction, anchored or pending, refuses. A
+    pending one of this instruction is not returned: it proves nothing.
+    """
     tid = held.request.inputs.transaction.transaction_id
-    found = [
-        entry
-        for entry in publication_ledger.parsed(held.ledger)
-        if isinstance(entry, ConsumeEntry) and entry.release_id == tid
-    ]
+    stored = book.witnessed + (() if book.pending is None else (book.pending,))
+    found = [(index, entry) for index, raw in enumerate(stored) if (entry := _consumes(raw, tid))]
     if not found:
         return None
-    if found[-1].instruction_sha256 != digest:
+    index, entry = found[-1]
+    if entry.instruction_sha256 != book.digest:
         raise _refused("already_consumed_by_another_instruction")
-    return found[-1]
+    return entry if index < len(book.witnessed) else None
+
+
+def _pending_time(
+    held: _Held, book: _Ledger, order: WithheldAccounting, now: datetime
+) -> datetime | None:
+    """The time of this instruction's pending ``consume``, once the instruction covers it.
+
+    The pending bytes are completed only if they are exactly what the full
+    proof made now would append (``publication_ledger._record``); their
+    ``recorded_at`` is unauthenticated, so it must fall within the instruction's
+    validity, after the reservation and not after now.
+    """
+    tid = held.request.inputs.transaction.transaction_id
+    entry = None if book.pending is None else _consumes(book.pending, tid)
+    if entry is None:
+        return None
+    slot = _reservation(book.witnessed, tid)
+    earliest = order.signed_at if slot is None else max(order.signed_at, _time_of(slot))
+    if not earliest <= entry.recorded_at <= now or entry.recorded_at >= order.valid_until:
+        raise _refused("pending_consume_time_unproved")
+    return entry.recorded_at
+
+
+def _time_of(raw: bytes) -> datetime:
+    return entry_from_json(raw).recorded_at
 
 
 def _instruction(
@@ -190,22 +248,23 @@ def _receipt(request: ExecutionRequest, order: WithheldAccounting) -> None:
         raise _refused("instruction_commit_mismatch")
 
 
-def _reservation_open(held: _Held, order: WithheldAccounting) -> None:
-    request, ledger = held.request, held.ledger
-    repository = request.inputs.settings.repository
-    authority = publication_anchors.authority_of(request)
-    unverified = publication_ledger.anchor_reasons(ledger, authority, repository)
-    if unverified:
-        raise _refused(f"anchor:{unverified[0]}")
-    stored = publication_ledger.entries(ledger)
-    if not stored or sha256(stored[-1]).hexdigest() != order.ledger_head_sha256:
+def _reservation_open(
+    held: _Held, order: WithheldAccounting, witnessed: tuple[bytes, ...]
+) -> LedgerEntry:
+    """The signed head and reservation are the witnessed chain's, and the reservation is open.
+
+    Read from the witnessed chain only: a pending entry past it is never the
+    head an instruction can sign, and never closes or opens a reservation.
+    """
+    if not witnessed or sha256(witnessed[-1]).hexdigest() != order.ledger_head_sha256:
         raise _refused("instruction_stale:ledger_head")
-    tid = request.inputs.transaction.transaction_id
-    slot = _reservation(stored, tid)
+    tid = held.request.inputs.transaction.transaction_id
+    slot = _reservation(witnessed, tid)
     if slot is None or sha256(slot).hexdigest() != order.reservation_sha256:
         raise _refused("instruction_reservation_mismatch")
-    if tid not in publication_ledger.outstanding(stored, None):
+    if tid not in publication_ledger.outstanding(witnessed, None):
         raise _refused("reservation_not_open")
+    return cast("LedgerEntry", entry_from_json(slot))
 
 
 def _reservation(stored: tuple[bytes, ...], tid: str) -> bytes | None:
@@ -228,21 +287,18 @@ def _is_reservation(raw: bytes, tid: str) -> bool:
 
 
 def _operation(
-    held: _Held, order: WithheldAccounting, digest: str, at: datetime
+    held: _Held, order: WithheldAccounting, digest: str, timed: tuple[LedgerEntry, datetime]
 ) -> ConsumeOperation:
     """The consume of the single reservation: its batch and day, the transaction's usage."""
-    tid = held.request.inputs.transaction.transaction_id
-    raw = _reservation(publication_ledger.entries(held.ledger), tid)
-    if raw is None:
-        raise _refused("reservation_missing")
-    slot = entry_from_json(raw)
+    slot, at = timed
+    transaction = held.request.inputs.transaction
     return ConsumeOperation(
         ledger_id=slot.ledger_id,
         day=slot.day,
-        release_id=tid,
-        batch_id=held.request.inputs.transaction.content.batch_id,
-        amounts=publication_ledger.usage_of(held.request.inputs.transaction),
-        recorded_at=max(at, slot.recorded_at),
+        release_id=transaction.transaction_id,
+        batch_id=transaction.content.batch_id,
+        amounts=publication_ledger.usage_of(transaction),
+        recorded_at=at,
         commit=order.commit,
         receipt_sha256=order.receipt_sha256,
         receipt_classification=order.receipt_classification,

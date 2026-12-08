@@ -501,7 +501,7 @@ def test_a_crash_leaves_no_other_instruction_able_to_complete_it(
     assert control_plane_anchor  # the anchor module stays the one write path
 
 
-def test_a_retry_after_expiry_still_completes_a_pending_consume(
+def test_a_retry_after_expiry_fails_closed_and_leaves_the_consume_pending(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     elsewhere, _ = withheld(rig)
@@ -515,7 +515,11 @@ def test_a_retry_after_expiry_still_completes_a_pending_consume(
         with pytest.raises(SimulatedCrash):
             account(rig, elsewhere, offered)
 
-    late = account_withheld(rig.request(workspace=elsewhere), offered, NOW + timedelta(hours=2))
+    late = NOW + timedelta(hours=2)
 
-    assert late.status == "consumed"
-    assert ledger_status(rig) == "verified"
+    detail = refused(lambda: account_withheld(rig.request(workspace=elsewhere), offered, late))
+
+    # A pending entry's time is not authenticated: the instruction is judged now.
+    assert "instruction:expired" in detail
+    assert operations(rig) == ["reserve", "consume"]
+    assert ledger_status(rig) == "pending_anchor"

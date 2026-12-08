@@ -51,13 +51,18 @@ It runs under the workspace lock, then the ledger lock, then the witness (a leaf
 
 **Writes:** one v2 `consume` entry, appended and anchored through the ledger's own write path. No attempt or receipt record is written. The latch, the STOP state, the receipt and its classification are untouched.
 
-**Retry and crash:** if the ledger already holds a `consume` naming this instruction's digest, the instruction is verified as of that entry's `recorded_at`. A pending anchor is then completed (`consumed`), and an anchored entry is `already_consumed`. A different instruction for a consumed reservation is refused (`already_consumed_by_another_instruction`).
+**Retry and crash (review fix P1-1):**
+- An **anchored** `consume` naming this instruction's digest is `already_consumed`. The instruction is verified as of the entry's `recorded_at`, which the witness holds.
+- A **pending** `consume` (`pending_anchor`) is local bytes. Anyone who can write the ledger folder can put one there, with any `recorded_at`, so it proves neither that the checks ran nor when. It is completed only after the whole proof runs again **now**: the instruction verified now (expiry included), the receipt proved again, and the signed head and reservation checked against the **witnessed** chain before the pending entry. The pending bytes must equal exactly what that proof appends, and their `recorded_at` must lie between the instruction's `signed_at` (and the reservation's time) and now, before `valid_until` (`pending_consume_time_unproved`).
+- **Recovery limit:** after the instruction expires, a pending `consume` cannot be completed. It stays pending and blocks the ledger, which fails closed. A new instruction cannot replace it, because it names another digest. Slice 1 has no operation that discards an unanchored entry, so the owner must complete the retry within the instruction's validity (at most 24 hours).
+- A different instruction for a consumed reservation, anchored or pending, is refused (`already_consumed_by_another_instruction`).
 
 ### 2.3 What accounting never does
 
 - It never relabels authorization: the receipt stays `published_authorization_unknown` or `published_unauthorized`, and the ledger copies that label.
 - It never clears a latch or a STOP: RESUME still refuses on the receipt (`unresolved:<classification>`), whatever the ledger says.
-- It never authorizes publication on its own: closing the reservation only lifts `ledger_reservation_open`. Every other gate still applies, including the latch, STOP, policy and limits.
+- It never authorizes publication on its own, in any workspace (review fix P1-2). The latch is workspace-scoped, but the ledger is shared. The open withheld reservation used to halt every workspace of the ledger (`ledger_reservation_open`). A `consume` closes it, so the ledger now carries the halt itself: while it holds any `consume`, no release from any workspace is reserved (`ledger:ledger_withheld_unresolved:<release>`) or authorized (`ledger_withheld_unresolved:<release>` in the budget check). This keeps architecture §9.3a: unknown authorization halts every subsequent release until a separate owner decision resolves it.
+- **Open owner decision:** that resolving record (acknowledge, or withdraw forward-only) is not designed. Until it is, a ledger that holds a `consume` stays halted. Lifting the halt is that decision's to make. Neither accounting nor RESUME lifts it. Slice 2's genesis must carry the halted releases over with the closed ones.
 
 ## 3. Migration and replay semantics
 
@@ -71,7 +76,8 @@ It runs under the workspace lock, then the ledger lock, then the witness (a leaf
 - **Genesis (v2, successor, sequence 1):** names the predecessor's id, its head (the seal's digest) and its limits digest. It carries over, exactly:
   - the open reservations, as their entries' digests and fields;
   - per-day `committed` and `consumed` totals;
-  - the set of closed releases, which can never be reserved again.
+  - the set of closed releases, which can never be reserved again;
+  - the consumed (withheld) releases, which keep the successor halted (`ledger_withheld_unresolved`).
 
   It binds the new limits.
 - **Authority:** the new owner-signed limits, verified now, whose digest differs from the predecessor's. The seal and the genesis spend nothing, and the carry-over preserves every count, so no further instruction is needed. An open reservation keeps counting against its day in the successor, and it settles, cancels or is consumed there.

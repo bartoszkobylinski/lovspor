@@ -37,6 +37,13 @@ workspace, is reserved (``ledger_reservation_open``) or authorized
 (``ledger_settlement_pending``). The rule reads the witnessed ledger alone,
 under the ledger lock, so two workspaces cannot both pass it.
 
+**A consumed withheld publication halts the ledger (M14).** A ``consume``
+closes the reservation's budget but not the unknown or unauthorized
+authorization behind it, which halts every subsequent release (architecture
+§9.3a). The latch that records it is one workspace's, so the ledger carries the
+halt for all of them: no release is reserved or authorized while it holds a
+``consume`` (``ledger_withheld_unresolved``). Nothing lifts it yet.
+
 **Settlement.** :func:`settle` accounts one remote publication once. The
 workspace's whole receipt chain is read once and verified against the witness;
 what is settled is the chain's receipt with exactly the offered receipt's
@@ -278,6 +285,14 @@ def _existing(held: tuple[bytes, ...], operation: AnyOperation) -> AnyEntry:
     return found[-1]
 
 
+def _may_reserve(held: tuple[bytes, ...], release_id: str | None) -> None:
+    """Refuse a reservation while another is open or a withheld publication is unresolved."""
+    if others := outstanding(held, release_id):
+        raise _refused(f"ledger:ledger_reservation_open:{others[0]}")
+    if halted := withheld_unresolved(held):
+        raise _refused(f"ledger:ledger_withheld_unresolved:{halted[0]}")
+
+
 def _record(
     ledger: BudgetLedger,
     operation: AnyOperation,
@@ -294,8 +309,8 @@ def _record(
         return LedgerOutcome("completed", entry, anchor_pending(found, authority))
     if verdict.status != "verified":
         raise _refused(f"anchor:budget_ledger:{verdict.status}")
-    if operation.operation == "reserve" and (others := outstanding(held, operation.release_id)):
-        raise _refused(f"ledger:ledger_reservation_open:{others[0]}")
+    if operation.operation == "reserve":
+        _may_reserve(held, operation.release_id)
     if _settlement_conflict(held, operation):
         raise _refused("ledger:ledger_conflicting_settlement")
     planned = plan_entry(held, operation, limits)
@@ -537,6 +552,43 @@ def settle(request: "ExecutionRequest", receipt: "RecoveryReceipt", at: datetime
 # --- what authorization reads ------------------------------------------------------------
 
 
+def anchored_entries(
+    ledger: BudgetLedger, authority: AnchorAuthority, repository: str
+) -> tuple[tuple[bytes, ...], bytes | None] | str:
+    """The witnessed chain and the one entry past it (``pending_anchor``), or why neither.
+
+    ``authority`` is the ledger's own (:func:`ledger_authority`). A pending entry
+    is local bytes only: whoever can write the ledger folder can put one there,
+    so it is returned apart and proves nothing about what ran before it.
+    """
+    status = verify(query(ledger, repository), authority).status
+    if status not in ("verified", "pending_anchor"):
+        return f"budget_ledger:{status}"
+    held = entries(ledger)
+    return (held, None) if status == "verified" else (held[:-1], held[-1])
+
+
+def withheld_unresolved(held: tuple[bytes, ...]) -> tuple[str, ...]:
+    """Releases the ledger consumed as withheld (M14): each halts the whole ledger.
+
+    A ``consume`` closes a reservation's budget, never the question it stands
+    for: a publication whose authorization is unknown or unauthorized, which
+    halts every subsequent release until a separate owner decision resolves it
+    (architecture §9.3a). The latch that records the halt lives in one
+    workspace, the ledger is shared, so the halt is read from the witnessed
+    ledger as :func:`outstanding` is. No record lifts it in slice 1.
+    """
+    return tuple(
+        sorted(
+            {
+                entry.release_id
+                for raw in held
+                if (entry := _parsed(raw)) is not None and entry.operation == "consume"
+            }
+        )
+    )
+
+
 def anchor_reasons(
     ledger: BudgetLedger | None, authority: AnchorAuthority | None, repository: str
 ) -> tuple[str, ...]:
@@ -581,6 +633,7 @@ def reservation_reasons(request: "ExecutionRequest", now: datetime) -> tuple[str
     if reservation_batch(held, release) != transaction.content.batch_id:
         reasons.append("reservation_not_this_batch")
     reasons += [f"reservation_open:{other}" for other in outstanding(held, release)]
+    reasons += [f"ledger_withheld_unresolved:{halt}" for halt in withheld_unresolved(held)]
     return tuple(reasons)
 
 
