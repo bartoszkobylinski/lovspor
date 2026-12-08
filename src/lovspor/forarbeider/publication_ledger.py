@@ -37,6 +37,13 @@ workspace, is reserved (``ledger_reservation_open``) or authorized
 (``ledger_settlement_pending``). The rule reads the witnessed ledger alone,
 under the ledger lock, so two workspaces cannot both pass it.
 
+**A consumed withheld publication halts the ledger (M14).** A ``consume``
+closes the reservation's budget but not the unknown or unauthorized
+authorization behind it, which halts every subsequent release (architecture
+§9.3a). The latch that records it is one workspace's, so the ledger carries the
+halt for all of them: no release is reserved or authorized while it holds a
+``consume`` (``ledger_withheld_unresolved``). Nothing lifts it yet.
+
 **Settlement.** :func:`settle` accounts one remote publication once. The
 workspace's whole receipt chain is read once and verified against the witness;
 what is settled is the chain's receipt with exactly the offered receipt's
@@ -64,7 +71,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 from pydantic import ValidationError
 
@@ -84,7 +91,13 @@ from lovspor.forarbeider.corpus_leaves import directory, read_leaf
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.release_contract_models import BudgetUsage, LimitsEvidence
 from lovspor.forarbeider.release_ledger import LedgerRequest, entry_bytes, plan_entry, verify_ledger
-from lovspor.forarbeider.release_ledger_models import LedgerEntry, LedgerOperation
+from lovspor.forarbeider.release_ledger_models import (
+    AnyEntry,
+    AnyOperation,
+    LedgerEntry,
+    LedgerOperation,
+    entry_from_json,
+)
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
 from lovspor.forarbeider.version_models import canonical_text
 
@@ -111,7 +124,7 @@ class BudgetLedger(NamedTuple):
 
 class LedgerOutcome(NamedTuple):
     status: Literal["appended", "completed", "already_applied"]
-    entry: LedgerEntry
+    entry: AnyEntry
     verdict: AnchorVerdict
 
 
@@ -223,14 +236,14 @@ def query(ledger: BudgetLedger, repository: str) -> AnchorQuery:
     return AnchorQuery("budget_ledger", repository, ledger.ledger_id, chain)
 
 
-def _parsed(raw: bytes) -> LedgerEntry | None:
+def _parsed(raw: bytes) -> AnyEntry | None:
     try:
-        return LedgerEntry.model_validate_json(raw)
+        return entry_from_json(raw)
     except (ValidationError, ValueError):
         return None
 
 
-def parsed(ledger: BudgetLedger) -> list[LedgerEntry]:
+def parsed(ledger: BudgetLedger) -> list[AnyEntry]:
     """The entries, parsed; an entry that does not parse is left out (the chain refuses it)."""
     return [entry for raw in entries(ledger) if (entry := _parsed(raw)) is not None]
 
@@ -238,13 +251,11 @@ def parsed(ledger: BudgetLedger) -> list[LedgerEntry]:
 # --- recording one operation -------------------------------------------------------------
 
 
-def _same(entry: LedgerEntry, operation: LedgerOperation) -> bool:
+def _same(entry: AnyEntry, operation: AnyOperation) -> bool:
     return all(getattr(entry, name) == getattr(operation, name) for name in _SAME)
 
 
-def _pending_is(
-    held: tuple[bytes, ...], operation: LedgerOperation, limits: LimitsEvidence
-) -> bool:
+def _pending_is(held: tuple[bytes, ...], operation: AnyOperation, limits: LimitsEvidence) -> bool:
     """Whether the one pending entry is exactly what ``operation`` appends on the anchored chain."""
     pending = _parsed(held[-1])
     if pending is None:
@@ -254,7 +265,7 @@ def _pending_is(
     return planned.entry is not None and entry_bytes(planned.entry) == held[-1]
 
 
-def _settlement_conflict(held: tuple[bytes, ...], operation: LedgerOperation) -> bool:
+def _settlement_conflict(held: tuple[bytes, ...], operation: AnyOperation) -> bool:
     if operation.operation != "commit":
         return False
     found = [e for raw in held if (e := _parsed(raw)) is not None and e.operation == "commit"]
@@ -265,18 +276,26 @@ def _settlement_conflict(held: tuple[bytes, ...], operation: LedgerOperation) ->
     )
 
 
-def _existing(held: tuple[bytes, ...], operation: LedgerOperation) -> LedgerEntry:
+def _existing(held: tuple[bytes, ...], operation: AnyOperation) -> AnyEntry:
     found = [e for raw in held if (e := _parsed(raw)) is not None and _same(e, operation)]
-    if operation.operation == "commit":
+    if operation.operation in ("commit", "consume"):
         found = [e for e in found if e.commit == operation.commit]
     if not found:
         raise _refused("ledger:entry_not_found")
     return found[-1]
 
 
+def _may_reserve(held: tuple[bytes, ...], release_id: str | None) -> None:
+    """Refuse a reservation while another is open or a withheld publication is unresolved."""
+    if others := outstanding(held, release_id):
+        raise _refused(f"ledger:ledger_reservation_open:{others[0]}")
+    if halted := withheld_unresolved(held):
+        raise _refused(f"ledger:ledger_withheld_unresolved:{halted[0]}")
+
+
 def _record(
     ledger: BudgetLedger,
-    operation: LedgerOperation,
+    operation: AnyOperation,
     limits: LimitsEvidence,
     anchoring: tuple[AnchorAuthority, str],
 ) -> LedgerOutcome:
@@ -286,12 +305,12 @@ def _record(
     verdict = verify(found, authority)
     held = entries(ledger) if not found.local.reasons else ()
     if verdict.status == "pending_anchor" and _pending_is(held, operation, limits):
-        entry = LedgerEntry.model_validate_json(held[-1])
+        entry = entry_from_json(held[-1])
         return LedgerOutcome("completed", entry, anchor_pending(found, authority))
     if verdict.status != "verified":
         raise _refused(f"anchor:budget_ledger:{verdict.status}")
-    if operation.operation == "reserve" and (others := outstanding(held, operation.release_id)):
-        raise _refused(f"ledger:ledger_reservation_open:{others[0]}")
+    if operation.operation == "reserve":
+        _may_reserve(held, operation.release_id)
     if _settlement_conflict(held, operation):
         raise _refused("ledger:ledger_conflicting_settlement")
     planned = plan_entry(held, operation, limits)
@@ -303,7 +322,7 @@ def _record(
 
 
 def _appended(
-    ledger: BudgetLedger, entry: LedgerEntry, count: int, anchoring: tuple[AnchorAuthority, str]
+    ledger: BudgetLedger, entry: AnyEntry, count: int, anchoring: tuple[AnchorAuthority, str]
 ) -> LedgerOutcome:
     """Write ``entry`` as the next file, prove it is the next record, then anchor it."""
     authority, repository = anchoring
@@ -317,7 +336,7 @@ def _appended(
 
 def record(
     ledger: BudgetLedger,
-    operation: LedgerOperation,
+    operation: AnyOperation,
     limits: LimitsEvidence,
     anchoring: tuple[AnchorAuthority, str],
 ) -> LedgerOutcome:
@@ -326,17 +345,20 @@ def record(
     ``anchoring`` is the witness and the repository the ledger is anchored for.
     A ``cancel`` is never recorded here (AR5d-3): only
     :func:`~lovspor.forarbeider.publication_cancel.cancel_reservation` cancels,
-    on the owner's instruction and proof that nothing was sent.
+    on the owner's instruction and proof that nothing was sent. Nor is a
+    ``consume`` (M14): only
+    :func:`~lovspor.forarbeider.publication_withheld.account_withheld` records
+    one, on the owner's instruction and the anchored receipt it names.
 
     Raises:
         ForarbeiderRefusedError: ``corpus_locked: ledger``; ``release_not_eligible``
             with ``anchor:budget_ledger:<status>``, ``ledger:<reasons>`` (a conflict,
             a cap, unverified limits, ``ledger_conflicting_settlement``) or
-            ``record_not_appended``; ``ledger:cancel_needs_owner_instruction``;
-            the witness's refusals.
+            ``record_not_appended``; ``ledger:cancel_needs_owner_instruction``,
+            ``ledger:consume_needs_owner_instruction``; the witness's refusals.
     """
-    if operation.operation == "cancel":
-        raise _refused("ledger:cancel_needs_owner_instruction")
+    if operation.operation in ("cancel", "consume"):
+        raise _refused(f"ledger:{operation.operation}_needs_owner_instruction")
     authority = ledger_authority(ledger, anchoring[0])
     with ledger_lock(ledger):
         return _record(ledger, operation, limits, (authority, anchoring[1]))
@@ -431,11 +453,19 @@ def _proved(request: "ExecutionRequest", receipt: "RecoveryReceipt") -> "Recover
     The chain's receipt, never the caller's object, is what is settled; it must
     be the transaction's only published receipt.
     """
+    return proved_receipt(request, sha256(canonical_text(receipt).encode()).hexdigest())
+
+
+def proved_receipt(request: "ExecutionRequest", receipt_sha256: str) -> "RecoveryReceipt | str":
+    """The anchored chain's receipt whose bytes have this digest, bound to the transaction.
+
+    It must be the transaction's only published receipt, on its manifest, path,
+    base, parent and pipeline commit; otherwise the reasons, comma-joined.
+    """
     chain = anchored_receipts(request)
     if isinstance(chain, str):
         return chain
-    wanted = canonical_text(receipt).encode()
-    found = [held for held, raw in chain if raw == wanted]
+    found = [held for held, raw in chain if sha256(raw).hexdigest() == receipt_sha256]
     if len(found) != 1:
         return "receipt_not_in_anchored_chain"
     proved = found[0]
@@ -451,7 +481,7 @@ def _reservation(held: tuple[bytes, ...], release_id: str) -> LedgerEntry | None
     found = [
         e
         for raw in held
-        if (e := _parsed(raw)) is not None
+        if isinstance(e := _parsed(raw), LedgerEntry)
         and (e.operation, e.release_id) == ("reserve", release_id)
     ]
     return found[0] if len(found) == 1 else None
@@ -494,7 +524,8 @@ def _settle(request: "ExecutionRequest", receipt: "RecoveryReceipt", at: datetim
     status: Literal["settled", "already_settled"] = (
         "already_settled" if done.status == "already_applied" else "settled"
     )
-    return Settlement(status, (), done.entry)
+    # A commit operation plans only a v1 entry.
+    return Settlement(status, (), cast("LedgerEntry", done.entry))
 
 
 def settle(request: "ExecutionRequest", receipt: "RecoveryReceipt", at: datetime) -> Settlement:
@@ -519,6 +550,43 @@ def settle(request: "ExecutionRequest", receipt: "RecoveryReceipt", at: datetime
 
 
 # --- what authorization reads ------------------------------------------------------------
+
+
+def anchored_entries(
+    ledger: BudgetLedger, authority: AnchorAuthority, repository: str
+) -> tuple[tuple[bytes, ...], bytes | None] | str:
+    """The witnessed chain and the one entry past it (``pending_anchor``), or why neither.
+
+    ``authority`` is the ledger's own (:func:`ledger_authority`). A pending entry
+    is local bytes only: whoever can write the ledger folder can put one there,
+    so it is returned apart and proves nothing about what ran before it.
+    """
+    status = verify(query(ledger, repository), authority).status
+    if status not in ("verified", "pending_anchor"):
+        return f"budget_ledger:{status}"
+    held = entries(ledger)
+    return (held, None) if status == "verified" else (held[:-1], held[-1])
+
+
+def withheld_unresolved(held: tuple[bytes, ...]) -> tuple[str, ...]:
+    """Releases the ledger consumed as withheld (M14): each halts the whole ledger.
+
+    A ``consume`` closes a reservation's budget, never the question it stands
+    for: a publication whose authorization is unknown or unauthorized, which
+    halts every subsequent release until a separate owner decision resolves it
+    (architecture §9.3a). The latch that records the halt lives in one
+    workspace, the ledger is shared, so the halt is read from the witnessed
+    ledger as :func:`outstanding` is. No record lifts it in slice 1.
+    """
+    return tuple(
+        sorted(
+            {
+                entry.release_id
+                for raw in held
+                if (entry := _parsed(raw)) is not None and entry.operation == "consume"
+            }
+        )
+    )
 
 
 def anchor_reasons(
@@ -565,6 +633,7 @@ def reservation_reasons(request: "ExecutionRequest", now: datetime) -> tuple[str
     if reservation_batch(held, release) != transaction.content.batch_id:
         reasons.append("reservation_not_this_batch")
     reasons += [f"reservation_open:{other}" for other in outstanding(held, release)]
+    reasons += [f"ledger_withheld_unresolved:{halt}" for halt in withheld_unresolved(held)]
     return tuple(reasons)
 
 
@@ -577,14 +646,17 @@ def reservation_batch(held: tuple[bytes, ...], release_id: str) -> str | None:
 def outstanding(held: tuple[bytes, ...], current: str | None) -> tuple[str, ...]:
     """Releases with an open reservation in this ledger, other than ``current``.
 
-    A reservation is open until the ledger settles (``commit``) or cancels it.
+    A reservation is open until the ledger settles (``commit``), cancels it or
+    (M14) consumes it on the owner's instruction.
     Whichever workspace made it, it may have been sent, so its outcome is
     unresolved for the whole ledger: nothing else reserves or spends until it
     is closed. The answer rests on the witnessed ledger alone, never on a
     workspace's own records.
     """
     parsed_entries = [e for raw in held if (e := _parsed(raw)) is not None]
-    closed = {e.release_id for e in parsed_entries if e.operation in ("commit", "cancel")}
+    closed = {
+        e.release_id for e in parsed_entries if e.operation in ("commit", "cancel", "consume")
+    }
     return tuple(
         sorted(
             {

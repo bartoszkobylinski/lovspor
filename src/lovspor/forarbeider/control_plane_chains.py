@@ -45,7 +45,7 @@ from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.quarantine_succession_models import QuarantineSuccession
 from lovspor.forarbeider.release_control_models import ReleaseControl
-from lovspor.forarbeider.release_ledger_models import LedgerEntry
+from lovspor.forarbeider.release_ledger_models import entry_from_json
 from lovspor.forarbeider.release_quarantine_models import QuarantineLedger
 from lovspor.forarbeider.version_models import canonical_text
 
@@ -123,12 +123,15 @@ def _linked(index: int, previous: str | None, sequence: int, link: str | None) -
 
 
 def ledger_chain(entries: tuple[bytes, ...], ledger_id: str) -> LocalChain:
-    """The AR1b budget ledger: canonical entries, one ledger, each naming the one before."""
+    """The AR1b budget ledger: canonical entries, one ledger, each naming the one before.
+
+    v1 and v2 entries (M14) alike: each is parsed by its own ``schema_version``.
+    """
     previous: str | None = None
     for index, raw in enumerate(entries):
         try:
-            entry = LedgerEntry.model_validate_json(raw)
-        except ValidationError:
+            entry = entry_from_json(raw)
+        except ValueError:
             return _invalid("ledger_entry_unreadable")
         if not _canonical(entry, raw) or entry.ledger_id != ledger_id:
             return _invalid("ledger_entry_not_canonical_or_foreign")
