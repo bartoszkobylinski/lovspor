@@ -1225,18 +1225,31 @@ Owner decisions left open:
   - ledger succession under new limits: a new ledger whose first entry names the predecessor's head and carries its open reservations over;
   - (no longer needed: the review fix anchors every reserved transaction's attempts on the ledger's witness, which makes every begun send of a shared ledger visible wherever it is cancelled.)
 
-**M14 status (ledger v2), slice 1 of 2.** Owner decision 4 approved the bounded proposal above. Slice 1 implements `consume` and `account_withheld`. Simulation only; production stays denied. The schema, the replay and migration semantics, the witness-facing contract and the interface M9 needs are in [`forarbeider-ledger-v2.md`](forarbeider-ledger-v2.md).
+**M14 status (ledger v2), slices 1 and 2.** Owner decision 4 approved the bounded proposal above. Slice 1 (merged, #1216) implements `consume` and `account_withheld`; slice 2 (in review) implements ledger succession. Simulation only; production stays denied. The schema, the replay and migration semantics, the witness-facing contract and the interface M9 needs are in [`forarbeider-ledger-v2.md`](forarbeider-ledger-v2.md).
 - **v1 history is preserved.** v1 entries keep `schema_version: 1` and their exact bytes. A v2 entry (`ConsumeEntry`) fixes its own operation, and a ledger may mix the two schemas. The witness still anchors the `budget_ledger` family as opaque digests.
 - **`consume`** names the receipt's digest, its classification as recorded (`published_authorization_unknown` or `published_unauthorized`), the commit, the owner instruction's digest and the basis `owner_exception`. It closes only an open reservation, at exactly the reserved amounts. `verify_ledger` reports it as `consumed`, apart from `committed`, and every budget sum still counts it: the planner and `release_gates`. Duplicate consumptions, settlement after consumption, consumption after settlement and reservation after consumption are refused.
 - **`publication_withheld.account_withheld`** is the only writer: `record` refuses a `consume`. It verifies the owner-signed `WithheldAccounting` under the workspace and ledger locks and binds it to the repository, ledger, transaction, batch, path, base and identity scope. It proves that the signed receipt is the anchored chain's bound, sole published receipt, with the signed classification and commit, and that the signed reservation and ledger head are current. A crash is completed only by the same instruction, which must still be valid. A pending entry proves nothing: the whole proof runs again, against the witnessed chain before the entry. After expiry the entry stays pending and the ledger fails closed.
 - **A consumed withheld publication halts the whole ledger** (`ledger_withheld_unresolved`): no release from any workspace is reserved or authorized. The latch is workspace-scoped and the ledger is shared, so this keeps §9.3a. The resolving owner decision (acknowledge, or withdraw forward-only) is not designed yet and is the only thing that may lift the halt.
 - **The four facts stay apart.** The receipt and its classification are untouched. The latch stays set and RESUME refuses exactly as before. Nothing is authorized.
-- **Remaining (slice 2):** ledger succession under new signed limits, with open reservations carried over, lineage verification, and the crash matrix. Integrity failures stay withheld (not in the bounded proposal).
+- **Slice 2: succession under new owner-signed limits** (`publication_succession.succeed`, the only writer):
+  - **Seal.** A terminal v2 `seal` in the predecessor names the one successor and the new limits' digest and binds the chain's own limits. After it the predecessor plans nothing and is never verified evidence (`ledger_sealed`), even under its old limits, so it never authorizes spending again.
+  - **Genesis.** The successor's first entry carries exactly what the predecessor's books hold:
+    - open reservations as their original v1 entries, so the digests owner instructions sign are unchanged;
+    - per-day `committed` and `consumed` usage;
+    - closed releases;
+    - unresolved withheld releases, which keep the successor halted (`ledger_withheld_unresolved`).
+
+    Lower new limits are therefore judged against the carried usage. A carried reservation settles, is cancelled or is consumed in the successor.
+  - **Lineage** (`publication_lineage`). Every reader of a successor recomputes its genesis from the predecessor, verified on its witness, recursively. A fork, a tampered genesis, an unsealed predecessor, and a rolled-back or substituted predecessor are refused.
+  - **Crashes.** Every crash boundary between seal, successor scope and genesis leaves a state the witness names, spends nowhere and is completed only by the same succession, to the same bytes. While the successor is anchored but empty, it takes no first entry but its genesis.
+  - **STOP.** The successor is read on the predecessor's witness, where the owner's control history lives, so a STOP binds it.
+  - **Unchanged:** the witness contract and the M9 interface. No acknowledge, resolution, withdrawal or RESUME change is made.
+- **Remaining:** integrity failures stay withheld (not in the bounded proposal). The owner decision that resolves a withheld release is open. A pending entry stranded by an expired instruction blocks its ledger, succession included. Ledger identity stays runner configuration. Details: [`forarbeider-ledger-v2.md`](forarbeider-ledger-v2.md) §7.
 
 Limitations and remaining blockers:
 - **Closed by the review fix: a sender on another witness.** Before it, AR5c let a workspace anchor a reserved transaction's attempts on its own witness, so a cancellation on the ledger's witness could not see that sender's `prepared_to_send` (reproduced red: an in-flight send from such a workspace was cancelled). The attempts now live on the ledger's witness; the earlier mitigation (`cancel:ledger_witness_not_workspace_witness`, an owner confirmation of the topology) is removed. Residual: a sender that bypasses `execute` altogether and talks to the remote directly is outside every AR5 control; its publication after a cancellation is never settled and sets the latch (tested).
 - **Trusted, not proved:** the witness. One that drops or forks a family's anchors (AR5a: whoever holds the offline store can roll it back) could hide a `prepared_to_send`; a production witness is AR7.
-- Withheld settlements, revoked limits and ledger succession stay blocked until the owner decides on the v2 design.
+- Withheld settlements, revoked limits and ledger succession stayed blocked until the owner decided on the v2 design (owner decision 4; implemented as M14, see its status above).
 - The decision record lives in the canceller's workspace. The ledger's `cancel` entry does not name the instruction (v1 schema).
 - Not in this PR: a global halt, owner cancellation of a sent reservation, quarantine successors, AR6 and AR7.
 
