@@ -70,12 +70,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
-from pydantic import ValidationError
-
-from lovspor.forarbeider import publication_anchors, publication_attempts, publication_receipts
+from lovspor.forarbeider import (
+    publication_anchors,
+    publication_attempts,
+    publication_lineage,
+    publication_receipts,
+)
+from lovspor.forarbeider import release_ledger_succession as succession
 from lovspor.forarbeider.control_plane_anchor import (
     AnchorAuthority,
     AnchorQuery,
@@ -85,10 +88,17 @@ from lovspor.forarbeider.control_plane_anchor import (
     verify,
     workspace_scope,
 )
-from lovspor.forarbeider.control_plane_chains import LocalChain, ledger_chain
-from lovspor.forarbeider.control_plane_witness import AnchorWitness
-from lovspor.forarbeider.corpus_leaves import directory, read_leaf
+from lovspor.forarbeider.control_plane_chains import LocalChain
+from lovspor.forarbeider.corpus_leaves import directory
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.publication_ledger_store import (
+    BudgetLedger,
+    entries,
+    folder_of,
+    ledger_authority,
+    name_of,
+    query,
+)
 from lovspor.forarbeider.release_contract_models import BudgetUsage, LimitsEvidence
 from lovspor.forarbeider.release_ledger import LedgerRequest, entry_bytes, plan_entry, verify_ledger
 from lovspor.forarbeider.release_ledger_models import (
@@ -106,20 +116,10 @@ if TYPE_CHECKING:
     from lovspor.forarbeider.publication_models import PublicationTransaction
     from lovspor.forarbeider.publication_recovery_models import RecoveryReceipt
 
+__all__ = ["BudgetLedger", "entries", "ledger_authority", "query"]
+
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 _SAME = ("operation", "ledger_id", "day", "release_id", "batch_id", "amounts")
-
-
-class BudgetLedger(NamedTuple):
-    """One ledger: ``<root>/<ledger_id>/NNNNNN.json``, its lock ``<root>/<ledger_id>.lock``.
-
-    ``witness`` anchors the ledger for every workspace that shares it; ``None``
-    is the witness of the request at hand (a ledger only one workspace uses).
-    """
-
-    root: Path
-    ledger_id: str
-    witness: AnchorWitness | None = None
 
 
 class LedgerOutcome(NamedTuple):
@@ -145,39 +145,12 @@ def _tree(detail: str) -> ForarbeiderRefusedError:
 # --- storage -----------------------------------------------------------------------------
 
 
-def _folder(ledger: BudgetLedger) -> Path:
-    return ledger.root / ledger.ledger_id
-
-
-def _name(sequence: int) -> str:
-    return f"{sequence:06d}.json"
-
-
-def entries(ledger: BudgetLedger) -> tuple[bytes, ...]:
-    """The ledger's entries as stored, oldest first; no folder is no entry.
-
-    Raises:
-        ForarbeiderRefusedError: ``corpus_tree_mismatch: ledger`` for a gap, a
-            stray name or a folder that is not one; ``unsafe_output_path``.
-    """
-    folder = _folder(ledger)
-    if not os.path.lexists(folder):
-        return ()
-    if folder.is_symlink() or not folder.is_dir():
-        raise _tree("ledger")
-    names = sorted(item.name for item in folder.iterdir())
-    if names != [_name(n) for n in range(1, len(names) + 1)]:
-        raise _tree("ledger")
-    with directory(folder, "ledger") as parent:
-        return tuple(read_leaf(parent, name, "ledger") for name in names)
-
-
 def append_entry(ledger: BudgetLedger, raw: bytes) -> None:
     """Create the next entry file once; an existing name is a refusal, never overwritten."""
-    folder = _folder(ledger)
+    folder = folder_of(ledger)
     if not os.path.lexists(folder):
         folder.mkdir(mode=0o700)
-    name = _name(len(entries(ledger)) + 1)
+    name = name_of(len(entries(ledger)) + 1)
     with directory(folder, "ledger") as parent:
         try:
             descriptor = os.open(name, _CREATE, 0o600, dir_fd=parent)
@@ -203,12 +176,6 @@ def ledger_lock(ledger: BudgetLedger) -> Iterator[None]:
         yield
 
 
-def ledger_authority(ledger: BudgetLedger, authority: AnchorAuthority) -> AnchorAuthority:
-    """The authority that verifies the ledger: its own witness when it names one."""
-    witness = authority.witness if ledger.witness is None else ledger.witness
-    return authority._replace(witness=witness, workspace=ledger.root)
-
-
 def initialize_ledger(
     ledger: BudgetLedger, authority: AnchorAuthority, repository: str
 ) -> AnchorVerdict:
@@ -226,21 +193,32 @@ def initialize_ledger(
         return initialize(query(ledger, repository), ledger_authority(ledger, authority))
 
 
-def query(ledger: BudgetLedger, repository: str) -> AnchorQuery:
-    """The ledger as the witness anchors it; an unreadable folder is an invalid chain."""
-    try:
-        chain = ledger_chain(entries(ledger), ledger.ledger_id)
-    except (ForarbeiderRefusedError, OSError) as error:
-        detail = getattr(error, "detail", type(error).__name__)
-        chain = LocalChain((), None, (f"ledger_unreadable:{detail}",))
-    return AnchorQuery("budget_ledger", repository, ledger.ledger_id, chain)
-
-
 def _parsed(raw: bytes) -> AnyEntry | None:
-    try:
-        return entry_from_json(raw)
-    except (ValidationError, ValueError):
-        return None
+    return succession.parsed(raw)
+
+
+def _found(held: tuple[bytes, ...]) -> list[AnyEntry]:
+    return [e for raw in held if (e := _parsed(raw)) is not None]
+
+
+def checked(
+    ledger: BudgetLedger, authority: AnchorAuthority, repository: str
+) -> tuple[AnchorQuery, AnchorVerdict, str]:
+    """The ledger against its witness and (M14 slice 2) its lineage: the status to act on.
+
+    ``authority`` is the ledger's own (:func:`ledger_authority`). A successor's
+    unproved lineage replaces a readable status with ``ledger_lineage_<why>``;
+    an empty ledger that a sealed one names is ``succession_incomplete:<id>``,
+    so nothing but its genesis may become its first entry.
+    """
+    found = query(ledger, repository)
+    verdict = verify(found, authority)
+    if verdict.status not in ("verified", "pending_anchor"):
+        return found, verdict, verdict.status
+    why = publication_lineage.lineage(ledger, authority, repository)
+    if why is None and not found.local.digests:
+        why = publication_lineage.awaiting_genesis(ledger)
+    return found, verdict, why or verdict.status
 
 
 def parsed(ledger: BudgetLedger) -> list[AnyEntry]:
@@ -251,8 +229,8 @@ def parsed(ledger: BudgetLedger) -> list[AnyEntry]:
 # --- recording one operation -------------------------------------------------------------
 
 
-def _same(entry: AnyEntry, operation: AnyOperation) -> bool:
-    return all(getattr(entry, name) == getattr(operation, name) for name in _SAME)
+def _same(entry: AnyEntry, operation: AnyOperation, names: tuple[str, ...] = _SAME) -> bool:
+    return all(getattr(entry, name, None) == getattr(operation, name) for name in names)
 
 
 def _pending_is(held: tuple[bytes, ...], operation: AnyOperation, limits: LimitsEvidence) -> bool:
@@ -277,9 +255,14 @@ def _settlement_conflict(held: tuple[bytes, ...], operation: AnyOperation) -> bo
 
 
 def _existing(held: tuple[bytes, ...], operation: AnyOperation) -> AnyEntry:
-    found = [e for raw in held if (e := _parsed(raw)) is not None and _same(e, operation)]
+    """The entry an exact retry finds; a reservation a genesis carries keeps its own ledger id."""
+    chain = _found(held)
+    found: list[AnyEntry] = [e for e in chain if _same(e, operation)]
+    genesis = succession.genesis_in(chain)
+    if genesis is not None and operation.operation == "reserve":
+        found += [e for e in genesis.reservations if _same(e, operation, _SAME[2:])]
     if operation.operation in ("commit", "consume"):
-        found = [e for e in found if e.commit == operation.commit]
+        found = [e for e in found if getattr(e, "commit", None) == operation.commit]
     if not found:
         raise _refused("ledger:entry_not_found")
     return found[-1]
@@ -301,14 +284,13 @@ def _record(
 ) -> LedgerOutcome:
     """:func:`record` under the ledger lock its caller holds."""
     authority, repository = anchoring
-    found = query(ledger, repository)
-    verdict = verify(found, authority)
+    found, verdict, status = checked(ledger, authority, repository)
     held = entries(ledger) if not found.local.reasons else ()
-    if verdict.status == "pending_anchor" and _pending_is(held, operation, limits):
+    if status == "pending_anchor" and _pending_is(held, operation, limits):
         entry = entry_from_json(held[-1])
         return LedgerOutcome("completed", entry, anchor_pending(found, authority))
-    if verdict.status != "verified":
-        raise _refused(f"anchor:budget_ledger:{verdict.status}")
+    if status != "verified":
+        raise _refused(f"anchor:budget_ledger:{status}")
     if operation.operation == "reserve":
         _may_reserve(held, operation.release_id)
     if _settlement_conflict(held, operation):
@@ -478,13 +460,13 @@ def proved_receipt(request: "ExecutionRequest", receipt_sha256: str) -> "Recover
 
 
 def _reservation(held: tuple[bytes, ...], release_id: str) -> LedgerEntry | None:
-    found = [
-        e
-        for raw in held
-        if isinstance(e := _parsed(raw), LedgerEntry)
-        and (e.operation, e.release_id) == ("reserve", release_id)
-    ]
-    return found[0] if len(found) == 1 else None
+    """The release's single reservation, in this chain or carried by its genesis.
+
+    A carried one is returned under this chain's ledger id: it is closed here.
+    """
+    found = _found(held)
+    slot = succession.reservation_entry(found, release_id)
+    return slot if slot is None else slot.model_copy(update={"ledger_id": found[0].ledger_id})
 
 
 def _commit(
@@ -576,17 +558,10 @@ def withheld_unresolved(held: tuple[bytes, ...]) -> tuple[str, ...]:
     halts every subsequent release until a separate owner decision resolves it
     (architecture §9.3a). The latch that records the halt lives in one
     workspace, the ledger is shared, so the halt is read from the witnessed
-    ledger as :func:`outstanding` is. No record lifts it in slice 1.
+    ledger as :func:`outstanding` is. No record lifts it yet; a successor's
+    genesis carries every unresolved one over, unchanged (M14 slice 2).
     """
-    return tuple(
-        sorted(
-            {
-                entry.release_id
-                for raw in held
-                if (entry := _parsed(raw)) is not None and entry.operation == "consume"
-            }
-        )
-    )
+    return succession.withheld_releases(_found(held))
 
 
 def anchor_reasons(
@@ -597,7 +572,7 @@ def anchor_reasons(
         return ("ledger_store_missing",)
     if authority is None:
         return ("anchor_authority_missing",)
-    status = verify(query(ledger, repository), ledger_authority(ledger, authority)).status
+    status = checked(ledger, ledger_authority(ledger, authority), repository)[2]
     return () if status == "verified" else (f"budget_ledger:{status}",)
 
 
@@ -651,20 +626,10 @@ def outstanding(held: tuple[bytes, ...], current: str | None) -> tuple[str, ...]
     Whichever workspace made it, it may have been sent, so its outcome is
     unresolved for the whole ledger: nothing else reserves or spends until it
     is closed. The answer rests on the witnessed ledger alone, never on a
-    workspace's own records.
+    workspace's own records. A reservation a successor's genesis carries is
+    open there exactly as it was in the predecessor (M14 slice 2).
     """
-    parsed_entries = [e for raw in held if (e := _parsed(raw)) is not None]
-    closed = {
-        e.release_id for e in parsed_entries if e.operation in ("commit", "cancel", "consume")
-    }
-    return tuple(
-        sorted(
-            {
-                e.release_id
-                for e in parsed_entries
-                if e.operation == "reserve"
-                and e.release_id is not None
-                and e.release_id not in closed | {current}
-            }
-        )
-    )
+    found = _found(held)
+    closed = succession.closed_releases(found) | {current}
+    reserved = {e.release_id for e in succession.reservations(found) if e.release_id}
+    return tuple(sorted(reserved - closed))

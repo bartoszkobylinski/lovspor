@@ -15,7 +15,16 @@ A ``LedgerEntry`` is one immutable, hash-linked accounting record:
   whose authorization was not proved, on the owner's ``account_withheld``
   instruction, at exactly the reserved amounts. It names the receipt, the
   receipt's classification as recorded and the instruction, with the basis
-  ``owner_exception``, so the ledger alone tells it apart from a settlement.
+  ``owner_exception``, so the ledger alone tells it apart from a settlement;
+- ``seal`` (schema v2, M14 slice 2): the terminal entry of a ledger whose
+  limits are replaced. It names the one successor ledger and the digest of the
+  successor's limits, binds the chain's own limits and spends nothing; after
+  it the ledger records nothing more;
+- ``genesis`` (schema v2, M14 slice 2): the first entry of that successor. It
+  names the predecessor, its head (the seal) and its limits, and carries over
+  exactly what the predecessor's books hold: the open reservations as their
+  original entries, every day's committed and consumed usage, every closed
+  release and every withheld release still unresolved.
 
 v1 entries keep ``schema_version: 1`` and exactly their four operations; a v2
 entry fixes its own operation. Neither can carry the other's, and a v1 entry's
@@ -36,7 +45,7 @@ gates never pass it until AR5 provides :data:`AR5_LEDGER_REQUIREMENTS`.
 
 import json
 from datetime import date
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -52,11 +61,16 @@ __all__ = [
     "AR5_LEDGER_REQUIREMENTS",
     "AnyEntry",
     "AnyOperation",
+    "ClosedRelease",
     "ConsumeEntry",
     "ConsumeOperation",
+    "DayUsage",
+    "GenesisEntry",
     "LedgerEntry",
     "LedgerOperation",
     "LedgerPlan",
+    "SealEntry",
+    "SealOperation",
     "entry_from_data",
     "entry_from_json",
 ]
@@ -155,8 +169,115 @@ class ConsumeEntry(ConsumeOperation):
         return self
 
 
+class SealOperation(Frozen):
+    """M14 slice 2: close a ledger for good, naming its one successor; not yet an entry."""
+
+    operation: Literal["seal"] = "seal"
+    ledger_id: str = _Id
+    day: date
+    recorded_at: Instant
+    successor_ledger_id: str = _Id
+    successor_limits_sha256: Digest
+
+    @model_validator(mode="after")
+    def _named(self) -> Self:
+        if self.recorded_at.date() < self.day:
+            raise ValueError("an operation is not recorded before its day")
+        if self.successor_ledger_id == self.ledger_id:
+            raise ValueError("a ledger is not its own successor")
+        return self
+
+
+class SealEntry(SealOperation):
+    """The terminal v2 entry of a ledger; it never opens one, so it always has a predecessor."""
+
+    schema_version: Literal[2] = 2
+    record_type: Literal["forarbeider_budget_ledger_entry"] = "forarbeider_budget_ledger_entry"
+    sequence: int = Field(ge=2)
+    previous_sha256: Digest
+    limits_sha256: Digest
+
+    @model_validator(mode="after")
+    def _replaced(self) -> Self:
+        if self.successor_limits_sha256 == self.limits_sha256:
+            raise ValueError("a seal replaces the limits: the successor's differ")
+        return self
+
+
+ClosedState = Literal["settled", "cancelled", "consumed"]
+
+
+class ClosedRelease(Frozen):
+    """A release the predecessor closed: it can never be reserved again."""
+
+    release_id: Digest
+    state: ClosedState
+
+
+class DayUsage(Frozen):
+    """One day's settled and consumed usage, as the predecessor's books hold it."""
+
+    day: date
+    committed: BudgetUsage
+    consumed: BudgetUsage
+
+
+class GenesisEntry(Frozen):
+    """The first v2 entry of a successor ledger: its predecessor's books, carried over exactly."""
+
+    schema_version: Literal[2] = 2
+    record_type: Literal["forarbeider_budget_ledger_entry"] = "forarbeider_budget_ledger_entry"
+    operation: Literal["genesis"] = "genesis"
+    ledger_id: str = _Id
+    day: date
+    recorded_at: Instant
+    sequence: Literal[1] = 1
+    previous_sha256: None = None
+    limits_sha256: Digest
+    predecessor_ledger_id: str = _Id
+    predecessor_head_sha256: Digest
+    predecessor_limits_sha256: Digest
+    reservations: tuple[LedgerEntry, ...]
+    usage: tuple[DayUsage, ...]
+    closed: tuple[ClosedRelease, ...]
+    withheld_unresolved: tuple[Digest, ...]
+
+    @model_validator(mode="after")
+    def _carried(self) -> Self:
+        if self.recorded_at.date() < self.day:
+            raise ValueError("an operation is not recorded before its day")
+        if self.predecessor_ledger_id == self.ledger_id:
+            raise ValueError("a ledger is not its own predecessor")
+        if self.predecessor_limits_sha256 == self.limits_sha256:
+            raise ValueError("a successor binds other limits than its predecessor")
+        reserved = [entry.release_id for entry in self.reservations]
+        if any(entry.operation != "reserve" for entry in self.reservations):
+            raise ValueError("only reservations are carried open")
+        closed = [item.release_id for item in self.closed]
+        consumed = {item.release_id for item in self.closed if item.state == "consumed"}
+        _ordered(reserved, "reservations")
+        _ordered(closed, "closed releases")
+        _ordered([item.day for item in self.usage], "usage days")
+        _ordered(list(self.withheld_unresolved), "withheld releases")
+        if set(reserved) & set(closed):
+            raise ValueError("a release is carried either open or closed")
+        if not set(self.withheld_unresolved) <= consumed:
+            raise ValueError("an unresolved withheld release is a consumed one")
+        return self
+
+
+def _ordered(items: list[Any], what: str) -> None:
+    if items != sorted(set(items)):
+        raise ValueError(f"{what} are carried sorted and once each")
+
+
 AnyOperation = LedgerOperation | ConsumeOperation
-AnyEntry = LedgerEntry | ConsumeEntry
+AnyEntry = LedgerEntry | ConsumeEntry | SealEntry | GenesisEntry
+_V2: dict[str, type[ConsumeEntry | SealEntry | GenesisEntry]] = {
+    "consume": ConsumeEntry,
+    "seal": SealEntry,
+    "genesis": GenesisEntry,
+}
 
 
 def entry_from_json(raw: bytes) -> AnyEntry:
@@ -172,7 +293,8 @@ def entry_from_json(raw: bytes) -> AnyEntry:
 def entry_from_data(data: object) -> AnyEntry:
     """:func:`entry_from_json` over already loaded JSON."""
     if isinstance(data, dict) and data.get("schema_version") == 2:  # noqa: PLR2004
-        return ConsumeEntry.model_validate(data)
+        model = _V2.get(str(data.get("operation")), ConsumeEntry)
+        return model.model_validate(data)
     return LedgerEntry.model_validate(data)
 
 

@@ -52,6 +52,7 @@ from lovspor.forarbeider import (
     publication_ledger,
     publication_receipts,
 )
+from lovspor.forarbeider import release_ledger_succession as succession
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_attestation import (
     Expected,
@@ -345,13 +346,11 @@ def _record_published(request: ExecutionRequest, receipt: RecoveryReceipt, at: d
 
 def _reservation(request: ExecutionRequest) -> LedgerEntry | None:
     tid = request.inputs.transaction.transaction_id
-    reserved = [
-        entry
-        for raw in request.inputs.ledger
-        if (entry := _entry(raw)) is not None
-        and (entry.operation, entry.release_id) == ("reserve", tid)
-    ]
-    return reserved[0] if len(reserved) == 1 else None
+    found = [entry for raw in request.inputs.ledger if (entry := succession.parsed(raw))]
+    slot = succession.reservation_entry(found, tid)
+    # A reservation a genesis carried keeps its original ledger id; it settles in this one.
+    held = found[0].ledger_id if found else None
+    return None if slot is None or held is None else slot.model_copy(update={"ledger_id": held})
 
 
 def _ledger(request: ExecutionRequest, receipt: RecoveryReceipt) -> LedgerPlan:
@@ -372,13 +371,6 @@ def _ledger(request: ExecutionRequest, receipt: RecoveryReceipt) -> LedgerPlan:
     )
     limits = verify_limits(LimitsRequest(inputs.policy.policy, inputs.limits, at), request.root)
     return plan_entry(tuple(inputs.ledger), operation, limits)
-
-
-def _entry(raw: bytes) -> LedgerEntry | None:
-    try:
-        return LedgerEntry.model_validate_json(raw)
-    except ValueError:
-        return None
 
 
 # --- recovery ----------------------------------------------------------------------------------
