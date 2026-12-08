@@ -367,6 +367,15 @@ def test_a_nested_change_article_breaks_the_run_after_an_instruction() -> None:
     ]
 
 
+def test_a_nested_change_after_a_payload_does_not_join_the_outer_run() -> None:
+    inner = _change(WHERE_173, _p(INSTRUCTION_173), _p(NEW_173))
+    ops = _ops(_change(WHERE_1211, _p(INSTRUCTION_1211), _p(NEW_1211), inner))
+    assert [(op.instruction, op.address, _payload(op)) for op in ops] == [
+        (INSTRUCTION_1211, Address(section="§12-11", ledd=6, punktum=4), [NEW_1211]),
+        (INSTRUCTION_173, Address(section="§17-3", ledd=2, punktum=2), [NEW_173]),
+    ]
+
+
 BLANKS = [
     "",
     "   ",
