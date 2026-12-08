@@ -11,6 +11,7 @@ its own unsupported operation) and ``refusal`` names why. ``data-change-part`` c
 act, section, ledd and punktum the instruction and its intro state; it never supplies one.
 """
 
+import re
 from collections.abc import Callable
 
 from lovspor.legaltime import attribution
@@ -20,6 +21,17 @@ from lovspor.legaltime.text import ordinal, section_key_of, split_sentences
 Classify = Callable[[str], tuple[str, dict[str, str | None]]]  # ``instructions.classify``
 Grammar = tuple[Classify, Callable[[str], bool]]  # ``classify`` and ``_clause_like``, passed in
 _SPANS = ("l2", "p2")  # ``fjerde og femte``: two units; ``(2)`` and ``siste`` leave l1/p1 unset
+_WORD = re.compile(r"[^\W\d_]{2,}")  # two letters in a row: the least a new sentence holds
+_MARK = re.compile(r"\(?(?:[ivxlcdm]+|[a-zæøå]{1,2})[.)]?", re.I)  # ``III``, ``aa)``: a mark
+
+
+def _empty(text: str) -> bool:
+    """Nothing that can be a new sentence: no two-letter word, or a lettered mark alone.
+
+    ``12``, ``3.`` and ``(2)`` hold no word. Fail-closed on purpose: a one-word sentence spelled
+    only in roman letters is refused too. The node text is already collapsed and stripped.
+    """
+    return _WORD.search(text) is None or _MARK.fullmatch(text) is not None
 
 
 def _stated(instruction: str, grammar: Grammar) -> str | None:
@@ -60,7 +72,7 @@ def _instructs(text: str, classify: Classify) -> bool:
 
 def _text_refusal(text: str, grammar: Grammar) -> str | None:
     """Why the paragraph's text is not one new sentence; None when it is."""
-    if not any(char.isalnum() for char in text):  # ``split_sentences("")`` is [""]
+    if _empty(text):  # ``split_sentences("")`` is [""], so the count alone would take it
         return "empty payload"
     if _instructs(text, grammar[0]):
         return "the paragraph instructs"

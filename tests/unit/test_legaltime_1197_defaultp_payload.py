@@ -367,7 +367,20 @@ def test_a_nested_change_article_breaks_the_run_after_an_instruction() -> None:
     ]
 
 
-BLANKS = ["", "   ", "\u00a0", "\u2013"]  # empty, spaces, a no-break space, a lone dash
+BLANKS = [
+    "",
+    "   ",
+    "\u00a0",  # a no-break space
+    "\u2013",  # a lone dash
+    "12",  # a number alone
+    "3.",  # a list number
+    "I",  # a roman numeral
+    "a)",  # a list letter
+    "III",  # a roman numeral of several letters
+    "aa)",  # a doubled list letter
+    "(2)",  # a numbered-ledd mark
+    "12 a",  # a section number and its letter: one letter is no word
+]
 CLAUSE = "Endringen trer i kraft 1. juli 2024."
 
 
@@ -379,9 +392,15 @@ def test_a_paragraph_without_a_word_is_no_payload(blank: str) -> None:
 
 
 @pytest.mark.parametrize("blank", BLANKS)
-def test_a_blank_paragraph_never_edits_the_named_sentence(blank: str) -> None:
+def test_a_blank_paragraph_stays_an_act_level_problem(blank: str) -> None:
+    """Refused, the paragraph is its own unsupported op again: an act-level problem blocks proof.
+
+    The payload-less rewrite itself still edits the sentence (#1212); the problem is what keeps
+    that edit from ever being proven.
+    """
     state = _state(DATED, _change(WHERE_173, _p(INSTRUCTION_173), _p(blank)))
-    assert _ledd(state, "§17-3", 2) == " ".join(OLD_173) or state.act_level_problems
+    assert len(state.act_level_problems) == 1
+    assert "unsupported instruction" in state.act_level_problems[0]
 
 
 @pytest.mark.parametrize("blank", BLANKS)
