@@ -71,7 +71,7 @@ publication.
 
 from datetime import datetime
 from hashlib import sha256
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, cast
 
 from lovspor.forarbeider import (
     publication_anchors,
@@ -381,4 +381,5 @@ def _entered(held: _Held, record: AttemptRecord, now: datetime) -> CancellationO
     status: Literal["cancelled", "already_cancelled"] = (
         "already_cancelled" if done.status == "already_applied" else "cancelled"
     )
-    return CancellationOutcome(status, done.entry, record)
+    # A cancel operation plans only a v1 entry.
+    return CancellationOutcome(status, cast("LedgerEntry", done.entry), record)

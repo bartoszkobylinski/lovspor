@@ -480,7 +480,7 @@ class BudgetUsage(Frozen):
     commits: int = Field(ge=0)
 
 
-ReleaseState = Literal["none", "reserved", "settled", "cancelled"]
+ReleaseState = Literal["none", "reserved", "settled", "cancelled", "consumed"]
 
 
 class LedgerEvidence(_Evidence):
@@ -489,6 +489,8 @@ class LedgerEvidence(_Evidence):
     day: date | None = None
     limits_sha256: Digest | None = None
     committed: BudgetUsage | None = None
+    #: M14: usage closed by an owner exception (``consume``), never folded into ``committed``.
+    consumed: BudgetUsage | None = None
     reserved: BudgetUsage | None = None
     release_state: ReleaseState = "none"
     release_reserved: BudgetUsage | None = None
