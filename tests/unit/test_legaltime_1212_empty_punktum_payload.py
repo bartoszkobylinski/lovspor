@@ -4,7 +4,9 @@
 to pass the count check for a single punktum and replace the sentence with nothing, and an
 ``insert_punktum`` with no payload inserted an empty sentence. ADR-0020 D7 is fail-closed: a
 rewrite whose new text was not read leaves its target ``unresolved`` with a named problem,
-and the operation stays in the state's audit trail. Every text here is the synthetic fixture.
+and the operation stays in the state's audit trail. A payload with no letter or digit (only
+whitespace, invisible format characters or punctuation) is no text either. The target is
+located first, so a missing target keeps its own reason. Every text here is synthetic.
 """
 
 import pytest
@@ -12,14 +14,36 @@ import pytest
 from lovspor.legaltime import run
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.instructions import Address, OpKind
-from lovspor.legaltime.replay import ProvisionState, ReplayState
+from lovspor.legaltime.replay import ProvisionState, ReplayState, _supplied
+from lovspor.legaltime.text import split_sentences
 from lovspor.legaltime.verify import PROVEN, verify
 from tests.unit.test_legaltime_replay import ENACTED_TEXT, _event, _op, _run, load, texts
 
 NO_PAYLOAD = "no payload supplied"
 OP_ID = "x#I:0.0"
 LAST = "Loven gjelder fra den tid Kongen bestemmer."
-EMPTY_PAYLOADS = [(), ("",), ("   ",), ("", " \n\t ")]
+EMPTY_PAYLOADS = [
+    (),
+    ("",),
+    ("   ",),
+    ("", " \n\t "),
+    ("\u00a0",),  # no-break space
+    ("\u3000",),  # ideographic space
+    ("\u2028",),  # line separator
+    ("\u200b",),  # zero-width space
+    ("\ufeff",),  # byte-order mark
+    ("\u00ad",),  # soft hyphen
+    (".",),
+    ("\u2013 \u2013 \u2013",),  # Lovdata's omitted-text marker
+]
+TEXT_PAYLOADS = [
+    ("Første ny. Andre ny.",),
+    ("§ 3.",),
+    ("Dette gjelder også (jf. § 2).",),
+    ("2).",),
+    ("Ny.", "\u200b"),
+    ("A. (B) C.",),
+]
 PUNKTUM_KINDS: list[OpKind] = ["replace_punktum", "insert_punktum"]
 
 
@@ -53,6 +77,14 @@ def test_the_single_punktum_of_a_single_ledd_is_not_emptied(kind: OpKind) -> Non
     assert _section(state, "§3").problems == (f"{OP_ID}: {NO_PAYLOAD}",)
 
 
+@pytest.mark.parametrize("payload", EMPTY_PAYLOADS)
+def test_an_insertion_after_the_last_punktum_without_payload_edits_nothing(
+    payload: tuple[str, ...],
+) -> None:
+    op = _op("insert_punktum", Address(section="§1", ledd=2, punktum=3), payload)
+    _assert_untouched(_run([_event(op)]))
+
+
 def test_a_last_punktum_rewrite_without_payload_edits_nothing() -> None:
     op = _op("replace_punktum", Address(section="§1", ledd=1, last_punktum=True))
     _assert_untouched(_run([_event(op)]))
@@ -78,6 +110,38 @@ def test_a_supplied_sentence_is_still_inserted_after_the_last() -> None:
     assert texts(state, "§1") == [ENACTED_TEXT[0], f"{ENACTED_TEXT[1]} Tre."]
 
 
+def test_a_payload_of_several_sentences_still_replaces_as_many() -> None:
+    op = _op(
+        "replace_punktum", Address(section="§1", ledd=1, punktum=1, punktum_end=2), TEXT_PAYLOADS[0]
+    )
+    state = _run([_event(op)])
+    assert state.applied == (OP_ID,)
+    assert texts(state, "§1") == ["Første ny. Andre ny.", ENACTED_TEXT[1]]
+
+
+def test_a_payload_over_two_ledd_is_two_sentences() -> None:
+    address = Address(section="§1", ledd=1, punktum=1, punktum_end=2)
+    state = _run([_event(_op("replace_punktum", address, ("Første ny.", "Andre ny.")))])
+    assert state.applied == (OP_ID,)
+    assert texts(state, "§1") == ["Første ny. Andre ny.", ENACTED_TEXT[1]]
+
+
+@pytest.mark.parametrize("payload", TEXT_PAYLOADS)
+def test_a_payload_with_text_is_split_as_before(payload: tuple[str, ...]) -> None:
+    op = _op("replace_punktum", Address(section="§1", ledd=1, punktum=2), payload)
+    assert _supplied(op) == split_sentences(" ".join(payload))
+
+
+@pytest.mark.parametrize("payload", [("§ 3.",), ("Dette gjelder også (se § 2).",), ("2).",)])
+def test_a_sentence_of_digits_or_closing_brackets_is_still_applied(
+    payload: tuple[str, ...],
+) -> None:
+    op = _op("replace_punktum", Address(section="§1", ledd=1, punktum=2), payload)
+    state = _run([_event(op)])
+    assert state.applied == (OP_ID,)
+    assert texts(state, "§1")[0] == f"Loven gjelder prøving av fylkesmannen. {payload[0]}"
+
+
 def test_blank_ledd_around_a_sentence_leave_only_that_sentence() -> None:
     op = _op("replace_punktum", Address(section="§1", ledd=1, punktum=2), ("", "Ny.", " "))
     state = _run([_event(op)])
@@ -98,10 +162,28 @@ def test_a_wrong_target_with_a_payload_keeps_its_own_reason(address: Address, re
     assert texts(state, "§1") == ENACTED_TEXT
 
 
+@pytest.mark.parametrize("kind", PUNKTUM_KINDS)
+@pytest.mark.parametrize(
+    ("address", "reason"),
+    [
+        (Address(section="§1", ledd=5, punktum=1), "ledd 5 does not exist"),
+        (Address(section="§1", punktum=1), "punktum without ledd on a provision with several ledd"),
+        (Address(section="§2", punktum=1), "punktum operation on a ledd that carries a list"),
+    ],
+)
+def test_a_missing_target_reason_wins_over_the_missing_payload(
+    kind: OpKind, address: Address, reason: str
+) -> None:
+    state = _run([_event(_op(kind, address))])
+    assert state.unresolved == ((OP_ID, reason),)
+    assert texts(state, "§1") == ENACTED_TEXT
+
+
 def test_a_missing_section_without_payload_is_an_act_level_problem() -> None:
     state = _run([_event(_op("replace_punktum", Address(section="§9", punktum=1)))])
-    assert state.unresolved == ((OP_ID, NO_PAYLOAD),)
-    assert state.act_level_problems == (f"{OP_ID}: {NO_PAYLOAD}",)
+    reason = "target provision missing or repealed"
+    assert state.unresolved == ((OP_ID, reason),)
+    assert state.act_level_problems == (f"{OP_ID}: {reason}",)
 
 
 def test_the_unedited_section_is_unresolved_never_proven_or_differing() -> None:

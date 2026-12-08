@@ -112,8 +112,14 @@ class _Provision:
 
 
 def _supplied(op: Operation) -> list[str]:
-    """The payload's sentences; none when no text was read (``split_sentences("")`` is ``[""]``)."""
-    return [s for s in split_sentences(" ".join(ledd.text for ledd in op.ledd)) if s]
+    """The payload's sentences; none when it holds no letter or digit (#1212).
+
+    ``split_sentences("")`` is ``[""]``, and a payload of only invisible characters or
+    punctuation (U+200B, U+00AD, ``.``, the three-en-dash omission mark) would replace a
+    sentence with nothing readable. A payload with text is split exactly as before.
+    """
+    text = " ".join(ledd.text for ledd in op.ledd)
+    return split_sentences(text) if any(char.isalnum() for char in text) else []
 
 
 def _ledd_from_text(text: str) -> Ledd:
@@ -261,10 +267,12 @@ class _Working:
         return target, index, split_sentences(target.ledd[index - 1].text)
 
     def apply_replace_punktum(self, op: Operation) -> str | None:
-        supplied = _supplied(op)
-        found = self._sentences(op) if supplied else NO_PAYLOAD
+        found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if not supplied:  # the target exists; its text stays as it is
+            return NO_PAYLOAD
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences))
         if not 1 <= start <= end <= len(sentences) or len(supplied) != end - start + 1:
@@ -274,10 +282,12 @@ class _Working:
         return None
 
     def apply_insert_punktum(self, op: Operation) -> str | None:
-        supplied = _supplied(op)
-        found = self._sentences(op) if supplied else NO_PAYLOAD
+        found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if not supplied:  # the target exists; its text stays as it is
+            return NO_PAYLOAD
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences) + 1)  # may follow the last
         if not 1 <= start <= len(sentences) + 1 or len(supplied) != end - start + 1:
