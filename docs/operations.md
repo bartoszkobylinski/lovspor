@@ -3310,6 +3310,7 @@ Then `show` judges the **current source proof** (Amendment 1 point 8). `--source
 **FC1b: nonce-normalized comparison (D4, architecture §3.3).** regjeringen.no puts a fresh CSP nonce in every page. `show`, and the batch plan below, therefore accept the terms page, or a chapter page, whose raw digest differs from the signed or staged one, but only when the two pages differ in nothing except those nonce values. Both pages must then carry the same `normalized_sha256` under the current rule (`regjeringen-csp-nonce/1`, recorded by `forarbeider-fetch`):
 - the normalized digest of a signed copy is taken only while its bytes still hash to the policy's raw digest;
 - the normalized digest of a chapter page is taken only from saved bytes that hash to its staged `source_sha256`.
+- the run's normalized digests are recomputed from its verified stored files, never taken from the record. A record whose normalized digest is not its stored bytes' refuses (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`), and a fetched page whose stored file is missing or changed cannot match by its normalized digest.
 
 Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.txt is always compared raw. A run record from before schema 3 is compared raw.
 

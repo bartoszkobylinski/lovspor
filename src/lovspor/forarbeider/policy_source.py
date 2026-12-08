@@ -40,7 +40,11 @@ from lovspor.forarbeider.policy_models import PolicyEvidenceKind, StandingPolicy
 from lovspor.forarbeider.release_commands import forbidden_trees
 from lovspor.forarbeider.release_models import digest
 from lovspor.forarbeider.release_store import MAX_EVIDENCE_BYTES, read_file, refused_as
-from lovspor.regjeringen_fetch.fetch import check_source_proof, verified_source_bytes
+from lovspor.regjeringen_fetch.fetch import (
+    check_source_proof,
+    verified_page_bytes,
+    verified_source_bytes,
+)
 from lovspor.regjeringen_fetch.models import (
     FetchOutcome,
     FetchRecord,
@@ -48,7 +52,7 @@ from lovspor.regjeringen_fetch.models import (
     SourceEvidence,
     SourceState,
 )
-from lovspor.regjeringen_fetch.normalize import NORMALIZATION_RULE
+from lovspor.regjeringen_fetch.normalize import NORMALIZATION_RULE, normalized_sha256
 
 SOURCE_PROOF_MAX_AGE = timedelta(hours=24)
 
@@ -117,26 +121,50 @@ def read_source_run(run_file: Path) -> SourceRun:
         raise ForarbeiderRefusedError(RefusalReason.RELEASE_INVALID, "source_proof") from error
     try:
         _consistent(run, run_file.parent)
+        fetched, normalized = _fetched_pages(run, run_file.parent)
     except RegjeringenFetchError as error:
         detail = f"source_proof {error}"
         raise ForarbeiderRefusedError(RefusalReason.RELEASE_RECORD_CORRUPT, detail) from error
     source = CurrentSource(run_started_at=run.started_at, robots=run.robots, terms=run.terms)
-    fetched, normalized = _fetched_pages(run)
     return SourceRun(source, fetched, digest(payload), normalized)
 
 
 def _fetched_pages(
-    run: FetchRun,
+    run: FetchRun, out: Path
 ) -> tuple[frozenset[tuple[str, str]], frozenset[tuple[str, str]]]:
-    """``(url, sha256)`` and ``(url, normalized_sha256)`` of every page the run stored."""
+    """``(url, sha256)`` of every page the run recorded as stored, and ``(url, normalized)``
+    of those whose stored bytes verify, the normalized digest recomputed from them.
+
+    A page whose bytes are missing or not the recorded ones has no normalized
+    entry: it never establishes normalized equality (review finding P1).
+
+    Raises:
+        RegjeringenFetchError: a page's recorded normalized digest is not its bytes'.
+    """
     stored = [r for r in run.records if r.outcome is FetchOutcome.FETCHED and r.sha256 is not None]
     raw = frozenset((record.url, str(record.sha256)) for record in stored)
-    normalized = frozenset(
-        (record.url, comparable)
-        for record in stored
-        if (comparable := comparable_digest(record)) is not None
-    )
-    return raw, normalized
+    normalized: set[tuple[str, str]] = set()
+    for record in stored:
+        if comparable_digest(record) is None:
+            continue
+        try:
+            body = verified_page_bytes(out, record)
+        except RegjeringenFetchError:
+            continue
+        normalized.add((record.url, _recomputed(record, body)))
+    return raw, frozenset(normalized)
+
+
+def _recomputed(page: SourceEvidence | FetchRecord, body: bytes) -> str:
+    """The normalized digest of ``body``, which must be the one ``page`` records.
+
+    Raises:
+        RegjeringenFetchError: ``source_proof_inconsistent: normalized_mismatch``.
+    """
+    digest_now = normalized_sha256(body)
+    if digest_now != page.normalized_sha256:
+        raise RegjeringenFetchError("source_proof_inconsistent", "normalized_mismatch")
+    return digest_now
 
 
 def comparable_digest(page: SourceEvidence | FetchRecord) -> str | None:
@@ -151,7 +179,9 @@ def _consistent(run: FetchRun, out: Path) -> None:
     check_source_proof(run)
     for page in (run.robots, run.terms):
         if page is not None and page.state is SourceState.PUBLISHED:
-            verified_source_bytes(out, page)
+            body = verified_source_bytes(out, page)
+            if comparable_digest(page) is not None:
+                _recomputed(page, body)
 
 
 def source_faults(

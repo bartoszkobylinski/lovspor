@@ -2281,7 +2281,7 @@ Remaining gaps, classified:
 - **The rule:** a raw match still matches. Otherwise the two normalized digests must be equal under the current rule (`regjeringen-csp-nonce/1`, FC1a):
   - on the policy side, the digest is computed only from signed bytes that still hash to the policy's raw digest;
   - on the chapter side, only from saved page bytes that hash to the staged `source_sha256`;
-  - on the run side, it is the record's `normalized_sha256` (`SourceRun.fetched_normalized`).
+  - on the run side, it is **recomputed from the run's verified stored bytes**, never taken from the record (review finding P1). A page whose recorded `normalized_sha256` is not its bytes' refuses the whole proof (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`). A chapter page whose stored bytes are missing, not private or not the recorded ones gets no normalized entry, so it can never establish equality. This checks the record's consistency only; it does not prove what regjeringen.no served, and the owner-only staging directory stays the trust boundary.
 - **Fail-closed and unchanged:** any byte change outside the nonce values, or a nonce outside the grammar, still denies (`terms_changed`, `page_not_fetched`). robots.txt is always compared raw. A schema 2 run record has no normalized digest and is compared raw, as before. Pages stay stored and named by their raw digest, and no record schema changes.
 - **FC2, the record.** `TermsSearchRecord`, stored under `terms_searches/` by digest and confirmed by the owner with a typed phrase (`policy terms-search --request`). It holds:
   - the terms locus and the digest of the owner's locus copy;
