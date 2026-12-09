@@ -197,6 +197,33 @@ def test_an_instruction_before_it_without_a_section_is_not_enough() -> None:
     assert op.address.model_dump(exclude_defaults=True) == {}
 
 
+def test_a_member_with_no_operations_reads_as_before() -> None:
+    assert interpret(_law(_ledd("Loven trer i kraft straks."))).operations == ()
+
+
+def test_a_section_the_sentence_names_beats_an_agreeing_move_part() -> None:
+    sentence = "§ 10-17 nåværende fjerde ledd blir nytt femte ledd."
+    move = f"{BV}/§10-18/ledd/4;;{BV}/§10-18/ledd/5"
+    (op,) = _renumbers(_law(_before("§ 10-18"), _change(_ledd(sentence), move=move)))
+    assert op.address.section == "§10-17"
+
+
+def test_an_instruction_of_another_act_before_it_is_not_agreement() -> None:
+    other = "I lov 17. juni 2005 nr. 64 om barnehager gjøres følgende endringer:"
+    articles = (_ledd(other), _before("§ 10-17"), _ledd(INTRO), _change(_ledd(RENUMBER), move=MOVE))
+    (op,) = _renumbers(_law(*articles, intro="Følgende endringer gjøres:"))
+    assert (op.act, op.address.model_dump(exclude_defaults=True)) == (BV, {})
+
+
+def test_an_instruction_of_another_part_before_it_is_not_agreement() -> None:
+    part_two = (
+        '</article></section><section class="section"><h2>II</h2><article class="legalArticle">'
+        + _ledd(INTRO)
+    )
+    (op,) = _renumbers(_law(_before("§ 10-17"), part_two, _change(_ledd(RENUMBER), move=MOVE)))
+    assert (op.part, op.address.model_dump(exclude_defaults=True)) == ("II", {})
+
+
 def test_a_sentence_the_shift_grammar_cannot_read_is_not_addressed() -> None:
     # the lov/2024-06-21-51 § 5-11 shape: section inside the sentence, after "Nåværende"
     sentence = "Nåværende § 5-11 andre ledd tredje punktum blir nytt fjerde punktum."
