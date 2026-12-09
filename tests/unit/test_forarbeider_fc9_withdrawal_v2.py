@@ -28,6 +28,7 @@ from lovspor.forarbeider.publication_models import (
     Catalogue,
     ReleaseManifestFile,
     document_file,
+    publication_for,
     role_of,
 )
 from lovspor.forarbeider.publication_stage import base_files
@@ -39,6 +40,7 @@ from lovspor.forarbeider.withdrawal_models import (
     TombstoneRegister,
     VersionScope,
     WithdrawalInstruction,
+    WithdrawalManifestFile,
     WithdrawalRevocation,
     WithdrawalScope,
     scope_key,
@@ -48,6 +50,7 @@ from lovspor.forarbeider.withdrawal_proposal import (
     WithdrawalRequest,
     prepare_withdrawal,
 )
+from lovspor.forarbeider.withdrawal_register import read_register
 from tests.unit.forarbeider_authorization_support import (
     BOT_NAMESPACES,
     Key,
@@ -560,6 +563,124 @@ def test_a_hand_edited_register_halts_a_later_release(desk: Desk) -> None:
     outcome = desk.bench.prepare()
 
     assert "prepare:base_tree_inconsistent" in halt_codes(outcome)
+
+
+# --- the register agrees with the withdrawal manifests -------------------------------------------
+
+
+def _withdrawn_twice(desk: Desk) -> None:
+    desk.apply(desk.withdraw(desk.instruction(1, _span(1, f"{document(1)}-ch2"))))
+    second = desk.instruction(1, _part(1, 3), instruction_id="synthetic-withdrawal-2")
+    desk.apply(desk.withdraw(second))
+
+
+def _manifests(base: dict[str, bytes]) -> list[str]:
+    return sorted(path for path in base if path.startswith("withdrawals/"))
+
+
+def _short(register: bytes, keep: int) -> bytes:
+    found = TombstoneRegister.model_validate_json(register)
+    return canonical_text(TombstoneRegister(tombstones=found.tombstones[:keep])).encode()
+
+
+def test_a_removed_register_beside_its_manifest_halts_the_release(desk: Desk) -> None:
+    """P1 reproduction: without the check the withdrawn version would be released again."""
+    desk.apply(desk.withdraw(desk.instruction(1)))
+    desk.commit({}, (REGISTER_FILE,), "register removed, manifest kept")
+
+    outcome = desk.bench.prepare()
+
+    assert outcome.transaction is None
+    assert halt_codes(outcome) == {"prepare:base_tree_inconsistent"}
+
+
+def test_an_empty_canonical_register_beside_a_manifest_halts_the_release(desk: Desk) -> None:
+    desk.apply(desk.withdraw(desk.instruction(1)))
+    desk.commit({REGISTER_FILE: _short(desk.base[REGISTER_FILE], 0)}, (), "register emptied")
+
+    outcome = desk.bench.prepare()
+
+    assert outcome.transaction is None
+    assert halt_codes(outcome) == {"prepare:base_tree_inconsistent"}
+
+
+def test_a_register_missing_one_of_several_tombstones_is_refused(desk: Desk) -> None:
+    _withdrawn_twice(desk)
+    for keep in (0, 1):
+        base = desk.base | {REGISTER_FILE: _short(desk.base[REGISTER_FILE], keep)}
+        with _refusal("register_inconsistent"):
+            read_register(base)
+    desk.commit({REGISTER_FILE: _short(desk.base[REGISTER_FILE], 1)}, (), "one tombstone lost")
+
+    assert halt_codes(desk.bench.prepare()) == {"prepare:base_tree_inconsistent"}
+    record = desk.instruction(2, instruction_id="synthetic-withdrawal-3")
+    with _refusal("base_tree_inconsistent"):
+        desk.withdraw(record)
+
+
+def test_a_register_holding_a_tombstone_no_manifest_holds_is_refused(desk: Desk) -> None:
+    _withdrawn_twice(desk)
+    base = desk.base
+    for path in _manifests(base):
+        with _refusal("register_inconsistent"):
+            read_register({key: value for key, value in base.items() if key != path})
+    alone = {key: value for key, value in base.items() if not key.startswith("withdrawals/")}
+    with _refusal("register_inconsistent"):
+        read_register(alone)
+
+
+def test_a_manifest_not_at_its_digest_or_not_canonical_is_refused(desk: Desk) -> None:
+    desk.apply(desk.withdraw(desk.instruction(1)))
+    base = desk.base
+    (path,) = _manifests(base)
+    raw = base.pop(path)
+    for moved, data in (
+        (f"withdrawals/{'0' * 64}.json", raw),
+        (f"withdrawals/{sha256(raw + b' ').hexdigest()}.json", raw + b" "),
+    ):
+        with _refusal("manifest_invalid"):
+            read_register(base | {moved: data})
+
+
+def test_a_manifest_contradicting_its_instruction_is_refused(desk: Desk) -> None:
+    desk.apply(desk.withdraw(desk.instruction(1)))
+    base = desk.base
+    (path,) = _manifests(base)
+    manifest = WithdrawalManifestFile.model_validate_json(base.pop(path))
+    other = desk.instruction(1, instruction_id="synthetic-withdrawal-9")
+    changes: list[dict[str, Any]] = [
+        {"instruction_sha256": "0" * 64},
+        {"instruction": WithdrawalInstruction.model_validate_json(other)},
+        {  # its own digest is right, but the tombstones are another instruction's
+            "instruction": WithdrawalInstruction.model_validate_json(other),
+            "instruction_sha256": sha256(other).hexdigest(),
+        },
+    ]
+    for change in changes:
+        data = canonical_text(manifest.model_copy(update=change)).encode()
+        with _refusal("manifest_invalid"):
+            read_register(base | {f"withdrawals/{sha256(data).hexdigest()}.json": data})
+
+
+def test_a_tombstone_in_two_manifests_is_refused(desk: Desk) -> None:
+    desk.apply(desk.withdraw(desk.instruction(1)))
+    base = desk.base
+    (path,) = _manifests(base)
+    manifest = WithdrawalManifestFile.model_validate_json(base[path])
+    twin = manifest.model_copy(update={"publication": publication_for("B", desk.bench.base)})
+    data = canonical_text(twin).encode()
+    with _refusal("register_inconsistent"):
+        read_register(base | {f"withdrawals/{sha256(data).hexdigest()}.json": data})
+
+
+def test_a_consistent_register_and_a_tree_never_withdrawn_both_read(desk: Desk) -> None:
+    assert read_register(desk.base) is None  # a genuine pre-withdrawal tree: no register
+    _withdrawn_twice(desk)
+
+    register = read_register(desk.base)
+
+    assert register is not None and len(register.tombstones) == 2
+    assert len(_manifests(desk.base)) == 2
 
 
 def test_history_keeps_the_withdrawn_bytes(desk: Desk) -> None:
