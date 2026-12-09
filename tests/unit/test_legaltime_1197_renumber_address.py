@@ -65,6 +65,11 @@ def _pair(move: str | None = MOVE, renumber: str = RENUMBER) -> Document:
     return _law(replace, _change(_ledd(renumber), move=move))
 
 
+def _before(label: str) -> str:
+    """An instruction naming ``label`` in its own change article, before a renumbering."""
+    return _change(_ledd(f"{label} skal lyde:") + _ledd("Ny tekst."))
+
+
 def _renumbers(document: Document) -> list[Operation]:
     return [op for op in interpret(document).operations if op.kind == "renumber"]
 
@@ -87,14 +92,20 @@ def test_the_replacement_before_it_is_unchanged() -> None:
 
 def test_a_punktum_move_part_names_its_section() -> None:
     move = f"{BV}/§3-2/setning/4;;{BV}/§3-2/setning/5"
-    document = _law(_change(_ledd("Nåværende fjerde punktum blir nytt femte punktum."), move=move))
+    document = _law(
+        _before("§ 3-2"),
+        _change(_ledd("Nåværende fjerde punktum blir nytt femte punktum."), move=move),
+    )
     (op,) = _renumbers(document)
     assert op.address.model_dump(exclude_defaults=True) == {"section": "§3-2"}
 
 
 def test_a_move_part_inside_a_ledd_names_its_section() -> None:
     move = f"{BV}/§8-1/ledd/2/setning/3;;{BV}/§8-1/ledd/2/setning/4"
-    document = _law(_change(_ledd("Nåværende tredje punktum blir nytt fjerde punktum."), move=move))
+    document = _law(
+        _before("§ 8-1"),
+        _change(_ledd("Nåværende tredje punktum blir nytt fjerde punktum."), move=move),
+    )
     (op,) = _renumbers(document)
     assert op.address.model_dump(exclude_defaults=True) == {"section": "§8-1"}
 
@@ -131,7 +142,7 @@ TWO = "Nåværende fjerde og femte ledd blir nytt femte og sjette ledd."
 
 def test_two_moves_in_one_section_name_it() -> None:
     move = f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 {BV}/§10-17/ledd/5;;{BV}/§10-17/ledd/6"
-    (op,) = _renumbers(_law(_change(_ledd(TWO), move=move)))
+    (op,) = _renumbers(_law(_before("§ 10-17"), _change(_ledd(TWO), move=move)))
     assert op.address.model_dump(exclude_defaults=True) == {"section": "§10-17"}
 
 
@@ -144,13 +155,16 @@ def test_two_moves_in_one_section_name_it() -> None:
     ids=["two-sections", "one-entry-unreadable"],
 )
 def test_two_moves_that_do_not_agree_leave_the_address_empty(move: str) -> None:
-    (op,) = _renumbers(_law(_change(_ledd(TWO), move=move)))
+    (op,) = _renumbers(_law(_before("§ 10-17"), _change(_ledd(TWO), move=move)))
     assert op.address.model_dump(exclude_defaults=True) == {}
 
 
 def test_a_move_between_ledd_is_not_a_punktum_move() -> None:
     move = f"{BV}/§8-1/ledd/2/setning/3;;{BV}/§8-1/ledd/3/setning/4"
-    document = _law(_change(_ledd("Nåværende tredje punktum blir nytt fjerde punktum."), move=move))
+    document = _law(
+        _before("§ 8-1"),
+        _change(_ledd("Nåværende tredje punktum blir nytt fjerde punktum."), move=move),
+    )
     (op,) = _renumbers(document)
     assert op.address.model_dump(exclude_defaults=True) == {}
 
@@ -160,6 +174,27 @@ def test_a_section_the_sentence_names_is_never_replaced() -> None:
     move = f"{BV}/§10-18/ledd/4;;{BV}/§10-18/ledd/5"
     (op,) = _renumbers(_law(_change(_ledd(sentence), move=move)))
     assert op.address.section == "§10-17"
+
+
+def test_a_move_part_naming_another_section_than_the_text_is_not_trusted() -> None:
+    # lov/2025-04-25-13 and lov/2025-06-20-67 part III (lov/1999-07-02-63): the text rewrites
+    # § 3-3, the markup's move part names § 3-1. Neither source alone proves the section.
+    replace = _change(_ledd("§ 3-3 andre og tredje ledd skal lyde:") + _ledd("Ny tekst."))
+    move = f"{BV}/§3-1/ledd/3;;{BV}/§3-1/ledd/4"
+    sentence = "Nåværende tredje ledd blir nytt fjerde ledd."
+    (op,) = _renumbers(_law(replace, _change(_ledd(sentence), move=move)))
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+def test_without_an_instruction_before_it_the_move_part_alone_is_not_enough() -> None:
+    (op,) = _renumbers(_law(_change(_ledd(RENUMBER), move=MOVE)))
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+def test_an_instruction_before_it_without_a_section_is_not_enough() -> None:
+    before = _change(_ledd("Lovens tittel skal lyde:") + _ledd("Ny tittel."))
+    (op,) = _renumbers(_law(before, _change(_ledd(RENUMBER), move=MOVE)))
+    assert op.address.model_dump(exclude_defaults=True) == {}
 
 
 def test_a_sentence_the_shift_grammar_cannot_read_is_not_addressed() -> None:
