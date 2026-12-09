@@ -108,6 +108,7 @@ def test_a_move_part_inside_a_ledd_names_its_section() -> None:
         None,  # no move part
         "",  # an empty one
         f"{BV}/§10-17/ledd/4",  # one side only
+        f"{MOVE} garbage",  # a proven entry beside one it cannot read
         f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5;;{BV}/§10-17/ledd/6",  # three sides
         "lov/2005-06-17-64/§10-17/ledd/4;;lov/2005-06-17-64/§10-17/ledd/5",  # another act
         f"{BV}/§10-17/ledd/4;;lov/2005-06-17-64/§10-17/ledd/5",  # two acts
@@ -123,6 +124,42 @@ def test_a_move_part_inside_a_ledd_names_its_section() -> None:
 def test_an_unproven_move_part_leaves_the_address_empty(move: str | None) -> None:
     (op,) = _renumbers(_pair(move))
     assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+TWO = "Nåværende fjerde og femte ledd blir nytt femte og sjette ledd."
+
+
+def test_two_moves_in_one_section_name_it() -> None:
+    move = f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 {BV}/§10-17/ledd/5;;{BV}/§10-17/ledd/6"
+    (op,) = _renumbers(_law(_change(_ledd(TWO), move=move)))
+    assert op.address.model_dump(exclude_defaults=True) == {"section": "§10-17"}
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 {BV}/§10-18/ledd/5;;{BV}/§10-18/ledd/6",
+        f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 garbage",
+    ],
+    ids=["two-sections", "one-entry-unreadable"],
+)
+def test_two_moves_that_do_not_agree_leave_the_address_empty(move: str) -> None:
+    (op,) = _renumbers(_law(_change(_ledd(TWO), move=move)))
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+def test_a_move_between_ledd_is_not_a_punktum_move() -> None:
+    move = f"{BV}/§8-1/ledd/2/setning/3;;{BV}/§8-1/ledd/3/setning/4"
+    document = _law(_change(_ledd("Nåværende tredje punktum blir nytt fjerde punktum."), move=move))
+    (op,) = _renumbers(document)
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+def test_a_section_the_sentence_names_is_never_replaced() -> None:
+    sentence = "§ 10-17 nåværende fjerde ledd blir nytt femte ledd."
+    move = f"{BV}/§10-18/ledd/4;;{BV}/§10-18/ledd/5"
+    (op,) = _renumbers(_law(_change(_ledd(sentence), move=move)))
+    assert op.address.section == "§10-17"
 
 
 def test_a_sentence_the_shift_grammar_cannot_read_is_not_addressed() -> None:
