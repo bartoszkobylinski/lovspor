@@ -13,6 +13,7 @@ from typing import Literal
 from lovspor.legaltime import actwide, attribution, default_payload, nested_target, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
+from lovspor.legaltime.moved import addressed as moved_addressed
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
     ORDINALS,
@@ -528,9 +529,7 @@ def _structure_part(sentence: str) -> str | None:
     """``Annen del skal lyde:`` / ``… plasseres i annen del`` → ``del2``; None when unnamed."""
     match = _STRUCTURE.match(sentence)
     word = (match.group("part") or match.group("in")) if match else None
-    if word is None:
-        return None
-    number = ordinal(word) or _PART_WORDS.get(word.lower())
+    number = (ordinal(word) or _PART_WORDS.get(word.lower())) if word is not None else None
     return f"del{number}" if number is not None else None
 
 
@@ -697,4 +696,4 @@ def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
     reading = _Reader(document).run()
     operations = _with_renumber_insertions(list(reading.operations))
-    return reading.model_copy(update={"operations": operations})
+    return reading.model_copy(update={"operations": moved_addressed(document, operations, _shift)})

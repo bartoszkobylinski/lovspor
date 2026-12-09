@@ -118,6 +118,7 @@ class Node(Frozen):
     change_part: tuple[str, ...] = ()
     host_section: str | None = None  # the act's own § this node sits in, for embedded amendments
     change: str | None = None  # the change article it sits in, by tree path (#1197)
+    move_part: tuple[str, ...] = ()  # that article's ``data-move-part`` entries, as printed
     as_ledd: Ledd | None = None  # a defaultP read whole as a ledd; None if text would be lost
 
 
@@ -322,8 +323,11 @@ def _as_ledd(element: etree._Element) -> Ledd | None:
 
 def _in_change(nodes: list[Node], change: etree._Element) -> list[Node]:
     """Stamp each node with the change article it sits in; a nested one keeps its own."""
-    path = change.getroottree().getpath(change)
-    return [n if n.change else n.model_copy(update={"change": path}) for n in nodes]
+    stamp = {
+        "change": change.getroottree().getpath(change),
+        "move_part": tuple((change.get("data-move-part") or "").split()),
+    }
+    return [n if n.change else n.model_copy(update=stamp) for n in nodes]
 
 
 def _node(element: etree._Element) -> Node:
