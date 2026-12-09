@@ -208,16 +208,15 @@ def checked(
 
     ``authority`` is the ledger's own (:func:`ledger_authority`). A successor's
     unproved lineage replaces a readable status with ``ledger_lineage_<why>``;
-    an empty ledger that a sealed one names is ``succession_incomplete:<id>``,
-    so nothing but its genesis may become its first entry.
+    a ledger that a sealed one names and that holds no genesis first, empty or
+    not, is ``succession_incomplete:<id>``, so nothing but its genesis may
+    become its first entry.
     """
     found = query(ledger, repository)
     verdict = verify(found, authority)
     if verdict.status not in ("verified", "pending_anchor"):
         return found, verdict, verdict.status
     why = publication_lineage.lineage(ledger, authority, repository)
-    if why is None and not found.local.digests:
-        why = publication_lineage.awaiting_genesis(ledger)
     return found, verdict, why or verdict.status
 
 
@@ -287,6 +286,8 @@ def _record(
     found, verdict, status = checked(ledger, authority, repository)
     held = entries(ledger) if not found.local.reasons else ()
     if status == "pending_anchor" and _pending_is(held, operation, limits):
+        if operation.operation == "reserve":
+            _may_reserve(held[:-1], operation.release_id)
         entry = entry_from_json(held[-1])
         return LedgerOutcome("completed", entry, anchor_pending(found, authority))
     if status != "verified":

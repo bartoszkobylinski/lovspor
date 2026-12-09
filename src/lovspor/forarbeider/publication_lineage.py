@@ -18,9 +18,10 @@ control history (STOP) is read on that same witness, so a succession never
 leaves it behind.
 
 :func:`awaiting_genesis` closes the one window a crash can leave between the
-successor's empty anchor and its genesis: a sealed ledger that names an empty
-ledger keeps anything else from writing that ledger's first entry. Nothing here
-writes.
+successor's empty anchor and its genesis: a sealed ledger that names a ledger
+keeps anything but that genesis from being its first entry, whether the ledger
+is still empty or already holds another entry, pending or anchored. Nothing
+here writes.
 """
 
 import re
@@ -43,7 +44,11 @@ def lineage(
     """Why the ledger's lineage does not hold; ``None`` for a ledger without one, or a proved one.
 
     ``authority`` is the ledger's own (``publication_ledger.ledger_authority``);
-    the predecessor is verified on it.
+    the predecessor is verified on it. A ledger whose first entry is not a
+    genesis, or that has none, has no lineage only while no seal names it
+    (:func:`awaiting_genesis`): a seal makes the genesis mandatory, so an
+    empty successor and one whose first entry, pending or anchored, is
+    anything else are both refused.
     """
     try:
         held = entries(ledger)
@@ -51,7 +56,7 @@ def lineage(
         return "ledger_lineage_unreadable"
     genesis = parsed(held[0]) if held else None
     if not isinstance(genesis, GenesisEntry):
-        return None
+        return awaiting_genesis(ledger)
     if ledger.ledger_id in seen:
         return "ledger_lineage_cycle"
     predecessor = BudgetLedger(ledger.root, genesis.predecessor_ledger_id, ledger.witness)

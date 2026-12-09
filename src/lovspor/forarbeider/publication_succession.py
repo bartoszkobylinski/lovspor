@@ -31,8 +31,8 @@ recomputed one is anchored; a successor already opened by that genesis is
 ``already_succeeded``. Anything else is refused and nothing is written: a seal
 for another successor or other limits, an unused successor that is no longer
 unused, a pending entry that is not this seal, a successor whose first entry is
-not this genesis. While a crash leaves the successor anchored but empty, the
-seal keeps any other first entry out
+not this genesis. While the seal names the successor, it keeps any other first
+entry out, pending or anchored
 (:func:`~lovspor.forarbeider.publication_lineage.awaiting_genesis`).
 
 **What it never does.** It never rewrites, re-encodes or drops an entry; it
@@ -166,16 +166,19 @@ def _completed(
 ) -> SealEntry:
     """Anchor the pending seal only if it is exactly the one this succession plans.
 
-    Its ``recorded_at`` is unauthenticated: it must not lie after now, and the
-    successor must still be unused, as it was before the seal was written.
+    Its ``recorded_at`` is unauthenticated: it must not lie after now, nor
+    before the chain's last entry (``plan_seal``), and the successor must still
+    be unused, as it was before the seal was written. The seal is replanned at
+    its own time and day, as it was written, so a retry after midnight UTC
+    completes it rather than finding other bytes.
     """
     pending = succession.parsed(stored[-1])
     if not isinstance(pending, SealEntry) or pending.recorded_at > operation.recorded_at:
         raise _refused("predecessor_pending")
     _same(held, pending, operation.successor_limits_sha256)
     _fresh(held)
-    timed = operation.model_copy(update={"recorded_at": pending.recorded_at})
-    planned = succession.plan_seal(stored[:-1], timed)
+    original = {"recorded_at": pending.recorded_at, "day": pending.recorded_at.date()}
+    planned = succession.plan_seal(stored[:-1], operation.model_copy(update=original))
     if planned.entry is None or entry_bytes(planned.entry) != stored[-1]:
         raise _refused("predecessor_pending")
     anchor_pending(found, held.authority)
