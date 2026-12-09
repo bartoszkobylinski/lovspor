@@ -15,6 +15,7 @@ from typing import Literal
 
 from lxml import etree
 
+from lovspor.legaltime import actwide
 from lovspor.legaltime.baseline import (
     Commencement,
     InForce,
@@ -426,6 +427,9 @@ class _Working:
 
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"
+
+    def apply_substitute_term_act(self, op: Operation) -> str | None:
+        return actwide.REFUSAL  # #1196 Stage A: no occurrence is located, so never applied
 
 
 def _locations(text: str) -> list[tuple[str, frozenset[int]]]:

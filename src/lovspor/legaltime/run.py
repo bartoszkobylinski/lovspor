@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-22"  # #1212: a punktum op with no payload text (21: #1197)
+REPLAY_VERSION = "legaltime-replay-23"  # #1196: a term substitution over listed acts (22: #1212)
 
 
 def _stamp(value: datetime | None) -> str | None:
