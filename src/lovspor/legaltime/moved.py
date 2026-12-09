@@ -31,7 +31,7 @@ def addressed(
     document: Document, operations: tuple[Operation, ...], shift: Callable[[str], Shift | None]
 ) -> tuple[Operation, ...]:
     """Every operation as given; a renumbering its move part and its text prove gets a section."""
-    before = (None, *operations[:-1])
+    before = (None, *operations)[: len(operations)]
     return tuple(
         _addressed(document, op, prior, shift) for op, prior in zip(operations, before, strict=True)
     )
