@@ -1,7 +1,7 @@
 # Forarbeider FC10: the owner's operational checklist
 
 **For:** the project owner. **Status:** a checklist. It grants nothing, and doing a step is not production GO (owner decision 9, 2026-12-07).
-**Plan:** [`proposals/forarbeider-fc10-roadmap.md`](proposals/forarbeider-fc10-roadmap.md) (M-numbers below). **Decisions:** [owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding). **Detailed App steps:** [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md).
+**Plan:** [`proposals/forarbeider-fc10-roadmap.md`](proposals/forarbeider-fc10-roadmap.md) (M-numbers below). **Decisions:** [owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding). **Detailed App steps:** [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md). **Witness (M9) steps R1–R11:** [`forarbeider-m9-witness-provisioning.md`](forarbeider-m9-witness-provisioning.md).
 
 **Rules that hold for every step:**
 
@@ -27,23 +27,24 @@ The order follows the dependencies. Steps in the same phase can be done in any o
   - Record the initial commit's SHA. Engineering puts it in FC9b's per-repository trusted root (M4).
   - With engineering, confirm that every required rule is supported and enforced on your account and plan (roadmap §2a). Linear history, signed commits and R-writers with the App as bypass actor were not part of the 2026-11-30 live probe. If a rule cannot be enforced, stop here.
   - Making the repository public is a separate, later owner act (Phase 7). It is not part of FC10's preparation.
-- [ ] **M9, witness pin repository** (owner decision 5).
-  - Create a **separate private** repository under the owner's account for the witness pins.
+- [ ] **M9, witness pin repository** (owner decision 5; runbook R1, R3).
+  - Keep GitHub Pro on the personal account; it supports branch rulesets on private repositories.
+  - Create **`bartoszkobylinski/lovspor-witness-pins`**, **private**.
+  - Add the **integrity ruleset** `witness-integrity` on `witness/*`: restrict deletions, require linear history, block force pushes, **no bypass actor**. The writer ruleset follows in Phase 3, once the witness App exists.
   - The publisher (runner) App is **not** installed on it and gets no access.
-  - Its protected ref and ruleset follow M9's design, which engineering delivers before this step is final.
 
 **Done when:** both repositories exist and are private. The publisher App has no access to the pin repository. The root commit of `lovverk-forarbeider` is recorded.
 
 ## Phase 2: key generation (M7, after M1, in parallel with Phase 1)
 
-Generate each key offline as Ed25519, on the host where it will be used. **Register nothing yet.** The observer and runner keys are bound to App ids (`observer-app-<id>`, `runner-app-<id>`) that exist only after Phase 3.
+Generate each key offline as Ed25519, on the host where it will be used. **Register nothing yet.** The observer, runner and witness keys are bound to App ids (`observer-app-<id>`, `runner-app-<id>`, `witness-app-<id>`) that exist only after Phase 3.
 
 | Key | Purpose (namespaces) | Holder and host | Storage |
 |---|---|---|---|
 | Owner key | policy, limits, control (STOP/RESUME), inventory, quarantine, source binding, witness-log bootstraps | the owner, on the owner's Mac | passphrase, system Keychain; rotate every 12 months and at once on suspicion (D6) |
 | Bot key | `lovspor-forarbeider-release`, `lovspor-forarbeider-publication` (manifest and attestation signatures) | the dedicated runner user (Q8) | readable by that user only (`0600`, regular file) |
 | Runner-identity key | `lovspor-forarbeider-runner-identity` **only**, principal `runner-app-<id>` | the runner | a separate file, never the bot key (#1129) |
-| Anchor and checkpoint witness key(s) | anchor and checkpoint namespaces | the witness process, under the owner's authority (owner decision 5) | not on the runner user |
+| Witness key | `lovspor-forarbeider-anchor` and `lovspor-forarbeider-checkpoint`, principal `witness-app-<id>` | the dedicated `lovspor-witness` account on the Mac mini, under the owner's authority (owner decision 5; runbook R4) | `/Users/lovspor-witness/keys/witness_ed25519`, `0600`; never on the runner user |
 | Observer signing key | the observation namespace, principal `observer-app-<id>` (owner decision 6) | the observer host | not on the runner user |
 
 - [ ] Generate the keys above, each with `ssh-keygen -t ed25519` on its own host.
@@ -56,16 +57,19 @@ Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarb
 
 - [ ] **Observer App** (protection observer, AR7c-2).
   - Administration: write and Metadata: read, used GET-only.
-  - Installed on `lovverk-forarbeider` only.
-  - Its PEM lives on the observer host, never the runner's.
+  - Installed on `lovverk-forarbeider` and `lovspor-witness-pins`.
+  - Its PEM lives on the observer host, never the runner's. Its Administration: write can change rulesets: an owner-side trust risk you accept (M9 design §3).
+- [ ] **Reader App:** add Contents: Read-only and install it also on `lovspor-witness-pins` (runbook R5).
+- [ ] **Witness App** (M9, new): Contents: Read and write, Metadata: Read-only, **no Administration**; installed on `lovspor-witness-pins` only; PEM at `/Users/lovspor-witness/keys/witness-app.pem` (runbook R5).
+- [ ] **Writer ruleset** `witness-writer` on `lovspor-witness-pins` (`witness/*`): restrict creations and updates, the witness App as sole bypass actor; then the enforcement checks (runbook R6).
 - [ ] Record each App's id, slug and installation id.
 
-**Done when:** the three Apps exist, each installed on `lovverk-forarbeider` only with its stated permissions, and their ids are recorded.
+**Done when:** the four Apps exist with their stated permissions; the runner App is installed on `lovverk-forarbeider` only, the witness App on `lovspor-witness-pins` only, the reader and observer on both; both pin rulesets are active and verified (runbook R6); the ids are recorded.
 
 ## Phase 3b: trust-root finalization (M7b, after Phases 2 and 3)
 
-- [ ] Hand engineering the public key lines, with the App ids for `observer-app-<id>` and `runner-app-<id>`, and the App records.
-- [ ] Engineering opens one PR. It adds the lines to `trust/policy-signers`, sets `ENGINE_TRUST_ROOT_SHA256`, and writes `trust/github-reader` and `trust/runner-installation` with their pins (provisioning doc steps 2, 4 and 5). You review and merge it.
+- [ ] Hand engineering the public key lines, with the App ids for `observer-app-<id>`, `runner-app-<id>` and `witness-app-<id>`, and the App records (runbook R7).
+- [ ] Engineering opens one PR. It adds the lines to `trust/policy-signers`, sets `ENGINE_TRUST_ROOT_SHA256`, and writes `trust/github-reader` (including `lovspor-witness-pins`) and `trust/runner-installation` with their pins (provisioning doc steps 2, 4 and 5). You review and merge it.
 - [ ] **#1046 probe (M12).** Authorize, explicitly and in writing, one **isolated test repository** for the probe. Engineering runs it there with **synthetic material only**:
   - a GraphQL `createCommitOnBranch` publication;
   - a Git Data API attestation tag.
@@ -80,7 +84,10 @@ Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarb
 ## Phase 4: hosts (M13)
 
 - [ ] Create a **dedicated macOS user** for the runner on the owner's Mac (Q8). It holds the runner App PEM, the bot key and the runner-identity key, and nothing of the owner's.
-- [ ] Decide the observer host and the witness host. Both run under the owner's authority, not the runner user.
+- [ ] Decide the observer host. It runs under the owner's authority, not the runner user.
+- [ ] **Witness account** (decided 2026-12-09): the dedicated standard account `lovspor-witness` on the Mac mini, its paths and LaunchDaemon, after M9-3 merges (runbook R8). The shared-host risk is accepted (M9 design §3).
+- [ ] **Witness logs**: sign the three bootstraps; merge the registry PR (runbook R9).
+- [ ] **Auditor credential** (M10b): a separate fine-grained read-only token for `lovspor-witness-pins` and `lovverk-forarbeider`, after M9-7 merges (runbook R11).
 - [ ] Choose the alert channel. Its address is a secret and never goes in a repository.
 
 ## Phase 5: limits and signed records (M15a, M15)
@@ -115,3 +122,4 @@ Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarb
 | Limits | on expiry, by ledger succession (ledger v2) |
 | Owner key | every 12 months, at once on suspicion |
 | Runner-identity key | rotate per the provisioning doc ("Rotation and revocation") |
+| Auditor token, witness key and PEM | per the M9 runbook, "Recurring" |
