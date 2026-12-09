@@ -37,6 +37,7 @@ tests/unit/test_forarbeider_release_boundaries.py
 tests/unit/test_forarbeider_release_controls.py
 tests/unit/test_forarbeider_witness_checkpoint.py
 tests/unit/test_innsyn_send_boundaries.py
+tests/unit/test_legaltime_1196_substitution_boundary.py
 tests/unit/test_legaltime_rename_research.py
 tests/unit/test_legaltime_step_evidence.py
 tests/unit/test_legaltime_structure.py
