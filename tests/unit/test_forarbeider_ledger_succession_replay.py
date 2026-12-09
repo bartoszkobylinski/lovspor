@@ -173,6 +173,34 @@ def _day() -> dict[str, Any]:
     return {"day": NOW.date().isoformat(), "committed": zero, "consumed": zero}
 
 
+@pytest.mark.parametrize("field", ["reservations", "closed", "usage", "withheld_unresolved"])
+@pytest.mark.parametrize("order", ["duplicate", "descending"])
+def test_genesis_rejects_duplicate_or_unsorted_carry(
+    chains: Chains, field: str, order: str
+) -> None:
+    data = chains.genesis.model_dump(mode="json")
+    low, high = "1" * 64, "2" * 64
+    reservation = data["reservations"][0]
+    values: dict[str, list[Any]] = {
+        "reservations": [reservation | {"release_id": low}, reservation | {"release_id": high}],
+        "closed": [
+            {"release_id": low, "state": "consumed"},
+            {"release_id": high, "state": "consumed"},
+        ],
+        "usage": [_day(), _day() | {"day": (NOW.date() + timedelta(days=1)).isoformat()}],
+        "withheld_unresolved": [low, high],
+    }
+    if field == "withheld_unresolved":
+        data["closed"] = values["closed"]
+    if field == "closed":
+        data["reservations"] = []
+    pair = values[field]
+    data[field] = [pair[0], pair[0]] if order == "duplicate" else list(reversed(pair))
+
+    with pytest.raises(ValidationError, match="sorted and once each"):
+        GenesisEntry.model_validate(data)
+
+
 def test_an_unknown_v2_operation_is_malformed_not_misread() -> None:
     with pytest.raises(ValueError):
         entry_from_json(b'{"schema_version":2,"operation":"reset"}')
