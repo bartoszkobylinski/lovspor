@@ -100,7 +100,8 @@ Kinds: **O** owner act, **E** engineering, **L** legal assessment. Size: **S** o
   - the normal run has no manual step.
 - **M14:**
   - an `authorization_unknown` publication can be closed by one signed `account_withheld` instruction, which `verify_ledger` reports apart from settled usage. The ledger stays halted for every workspace until a separate owner decision resolves it (slice 1: merged, #1216);
-  - new limits continue by succession, not by a broken replay: the predecessor is sealed and never spends again, and the successor's genesis carries open reservations, per-day usage, closed releases and unresolved halts exactly, proved against the predecessor on its witness (slice 2: implemented, in review; [ledger v2](forarbeider-ledger-v2.md) §4).
+  - new limits continue by succession, not by a broken replay: the predecessor is sealed and never spends again, and the successor's genesis carries open reservations, per-day usage, closed releases and unresolved halts exactly, proved against the predecessor on its witness (slice 2: implemented, in review; [ledger v2](forarbeider-ledger-v2.md) §4);
+  - production prerequisite, owned by M9/M15 and not an M14 slice: the active ledger identity is bound, independently of the runner, to authorized lineage, so a runner-selected fresh ledger can neither reset budgets nor bypass inherited halts ([ledger v2](forarbeider-ledger-v2.md) §7).
 - **M15a:** every threshold is a number with a unit and a measurement source.
 - **M16:**
   - path B is still `denied`;

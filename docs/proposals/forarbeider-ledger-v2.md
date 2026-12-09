@@ -105,7 +105,7 @@ It runs under the workspace lock, then the ledger lock, then the witness (a leaf
   3. genesis, anchored. The successor is then read once as every reader reads it, lineage included.
 
   Every crash boundary is completed by retrying the same succession (same successor, same limits digest), to the same bytes:
-  - a pending seal is anchored only if its bytes are exactly the planned seal at a `recorded_at` not after now;
+  - a pending seal is anchored only if its bytes are exactly the planned seal replanned at its own `recorded_at` and that time's UTC day, not after now and not before the chain's last entry. A seal written before midnight UTC therefore completes after it, and a pending seal whose day or time is inconsistent is refused (tested);
   - a sealed predecessor proceeds to the successor;
   - an anchored empty successor gets its genesis;
   - a pending genesis is anchored only if it is exactly the recomputed one;
@@ -116,7 +116,9 @@ It runs under the workspace lock, then the ledger lock, then the witness (a leaf
   - a pending entry that is not this seal (`predecessor_pending`);
   - an altered pending genesis (`successor_genesis_mismatch`).
 
-  While a crash leaves the successor anchored but empty, any first entry but the genesis is refused (`succession_incomplete:<predecessor>`, `publication_lineage.awaiting_genesis`).
+  While a seal names the successor, a successor whose first entry is not its genesis is refused (`succession_incomplete:<predecessor>`, `publication_lineage.awaiting_genesis`), whether it is still empty or already holds another first entry, pending or anchored: a pending first entry written after a crash is never anchored (review of #1226).
+
+  Completing any pending reservation runs the same open-reservation and withheld-halt checks as recording it fresh, on the chain before it, a genesis's carried reservations and halts included (`ledger_reservation_open`, `ledger_withheld_unresolved`).
 - **STOP is not bypassed.** The owner's control history is keyed by policy and read on the ledger's witness (#1029). Lineage requires the successor to be read on the predecessor's witness: a successor read on another witness finds no anchored predecessor and is refused. A STOP recorded before a succession therefore denies execution on the successor (tested). Succession itself neither reads nor writes the control history, the latch or any receipt, and adds no RESUME semantics.
 - **Not in this slice:** acknowledge, incident resolution, withdrawal and new RESUME semantics. Unresolved halts are carried forward unchanged.
 
@@ -142,6 +144,6 @@ Slice 2 relies on 2 and 4 and adds nothing to the list. M14 changes none of the 
 - **Revoked limits** with a withheld reservation are resolved by succession first, then a consume in the successor (tested).
 - **The resolving owner decision** (acknowledge, or withdraw forward-only) is not designed (§2.3). Until it is, a ledger that holds or carries an unresolved withheld release stays halted, across any number of successions.
 - **A stranded pending entry** (§2.2, recovery limit) blocks both extension and succession of its ledger; no discard mechanism exists.
-- **Ledger identity is configuration, not owner-signed** (pre-existing, unchanged by M14): the ledger id is the runner's `BudgetLedger`, and the limits do not name it. A runner configured with a brand-new ledger id starts a fresh ledger with fresh budgets; succession neither closes nor widens that. `awaiting_genesis` reads local storage, so it guards the crash window between a successor's empty anchor and its genesis, not a writer who also deletes the predecessor's folder (that writer could equally start any new ledger). Binding the ledger id to an owner-signed record is outside M14.
+- **Ledger identity is configuration, not owner-signed** (pre-existing, unchanged by M14): the ledger id is the runner's `BudgetLedger`, and the limits do not name it. A runner configured with a brand-new ledger id starts a fresh ledger with fresh budgets; succession neither closes nor widens that. **Production prerequisite (an M9/M15 dependency, not an M14 slice):** before production GO, the active ledger identity must be bound, independently of the runner, to authorized lineage, so that a runner-selected fresh ledger can neither reset budgets nor bypass inherited halts. `awaiting_genesis` reads local storage, so it guards the crash window between a successor's empty anchor and its genesis, not a writer who also deletes the predecessor's folder (that writer could equally start any new ledger). Binding the ledger id to an owner-signed record is outside M14.
 - **The witness is trusted, not proved** (AR5a): one that forks or drops anchors could hide a seal or a predecessor; a production witness is M9 (AR7).
 - **Policy change:** succession keeps the request's policy (the new limits must verify for it). A STOP is keyed by policy; a change of policy is not a succession and is outside M14.
