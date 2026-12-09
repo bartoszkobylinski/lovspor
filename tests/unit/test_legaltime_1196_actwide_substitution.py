@@ -248,6 +248,29 @@ def test_a_quoted_citation_in_an_item_does_not_count() -> None:
     assert [op.act for op in _actwide(_member(items=(item,)))] == [BV]
 
 
+def test_text_after_the_colon_is_not_the_grammar() -> None:
+    intro = "I følgende lover skal «friskolelova» erstattes med «privatskolelova»: se under"
+    assert [op.act for op in _actwide(_member(intro=intro))] == [None]
+
+
+def test_an_entry_whose_child_is_not_a_list_article_gives_one_operation_of_no_act() -> None:
+    entry = f'<ul class="defaultList"><li><article class="legalP">{ITEMS[5][0]}</article></li></ul>'
+    document = _law(f'<article class="legalP">{INTRO}{entry}</article>')
+    assert [op.act for op in _actwide(document)] == [None]
+
+
+def test_an_intro_inside_the_list_never_binds_what_follows() -> None:
+    item = (
+        "lov 17. juni 2005 nr. 64. I lov 17. juni 2005 nr. 64 om barnehager gjøres følgende "
+        "endringer:"
+    )
+    shape = f'<article class="legalP">{INTRO}{_list(item)}</article>'
+    ops = interpret(_law(shape + '<article class="defaultP">§ 1 oppheves.</article>')).operations
+    assert [(op.kind, op.act) for op in ops if op.part == "II"] == [
+        ("substitute_term_act", None), ("repeal_section", None),
+    ]  # fmt: skip
+
+
 def test_a_paragraph_node_of_the_shape_is_never_dropped() -> None:
     document = _law(f'<article class="defaultP">{INTRO}{_list(ITEMS[5][0])}</article>')
     ops = _actwide(document)
