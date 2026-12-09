@@ -40,13 +40,15 @@ As in the FC10 checklist, Phase 1: private `bartoszkobylinski/lovverk-forarbeide
    # expect: deletion, non_fast_forward, required_linear_history
    ```
 
-## R4. M7: keys (OWNER)
+## R4. M7: witness account, then keys (OWNER)
 
-Generate every key as in the FC10 checklist, Phase 2. The witness key is new:
+1. **Create the witness account first** (before any witness key or PEM exists): System Settings → Users & Groups → Add User: **Standard** account, short name `lovspor-witness`, not an administrator. Create its key directory: `sudo -u lovspor-witness -H mkdir -m 0700 /Users/lovspor-witness/keys`. Install no service yet (R8, after M9-3).
+2. Verify: `dseditgroup -o checkmember -m lovspor-witness admin` prints that it is **not** a member.
+3. Generate every key as in the FC10 checklist, Phase 2. The witness key is new:
 
 | Key | Account and path | Namespaces / principal | Notes |
 |---|---|---|---|
-| Witness key | macOS account `lovspor-witness` (created in R8; create the account first if you generate now): `/Users/lovspor-witness/keys/witness_ed25519`, mode `0600`, directory `0700` | `lovspor-forarbeider-anchor`, `lovspor-forarbeider-checkpoint`; principal `witness-app-<witness App id>` (registered in R7) | no passphrase: the LaunchDaemon uses it unattended; protected by the account, FileVault and root-only configuration. Never on the runner account, never together with the owner or bot role |
+| Witness key | macOS account `lovspor-witness` (step 1): `/Users/lovspor-witness/keys/witness_ed25519`, mode `0600`, directory `0700` | `lovspor-forarbeider-anchor`, `lovspor-forarbeider-checkpoint`; principal `witness-app-<witness App id>` (registered in R7) | no passphrase: the LaunchDaemon uses it unattended; protected by the account, FileVault and root-only configuration. Never on the runner account, never together with the owner or bot role |
 
 Command, run by you in a Terminal on the Mac mini:
 ```bash
@@ -87,18 +89,34 @@ Create each at github.com/settings/apps/new: Webhook **Active unchecked**; "Wher
    Probe with your own account in a scratch clone: `git push origin HEAD:refs/heads/witness/probe` must be **refused** (creation restricted). Delete the scratch clone afterwards.
 3. Installation check: open the runner App's installation and confirm "Selected repositories" lists only `lovverk-forarbeider`. The AUTOMATED CHECK (M9-6) repeats this from the runner token (`GET /installation/repositories`) and verifies both bypass lists from the observer's evidence.
 
+## R6b. Live witness-App probes (OWNER runs; after M9-2 and M9-6 merge; each run separately authorized)
+
+Not now. Each run needs your separate written authorization naming the probe ref. Probes use only **disposable synthetic refs** `refs/heads/witness/probe-<YYYYMMDD>` that are never registry-selected and carry synthetic content only. Because deletion is denied by design, a probe ref stays in the repository afterwards; it is inert (no registry line names it).
+
+You run the M9-6 probe command under the witness account, which holds the witness App PEM (no agent ever does): `sudo -u lovspor-witness -H <M9-6 probe command> --live --ref witness/probe-<YYYYMMDD>`. It reports, with shareable output and no secrets:
+
+| Probe (as the witness App) | Expected |
+|---|---|
+| create the probe ref, then `createCommitOnBranch` with the correct `expectedHeadOid` (fast-forward) | **permitted** |
+| delete the probe ref | **refused** (integrity ruleset, no bypass) |
+| non-fast-forward update of the probe ref to its parent or a sibling commit | **refused** (integrity ruleset, no bypass) |
+| `createCommitOnBranch` with a stale `expectedHeadOid` | **refused** (exact CAS) |
+
+Any other outcome stops provisioning: fix the rulesets (R3, R6) and re-run under a new authorization and a new probe ref.
+
 ## R7. M7b: trust root and reader config (ENGINEERING PR, OWNER merges)
 
 You hand engineering: the public lines of every key (R4 and the FC10 checklist Phase 2) and the App ids, slugs and installation ids (R5). Engineering's PR adds `trust/policy-signers` lines including `witness-app-<witness App id>` (anchor and checkpoint namespaces only), `observer-app-<id>`, `runner-app-<id>`; sets `ENGINE_TRUST_ROOT_SHA256`; writes `trust/github-reader` (reader scope including `lovspor-witness-pins`, Contents: read) and `trust/runner-installation` with their pins. You review and merge.
 
-## R8. Witness account on the Mac mini (OWNER, after M9-3 merges)
+## R8. Witness service on the Mac mini (OWNER; install and start only after M9-3 merges)
 
-1. System Settings → Users & Groups → Add User: **Standard** account, short name `lovspor-witness`. Not an administrator.
+The account exists since R4. Now:
+1. Confirm it is still a standard account (R4 step 2).
 2. Group for read access: `sudo dseditgroup -o create lovspor-witness-read`, then add the runner account: `sudo dseditgroup -o edit -a <runner account> -t user lovspor-witness-read`.
 3. Directories (owner `lovspor-witness`):
    - `/Users/lovspor-witness/keys/` `0700`: witness key and `witness-app.pem`;
    - `/Users/lovspor-witness/engine/`: the witness's own engine checkout, updated only by you; never the runner's checkout;
-   - `/Library/Application Support/lovspor-witness/` group `lovspor-witness-read`, `0750`, holding `store/` and `checkpoints/` (`0750`) and `run/` (`0750`, socket `0660`).
+   - `/Library/Application Support/lovspor-witness/` group `lovspor-witness-read`, `0750`, holding `store/` and `checkpoints/` (`0750`; the service writes record files `0640` and lock files `0600`) and `run/` (`0750`, socket `0660`).
 4. LaunchDaemon `/Library/LaunchDaemons/no.lovspor.witness.plist`, owner `root:wheel`, mode `0644`, `UserName` = `lovspor-witness`, running the witness command M9-3 delivers from `/Users/lovspor-witness/engine`.
 5. Verify (shareable output), replacing `<runner>`:
    ```bash
@@ -106,29 +124,35 @@ You hand engineering: the public lines of every key (R4 and the FC10 checklist P
    sudo -u <runner> sudo -n true 2>&1 | head -1                       # a password or permission error
    sudo -u <runner> ls /Users/lovspor-witness/keys 2>&1 | head -1     # Permission denied
    sudo -u <runner> test -w "/Library/Application Support/lovspor-witness/store" && echo WRITABLE || echo not-writable
+   sudo -u <runner> test -w "/Library/Application Support/lovspor-witness/checkpoints" && echo WRITABLE || echo not-writable
+   sudo -u <runner> find "/Library/Application Support/lovspor-witness/store" -type f -name '*.json' -print -quit | xargs -I{} sudo -u <runner> test -r {} && echo readable
+   sudo -u <runner> touch "/Library/Application Support/lovspor-witness/store/probe" 2>&1 | head -1   # Permission denied
    ls -l /Library/LaunchDaemons/no.lovspor.witness.plist              # root wheel -rw-r--r--
    fdesetup status                                                    # FileVault is On.
    ```
    Repeat the first three for every other non-owner account on the host, including any CI account.
 6. **Risk you accept (design §3, shared host):** root or any administrator account on the Mac mini can read the witness key and forge witness history. Keep every non-owner account standard, FileVault on, and the auditor (R11) off the non-owner accounts.
 
-## R9. Witness logs and registry (OWNER signs; ENGINEERING PR, OWNER merges)
+## R9. Witness logs, root limits and registry (OWNER signs; ENGINEERING PR, OWNER merges), in this order
 
-1. Engineering prepares the three unsigned bootstrap files (`anchors`, `quarantine` v2 with the `quarantine_ledger_id`, `github-protection`), each naming `github_ref(bartoszkobylinski/lovspor-witness-pins, refs/heads/witness/<log>)` and the witness key.
-2. You sign each with the owner key, namespace `lovspor-forarbeider-log`, on your own account; the signatures are public.
-3. The witness daemon bootstraps each pin ref (it alone can create `witness/*`).
-4. Engineering's PR adds the three registry lines to `trust/witness-logs` and the new `ENGINE_LOG_REGISTRY_SHA256`. You merge.
-5. AUTOMATED CHECK (M9-6): each log is selected, authoritative and pinned-consistent; both rulesets and bypass lists verify.
+Each bootstrap names `github_ref(bartoszkobylinski/lovspor-witness-pins, refs/heads/witness/<log>)` and the witness key. You sign with the owner key, namespace `lovspor-forarbeider-log`, on your own account; signatures are public. Engineering prepares unsigned files only.
+1. **`github-protection` bootstrap** with its expected-protection declaration (the two ruleset names, empty integrity bypass, the witness App id as sole writer bypass, `bootstrap_valid_until` at most 7 days ahead) (design §4). Engineering's PR adds its registry line; you merge. The witness creates its ref.
+2. **First observation.** The observer reads the pin repository's rulesets and pins its first evidence. AUTOMATED CHECK (M9-6): it equals the declaration; the log leaves the bootstrap state. If this does not happen before `bootstrap_valid_until`, start again with a new bootstrap.
+3. **Root limits.** Sign the sequence-1 limits record (`sequence: 1`, `ledger_id` = the root ledger id you choose; pilot values allowed) (design §8). Hand engineering its digest (public).
+4. **`anchors` bootstrap** naming `root_ledger_id` and `root_limits_sha256` (step 3). **`quarantine` bootstrap** (v2 with `quarantine_ledger_id`). The witness creates both refs.
+5. Engineering's PR adds both registry lines and the new `ENGINE_LOG_REGISTRY_SHA256`; you merge.
+6. AUTOMATED CHECK (M9-6): every log selected, authoritative and pinned-consistent; monotonicity judged from the pinned observation; the root designation matches the signed record.
 
-## R10. M15: limits v2 (OWNER)
+## R10. M15: remaining signed records (OWNER)
 
-Sign the limits record with `sequence: 1` and the root `ledger_id` (design §8), with the M15a values. Engineering checks it against the schema M9-4 ships.
+The root limits were signed in R9 step 3. Production values that differ from them (M15a) arrive by ledger succession under a sequence-2 limits record naming the successor ledger (design §8); the other M15 records follow the FC10 checklist, Phase 5.
 
 ## R11. Auditor read credential and first known pins (OWNER, after M9-7 merges)
 
 1. Create a **fine-grained personal access token** on your account: Resource owner `bartoszkobylinski`; Repository access **Only select repositories**: `lovspor-witness-pins`, `lovverk-forarbeider`; Repository permissions: Contents: Read-only, Metadata: Read-only (M10b adds any further read permission it needs, read-only); Expiration 90 days. It is separate from every App and never shares a key with the engine or the publisher.
 2. Store it in the Keychain of the account the auditor runs under (your own account, preferably on a machine other than the Mac mini; never a non-owner account of the Mac mini).
 3. Run the auditor's first pass (M9-7/M10b command) under that account; it records the first known pins in its own store. Renew the token before expiry.
+4. **What this does not guarantee:** known pins catch a pin moved backwards or a rewritten history. They do not catch a validly signed malicious extension appended by whoever holds the witness key and witness App credential (for example after a compromise of the witness account or of root on the Mac mini). The auditor's own authorization checks of each publication still apply (M10b). This residual is accepted for FC10 (design §3).
 
 ## Recurring
 

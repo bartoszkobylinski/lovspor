@@ -47,6 +47,7 @@ Generate each key offline as Ed25519, on the host where it will be used. **Regis
 | Witness key | `lovspor-forarbeider-anchor` and `lovspor-forarbeider-checkpoint`, principal `witness-app-<id>` | the dedicated `lovspor-witness` account on the Mac mini, under the owner's authority (owner decision 5; runbook R4) | `/Users/lovspor-witness/keys/witness_ed25519`, `0600`; never on the runner user |
 | Observer signing key | the observation namespace, principal `observer-app-<id>` (owner decision 6) | the observer host | not on the runner user |
 
+- [ ] First create the dedicated **standard** macOS account `lovspor-witness` on the Mac mini (no administrator rights, no service yet; runbook R4).
 - [ ] Generate the keys above, each with `ssh-keygen -t ed25519` on its own host.
 
 **Done when:** every private key exists on its own host only. No public line is registered yet.
@@ -85,8 +86,9 @@ Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarb
 
 - [ ] Create a **dedicated macOS user** for the runner on the owner's Mac (Q8). It holds the runner App PEM, the bot key and the runner-identity key, and nothing of the owner's.
 - [ ] Decide the observer host. It runs under the owner's authority, not the runner user.
-- [ ] **Witness account** (decided 2026-12-09): the dedicated standard account `lovspor-witness` on the Mac mini, its paths and LaunchDaemon, after M9-3 merges (runbook R8). The shared-host risk is accepted (M9 design §3).
-- [ ] **Witness logs**: sign the three bootstraps; merge the registry PR (runbook R9).
+- [ ] **Witness service** (decided 2026-12-09): on the `lovspor-witness` account created in Phase 2, its paths, permissions and LaunchDaemon, installed and started only after M9-3 merges (runbook R8). The shared-host risk is accepted (M9 design §3).
+- [ ] **Live witness-App probes**, each separately authorized, on disposable synthetic refs only, after M9-2 and M9-6 merge (runbook R6b).
+- [ ] **Witness logs and root limits**, in order: `github-protection` bootstrap and its first observation; root limits (sequence 1); `anchors` and `quarantine` bootstraps; registry PR (runbook R9).
 - [ ] **Auditor credential** (M10b): a separate fine-grained read-only token for `lovspor-witness-pins` and `lovverk-forarbeider`, after M9-7 merges (runbook R11).
 - [ ] Choose the alert channel. Its address is a secret and never goes in a repository.
 
@@ -98,7 +100,7 @@ Create and install the Apps following [`forarbeider-ar7-provisioning.md`](forarb
 - [ ] **M15.** Sign with the owner key:
   - the source policy v2, with `automated_publication: true`, the pilot limits and a reference to the M2 assessment;
   - the `AutomatedPublicationApproval`;
-  - the limits;
+  - the limits: the sequence-1 root limits are signed in Phase 4 (runbook R9 step 3); other values arrive by ledger succession under the next sequence (M9 design §8);
   - RESUME of `initial_stop`;
   - `PublicationSourceBinding v1` (#1037);
   - the runner approval.
