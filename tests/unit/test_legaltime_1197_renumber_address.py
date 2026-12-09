@@ -15,7 +15,7 @@ from datetime import date, datetime
 
 import pytest
 
-from lovspor.legaltime import replay, run, verify
+from lovspor.legaltime import instructions, moved, replay, run, verify
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import Operation, interpret
@@ -298,3 +298,10 @@ def test_without_an_address_it_stays_an_act_level_problem() -> None:
 
 def test_the_replay_version_moves() -> None:
     assert run.REPLAY_VERSION == "legaltime-replay-24"
+
+
+def test_moves_in_two_sections_name_no_section_whatever_the_text_before_says() -> None:
+    stated = instructions._shift(TWO)
+    assert stated is not None
+    entries = (f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5", f"{BV}/§10-18/ledd/5;;{BV}/§10-18/ledd/6")
+    assert moved._section(entries, BV, stated) is None  # neither of two sections
