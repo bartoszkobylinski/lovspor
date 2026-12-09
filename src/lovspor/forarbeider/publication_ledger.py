@@ -44,6 +44,15 @@ authorization behind it, which halts every subsequent release (architecture
 halt for all of them: no release is reserved or authorized while it holds a
 ``consume`` (``ledger_withheld_unresolved``). Nothing lifts it yet.
 
+**Remediation (FC9 withdrawal slice 2).** :func:`remediate` records one
+withdrawal's ``remediation`` entry, on the owner's verified remediation
+authorization, with the same lock, witness and append proof as
+:func:`record`, which refuses it. The authorization is single-use: an exact
+retry is ``already_applied``; another transaction under it is refused
+(``remediation_authorization_spent``). A remediation neither needs nor touches
+an ordinary budget, a reservation or the withheld halt: releases stay refused
+exactly as before (``ledger_withheld_unresolved``, ``ledger_reservation_open``).
+
 **Settlement.** :func:`settle` accounts one remote publication once. The
 workspace's whole receipt chain is read once and verified against the witness;
 what is settled is the chain's receipt with exactly the offered receipt's
@@ -106,6 +115,8 @@ from lovspor.forarbeider.release_ledger_models import (
     AnyOperation,
     LedgerEntry,
     LedgerOperation,
+    RemediationEntry,
+    RemediationOperation,
     entry_from_json,
 )
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
@@ -256,6 +267,8 @@ def _settlement_conflict(held: tuple[bytes, ...], operation: AnyOperation) -> bo
 def _existing(held: tuple[bytes, ...], operation: AnyOperation) -> AnyEntry:
     """The entry an exact retry finds; a reservation a genesis carries keeps its own ledger id."""
     chain = _found(held)
+    if isinstance(operation, RemediationOperation):
+        return _remedy_of(chain, operation.authorization_sha256)
     found: list[AnyEntry] = [e for e in chain if _same(e, operation)]
     genesis = succession.genesis_in(chain)
     if genesis is not None and operation.operation == "reserve":
@@ -338,13 +351,52 @@ def record(
             with ``anchor:budget_ledger:<status>``, ``ledger:<reasons>`` (a conflict,
             a cap, unverified limits, ``ledger_conflicting_settlement``) or
             ``record_not_appended``; ``ledger:cancel_needs_owner_instruction``,
-            ``ledger:consume_needs_owner_instruction``; the witness's refusals.
+            ``ledger:consume_needs_owner_instruction``,
+            ``ledger:remediation_needs_owner_authorization``; the witness's refusals.
     """
     if operation.operation in ("cancel", "consume"):
         raise _refused(f"ledger:{operation.operation}_needs_owner_instruction")
+    if operation.operation == "remediation":
+        raise _refused("ledger:remediation_needs_owner_authorization")
     authority = ledger_authority(ledger, anchoring[0])
     with ledger_lock(ledger):
         return _record(ledger, operation, limits, (authority, anchoring[1]))
+
+
+# --- remediation (FC9 withdrawal slice 2) ------------------------------------------------
+
+
+def remediate(
+    ledger: BudgetLedger,
+    operation: RemediationOperation,
+    limits: LimitsEvidence,
+    anchoring: tuple[AnchorAuthority, str],
+) -> LedgerOutcome:
+    """Append one withdrawal's ``remediation`` and anchor it; an exact retry is ``already_applied``.
+
+    The caller has verified the owner's remediation authorization whose digest
+    ``operation`` names (built by
+    :func:`~lovspor.forarbeider.remediation_ledger.remediation_of`); the ledger
+    proves only that it is spent once.
+
+    Raises:
+        ForarbeiderRefusedError: as :func:`record`, with
+            ``ledger:remediation_authorization_spent`` for another transaction
+            under an authorization already accounted.
+    """
+    authority = ledger_authority(ledger, anchoring[0])
+    with ledger_lock(ledger):
+        return _record(ledger, operation, limits, (authority, anchoring[1]))
+
+
+def _remedy_of(chain: list[AnyEntry], authorization_sha256: str) -> RemediationEntry:
+    for entry in chain:
+        if (
+            isinstance(entry, RemediationEntry)
+            and entry.authorization_sha256 == authorization_sha256
+        ):
+            return entry
+    raise _refused("ledger:entry_not_found")
 
 
 # --- reservation and settlement ----------------------------------------------------------

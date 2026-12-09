@@ -24,6 +24,14 @@ never gives budget back:
   unresolved withheld releases, which keep the successor halted exactly as
   they kept the predecessor (``ledger_withheld_unresolved``).
 
+**Remediation (FC9 withdrawal slice 2).** A predecessor holding
+``remediation`` entries seals like any other: they are history and spend no
+ordinary budget. The genesis carries nothing for them, neither their usage nor
+the authorizations they spent, so the successor's books are exactly what they
+would be without them. A replay of a published withdrawal in the successor is
+stopped before the ledger: the register already holds its tombstone, so its
+preparation answers ``already_withdrawn``.
+
 Nothing here writes.
 """
 
