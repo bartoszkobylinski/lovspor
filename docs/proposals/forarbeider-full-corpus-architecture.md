@@ -2319,6 +2319,61 @@ Remaining gaps, classified:
 
   A missing or edited search refuses.
 
+**FC9 status, withdrawal v2, slice 1 of 3 (#738; §3.6, §9.7).** Roadmap M6. Slice 1 prepares one forward-only withdrawal as exact bytes from an owner-signed instruction, and stops withdrawn material from coming back through a later release. Nothing is published: the preparation is pure (`withdrawal_proposal.prepare_withdrawal`), and production stays denied.
+
+- **The instruction** (`WithdrawalInstruction`), an owner record in `lovspor-forarbeider-policy`, with its own record type and domain (`lovspor.forarbeider.withdrawal.v2`).
+  - It names the repository, the document, the published version and the exact bytes of its file as published now (`published_sha256`).
+  - It names the release manifest that published that version, the FC6 manifest and the policy.
+  - It names one or more scopes: `version`, `part` (id and raw page digest), `span` (part, id and text digest) or `attachment` (raw digest). There is no wildcard. A version scope stands alone, a span inside a withdrawn part is refused, and scopes are sorted and unique.
+  - It carries a reason code, never free text, and holds for at most seven days.
+  - A `WithdrawalRevocation`, also owner-signed, revokes it by the digest of its bytes.
+- **Refused** (`withdrawal_refused: <detail>`):
+  - unsigned, forged, tampered, bot-signed or wrong-namespace instructions (`instruction_invalid:<reasons>`);
+  - signed after the check time, expired (`instruction_expired`) or naming another repository (`instruction_foreign`);
+  - revoked (`instruction_revoked`). A revocation that does not verify refuses too (`revocation_invalid`): unverifiable is wrong;
+  - an instruction whose release manifest is missing, not under its own digest or not canonical, or which did not publish this version from this FC6 manifest under this policy (`material_mismatch:release`);
+  - evidence that is missing or does not reproduce (`material_mismatch:evidence`);
+  - a catalogue entry or file other than the one named (`material_mismatch:published`);
+  - a published file that is not exactly the version's rendering with the tombstones already registered (`material_mismatch:rendering`);
+  - a scope naming content the published version lacks, including an annex part, which is never published (`scope_invalid:<scope>`);
+  - a scope another instruction already withdrew (`scope_already_withdrawn`), or a withdrawal only partly present (`partially_applied`).
+- **Tombstones** (`Tombstone`) are deterministic: `tombstone_id` is the digest of the content.
+  - The content keeps the provenance: the version, the release manifest, the FC6 manifest, the policy, the instruction's digest and the file digest before the withdrawal.
+  - It records, by digest only, every span text, part page and attachment the scope covers.
+  - It states `history_erased: false` and `prior_copies: retained_outside_control`.
+- **The proposal** writes the register `withdrawals.json` (every tombstone, only ever growing). It removes the file (version scope) or re-renders it with one fixed marker line per withdrawn part or span and a `withdrawals` count in the front matter. It updates the catalogue entry's digest and size or removes the entry. It writes `INDEX.md`, which lists withdrawn versions and counts tombstones. It writes the withdrawal manifest `withdrawals/<sha256>.json`, which carries the instruction's exact record so a reader holding the trust root can check what was asked against what was done. Every other document's bytes are untouched.
+  - The publication tree grammar admits the two new roles, `register` and `withdrawal_manifest`. `publication_stage.base_files` reads them.
+  - A release proposal never writes them.
+- **Idempotency.** Tombstones are computed from the instruction and the evidence only, so an instruction already in the register is reported `already_withdrawn` and proposes nothing.
+- **No silent reappearance.** A release proposal carries the register unchanged and keeps the index listing it. A batch document matching a tombstone of its document halts the transaction (`prepare:withdrawn_material`). It matches if it is the withdrawn version itself, or if it holds a withdrawn span text, part page or captured attachment, matched by digest so renumbered ids still match. The match is document-scoped and conservative: a version tombstone also blocks later versions that keep any of its text, until an owner decision lifts it. That decision is not designed here.
+- **The register agrees with the manifests** (`withdrawal_register.read_register`). The register is checked against the withdrawal manifests in the same base tree, so a lost or shortened register cannot let withdrawn material back in. A release halts (`prepare:base_tree_inconsistent`) and a withdrawal refuses (`base_tree_inconsistent`) when:
+  - the register is not its canonical bytes (`register_invalid`);
+  - a manifest is not its canonical bytes, does not sit at the path its own digest names, carries an instruction whose canonical digest is not the one it states, or holds a tombstone of another instruction, version, release manifest, FC6 manifest, policy or reason (`manifest_invalid`);
+  - a tombstone is in two manifests, the register holds fewer or more tombstones than the manifests together, or there are manifests without a register or a register without any manifest (`register_inconsistent`).
+  - A tree with neither a register nor a manifest is a genuine pre-withdrawal repository and reads as no withdrawal. This is the consistency of one base tree, not historical authentication. A tree from which the register and every manifest were removed together still reads as never withdrawn; catching that needs the commit history and is slice 3's.
+- **Unchanged:** receipts, their authorization classifications and the ledger. A withdrawal is not a release, so it reserves no budget, writes no receipt and relabels nothing. The B1b `batch withdraw` of the manual corpus stays as it is.
+- **Remaining, finite:**
+  - **slice 2, publication:** write the proposal through the AR4a journal and read-back (`publication_stage`, which today takes only a release transaction), then authorization (STOP, latch, policy and settings checks) and the path A and path B send of the same pipeline, with no other route. Also the commit integrity rules for a withdrawal commit (`publication_integrity` and the auditor accept only release commits today), receipts and remote recovery for it.
+    - The published withdrawal keeps the instruction's detached owner signature beside its manifest, so an independent reader can verify the instruction itself. The publication proves the revocation evidence current at its check time, not only the revocations it was handed.
+    - Before slice 2 is implemented, a bounded remediation authorization and budget contract (AR5) is defined. It lets a necessary withdrawal through under STOP without reopening ordinary publication. Production stays path A only.
+  - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register. Also carrying v2 (B1b) withdrawals over as document-scope tombstones (§5.2), and the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
+
+**M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
+
+- **Four stages, never inferred from one another** (`WithdrawalStage`):
+  - `requested`: an instruction that verifies;
+  - `prepared`: the exact proposal over a stated base, from slice 1;
+  - `published`: the pipeline's withdrawal commit on `main`, with its receipt;
+  - `independently_verified`: a reader other than the runner re-derived the commit from the instruction, the trust root and the base, from slice 3.
+- **The minimal evidence a resolution would cite**, each by digest:
+  - the withheld receipt's digest, its classification as recorded and its commit;
+  - the complete set of withdrawal instructions, by digest. One instruction covers one document, so a withheld commit that published several documents needs one per document. Each `release_manifest_sha256` must be the withheld commit's release manifest, and together their scopes must cover every document version that commit published. A partial set is not evidence for that commit;
+  - for each instruction, its withdrawal commit (a fast-forward descendant of the withheld commit) with its manifest digest and receipt;
+  - for each withdrawal commit, the independent verification record, with every tombstone's id and the register digest after the commit.
+  - An attachment tombstone is prepared evidence only. Slice 1 records the attachment's digest and blocks its reappearance in a release; the published tree does not hold attachment bytes as files, so no withdrawal claims that published attachment bytes were removed.
+- **What it would not do:** relabel the withheld receipt's classification (fact B), close or re-open its reservation (fact C, already `consume`d or still open), or clear the latch, STOP or the ledger halt by itself (fact D). Lifting the halt stays a separate owner-signed decision that cites this evidence. Its design, acknowledge, any ledger change and any new RESUME semantics are M14's, after review.
+- **What it never claims:** that withdrawn bytes are gone. Every clone, fork, mirror, cache and earlier commit keeps them.
+
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
 **Rollback:** the stop file, then revoking the policy, then revoking the credential. Published commits are withdrawn forward only (§9.7).

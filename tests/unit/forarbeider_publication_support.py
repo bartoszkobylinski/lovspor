@@ -108,13 +108,24 @@ def _decision(manifest_version: str, chosen: list[SourcePage], number: int) -> P
     )
 
 
-def synthetic_row(store: Store, number: int, body: str | None = None, **changes: Any) -> Row:
-    """Document ``number``: real FC6 manifest, raw pages and FC7 decision; stated complete."""
+def synthetic_row(
+    store: Store,
+    number: int,
+    body: str | None = None,
+    captures: tuple[SourcePage, ...] = (),
+    **changes: Any,
+) -> Row:
+    """Document ``number``: real FC6 manifest, raw pages and FC7 decision; stated complete.
+
+    ``captures`` are attachment responses, stored beside the pages (FC9 tests).
+    """
     chosen = source_pages(number, body)
     front = _renumbered(landing(), number)
-    manifest = build_version_manifest(Evidence(tuple(chosen), front, ()))
+    manifest = build_version_manifest(Evidence(tuple(chosen), front, captures))
     manifest_key = store.put(manifest_text(manifest).encode())
     raw = sorted(store.put(page.payload) for page in [*chosen, front])
+    for item in captures:
+        store.put(item.payload)
     decision = _decision(manifest.version_id, chosen, number)
     decision_key = store.put(decision_text(decision).encode())
     blockers = release_wide()

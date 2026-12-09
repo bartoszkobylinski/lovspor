@@ -55,7 +55,7 @@ JOURNAL = ".git/lovspor-publication-journal.json"
 STAGING = ".git/lovspor-publication-staging"
 _JOURNAL_NAME = Path(JOURNAL).name
 _STAGING_NAME = Path(STAGING).name
-_TREE_DIRECTORIES = ("documents", "releases")
+_TREE_DIRECTORIES = ("documents", "releases", "withdrawals")
 _PHASES: tuple[tuple[int, PreparationState], ...] = (
     (0, "documents_written"),
     (1, "index_written"),
@@ -345,12 +345,12 @@ def base_files(clone: Path, journal: PreparationJournal | None) -> dict[str, byt
 
     Raises:
         ForarbeiderRefusedError: ``corpus_tree_mismatch: base_tree`` for anything
-            in ``documents/`` or ``releases/`` that is not a publication file
+            in ``documents/``, ``releases/`` or ``withdrawals/`` that is not a publication file
             or an earlier batch's published manifest signature (AR6b).
     """
     changed = {} if journal is None else {i.path: i.previous_sha256 for i in journal.operations}
     found: dict[str, bytes] = {}
-    for path in sorted({*_tree_files(clone), "INDEX.md", "catalogue.json"}):
+    for path in sorted({*_tree_files(clone), "INDEX.md", "catalogue.json", "withdrawals.json"}):
         if path in changed:
             previous = changed[path]
             if previous is not None:

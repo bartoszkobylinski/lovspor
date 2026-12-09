@@ -19,11 +19,13 @@ publication path, against one base commit of ``lovverk-forarbeider``:
   same id and any change gives another.
 
 **The publication tree** of ``lovverk-forarbeider`` (§9.7) admits exactly
-four kinds of file, by grammar (:func:`publication_path`): a document
+six kinds of file, by grammar (:func:`publication_path`): a document
 ``documents/regjeringen-<id>.md``, ``INDEX.md``, the membership list
-``catalogue.json`` and one release manifest ``releases/<sha256>.json`` per
-batch, named by the digest of its own bytes. A preparation that would touch
-any other path is refused.
+``catalogue.json``, one release manifest ``releases/<sha256>.json`` per
+batch, named by the digest of its own bytes, and, for FC9 withdrawal v2, the
+tombstone register ``withdrawals.json`` and one withdrawal manifest
+``withdrawals/<sha256>.json`` per withdrawal. A release proposal never writes
+the last two. A preparation that would touch any other path is refused.
 
 **The manifest's signature** (AR6b) is published beside it as
 ``releases/<sha256>.sig`` (:data:`RELEASE_SIGNATURE_FILE`), the exact AR6a
@@ -60,6 +62,9 @@ CATALOGUE_FILE: Final = "catalogue.json"
 DOCUMENT_FILE: Final = re.compile(r"documents/regjeringen-[1-9]\d{0,11}\.md")
 RELEASE_FILE: Final = re.compile(r"releases/[0-9a-f]{64}\.json")
 RELEASE_SIGNATURE_FILE: Final = re.compile(r"releases/[0-9a-f]{64}\.sig")
+#: FC9: the register of every tombstone, and one manifest per withdrawal (§3.6, §9.7).
+REGISTER_FILE: Final = "withdrawals.json"
+WITHDRAWAL_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.json")
 #: Checks a preparation cannot make, and the slice that will; never reported as passed.
 UNAVAILABLE_CHECKS: Final = (
     "ar4b_publication_authorization_not_implemented",
@@ -71,7 +76,9 @@ UNAVAILABLE_CHECKS: Final = (
 )
 
 CommitId = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-FileRole = Literal["document", "index", "catalogue", "release_manifest"]
+FileRole = Literal[
+    "document", "index", "catalogue", "release_manifest", "register", "withdrawal_manifest"
+]
 PreparationState = Literal[
     "staging",
     "staged",
@@ -94,17 +101,23 @@ FORWARD: Final[tuple[PreparationState, ...]] = (
 )
 
 
+_FIXED: Final[dict[str, FileRole]] = {
+    INDEX_FILE: "index",
+    CATALOGUE_FILE: "catalogue",
+    REGISTER_FILE: "register",
+}
+_PATTERNED: Final[tuple[tuple[re.Pattern[str], FileRole], ...]] = (
+    (DOCUMENT_FILE, "document"),
+    (RELEASE_FILE, "release_manifest"),
+    (WITHDRAWAL_FILE, "withdrawal_manifest"),
+)
+
+
 def role_of(path: str) -> FileRole | None:
     """The role ``path`` has in the publication tree, ``None`` outside it."""
-    if path == INDEX_FILE:
-        return "index"
-    if path == CATALOGUE_FILE:
-        return "catalogue"
-    if DOCUMENT_FILE.fullmatch(path):
-        return "document"
-    if RELEASE_FILE.fullmatch(path):
-        return "release_manifest"
-    return None
+    if path in _FIXED:
+        return _FIXED[path]
+    return next((role for pattern, role in _PATTERNED if pattern.fullmatch(path)), None)
 
 
 def release_signature_path(manifest_sha256: str) -> str:
@@ -385,6 +398,8 @@ _PHASE: Final[dict[FileRole, int]] = {
     "index": 1,
     "catalogue": 1,
     "release_manifest": 2,
+    "register": 1,
+    "withdrawal_manifest": 2,
 }
 
 

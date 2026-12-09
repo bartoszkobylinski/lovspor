@@ -19,6 +19,13 @@ documents, the catalogue and index with them, and the release manifest named
 by its own digest. A version already catalogued, a release already present, a
 base tree whose documents are not exactly its catalogue's, or rendered counts
 over the plan's caps halt the transaction (:class:`HaltError`).
+
+FC9: the base tree's tombstone register (``withdrawals.json``) is carried
+unchanged and the index keeps listing it. A batch document whose content
+matches a tombstone of its document (the withdrawn version itself, or a
+withdrawn span text, part page or attachment, by digest) halts the
+transaction (``prepare:withdrawn_material``): withdrawn material never comes
+back silently, whatever new ingestion produced it.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -61,6 +68,8 @@ from lovspor.forarbeider.version_models import (
     canonical_text,
 )
 from lovspor.forarbeider.version_release_models import PolicyReference, digest_of
+from lovspor.forarbeider.withdrawal_models import TombstoneRegister
+from lovspor.forarbeider.withdrawal_register import read_register, withdrawn_in
 
 
 class HaltError(Exception):
@@ -86,6 +95,7 @@ class Rendered(NamedTuple):
     row: Row
     extraction: DocumentExtraction
     payload: bytes
+    manifest: VersionManifest
 
 
 class Evaluation(NamedTuple):
@@ -199,7 +209,7 @@ def _one(planned: PlannedDocument, row: Row, artifacts: Mapping[str, bytes]) -> 
         payload = render_version(extraction, manifest.version_id, policy)
     except ForarbeiderRefusedError as error:
         raise _LocalError("render_failed") from error
-    return Rendered(planned, row, extraction, payload)
+    return Rendered(planned, row, extraction, payload, manifest)
 
 
 def _failure(row: Row, code: str) -> StageFailure:
@@ -349,13 +359,35 @@ def _manifest_file(
     return canonical_text(manifest).encode()
 
 
+def base_register(base: Mapping[str, bytes]) -> TombstoneRegister | None:
+    """The base tree's tombstone register, or ``None``.
+
+    Raises:
+        HaltError: ``base_tree_inconsistent`` for a register that is not canonical.
+    """
+    try:
+        return read_register(base)
+    except ForarbeiderRefusedError as error:
+        raise HaltError("base_tree_inconsistent", "repository") from error
+
+
+def _require_not_withdrawn(
+    rendered: Sequence[Rendered], register: TombstoneRegister | None
+) -> None:
+    for item in rendered:
+        if withdrawn_in(register, item.extraction, item.manifest):
+            raise HaltError("withdrawn_material", "policy", item.planned.document_id)
+
+
 def _payloads(
     target: Target, rendered: Sequence[Rendered], base: Mapping[str, bytes]
 ) -> dict[str, bytes]:
+    register = base_register(base)
+    _require_not_withdrawn(rendered, register)
     catalogue = _new_catalogue(base_catalogue(base), rendered, target.batch.batch_id)
     payloads = {document_file(item.planned.document_id): item.payload for item in rendered}
     payloads[CATALOGUE_FILE] = catalogue_bytes(catalogue)
-    payloads[INDEX_FILE] = render_index(catalogue)
+    payloads[INDEX_FILE] = render_index(catalogue, register)
     return payloads
 
 
@@ -369,7 +401,8 @@ def propose(
     """The transaction and every proposed byte string, by path, over ``base``.
 
     Raises:
-        HaltError: the base tree, an already published version or release, or the caps.
+        HaltError: the base tree, an already published version or release, withdrawn
+            material, or the caps.
     """
     payloads = _payloads(target, rendered, base)
     documents = tuple(_publication(item, base) for item in sorted(rendered, key=_id))
