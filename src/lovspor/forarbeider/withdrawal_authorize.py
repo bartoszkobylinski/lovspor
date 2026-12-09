@@ -44,6 +44,10 @@ holds; the decision follows from the existing
   is never a remediation route), ``ar7_repository_settings``,
   ``ar5_control_anchor`` and ``ar5_ledger_anchor``: as for releases.
 
+:func:`stale_reasons` is the send's re-check (L4): every check but the
+remote and the adapter, made again under the send's locks, on the heads the
+evidence was issued on.
+
 Production is always denied (``production_execution_disabled`` when nothing
 else is), and nothing here is waivable but what
 :data:`~lovspor.forarbeider.publication_execution_models.WAIVABLE_IN_SIMULATION`
@@ -560,6 +564,61 @@ def _verified(context: WithdrawalAuthorizationContext, found: _Found) -> dict[st
         "permits_under": found.owner.permits,
         "withdrawal_manifest_signature_sha256": found.manifest_signature.signature_sha256,
     }
+
+
+# --- the send-time re-check (L4) -----------------------------------------------------------------
+
+
+def _send_checks(
+    context: WithdrawalAuthorizationContext,
+) -> tuple[list[AuthorizationCheck], ControlEvidence, ManifestSignature]:
+    """The checks a send repeats under its locks.
+
+    Not repeated here: the remote head (``expectedHeadOid`` enforces it at
+    GitHub), the path identity (the adapter's App, checked by the verified
+    transport) and the repository settings (the pre-mutation gate re-reads them
+    for this attempt just before the send).
+    """
+    checks, owner = _owner_checks(context)
+    control_check, control = _control(context, owner)
+    latch_check, _ = _latch(context, owner)
+    manifest_check, manifest = _manifest_signature(context)
+    publisher, _ = publisher_check(context.root, context.inputs.settings.bot_principal)
+    checks += [control_check, latch_check, manifest_check, publisher, _trust_root(context)]
+    return checks + _anchors(context, owner), control, manifest
+
+
+def stale_reasons(
+    context: WithdrawalAuthorizationContext, evidence: WithdrawalAuthorizationEvidence
+) -> tuple[str, ...]:
+    """Why ``evidence`` no longer holds at ``context.now``; empty when the send may go ahead.
+
+    The send's re-check (L4), read from the clone, the workspace, the owner's
+    records, the ledger and the witness, never from the evidence: the
+    instruction against the request's **current** revocations, the owner's
+    signature, the remediation authorization (validity, binding, bounds, single
+    use), the STOP control, the latch, the ledger halt, the AR6 signature and
+    the anchors must each pass again, and the trust root, control head, latch
+    head and manifest signature must be the ones the evidence was issued on.
+    """
+    checks, control, manifest = _send_checks(context)
+    reasons = [
+        f"{check.name}:{reason}"
+        for check in checks
+        if check.status != "passed"
+        for reason in check.reasons
+    ]
+    moved = (
+        ("trust_root", context.root.sha256, evidence.trust_root_sha256),
+        ("control_history", control.head_sha256, evidence.control_head_sha256),
+        ("stop_latch", _latch_head(context), evidence.stop_latch_head_sha256),
+        (
+            "manifest_signature",
+            manifest.signature_sha256,
+            evidence.withdrawal_manifest_signature_sha256,
+        ),
+    )
+    return tuple(reasons + [f"{name}_moved" for name, now, then in moved if now != then])
 
 
 def authorize_withdrawal(

@@ -62,6 +62,7 @@ from lovspor.forarbeider.release_control_models import ReleaseControl
 
 if TYPE_CHECKING:
     from lovspor.forarbeider.policy_authorization import SignedRecord
+    from lovspor.forarbeider.policy_trust import TrustRoot
     from lovspor.forarbeider.publication_execute import ExecutionRequest
     from lovspor.forarbeider.publication_execution_models import PublicationSettings
     from lovspor.forarbeider.publication_ledger import BudgetLedger
@@ -81,6 +82,30 @@ class AnchoredInputs(Protocol):
     def control(self) -> "tuple[SignedRecord, ...]": ...
 
 
+class AnchoredRequest(Protocol):
+    """What the anchor and writer helpers read of an execution request, for either kind.
+
+    A release's :class:`~lovspor.forarbeider.publication_execute.ExecutionRequest`
+    and a withdrawal's
+    :class:`~lovspor.forarbeider.withdrawal_execute.WithdrawalExecutionRequest`.
+    """
+
+    @property
+    def inputs(self) -> AnchoredInputs: ...
+
+    @property
+    def root(self) -> "TrustRoot": ...
+
+    @property
+    def workspace(self) -> Path: ...
+
+    @property
+    def anchoring(self) -> AnchorAuthority | None: ...
+
+    @property
+    def ledger(self) -> "BudgetLedger | None": ...
+
+
 REQUIRED: tuple[Family, ...] = ("control_history", "stop_latch", "publication_attempts")
 #: A lapsed resume lease leaves the chain intact (it only stops again).
 _INTACT = frozenset({"resume_expired"})
@@ -90,7 +115,7 @@ def _refused(detail: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.RELEASE_NOT_ELIGIBLE, detail)
 
 
-def authority_of(request: "ExecutionRequest") -> AnchorAuthority | None:
+def authority_of(request: AnchoredRequest) -> AnchorAuthority | None:
     """The request's witness, bound to the request's own workspace."""
     found = request.anchoring
     return None if found is None else found._replace(workspace=request.workspace)
@@ -137,7 +162,7 @@ def initialize_control(request: "ExecutionRequest", policy_id: str) -> AnchorVer
     return initialize(empty, authority)
 
 
-def attempts_authority_of(request: "ExecutionRequest") -> AnchorAuthority | None:
+def attempts_authority_of(request: AnchoredRequest) -> AnchorAuthority | None:
     """The request's authority for the transaction's attempts (AR5d-3)."""
     authority = authority_of(request)
     return None if authority is None else attempts_witness(authority, request.ledger)
@@ -151,7 +176,7 @@ def control_query(
     return AnchorQuery("control_history", inputs.settings.repository, policy_id, chain)
 
 
-def scope_of(request: "ExecutionRequest") -> str:
+def scope_of(request: AnchoredRequest) -> str:
     """The request workspace's verified identity scope (AR5d-1).
 
     Raises:
@@ -164,7 +189,7 @@ def scope_of(request: "ExecutionRequest") -> str:
     return workspace_scope(request.workspace, request.inputs.settings.repository, authority)
 
 
-def identified(request: "ExecutionRequest") -> bool:
+def identified(request: AnchoredRequest) -> bool:
     """Whether the request may write to its workspace (AR5d-2).
 
     A request without a witness is AR4's: it anchors nothing, so nothing it
@@ -253,7 +278,7 @@ def sync_control(request: "ExecutionRequest", policy_id: str, now: datetime) -> 
 
 
 def settle(
-    request: "ExecutionRequest", family: Family, scope: str | None = None
+    request: AnchoredRequest, family: Family, scope: str | None = None
 ) -> AnchorVerdict | None:
     """Anchor the record an append just wrote; ``None`` when that cannot be done now.
 
@@ -303,7 +328,7 @@ def initialize_attempts(request: "ExecutionRequest") -> AnchorVerdict:
 
 
 def clearing_reasons(
-    request: "ExecutionRequest", query: AnchorQuery, authority: AnchorAuthority
+    request: AnchoredRequest, query: AnchorQuery, authority: AnchorAuthority
 ) -> tuple[str, ...]:
     """Why a pending latch clearing is not the owner's; empty when it is or none is pending.
 
@@ -320,6 +345,12 @@ def clearing_reasons(
         return ()
     if verify(query, authority).status != "pending_anchor":
         return ()
+    from lovspor.forarbeider.publication_execute import (  # noqa: PLC0415 - builds on this module
+        ExecutionRequest,
+    )
+
+    if not isinstance(request, ExecutionRequest):  # a withdrawal never lifts a latch
+        return ("latch_clearing_without_resume",)
     before = events[-2] if len(events) > 1 else None
     return _resume_reasons(request, (before, events[-1]), authority)
 

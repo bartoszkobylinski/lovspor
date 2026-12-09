@@ -39,7 +39,11 @@ HISTORY_LIMIT = 32
 
 
 class RemoteCommit(NamedTuple):
-    """One commit as the remote reports it; ``files`` maps each changed path to its bytes."""
+    """One commit as the remote reports it; ``files`` maps each changed path to its bytes.
+
+    A path the commit removed maps to ``None`` (path A reports a withdrawal's
+    deletions so; path B reads them from the tree).
+    """
 
     oid: str
     parents: tuple[str, ...]

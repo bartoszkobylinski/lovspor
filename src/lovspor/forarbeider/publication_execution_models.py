@@ -204,8 +204,12 @@ class AuthorizationEvidence(Frozen):
         return self
 
 
-def evidence_digest(evidence: AuthorizationEvidence) -> str:
-    """The digest an attempt record and a pre-mutation recheck name the evidence by."""
+def evidence_digest(evidence: Frozen) -> str:
+    """The digest an attempt record and a pre-mutation recheck name the evidence by.
+
+    A release's :class:`AuthorizationEvidence` or a withdrawal's
+    :class:`~lovspor.forarbeider.withdrawal_authorize.WithdrawalAuthorizationEvidence`.
+    """
     return sha256(canonical_text(evidence).encode()).hexdigest()
 
 

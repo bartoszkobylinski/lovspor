@@ -384,9 +384,19 @@ def remediate(
             ``ledger:remediation_authorization_spent`` for another transaction
             under an authorization already accounted.
     """
-    authority = ledger_authority(ledger, anchoring[0])
     with ledger_lock(ledger):
-        return _record(ledger, operation, limits, (authority, anchoring[1]))
+        return remediate_held(ledger, operation, limits, anchoring)
+
+
+def remediate_held(
+    ledger: BudgetLedger,
+    operation: RemediationOperation,
+    limits: LimitsEvidence,
+    anchoring: tuple[AnchorAuthority, str],
+) -> LedgerOutcome:
+    """:func:`remediate` under the ledger lock its caller holds (the withdrawal send, L4)."""
+    authority = ledger_authority(ledger, anchoring[0])
+    return _record(ledger, operation, limits, (authority, anchoring[1]))
 
 
 def _remedy_of(chain: list[AnyEntry], authorization_sha256: str) -> RemediationEntry:
