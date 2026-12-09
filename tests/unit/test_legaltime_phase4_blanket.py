@@ -227,8 +227,16 @@ REASON = "commencement sentence outside the grammar"
             (),
             {"§1": (f"x#I:0.0: commencement {REASON}",)},
         ),
-        (_op("substitute_term", Address()).model_copy(update={"locations": "§ 9"}), (), {}),
-        (_op("move_ledd", Address()).model_copy(update={"destination": "§9"}), (), {}),
+        (  # #1230: a named provision the state does not hold cannot carry it
+            _op("substitute_term", Address()).model_copy(update={"locations": "§ 9"}),
+            (f"x#I:0.0: target § 9 not in the state, commencement {REASON}",),
+            {},
+        ),
+        (
+            _op("move_ledd", Address()).model_copy(update={"destination": "§9"}),
+            (f"x#I:0.0: target §9 not in the state, commencement {REASON}",),
+            {},
+        ),
         (
             _op("move_ledd", Address()).model_copy(update={"destination": "§2"}),
             (),
@@ -244,7 +252,7 @@ REASON = "commencement sentence outside the grammar"
 def test_only_an_operation_that_names_no_provision_is_a_target_unknown(
     op: Operation, act_level: tuple[str, ...], on_section: dict[str, tuple[str, ...]]
 ) -> None:
-    """A named provision, present or absent, carries the problem itself; none is act-level."""
+    """A named provision present in the state carries the problem; an absent one is act-level."""
     state = _state(_event(op, UNRESOLVED))
     assert state.act_level_problems == act_level
     assert state.unresolved == (("x#I:0.0", REASON),)
