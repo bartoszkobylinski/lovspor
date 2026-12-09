@@ -10,7 +10,7 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, default_payload, nested_target, payload_list
+from lovspor.legaltime import attribution, default_payload, moved, nested_target, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.text import (
@@ -695,6 +695,6 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
     reading = _Reader(document).run()
-    return reading.model_copy(
-        update={"operations": _with_renumber_insertions(list(reading.operations))}
-    )
+    operations = _with_renumber_insertions(list(reading.operations))
+    addressed = moved.addressed(document, operations, _shift)  # #1197: after absorption
+    return reading.model_copy(update={"operations": addressed})
