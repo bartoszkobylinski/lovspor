@@ -51,12 +51,16 @@ def remediation_of(
     )
 
 
-def remediations(held: tuple[bytes, ...]) -> dict[str, str]:
-    """Each spent remediation authorization's digest, mapped to the transaction it published.
+def remediations(held: tuple[bytes, ...]) -> dict[str, frozenset[str]]:
+    """Each spent remediation authorization's digest, mapped to every transaction it was spent on.
 
-    A successor's genesis carries none: read the predecessor for its own.
+    Every spend is kept: a chain spending one authorization twice (invalid on
+    replay) shows both, so a caller never sees only the last. A successor's
+    genesis carries none: read the predecessor for its own.
     """
-    found = [succession.parsed(raw) for raw in held]
-    return {
-        e.authorization_sha256: e.transaction_id for e in found if isinstance(e, RemediationEntry)
-    }
+    found: dict[str, set[str]] = {}
+    for raw in held:
+        entry = succession.parsed(raw)
+        if isinstance(entry, RemediationEntry):
+            found.setdefault(entry.authorization_sha256, set()).add(entry.transaction_id)
+    return {key: frozenset(value) for key, value in found.items()}

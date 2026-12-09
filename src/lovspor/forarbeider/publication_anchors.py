@@ -41,7 +41,7 @@ Anchoring new records is narrow:
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from lovspor.forarbeider import publication_attempts
 from lovspor.forarbeider.control_plane_anchor import (
@@ -61,9 +61,25 @@ from lovspor.forarbeider.release_control import ControlRequest, verify_control
 from lovspor.forarbeider.release_control_models import ReleaseControl
 
 if TYPE_CHECKING:
-    from lovspor.forarbeider.publication_authorize import AuthorizationInputs
+    from lovspor.forarbeider.policy_authorization import SignedRecord
     from lovspor.forarbeider.publication_execute import ExecutionRequest
+    from lovspor.forarbeider.publication_execution_models import PublicationSettings
     from lovspor.forarbeider.publication_ledger import BudgetLedger
+    from lovspor.forarbeider.publication_models import AnyTransaction
+
+
+class AnchoredInputs(Protocol):
+    """What the anchor queries read of an authorization's inputs, for either transaction kind."""
+
+    @property
+    def transaction(self) -> "AnyTransaction": ...
+
+    @property
+    def settings(self) -> "PublicationSettings": ...
+
+    @property
+    def control(self) -> "tuple[SignedRecord, ...]": ...
+
 
 REQUIRED: tuple[Family, ...] = ("control_history", "stop_latch", "publication_attempts")
 #: A lapsed resume lease leaves the chain intact (it only stops again).
@@ -128,7 +144,7 @@ def attempts_authority_of(request: "ExecutionRequest") -> AnchorAuthority | None
 
 
 def control_query(
-    inputs: "AuthorizationInputs", policy_id: str, count: int | None = None
+    inputs: "AnchoredInputs", policy_id: str, count: int | None = None
 ) -> AnchorQuery:
     records = inputs.control if count is None else inputs.control[:count]
     chain = control_chain(records, policy_id)
@@ -166,7 +182,7 @@ def identified(request: "ExecutionRequest") -> bool:
 
 
 def workspace_query(
-    inputs: "AuthorizationInputs", workspace: Path, family: Family, scope: str
+    inputs: "AnchoredInputs", workspace: Path, family: Family, scope: str
 ) -> AnchorQuery:
     chain = workspace_chain(family, workspace, scope)
     return AnchorQuery(family, inputs.settings.repository, scope, chain)
@@ -175,7 +191,7 @@ def workspace_query(
 def anchor_reasons(
     anchoring: tuple[AnchorAuthority | None, "BudgetLedger | None"],
     workspace: Path | None,
-    inputs: "AuthorizationInputs",
+    inputs: "AnchoredInputs",
     policy_id: str | None,
 ) -> tuple[str, ...]:
     """Why the required families are not all verified; empty when they are.

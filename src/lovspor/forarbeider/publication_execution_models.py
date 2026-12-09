@@ -76,6 +76,14 @@ CheckName = Literal[
     "ar6_release_manifest_signature",
     "ar7_repository_settings",
     "ar7_quarantine_source",
+    # FC9 slice 2: the withdrawal authorization's own checks (never waivable)
+    "withdrawal_proposal",
+    "withdrawal_instruction",
+    "instruction_signature",
+    "remediation_authorization",
+    "ledger_halt",
+    "remediation_budget",
+    "ar6_withdrawal_manifest_signature",
 ]
 #: The checks AR5-AR7 make. The AR5 anchors and the AR7b-2 quarantine source are
 #: implemented for simulation and are not waivable; in production they stay

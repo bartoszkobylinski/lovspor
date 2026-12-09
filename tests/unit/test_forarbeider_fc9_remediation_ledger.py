@@ -291,7 +291,7 @@ def test_an_exact_retry_is_already_applied(rig: Rig) -> None:
     assert again.status == "already_applied"
     assert again.entry == first.entry
     assert stored(rig.ledger) == held
-    assert remediations(held) == {AUTHORIZATION: withdrawal(rig).transaction_id}
+    assert remediations(held) == {AUTHORIZATION: frozenset({withdrawal(rig).transaction_id})}
 
 
 def test_a_second_transaction_under_a_spent_authorization_is_refused(rig: Rig) -> None:
@@ -319,6 +319,8 @@ def test_a_chain_holding_one_authorization_twice_is_invalid(rig: Rig) -> None:
         found = books((*held, duplicate), limits_of(rig), rig.transaction.transaction_id)
         assert found.status == "invalid"
         assert found.reasons == ("ledger_duplicate_remediation",)
+    spends = remediations((*held, linked(first, held[-1], transaction_id=other)))
+    assert spends == {AUTHORIZATION: frozenset({first.transaction_id, other})}  # none hidden
 
 
 def test_another_authorization_is_accounted_on_its_own(rig: Rig) -> None:

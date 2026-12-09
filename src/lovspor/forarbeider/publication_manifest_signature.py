@@ -132,6 +132,15 @@ def manifest_bytes(clone: Path, transaction: PublicationTransaction) -> bytes:
     return data
 
 
+def signature_name(manifest_sha256: str) -> str:
+    """The record's name for the manifest with this digest.
+
+    Raises:
+        ForarbeiderRefusedError: ``release_not_eligible: manifest_signature_name``.
+    """
+    return _name(manifest_sha256)
+
+
 def _name(manifest_sha256: str) -> str:
     if not _DIGEST.fullmatch(manifest_sha256):
         raise _refused("manifest_signature_name")
@@ -195,13 +204,25 @@ def sign_release_manifest(
             raise _refused("manifest_not_prepared")
         publication_stage.verify_proposal(clone, transaction)
         signature = signer.sign(manifest_bytes(clone, transaction), RELEASE_NAMESPACE)
-        with _records(clone, create=True) as records:
-            held = _existing(records, name)
-            if held is None:
-                _created(records, name, signature)
-            elif held != signature:
-                raise _refused("manifest_signature_exists")
+        record_signature(clone, name, signature)
     return signature
+
+
+def record_signature(clone: Path, name: str, signature: bytes) -> None:
+    """Create the record ``name`` once; an existing one is kept only when it is ``signature``.
+
+    The caller holds the clone's lock. Shared by the release and the withdrawal manifests
+    (FC9 slice 2), whose digests, and so whose names, never coincide.
+
+    Raises:
+        ForarbeiderRefusedError: ``release_not_eligible: manifest_signature_exists``.
+    """
+    with _records(clone, create=True) as records:
+        held = _existing(records, name)
+        if held is None:
+            _created(records, name, signature)
+        elif held != signature:
+            raise _refused("manifest_signature_exists")
 
 
 def held_signature(clone: Path, manifest_sha256: str) -> bytes | None:
@@ -308,13 +329,22 @@ def _judged(
 ) -> ManifestSignature:
     if not signed.signature:
         return ManifestSignature(("manifest_signature_missing",), None, None)
+    return signed_by_bot(_content_reasons(signed.message, claim), claim.principal, signed, verify)
+
+
+def signed_by_bot(
+    reasons: list[str],
+    principal: str,
+    signed: SignedBytes,
+    verify: Callable[[], SignatureCheck],
+) -> ManifestSignature:
+    """``reasons`` plus the key's: ``verify`` must accept the bot ``principal``'s signature."""
     digest = sha256(signed.signature).hexdigest()
-    reasons = _content_reasons(signed.message, claim)
     check = verify()
     entry = check.entry
     if not check.verified:
         reasons.append(f"manifest_signature:{check.reason}")
-    elif entry is None or entry.role != "bot_execution" or entry.principal != claim.principal:
+    elif entry is None or entry.role != "bot_execution" or entry.principal != principal:
         reasons.append("manifest_signature:not_the_bot")
     fingerprint = entry.fingerprint if check.verified and entry is not None else None
     return ManifestSignature(tuple(sorted(set(reasons))), digest, fingerprint)
