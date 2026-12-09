@@ -41,6 +41,8 @@ from lovspor.parsing.xml_normalizer import safe_parser
 ProvisionStatus = Literal["replayed", "unresolved"]
 StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
+NO_PAYLOAD = "no payload supplied"  # #1212: a punktum rewrite whose new text was not read
+INCOMPLETE = "incomplete payload: a supplied sentence holds no letter or digit"  # #1220
 _SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
 _LEDD_REF = re.compile(
     rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
@@ -108,6 +110,20 @@ class _Provision:
             ledd_not_in_force=tuple(i for i in self.unit.flagged if i <= len(self.ledd)),
             unread=self.unread,
         )  # fmt: skip
+
+
+def _supplied(op: Operation) -> list[str] | str:
+    """The payload's sentences, or why they cannot replace any text (#1212, #1220).
+
+    ``split_sentences("")`` is ``[""]``, and a sentence of only invisible characters or
+    punctuation (U+200B, U+00AD, ``.``, ``(…)``) would replace a punktum with nothing
+    readable. Every sentence must hold a letter or digit; the split itself is unchanged.
+    """
+    sentences = split_sentences(" ".join(ledd.text for ledd in op.ledd))
+    readable = [any(char.isalnum() for char in sentence) for sentence in sentences]
+    if all(readable):
+        return sentences
+    return INCOMPLETE if any(readable) else NO_PAYLOAD
 
 
 def _ledd_from_text(text: str) -> Ledd:
@@ -258,9 +274,11 @@ class _Working:
         found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if isinstance(supplied, str):  # the target exists; its text stays as it is
+            return supplied
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences))
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= end <= len(sentences) or len(supplied) != end - start + 1:
             return f"punktum {start}-{end}: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : end] = supplied
@@ -271,9 +289,11 @@ class _Working:
         found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if isinstance(supplied, str):  # the target exists; its text stays as it is
+            return supplied
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences) + 1)  # may follow the last
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= len(sentences) + 1 or len(supplied) != end - start + 1:
             return f"punktum {start} insertion: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : start - 1] = supplied
