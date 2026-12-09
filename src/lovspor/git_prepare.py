@@ -68,6 +68,9 @@ COMMANDS: Final[tuple[tuple[Part, ...], ...]] = (
     ("remote",),
     ("rev-parse", "--verify", "--quiet", _verified),
     ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"),
+    # Read-only: a commit's own tree and one blob by its 40-hex id (M6 slice 2 review P1-1).
+    ("ls-tree", "-r", "-z", _commit),
+    ("cat-file", "blob", _commit),
 )
 _PREFIX = (
     "--no-optional-locks",

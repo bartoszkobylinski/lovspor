@@ -64,7 +64,12 @@ from typing import Final, Literal, NamedTuple, Self
 
 from pydantic import model_validator
 
-from lovspor.forarbeider import publication_attempts, publication_ledger, publication_stage
+from lovspor.forarbeider import (
+    publication_attempts,
+    publication_clone,
+    publication_ledger,
+    publication_stage,
+)
 from lovspor.forarbeider.control_plane_anchor import AnchorAuthority
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
@@ -102,7 +107,7 @@ from lovspor.forarbeider.publication_repository_settings import (
 from lovspor.forarbeider.release_contract_models import ControlEvidence
 from lovspor.forarbeider.release_control import ControlRequest, verify_control
 from lovspor.forarbeider.release_provenance import Provenance, issue_provenance
-from lovspor.forarbeider.remediation_ledger import remediations
+from lovspor.forarbeider.remediation_ledger import earlier_remediations, remediations
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
 from lovspor.forarbeider.version_release_models import digest_of
 from lovspor.forarbeider.withdrawal_manifest_signature import (
@@ -316,9 +321,20 @@ def _remediation(
 def _recomputed_reasons(
     context: WithdrawalAuthorizationContext, journal: PreparationJournal
 ) -> list[str]:
-    """The slice 1 proposal over the clone's base tree, now, must be this exact transaction."""
+    """The slice 1 proposal over the clone's base tree, now, must be this exact transaction.
+
+    Every path the journal changes must hold, in the base it read, exactly the
+    bytes the base commit's own tree holds there (or be absent from both): the
+    staged previous bytes are proved against Git's objects, not only against the
+    journal's digests. Every other path is the base commit's by the read-back.
+    """
     offered = context.inputs.publication
     base = publication_stage.base_files(context.clone, journal)
+    commit = context.inputs.transaction.content.publication.base_commit
+    paths = [item.path for item in journal.operations]
+    committed = publication_clone.committed_files(context.clone, commit, paths)
+    if any(base.get(path) != committed.get(path) for path in paths):
+        return ["proposal_base_not_the_base_commit"]
     proposal = prepare_withdrawal(_request(context)._replace(base=base))
     if proposal.status != "prepared":
         return ["proposal_already_withdrawn"]
@@ -426,14 +442,31 @@ def _ledger_halt(
     return _ledgered("ledger_halt", reasons, context.mode)
 
 
+def _earlier(context: WithdrawalAuthorizationContext) -> dict[str, frozenset[str]]:
+    """The authorizations the ledger's verified predecessors spent (an M14 succession)."""
+    if context.ledger is None:
+        return {}
+    repository = context.inputs.settings.repository
+    return earlier_remediations(context.ledger, context.anchoring, repository)
+
+
 def _remediation_budget(
     context: WithdrawalAuthorizationContext, held: tuple[bytes, ...] | str
 ) -> AuthorizationCheck:
-    """Single use: no entry spends this authorization, or exactly this transaction's does."""
+    """Single use: no entry spends this authorization, or exactly this transaction's does.
+
+    Read across the ledger's verified lineage: a predecessor's spend counts.
+    """
     if isinstance(held, str):
         return _check("remediation_budget", [held])
     transaction = context.inputs.transaction
-    spent_on = remediations(held).get(transaction.content.remediation_sha256, frozenset())
+    sha = transaction.content.remediation_sha256
+    try:
+        earlier = _earlier(context)
+    except (ForarbeiderRefusedError, OSError) as error:
+        detail = getattr(error, "detail", None) or "unreadable"
+        return _check("remediation_budget", [f"remediation_lineage:{detail}"])
+    spent_on = remediations(held).get(sha, frozenset()) | earlier.get(sha, frozenset())
     retry = spent_on <= {transaction.transaction_id}
     reasons = [] if retry else ["remediation_authorization_spent"]
     return _ledgered("remediation_budget", reasons, context.mode)

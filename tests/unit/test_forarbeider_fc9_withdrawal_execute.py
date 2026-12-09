@@ -9,19 +9,28 @@ seeded with the base tree. The engine's pre-mutation GitHub read is the
 
 import base64
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
-from lovspor.forarbeider import publication_attempts, publication_ledger
+from lovspor.forarbeider import publication_attempts, publication_ledger, withdrawal_execute
+from lovspor.forarbeider.control_plane_anchor import AnchorQuery, initialize
+from lovspor.forarbeider.control_plane_chains import workspace_chain
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import LIMITS_NAMESPACE
 from lovspor.forarbeider.publication_authorize import AdapterFacts
-from lovspor.forarbeider.publication_execute import Production, Simulation, execute
+from lovspor.forarbeider.publication_execute import (
+    ExecutionRequest,
+    Production,
+    Simulation,
+    execute,
+)
+from lovspor.forarbeider.publication_ledger import BudgetLedger
 from lovspor.forarbeider.publication_models import (
     WithdrawalTransaction,
     instruction_signature_path,
@@ -31,10 +40,12 @@ from lovspor.forarbeider.publication_models import (
 from lovspor.forarbeider.publication_path_a import withdrawal_payload_of
 from lovspor.forarbeider.publication_remote import github_reader
 from lovspor.forarbeider.publication_sandbox import SimulatedGitHub
+from lovspor.forarbeider.publication_succession import succeed
 from lovspor.forarbeider.release_contract_models import BudgetUsage
 from lovspor.forarbeider.release_ledger_models import LedgerOperation, RemediationEntry
 from lovspor.forarbeider.release_ledger_succession import parsed
-from lovspor.forarbeider.release_limits import LimitsMaterial
+from lovspor.forarbeider.release_limits import LimitsMaterial, LimitsRequest, verify_limits
+from lovspor.forarbeider.remediation_ledger import remediation_of
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.version_release_models import digest_of
 from lovspor.forarbeider.withdrawal_authorize import (
@@ -49,25 +60,31 @@ from lovspor.forarbeider.withdrawal_execute import (
     next_withdrawal_attempt_id,
     publish_withdrawal_authorized,
 )
-from lovspor.forarbeider.withdrawal_models import WithdrawalRevocation
+from lovspor.forarbeider.withdrawal_manifest_signature import sign_withdrawal_manifest
+from lovspor.forarbeider.withdrawal_models import WithdrawalInstruction, WithdrawalRevocation
 from lovspor.forarbeider.withdrawal_publication import held_instruction_signature
+from lovspor.forarbeider.withdrawal_remediation import RemediationAuthorization
+from lovspor.forarbeider.workspace_writer_models import LEASE
 from tests.unit.forarbeider_authorization_support import sign as ssh_sign
 from tests.unit.forarbeider_execution_support import (
     APP,
     LEDGER_ID,
     NOW,
+    KeySigner,
     control_history,
     make_rig,
     settings_for,
 )
-from tests.unit.forarbeider_release_control_support import limits, policy_bytes, signed_by
+from tests.unit.forarbeider_release_control_support import BOT, limits, policy_bytes, signed_by
 from tests.unit.forarbeider_release_plan_support import document
 from tests.unit.test_forarbeider_fc9_withdrawal_authorize import (
     OTHER_RELEASE,
+    REPOSITORY,
     Gate,
     _private,
     _withheld,
 )
+from tests.unit.test_forarbeider_fc9_withdrawal_publication import prepared
 from tests.unit.test_forarbeider_fc9_withdrawal_v2 import SIGNED, Desk, _span
 
 pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
@@ -76,8 +93,10 @@ pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
 class Sender:
     """One prepared withdrawal (the L3 ``Gate``) and the endpoint holding its base tree."""
 
-    def __init__(self, tmp: Path, permits: tuple[str, ...] = ()) -> None:
-        self.gate = Gate(tmp, permits)
+    def __init__(
+        self, tmp: Path, permits: tuple[str, ...] = (), remediation_until: datetime | None = None
+    ) -> None:
+        self.gate = Gate(tmp, permits, remediation_until)
         desk = self.gate.room.desk
         self.base_tree = dict(desk.base)
         self.github = SimulatedGitHub(
@@ -668,3 +687,207 @@ def test_the_simulator_removes_a_deleted_path_and_reports_it_as_none() -> None:
     assert github.files == {"y": b"3"}
     commit = github_reader(github, settings_for("A")).commit(oid)
     assert commit is not None and commit.files == {"x": None, "y": b"3"}
+
+
+# --- review P1-2: single use across ledger succession ------------------------------------------
+
+
+SUCCESSOR_LEDGER = "synthetic-ledger-next"
+
+
+def _succeeded(sender: Sender) -> BudgetLedger:
+    """A valid M14 succession of the gate's ledger, under the owner's new signed limits."""
+    gate = sender.gate
+    record = limits(limits_id="synthetic-limits-2")
+    material = LimitsMaterial(records=(signed_by(record, gate.controller, LIMITS_NAMESPACE),))
+    request = SimpleNamespace(
+        ledger=gate.ledger,
+        anchoring=gate.anchoring(),
+        workspace=gate.workspace,
+        root=gate.root,
+        inputs=SimpleNamespace(
+            policy=SimpleNamespace(policy=policy_bytes()),
+            limits=material,
+            settings=settings_for("A"),
+        ),
+    )
+    outcome = succeed(cast("ExecutionRequest", request), SUCCESSOR_LEDGER, NOW)
+    assert outcome.status == "succeeded"
+    sender.material = material
+    return BudgetLedger(gate.ledger.root, SUCCESSOR_LEDGER, gate.ledger.witness)
+
+
+def _rebased(sender: Sender) -> None:
+    """An unrelated commit advances the base; the same withdrawal is prepared again over it.
+
+    The instruction and the remediation authorization are the same; the
+    transaction differs (its base commit does).
+    """
+    gate = sender.gate
+    desk = gate.room.desk
+    desk.commit({"NOTES.md": b"An unrelated change.\n"}, (), "unrelated")
+    gate.request = gate.room.request(gate.record, gate.request.remediation)
+    outcome = gate.room.prepare(gate.request)
+    gate.transaction, gate.clone = prepared(outcome), outcome.clone
+    sign_withdrawal_manifest(gate.clone, gate.transaction, KeySigner(BOT, desk.bot))
+    tid = gate.transaction.transaction_id
+    chain = workspace_chain("publication_attempts", gate.workspace, tid)
+    query = AnchorQuery("publication_attempts", REPOSITORY, tid, chain)
+    assert initialize(query, gate.anchoring()).status == "verified"
+    sender.base_tree = dict(desk.base)
+    sender.github.head_oid, sender.github.files = gate.base, dict(sender.base_tree)
+
+
+def test_a_spent_authorization_is_refused_across_ledger_succession(sender: Sender) -> None:
+    github = sender.github
+    first = sender.transaction.transaction_id
+    github.reported_head, github.head_oid = sender.gate.base, "f" * 40  # main moved under us
+    refused = sender.execute()
+    assert refused.status == "refused" and github.commits == {}  # spent, nothing published
+    assert [e.transaction_id for e in sender.remediation_entries()] == [first]
+    github.reported_head = None
+    successor = _succeeded(sender)
+    _rebased(sender)
+    assert sender.transaction.transaction_id != first
+
+    outcome = sender.execute(ledger=successor)
+
+    denied(outcome, "remediation_budget")
+    assert github.commits == {}
+    assert not any(
+        isinstance(parsed(raw), RemediationEntry) for raw in publication_ledger.entries(successor)
+    )
+
+
+def test_the_successor_ledger_refuses_a_second_spend_itself(sender: Sender) -> None:
+    sender.gate.remediate(sender.transaction)
+    successor = _succeeded(sender)
+    _rebased(sender)
+    sha = sender.transaction.content.remediation_sha256
+    operation = remediation_of(sender.transaction, sha, SUCCESSOR_LEDGER, NOW)
+    anchoring = (sender.gate.anchoring(), REPOSITORY)
+    evidence = verify_limits(LimitsRequest(policy_bytes(), sender.material, NOW), sender.gate.root)
+
+    with pytest.raises(ForarbeiderRefusedError, match="ledger:remediation_authorization_spent"):
+        publication_ledger.remediate(successor, operation, evidence, anchoring)
+
+
+def test_an_exact_retry_after_succession_still_publishes(sender: Sender) -> None:
+    github = sender.github
+    github.reported_head, github.head_oid = sender.gate.base, "f" * 40
+    assert sender.execute().status == "refused"
+    github.reported_head, github.head_oid = None, sender.gate.base
+    successor = _succeeded(sender)
+
+    published(sender.execute(ledger=successor))
+    spent = [
+        e.transaction_id
+        for e in map(parsed, publication_ledger.entries(successor))
+        if isinstance(e, RemediationEntry)
+    ]
+    assert spent == [sender.transaction.transaction_id]
+
+
+# --- review P1-3: the owner's deadlines hold at the send itself ---------------------------------
+
+
+def _expiring_after_the_recheck(
+    monkeypatch: pytest.MonkeyPatch, sender: Sender, deadline: datetime
+) -> WithdrawalOutcome:
+    """The clock reads ``NOW`` through every recheck, then ``deadline`` from there on.
+
+    It moves once the last gate before the mutation (the pre-mutation recheck,
+    here its passing double) has answered, so ``_still_current``, the ledger
+    spend and the writer's lease all ran at ``NOW``.
+    """
+    moment = [NOW]
+    recheck = withdrawal_execute.recheck_attempt
+
+    def rechecked(*args: Any) -> Any:
+        gate = recheck(*args)
+        moment[0] = deadline
+        return gate
+
+    monkeypatch.setattr(withdrawal_execute, "recheck_attempt", rechecked)
+    return execute_withdrawal(sender.request(), sender.simulation(clock=lambda: moment[0]))
+
+
+@pytest.mark.parametrize("expiring", ["instruction", "remediation"])
+def test_an_owner_record_expiring_before_the_mutation_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiring: str
+) -> None:
+    remediation_until = NOW + timedelta(minutes=5) if expiring == "remediation" else None
+    sender = Sender(tmp_path, remediation_until=remediation_until)
+    publication = sender.gate.request
+    instruction = WithdrawalInstruction.model_validate_json(
+        publication.withdrawal.instruction.record
+    )
+    remediation = RemediationAuthorization.model_validate_json(publication.remediation.record)
+    deadline = instruction.valid_until if expiring == "instruction" else remediation.valid_until
+    other = remediation.valid_until if expiring == "instruction" else instruction.valid_until
+    assert NOW < deadline < other  # exactly one record expires, at its deadline
+
+    outcome = _expiring_after_the_recheck(monkeypatch, sender, deadline)
+
+    assert outcome.status == "refused" and outcome.commit is None
+    assert outcome.attempt is not None
+    assert outcome.attempt.reasons == (f"{expiring}_expired_at_send",)
+    assert sender.github.calls == []
+
+
+# --- review: the public entry point keeps execute_withdrawal's retry restrictions ---------------
+
+
+def test_the_public_entry_point_never_resends_a_pending_attempt(
+    sender: Sender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash after ``prepared_to_send``: the send may or may not have left; never again."""
+
+    def crash(*_: Any) -> Any:
+        raise RuntimeError("crash between the record and the send")
+
+    monkeypatch.setattr(withdrawal_execute, "_send", crash)
+    with pytest.raises(RuntimeError):
+        sender.execute()
+    monkeypatch.undo()
+    assert [r.state for r in sender.records()] == ["prepared_to_send"]
+    later = NOW + LEASE + timedelta(seconds=1)  # the crashed writer's lease has run out
+    attempt = next_withdrawal_attempt_id(sender.request())
+    remote = lambda: sender.github.head(sender.github.repository, "main")  # noqa: E731
+    evidence = authorize_withdrawal(
+        sender.gate.context(attempt_id=attempt, now=later, remote=remote)
+    )
+    assert evidence.decision == "simulation_only"  # nothing latched: step 5 alone passes
+
+    outcome = publish_withdrawal_authorized(
+        evidence, sender.request(), sender.simulation(clock=lambda: later)
+    )
+
+    assert outcome.status == "recovery_required"
+    assert sender.github.calls == []
+    assert [r.state for r in sender.records()] == ["prepared_to_send"]
+
+
+def test_the_public_entry_point_never_resends_an_unknown_outcome(sender: Sender) -> None:
+    sender.github.fault = "lost"
+    assert sender.execute().status == "outcome_unknown"
+    sender.github.fault = None
+    attempt = next_withdrawal_attempt_id(sender.request())
+    evidence = authorize_withdrawal(sender.gate.context(attempt_id=attempt))
+    assert evidence.decision == "denied"  # the latch: no fresh evidence can pass
+
+    outcome = publish_withdrawal_authorized(evidence, sender.request(), sender.simulation())
+
+    assert outcome.status == "recovery_required"
+    assert len(sender.github.calls) == 1
+
+
+def test_the_public_entry_point_never_resends_a_published_withdrawal(sender: Sender) -> None:
+    evidence = _authorized(sender)
+    first = publish_withdrawal_authorized(evidence, sender.request(), sender.simulation())
+    published(first)
+
+    again = publish_withdrawal_authorized(evidence, sender.request(), sender.simulation())
+
+    assert again.status == "verification_required" and again.commit == first.commit
+    assert len(sender.github.calls) == 1

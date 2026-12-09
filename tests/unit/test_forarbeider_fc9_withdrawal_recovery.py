@@ -50,6 +50,7 @@ from lovspor.forarbeider.withdrawal_execute import PATH_B_REFUSED
 from lovspor.forarbeider.withdrawal_integrity import (
     WITHDRAWAL_CHECKS,
     integrity,
+    withdrawal_commit_holds,
     withdrawal_receipt,
 )
 from lovspor.forarbeider.withdrawal_models import (
@@ -60,7 +61,7 @@ from lovspor.forarbeider.withdrawal_models import (
 from lovspor.forarbeider.withdrawal_recovery import WithdrawalRecoveryOutcome, recover_withdrawal
 from tests.unit.forarbeider_authorization_support import sign as ssh_sign
 from tests.unit.forarbeider_execution_support import APP, LEDGER_ID, NOW, make_rig, settings_for
-from tests.unit.forarbeider_release_control_support import limits, policy_bytes, signed_by
+from tests.unit.forarbeider_release_control_support import BOT, limits, policy_bytes, signed_by
 from tests.unit.forarbeider_succession_support import operations_of
 from tests.unit.test_forarbeider_fc9_withdrawal_authorize import _private
 from tests.unit.test_forarbeider_fc9_withdrawal_execute import Sender, published
@@ -492,8 +493,10 @@ def test_a_halted_commit_is_receipted_once_and_earlier_receipts_stay_byte_identi
 # --- release recovery meeting a withdrawal commit ----------------------------------------------
 
 
-def _release_on(sender: Sender, tmp: Path, *, same_root: bool = True) -> ExecutionRequest:
-    """A release transaction on the withdrawal's base, sharing its workspace and remote.
+def _release_on(
+    sender: Sender, tmp: Path, *, same_root: bool = True, witnessed: bool = True
+) -> ExecutionRequest:
+    """A release transaction on the withdrawal's base, sharing its workspace, remote and witness.
 
     One pipeline has one trust root: by default the release trusts the withdrawal's.
     """
@@ -506,7 +509,10 @@ def _release_on(sender: Sender, tmp: Path, *, same_root: bool = True) -> Executi
     inputs = rig.inputs._replace(transaction=transaction, settings=settings)
     root = sender.gate.root if same_root else rig.root
     workspace = sender.gate.workspace
-    return rig.request(inputs=inputs, root=root, workspace=workspace, anchoring=None, ledger=None)
+    anchoring = sender.gate.anchoring() if witnessed else None
+    return rig.request(
+        inputs=inputs, root=root, workspace=workspace, anchoring=anchoring, ledger=None
+    )
 
 
 def test_release_recovery_skips_a_receipted_withdrawal(sender: Sender, tmp_path: Path) -> None:
@@ -937,3 +943,72 @@ def test_the_same_withdrawal_again_after_its_publication_is_foreign(sender: Send
     assert second.commit == oid
     assert (second.classification, second.ours) == ("halted_foreign_commit", False)
     assert sender.latch() == (f"halted_foreign_commit:{oid}",)
+
+
+# --- review P2: what lets release recovery pass over a withdrawal commit -----------------------
+
+
+def _receipted(sender: Sender) -> tuple[RemoteCommit, RecoveryReceipt]:
+    """The genuine published withdrawal commit and its ``published_authorized`` receipt."""
+    commit = _genuine(sender)
+    assert recovered(sender).classification == "published_authorized"
+    receipt = next(r for r in receipts(sender) if r.commit == commit.oid)
+    return commit, receipt
+
+
+def _holds(sender: Sender, commit: RemoteCommit, receipt: RecoveryReceipt) -> bool:
+    return withdrawal_commit_holds(commit, receipt, sender.gate.root, BOT)
+
+
+def test_the_genuine_receipted_withdrawal_commit_holds(sender: Sender) -> None:
+    commit, receipt = _receipted(sender)
+
+    assert _holds(sender, commit, receipt)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "unrelated_file_changed",
+        "removal_not_deleted",
+        "written_bytes_changed",
+        "instruction_signature_dropped",
+        "instruction_signature_forged",
+        "not_verified_by_github",
+    ],
+)
+def test_a_withdrawal_commit_carrying_more_or_less_than_its_manifest_does_not_hold(
+    sender: Sender, edit: str
+) -> None:
+    commit, receipt = _receipted(sender)
+    sha = receipt.release_manifest_sha256
+    owner = instruction_signature_path(sha)
+    edits: dict[str, Callable[[], RemoteCommit]] = {
+        "unrelated_file_changed": lambda: _with(
+            commit, **{"documents/regjeringen-9000002.md": b"rewritten\n"}
+        ),
+        "removal_not_deleted": lambda: _with(commit, **{_removed(sender): b"kept\n"}),
+        "written_bytes_changed": lambda: _with(commit, **{_written(sender): b"edited\n"}),
+        "instruction_signature_dropped": lambda: _without(commit, owner),
+        "instruction_signature_forged": lambda: _with(
+            commit, **{owner: ssh_sign(sender.gate.stranger, b"other", POLICY_NAMESPACE)}
+        ),
+        "not_verified_by_github": lambda: commit._replace(signature_reasons=("unsigned",)),
+    }
+
+    assert not _holds(sender, edits[edit](), receipt)
+
+
+def test_release_recovery_without_a_witness_passes_no_withdrawal_over(
+    sender: Sender, tmp_path: Path
+) -> None:
+    """Unwitnessed, the receipt store proves nothing: the withdrawal commit is foreign."""
+    outcome = sender.execute()
+    published(outcome)
+    assert recovered(sender).classification == "published_authorized"
+    release = _release_on(sender, tmp_path, witnessed=False)
+
+    found = recover(release, sender.simulation())
+
+    assert found.classification == "halted_foreign_commit"
+    assert found.receipt is not None and found.receipt.commit == outcome.commit

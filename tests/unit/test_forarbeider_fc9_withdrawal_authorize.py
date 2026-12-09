@@ -7,14 +7,14 @@ pytest's directory. Nothing is sent: these tests call the verifier alone.
 """
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from lovspor.forarbeider import publication_attempts, publication_ledger
+from lovspor.forarbeider import publication_attempts, publication_ledger, publication_stage
 from lovspor.forarbeider.control_plane_anchor import (
     AnchorAuthority,
     AnchorQuery,
@@ -42,10 +42,13 @@ from lovspor.forarbeider.publication_execute import next_attempt_id
 from lovspor.forarbeider.publication_ledger import BudgetLedger, initialize_ledger
 from lovspor.forarbeider.publication_manifest_signature import SIGNATURES, parsed_manifest
 from lovspor.forarbeider.publication_models import (
+    CATALOGUE_FILE,
     INDEX_FILE,
     WithdrawalTransaction,
     publication_for,
 )
+from lovspor.forarbeider.publication_proposal import base_catalogue
+from lovspor.forarbeider.publication_render import catalogue_bytes
 from lovspor.forarbeider.release_contract_models import BudgetUsage, LimitsEvidence
 from lovspor.forarbeider.release_ledger import entry_bytes, plan_entry
 from lovspor.forarbeider.release_ledger_models import ConsumeOperation, LedgerOperation
@@ -68,7 +71,12 @@ from lovspor.forarbeider.withdrawal_manifest_signature import (
     verify_proposed_withdrawal,
 )
 from lovspor.forarbeider.withdrawal_models import WithdrawalInstruction, WithdrawalRevocation
-from lovspor.forarbeider.withdrawal_publication import WithdrawalPublicationRequest
+from lovspor.forarbeider.withdrawal_proposal import prepare_withdrawal
+from lovspor.forarbeider.withdrawal_publication import (
+    WithdrawalPublicationRequest,
+    _staged,
+    withdrawal_transaction_of,
+)
 from lovspor.forarbeider.withdrawal_remediation import (
     RemediationAuthorization,
     verified_remediation,
@@ -117,7 +125,9 @@ def _private(path: Path) -> Path:
 class Gate:
     """One prepared, signed withdrawal; its trust root, witness, workspace and ledger."""
 
-    def __init__(self, tmp: Path, permits: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, tmp: Path, permits: tuple[str, ...] = (), remediation_until: datetime | None = None
+    ) -> None:
         self.room = Room(tmp)
         desk = self.room.desk
         keys = tmp / "keys"
@@ -128,7 +138,9 @@ class Gate:
         desk.root = self.root
         self.record = desk.instruction(1)
         remediation = self.room.remediation(
-            self.record, permits_under=permits, valid_until=SIGNED + timedelta(days=7)
+            self.record,
+            permits_under=permits,
+            valid_until=remediation_until or SIGNED + timedelta(days=7),
         )
         self.request = self.room.request(self.record, remediation)
         outcome = self.room.prepare(self.request)
@@ -886,3 +898,51 @@ def _release_context(rig: Rig) -> AuthorizationContext:
         rig.quarantine,
         rig.source_log,
     )
+
+
+# --- review P1-1: the previous bytes are the base commit's ------------------------------------
+
+
+def _substituted_base(gate: Gate) -> WithdrawalTransaction:
+    """A consistent re-preparation over a base whose catalogue alters an unrelated document.
+
+    The journal, the staged previous bytes, the clone's files, the transaction
+    and the bot signature all agree with each other; only the base commit's own
+    tree disagrees with the staged previous catalogue.
+    """
+    journal = publication_stage.pending_journal(gate.clone)
+    assert journal is not None
+    base = publication_stage.base_files(gate.clone, journal)
+    publication_stage.roll_back(gate.clone, journal)
+    catalogue = base_catalogue(base)
+    documents = tuple(
+        d if d.document_id == "regjeringen-9000001" else d.model_copy(update={"title": "Swapped"})
+        for d in catalogue.documents
+    )
+    swapped = catalogue.model_copy(update={"documents": documents})
+    altered = base | {CATALOGUE_FILE: catalogue_bytes(swapped)}
+    proposal = prepare_withdrawal(gate.request.withdrawal._replace(base=altered))
+    transaction = withdrawal_transaction_of(
+        proposal,
+        sha256(gate.request.instruction_signature).hexdigest(),
+        sha256(gate.request.remediation.record).hexdigest(),
+    )
+    (gate.clone / CATALOGUE_FILE).write_bytes(altered[CATALOGUE_FILE])
+    journal = publication_stage.begin(gate.clone, transaction, _staged(proposal, altered))
+    publication_stage.read_back(gate.clone, publication_stage.write_all(gate.clone, journal))
+    sign_withdrawal_manifest(gate.clone, transaction, KeySigner(BOT, gate.room.desk.bot))
+    tid = transaction.transaction_id
+    chain = workspace_chain("publication_attempts", gate.workspace, tid)
+    query = AnchorQuery("publication_attempts", REPOSITORY, tid, chain)
+    assert initialize(query, gate.anchoring()).status == "verified"
+    return transaction
+
+
+def test_substituted_previous_bytes_of_the_base_deny(gate: Gate) -> None:
+    transaction = _substituted_base(gate)
+    assert transaction != gate.transaction
+
+    evidence = gate.authorize(inputs=gate.inputs(transaction=transaction))
+
+    denied_by(evidence, "withdrawal_proposal")
+    assert reasons_of(evidence, "withdrawal_proposal") == ("proposal_base_not_the_base_commit",)

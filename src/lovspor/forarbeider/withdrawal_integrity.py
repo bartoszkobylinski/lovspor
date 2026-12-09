@@ -356,31 +356,79 @@ def withdrawal_receipt(receipt: RecoveryReceipt) -> bool:
     return receipt.published and authorized and names == WITHDRAWAL_CHECKS
 
 
+def _carries_exactly(commit: RemoteCommit, manifest: WithdrawalManifestFile, sha: str) -> bool:
+    """The commit changes exactly the manifest's files, itself and both signatures, bytewise."""
+    wanted: dict[str, str | None] = {item.path: item.sha256 for item in manifest.files}
+    wanted[f"withdrawals/{sha}.json"] = sha
+    companions = {withdrawal_signature_path(sha), instruction_signature_path(sha)}
+    if set(commit.files) != set(wanted) | companions:
+        return False
+    for path, digest in wanted.items():
+        data = commit.files[path]
+        if (data is None) != (digest is None):
+            return False
+        if data is not None and sha256(data).hexdigest() != digest:
+            return False
+    return True
+
+
+def _owner_signed(
+    commit: RemoteCommit,
+    manifest: WithdrawalManifestFile,
+    sha: str,
+    trust: tuple[TrustRoot, datetime],
+) -> bool:
+    """The owner's signature published beside the manifest verifies its instruction, as of then."""
+    published = commit.files.get(instruction_signature_path(sha))
+    if not published:
+        return False
+    root, at = trust
+    record = canonical_text(manifest.instruction).encode()
+    spec = RecordSpec(WithdrawalInstruction, POLICY_NAMESPACE)
+    offered = SignedRecord(record, published)
+    check = owner_record_checked(offered, spec, at, partial(check_historical_signature, root))
+    return check.status == "verified" and check.record_sha256 == manifest.instruction_sha256
+
+
+def _shaped(commit: RemoteCommit, receipt: RecoveryReceipt, sha: str) -> bool:
+    """Path A, verified by GitHub for the App, on the receipt's parent, with its headline."""
+    return (
+        receipt.commit == commit.oid
+        and not commit.signature_reasons
+        and commit.parents == (receipt.parent,)
+        and commit.headline == f"forarbeider withdrawal {sha}"
+    )
+
+
 def withdrawal_commit_holds(
     commit: RemoteCommit, receipt: RecoveryReceipt, root: TrustRoot, principal: str
 ) -> bool:
     """Whether the remote ``commit`` itself is the withdrawal ``receipt`` names, re-derived.
 
-    Never the receipt alone: the commit's parent and headline, the manifest at
-    its digest (canonical), and the bot's signature on it published beside it,
-    judged as of the attempt as for any recovery (#1040).
+    Never the receipt alone; from the commit itself: path A, verified by GitHub
+    for the App, its parent and headline; the manifest at its digest
+    (canonical), of path A on that parent; exactly the manifest's files, the
+    manifest and both signatures changed, written bytes at their digests and
+    removals deleted; the bot's signature on the manifest and the owner's on its
+    instruction, each judged as of the attempt as for any recovery (#1040).
     """
     sha = receipt.release_manifest_sha256
-    manifest = commit.files.get(f"withdrawals/{sha}.json")
+    raw = commit.files.get(f"withdrawals/{sha}.json")
     signature = commit.files.get(withdrawal_signature_path(sha))
     at = receipt.attempt_at or receipt.remote_event_at
-    if manifest is None or not signature or at is None or receipt.commit != commit.oid:
+    if raw is None or not signature or at is None or not _shaped(commit, receipt, sha):
         return False
-    shaped = (
-        commit.parents == (receipt.parent,) and commit.headline == f"forarbeider withdrawal {sha}"
-    )
-    if not shaped or sha256(manifest).hexdigest() != sha:
+    manifest = parsed_withdrawal_manifest(raw)
+    if sha256(raw).hexdigest() != sha or isinstance(manifest, str):
         return False
-    if isinstance(parsed_withdrawal_manifest(manifest), str):
+    publication = manifest.publication
+    if publication.path != "A" or (publication.base_commit,) != commit.parents:
         return False
-    check = check_historical_signature(
-        root, SignedBytes(manifest, signature), RELEASE_NAMESPACE, at
-    )
+    if not _carries_exactly(commit, manifest, sha):
+        return False
+    if not _owner_signed(commit, manifest, sha, (root, at)):
+        return False
+    check = check_historical_signature(root, SignedBytes(raw, signature), RELEASE_NAMESPACE, at)
     entry = check.entry
     return check.verified and entry is not None and entry.principal == principal
 

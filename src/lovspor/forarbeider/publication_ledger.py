@@ -120,6 +120,7 @@ from lovspor.forarbeider.release_ledger_models import (
     entry_from_json,
 )
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
+from lovspor.forarbeider.remediation_ledger import unspent_before
 from lovspor.forarbeider.version_models import canonical_text
 
 if TYPE_CHECKING:
@@ -396,6 +397,7 @@ def remediate_held(
 ) -> LedgerOutcome:
     """:func:`remediate` under the ledger lock its caller holds (the withdrawal send, L4)."""
     authority = ledger_authority(ledger, anchoring[0])
+    unspent_before(ledger, operation, (authority, anchoring[1]))
     return _record(ledger, operation, limits, (authority, anchoring[1]))
 
 

@@ -436,9 +436,15 @@ def _unreceipted(
 
     A withdrawal commit (:mod:`~lovspor.forarbeider.withdrawal_recovery`) is not
     this release's and not foreign: once receipted it is skipped, never re-classified.
-    Without that receipt it is foreign, as before.
+    Without that receipt it is foreign, as before. The receipt must be in the
+    witnessed receipt chain (:func:`~lovspor.forarbeider.publication_ledger.anchored_receipts`):
+    a receipt only in the local store, or any receipt read without a witness,
+    passes nothing over.
     """
-    found = publication_receipts.receipts(request.workspace)
+    if not any(withdrawal_receipt(r) for r in publication_receipts.receipts(request.workspace)):
+        return commits
+    witnessed = publication_ledger.anchored_receipts(request)
+    found = [] if isinstance(witnessed, str) else [receipt for receipt, _ in witnessed]
     receipted = {r.commit: r for r in found if withdrawal_receipt(r)}
     principal = request.inputs.settings.bot_principal
     return tuple(

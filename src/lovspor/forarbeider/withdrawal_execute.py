@@ -59,6 +59,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import NamedTuple
 
+from pydantic import ValidationError
+
 from lovspor.forarbeider import (
     publication_anchors,
     publication_attempts,
@@ -97,7 +99,9 @@ from lovspor.forarbeider.withdrawal_authorize import (
     authorize_withdrawal,
     stale_reasons,
 )
+from lovspor.forarbeider.withdrawal_models import WithdrawalInstruction
 from lovspor.forarbeider.withdrawal_publication import held_instruction_signature
+from lovspor.forarbeider.withdrawal_remediation import RemediationAuthorization
 from lovspor.forarbeider.workspace_writer_models import WriterEvent
 
 #: The one refusal of a withdrawal on path B (decision: path A only).
@@ -342,6 +346,10 @@ def publish_withdrawal_authorized(
 ) -> WithdrawalOutcome:
     """Re-check, account, record ``prepared_to_send``, send once, record the outcome.
 
+    As :func:`execute_withdrawal`, a transaction sent before, or with an attempt
+    pending or of unknown outcome, is never sent again: its settled outcome is
+    returned (``unchanged``, ``verification_required`` or ``recovery_required``).
+
     Raises:
         ForarbeiderRefusedError: ``withdrawal_refused`` for evidence that is not
             this verifier's, not ``simulation_only``, not this attempt's, not
@@ -350,6 +358,9 @@ def publish_withdrawal_authorized(
     """
     _require_route(request)
     with _locked(request):
+        settled = _settled(request)
+        if settled is not None:
+            return settled
         return _publish(evidence, request, environment)
 
 
@@ -525,7 +536,40 @@ def _send(
     settings = request.inputs.settings
     transaction = request.inputs.transaction
     payload = publication_path_a.withdrawal_payload_of(transaction, files, settings, signatures)
-    return unsent_if_expired(gate) or publication_path_a.send(transport, payload, settings)
+    return (
+        unsent_if_expired(gate)
+        or _unsent_if_owner_expired(request, environment.clock())
+        or publication_path_a.send(transport, payload, settings)
+    )
+
+
+def _unsent_if_owner_expired(
+    request: WithdrawalExecutionRequest, now: datetime
+) -> publication_path_a.Sent | None:
+    """The ``refused`` send once the instruction or the remediation authorization has expired.
+
+    Read on the engine clock immediately before the mutation, after every other
+    check: neither owner record authorizes a mutation at or past its
+    ``valid_until``, however recently the send-time recheck passed. A record
+    that no longer parses refuses as well.
+    """
+    publication = request.inputs.publication
+    try:
+        instruction = WithdrawalInstruction.model_validate_json(
+            publication.withdrawal.instruction.record
+        )
+        remediation = RemediationAuthorization.model_validate_json(publication.remediation.record)
+    except ValidationError:
+        return publication_path_a.Sent("refused", None, ("owner_record_unreadable_at_send",))
+    reasons = tuple(
+        f"{name}_expired_at_send"
+        for name, until in (
+            ("instruction", instruction.valid_until),
+            ("remediation", remediation.valid_until),
+        )
+        if now >= until
+    )
+    return publication_path_a.Sent("refused", None, reasons) if reasons else None
 
 
 def _after(
