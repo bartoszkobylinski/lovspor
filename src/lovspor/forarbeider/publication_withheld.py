@@ -50,6 +50,7 @@ from hashlib import sha256
 from typing import Literal, NamedTuple, cast
 
 from lovspor.forarbeider import publication_anchors, publication_attempts, publication_ledger
+from lovspor.forarbeider import release_ledger_succession as succession
 from lovspor.forarbeider.control_plane_anchor import AnchorAuthority
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_authorization import SignedRecord
@@ -57,6 +58,7 @@ from lovspor.forarbeider.policy_trust import CONTROL_NAMESPACE
 from lovspor.forarbeider.publication_execute import ExecutionRequest
 from lovspor.forarbeider.publication_ledger import BudgetLedger
 from lovspor.forarbeider.publication_withheld_models import WithheldAccounting
+from lovspor.forarbeider.release_ledger import entry_bytes
 from lovspor.forarbeider.release_ledger_models import (
     ConsumeEntry,
     ConsumeOperation,
@@ -268,19 +270,10 @@ def _reservation_open(
 
 
 def _reservation(stored: tuple[bytes, ...], tid: str) -> bytes | None:
-    found = [raw for raw in stored if _is_reservation(raw, tid)]
-    return found[0] if len(found) == 1 else None
-
-
-def _is_reservation(raw: bytes, tid: str) -> bool:
-    try:
-        entry = entry_from_json(raw)
-    except ValueError:
-        return False
-    return isinstance(entry, LedgerEntry) and (entry.operation, entry.release_id) == (
-        "reserve",
-        tid,
-    )
+    """The single reservation's original bytes: in this chain, or carried by its genesis."""
+    found = [entry for raw in stored if (entry := succession.parsed(raw)) is not None]
+    slot = succession.reservation_entry(found, tid)
+    return None if slot is None else entry_bytes(slot)
 
 
 # --- the write ---------------------------------------------------------------------------------
@@ -293,7 +286,7 @@ def _operation(
     slot, at = timed
     transaction = held.request.inputs.transaction
     return ConsumeOperation(
-        ledger_id=slot.ledger_id,
+        ledger_id=held.ledger.ledger_id,
         day=slot.day,
         release_id=transaction.transaction_id,
         batch_id=transaction.content.batch_id,

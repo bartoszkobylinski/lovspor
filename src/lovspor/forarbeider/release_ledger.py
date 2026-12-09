@@ -22,6 +22,16 @@ counts against the day's caps like it. A retry under a new batch id, a second
 settlement or a reservation after the release was spent is refused, so no
 retry can reopen a budget.
 
+**Succession (M14 slice 2).** A ``seal`` ends a chain: nothing follows it, a
+sealed chain is never ``verified`` evidence and plans nothing
+(``ledger_sealed``). Its limits digest must be the chain's own, and it is not
+judged against the limits verified now. A ``genesis`` opens a successor chain:
+its carried reservations, closed releases, per-day usage and unresolved
+withheld releases become the replayed books before the first entry of its own,
+so every cap still counts what the predecessor spent. Whether the genesis is
+the one its predecessor names is the lineage's to prove
+(:mod:`~lovspor.forarbeider.release_ledger_succession`).
+
 Nothing here writes. **A local hash chain proves neither append-only storage
 nor concurrency safety**: whoever holds the file can truncate or rewrite it,
 and two writers can fork it. The evidence is therefore ``unanchored`` and the
@@ -50,8 +60,10 @@ from lovspor.forarbeider.release_ledger_models import (
     AnyOperation,
     ConsumeEntry,
     ConsumeOperation,
+    GenesisEntry,
     LedgerEntry,
     LedgerPlan,
+    SealEntry,
     entry_from_data,
 )
 from lovspor.forarbeider.release_limits_models import ReleaseConstraints
@@ -104,6 +116,12 @@ class _Books:
     count: int = 0
     ledger_id: str | None = None
     last_time: datetime | None = None
+    #: M14 slice 2: the chain's own limits (its first entry's), its seal, the original
+    #: reservation entries (carried ones included) and the unresolved withheld releases.
+    chain_limits: str | None = None
+    sealed: SealEntry | None = None
+    originals: dict[str, LedgerEntry] = field(default_factory=dict)
+    halted: set[str] = field(default_factory=set)
 
 
 def entry_bytes(entry: AnyEntry) -> bytes:
@@ -115,7 +133,7 @@ def verify_ledger(request: LedgerRequest) -> LedgerEvidence:
     """One day's accounting from the chain; missing when empty, invalid on any defect."""
     if not request.entries:
         return LedgerEvidence(status="missing", source=None, reasons=("budget_ledger_empty",))
-    books = _replay(request.entries, request.limits)
+    books = _current(request.entries, request.limits)
     if books.reasons:
         return LedgerEvidence(status="invalid", source=None, reasons=_sorted(books.reasons))
     slot = books.slots.get(request.release_id)
@@ -134,6 +152,14 @@ def verify_ledger(request: LedgerRequest) -> LedgerEvidence:
     return issue_provenance(evidence, "budget_ledger")
 
 
+def _current(entries: tuple[bytes, ...], limits: LimitsEvidence) -> _Books:
+    """The chain replayed as current evidence: a sealed chain never is (M14 slice 2)."""
+    books = _replay(entries, limits)
+    if books.sealed is not None:
+        books.reasons.append("ledger_sealed")
+    return books
+
+
 def _usage(books: _Books, day: date) -> dict[str, BudgetUsage]:
     """The day's settled, consumed (M14, an owner exception) and reserved usage, kept apart."""
     return {
@@ -148,10 +174,8 @@ def plan_entry(
 ) -> LedgerPlan:
     """What to record for ``operation``: an entry, nothing (a retry) or a refusal; no write."""
     books = _replay(entries, limits)
-    reasons = list(books.reasons) or _order(books, operation)
+    reasons = _refusals(books, operation, limits)
     limits_sha256 = limits.limits_sha256 or ""
-    if not verified("publication_limits", limits) or not limits_sha256:
-        reasons.append("limits_unverified")
     judged = _judge(books, operation) if not reasons else _Judgement("refused", ())
     if judged.outcome == "repeat":
         return LedgerPlan(outcome="already_applied", reasons=(), entry=None)
@@ -166,6 +190,15 @@ def plan_entry(
     model = ConsumeEntry if isinstance(operation, ConsumeOperation) else LedgerEntry
     entry = model.model_validate(operation.model_dump() | linked)
     return LedgerPlan(outcome="append", reasons=(), entry=entry)
+
+
+def _refusals(books: _Books, operation: AnyOperation, limits: LimitsEvidence) -> list[str]:
+    reasons = list(books.reasons) or _order(books, operation)
+    if books.sealed is not None:
+        reasons.append("ledger_sealed")
+    if not verified("publication_limits", limits) or not limits.limits_sha256:
+        reasons.append("limits_unverified")
+    return reasons
 
 
 def _sorted(reasons: list[str]) -> tuple[str, ...]:
@@ -195,19 +228,15 @@ def _parsed(raw: bytes) -> AnyEntry | None:
 
 
 def _take(books: _Books, entry: AnyEntry, raw: bytes) -> None:
-    if entry.sequence != books.count + 1:
-        books.reasons.append("ledger_sequence_gap")
-    if entry.previous_sha256 != books.head:
-        books.reasons.append("ledger_chain_broken")
+    books.reasons += _linkage(books, entry)
     books.reasons += _order(books, entry)
     books.reasons += _limits_reasons(books, entry)
-    judged = _judge(books, entry)
-    if judged.outcome == "repeat":
-        books.reasons.append(_DUPLICATE.get(entry.operation, "ledger_duplicate_entry"))
-    books.reasons += judged.reasons
-    if judged.outcome == "new":
-        _record(books, entry)
+    if isinstance(entry, SealEntry | GenesisEntry):
+        _succession(books, entry)
+    else:
+        _judged(books, entry)
     books.ledger_id = books.ledger_id or entry.ledger_id
+    books.chain_limits = books.chain_limits or entry.limits_sha256
     books.last_time, books.head, books.count = (
         entry.recorded_at,
         sha256(raw).hexdigest(),
@@ -215,7 +244,47 @@ def _take(books: _Books, entry: AnyEntry, raw: bytes) -> None:
     )
 
 
-def _order(books: _Books, operation: AnyOperation) -> list[str]:
+def _linkage(books: _Books, entry: AnyEntry) -> list[str]:
+    reasons = []
+    if entry.sequence != books.count + 1:
+        reasons.append("ledger_sequence_gap")
+    if entry.previous_sha256 != books.head:
+        reasons.append("ledger_chain_broken")
+    if books.sealed is not None:
+        reasons.append("ledger_entry_after_seal")
+    return reasons
+
+
+def _judged(books: _Books, entry: LedgerEntry | ConsumeEntry) -> None:
+    judged = _judge(books, entry)
+    if judged.outcome == "repeat":
+        books.reasons.append(_DUPLICATE.get(entry.operation, "ledger_duplicate_entry"))
+    books.reasons += judged.reasons
+    if judged.outcome == "new":
+        _record(books, entry)
+
+
+def _succession(books: _Books, entry: SealEntry | GenesisEntry) -> None:
+    """A seal ends the chain; a genesis, only ever first, opens it with the carried books."""
+    if isinstance(entry, SealEntry):
+        books.sealed = entry
+        return
+    if books.count:
+        books.reasons.append("ledger_genesis_not_first")
+    for reserved in entry.reservations:
+        release = reserved.release_id or ""
+        books.slots[release] = _Slot(
+            reserved.batch_id or "", reserved.day, reserved.amounts, "reserved"
+        )
+        books.originals[release] = reserved
+    for closed in entry.closed:
+        books.slots[closed.release_id] = _Slot("", entry.day, _ZERO, closed.state)
+    for day in entry.usage:
+        books.settled[day.day], books.consumed[day.day] = day.committed, day.consumed
+    books.halted = set(entry.withheld_unresolved)
+
+
+def _order(books: _Books, operation: AnyOperation | AnyEntry) -> list[str]:
     reasons = []
     if books.ledger_id is not None and operation.ledger_id != books.ledger_id:
         reasons.append("ledger_id_mismatch")
@@ -225,9 +294,13 @@ def _order(books: _Books, operation: AnyOperation) -> list[str]:
 
 
 def _limits_reasons(books: _Books, entry: AnyEntry) -> list[str]:
+    """Every entry binds the limits verified now; a seal, judged without them, the chain's own."""
     known = books.limits.limits_sha256
-    if verified("publication_limits", books.limits) and entry.limits_sha256 != known:
+    current = verified("publication_limits", books.limits) and not isinstance(entry, SealEntry)
+    if current and entry.limits_sha256 != known:
         return ["ledger_limits_mismatch"]
+    if books.chain_limits not in (None, entry.limits_sha256):
+        return ["ledger_limits_inconsistent"]
     return []
 
 
@@ -236,11 +309,14 @@ def _record(books: _Books, entry: AnyOperation) -> None:
         return
     if entry.operation == "reserve":
         books.slots[entry.release_id] = _Slot(entry.batch_id, entry.day, entry.amounts, "reserved")
+        if isinstance(entry, LedgerEntry):
+            books.originals[entry.release_id] = entry
         return
     slot = books.slots[entry.release_id]
     if isinstance(entry, ConsumeOperation):
         books.consumed[slot.day] = _plus(books.consumed.get(slot.day, _ZERO), entry.amounts)
         slot.state, slot.consumption = "consumed", _consumption(entry)
+        books.halted.add(entry.release_id)
     elif entry.operation == "commit":
         books.settled[slot.day] = _plus(books.settled.get(slot.day, _ZERO), entry.amounts)
         slot.state, slot.settled = "settled", entry.amounts

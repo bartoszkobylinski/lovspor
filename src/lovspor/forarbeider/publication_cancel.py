@@ -79,6 +79,7 @@ from lovspor.forarbeider import (
     publication_ledger,
     workspace_writer,
 )
+from lovspor.forarbeider import release_ledger_succession as succession
 from lovspor.forarbeider.control_plane_anchor import AnchorAuthority, verify
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_authorization import SignedRecord
@@ -94,6 +95,7 @@ from lovspor.forarbeider.publication_execution_models import AttemptRecord
 from lovspor.forarbeider.publication_ledger import BudgetLedger
 from lovspor.forarbeider.publication_remote import Reader, history
 from lovspor.forarbeider.publication_remote_recovery import reader_of
+from lovspor.forarbeider.release_ledger import entry_bytes
 from lovspor.forarbeider.release_ledger_models import LedgerEntry, LedgerOperation
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
 from lovspor.forarbeider.release_signed import RecordSpec, verify_owner_record
@@ -249,8 +251,8 @@ def _no_receipt(request: ExecutionRequest) -> None:
 
 def _reservation_open(held: _Held, order: ReservationCancellation) -> None:
     request, ledger = held.request, held.ledger
-    query = publication_ledger.query(ledger, request.inputs.settings.repository)
-    status = verify(query, held.budget).status
+    repository = request.inputs.settings.repository
+    status = publication_ledger.checked(ledger, held.budget, repository)[2]
     if status != "verified":
         raise _refused(f"anchor:budget_ledger:{status}")
     stored = publication_ledger.entries(ledger)
@@ -270,20 +272,10 @@ def _reservation_open(held: _Held, order: ReservationCancellation) -> None:
 
 
 def _reservation_bytes(stored: tuple[bytes, ...], tid: str) -> bytes | None:
-    found = [
-        raw
-        for raw in stored
-        if (entry := _entry(raw)) is not None
-        and (entry.operation, entry.release_id) == ("reserve", tid)
-    ]
-    return found[0] if len(found) == 1 else None
-
-
-def _entry(raw: bytes) -> LedgerEntry | None:
-    try:
-        return LedgerEntry.model_validate_json(raw)
-    except ValueError:
-        return None
+    """The single reservation's original bytes: in this chain, or carried by its genesis."""
+    found = [entry for raw in stored if (entry := succession.parsed(raw)) is not None]
+    slot = succession.reservation_entry(found, tid)
+    return None if slot is None else entry_bytes(slot)
 
 
 # --- the writes ----------------------------------------------------------------------------------
@@ -357,7 +349,7 @@ def _operation(held: _Held, now: datetime) -> LedgerOperation:
     slot = LedgerEntry.model_validate_json(found)
     return LedgerOperation(
         operation="cancel",
-        ledger_id=slot.ledger_id,
+        ledger_id=held.ledger.ledger_id,
         day=slot.day,
         release_id=tid,
         batch_id=slot.batch_id,
