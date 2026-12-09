@@ -5,8 +5,9 @@ release's :func:`~lovspor.forarbeider.publication_execute.execute`, it
 authorizes **itself** immediately before sending:
 
 1. **Locks.** The workspace, then the budget ledger (the release order).
-   A transaction sent before is not sent again: ``verification_required``
-   once a ``published`` attempt is on record (L5's receipt settles it),
+   A transaction sent before is not sent again: ``unchanged`` once L5's
+   recovery holds its ``published_authorized`` receipt, ``verification_required``
+   while a ``published`` attempt or receipt is on record without one,
    ``recovery_required`` after a dangling ``prepared_to_send`` or an
    ``outcome_unknown``.
 2. **Authorization.**
@@ -63,6 +64,7 @@ from lovspor.forarbeider import (
     publication_attempts,
     publication_ledger,
     publication_path_a,
+    publication_receipts,
     publication_sandbox,
     publication_source,
     publication_stage,
@@ -197,13 +199,18 @@ def _set_latch(request: WithdrawalExecutionRequest, reasons: tuple[str, ...], at
 
 
 def _settled(request: WithdrawalExecutionRequest) -> WithdrawalOutcome | None:
-    """Sent before: never again. L5's receipt, not this, proves a publication."""
+    """Sent before: never again. Only L5's ``published_authorized`` receipt is ``unchanged``."""
     tid = request.inputs.transaction.transaction_id
     found = publication_attempts.records(request.workspace, tid)
     last = found[-1] if found else None
     sent = [r.commit for r in found if r.state == "published"]
-    if sent:
-        return WithdrawalOutcome("verification_required", sent[0], None, None, last)
+    held = [r for r in publication_receipts.receipts(request.workspace) if r.transaction_id == tid]
+    verified = [r.commit for r in held if r.classification == "published_authorized"]
+    if verified:
+        return WithdrawalOutcome("unchanged", verified[0], None, None, last)
+    shown = sent + [r.commit for r in held if r.published]
+    if shown:
+        return WithdrawalOutcome("verification_required", shown[0], None, None, last)
     if last is not None and last.state in ("prepared_to_send", "outcome_unknown"):
         return WithdrawalOutcome("recovery_required", last.commit, None, None, last)
     return None

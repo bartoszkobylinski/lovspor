@@ -42,6 +42,7 @@ from lovspor.forarbeider.policy_trust import (
     RELEASE_NAMESPACE,
     SignedBytes,
     TrustRoot,
+    check_historical_signature,
     check_signature,
 )
 from lovspor.forarbeider.publication_manifest_signature import (
@@ -166,6 +167,22 @@ def verify_withdrawal_manifest_signature(
         return ManifestSignature(("manifest_signature_missing",), None, None)
     reasons = _content_reasons(signed.message, claim)
     verify = partial(check_signature, root, signed, RELEASE_NAMESPACE, at)
+    return signed_by_bot(reasons, claim.principal, signed, verify)
+
+
+def verify_published_withdrawal_manifest_signature(
+    claim: WithdrawalManifestClaim, signed: SignedBytes, root: TrustRoot, at: datetime
+) -> ManifestSignature:
+    """:func:`verify_withdrawal_manifest_signature` for a withdrawal already published (#1040).
+
+    Recovery only: a key revoked since is judged as unrevoked
+    (:func:`~lovspor.forarbeider.policy_trust.check_historical_signature`); the
+    revocation then decides the authorization (``untimed_key_revocation``).
+    """
+    if not signed.signature:
+        return ManifestSignature(("manifest_signature_missing",), None, None)
+    reasons = _content_reasons(signed.message, claim)
+    verify = partial(check_historical_signature, root, signed, RELEASE_NAMESPACE, at)
     return signed_by_bot(reasons, claim.principal, signed, verify)
 
 
