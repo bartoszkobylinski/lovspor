@@ -40,6 +40,7 @@ from lovspor.site.capabilities import (
     derive_state,
     state_sha256,
 )
+from lovspor.site.coverage import COVERAGE_JSON_NAME, SCHEDULE_ARTIFACTS
 from lovspor.site.errors import CapabilityDocumentError, SiteBuildError
 from lovspor.site.facts import KindMismatchError
 from lovspor.site.fingerprint import release_content_id, toolchain_fingerprint
@@ -76,7 +77,13 @@ _REGISTRY = "src/lovspor/site/routes.py"
 # comparisons are the ADR-0014 guarantee that the migration changed no copy.
 _PRE_ENVELOPE = Path(__file__).resolve().parent / "fixtures" / "site" / "pre-envelope"
 _GOLDEN_OBSERVATORY = _PRE_ENVELOPE / "observatory" / "index.html"
-_ROOT_FILES = {"site-facts.json", "sitemap-site.xml", "deployment-capabilities.json", "llms.txt"}
+_ROOT_FILES = {
+    "site-facts.json",
+    "sitemap-site.xml",
+    "deployment-capabilities.json",
+    "llms.txt",
+    "corpus-coverage.json",
+}
 _LIVE_CLAIMS = re.compile(r"\b(up now|live now|available now|oppe nå|tilgjengelig nå)\b", re.I)
 _CONTACT = "kontakt@lovspor.no"
 _VOID_ELEMENTS = frozenset({"br", "hr", "img", "meta", "link", "input"})
@@ -450,7 +457,10 @@ class TestTree:
         inputs = world.inputs(tmp_path / "site")
         deep = tmp_path / "a" / "b" / "site"
         pages = {"/deep/nested/": "<p>x</p>", "/": "<p>root</p>"}
-        site_build._write_tree(inputs.model_copy(update={"out": deep}), pages, b"llms", {"v": "1"})
+        rendered = site_build.Rendered(
+            pages=pages, llms=b"llms", coverage=b"{}", ledger=site_build.FactLedger()
+        )
+        site_build._write_tree(inputs.model_copy(update={"out": deep}), rendered, {"v": "1"})
 
         assert (deep / "deep" / "nested" / "index.html").read_bytes() == b"<p>x</p>"
         assert (deep / "index.html").read_bytes() == b"<p>root</p>"
@@ -458,7 +468,7 @@ class TestTree:
 
         empty = tmp_path / "empty"
         empty.mkdir()
-        site_build._write_tree(inputs.model_copy(update={"out": empty}), pages, b"llms", {"v": "1"})
+        site_build._write_tree(inputs.model_copy(update={"out": empty}), rendered, {"v": "1"})
 
         assert (empty / "deep" / "nested" / "index.html").read_bytes() == b"<p>x</p>"
 
@@ -569,11 +579,11 @@ class TestTree:
         out, _ = built
         emitted = {page.path for page in emitted_pages()}
         for page in emitted_pages():
-            for href in re.findall(r'href="(/[^"]*)"', _page(out, page.path)):
+            for href in re.findall(r'href="(/[^"#]*)', _page(out, page.path)):
                 assert (
                     href in emitted
                     or href.startswith(("/lov/", "/forskrift/"))
-                    or href == "/site-manifest.json"
+                    or href in {"/site-manifest.json", "/corpus-coverage.json"}
                 ), (page.path, href)
 
     def test_no_page_names_a_private_address(self, built: tuple[Path, SiteBuildReport]) -> None:
@@ -1763,7 +1773,9 @@ class TestDegradation:
             assert degraded, (case, path)
             assert all(f"({reason})" in value and OBSERVED_AT in value for value in degraded)
             assert not _LIVE_CLAIMS.search(markup), (case, path)
-            assert ">0</span>" not in markup
+            # A hosted value never degrades to a zero. Corpus zeros (#1237: the
+            # throwaway corpus holds no regulation) are measured, not degraded.
+            assert 'data-kind="hosted">0</span>' not in markup
             assert 'data-kind="hosted"></span>' not in markup
 
     def test_a_missing_credential_is_unknown_never_unavailable(
@@ -1949,11 +1961,15 @@ class TestSiteFacts:
         assert facts["capability"]["observed_runtime_identity"] == identity
         assert document["observation"]["process"]["runtime_identity"] == identity
         assert all(set(entry) == {"id", "sha256"} for entry in facts["artifacts"])
-        assert len(facts["artifacts"]) == 4 + len(_publication_files())
+        assert len(facts["artifacts"]) == 4 + len(SCHEDULE_ARTIFACTS) + len(_publication_files())
+        keys = {"page", "artifact", "field", "kind", "value", "unobserved"}
+        # An entry carries ``unknown`` only when its value is unknown (#1237),
+        # so every entry with a value keeps schema 1's exact keys.
         assert all(
-            set(entry) == {"page", "artifact", "field", "kind", "value", "unobserved"}
+            set(entry) == (keys if entry.get("unknown") is None else keys | {"unknown"})
             for entry in facts["facts"]
         )
+        assert all("unknown" not in entry for entry in facts["facts"] if entry["value"] is not None)
 
     def test_artifacts_are_named_by_logical_identity_and_hash(
         self, world: World, fresh_build: tuple[Path, SiteBuildReport]
@@ -1972,6 +1988,9 @@ class TestSiteFacts:
             _REGISTRY: _sha((world.checkout / _REGISTRY).read_bytes()),
         } | {
             relative: _sha((world.checkout / relative).read_bytes())
+            for relative in SCHEDULE_ARTIFACTS
+        } | {
+            relative: _sha((world.checkout / relative).read_bytes())
             for relative in _publication_files()
         }
 
@@ -1979,7 +1998,7 @@ class TestSiteFacts:
         self, built: tuple[Path, SiteBuildReport]
     ) -> None:
         out, _ = built
-        pages = {page.path for page in emitted_pages()} | {LLMS_PAGE}
+        pages = {page.path for page in emitted_pages()} | {LLMS_PAGE, f"/{COVERAGE_JSON_NAME}"}
         strings = [
             value
             for value in _strings(_facts(out))
@@ -2004,7 +2023,10 @@ class TestSiteFacts:
         assert facts["facts"]
         for entry in facts["facts"]:
             resolved = _resolve(entry, world, document, manifest_bytes)
-            if entry["unobserved"] is None:
+            if entry.get("unknown") is not None:
+                assert resolved is None, entry
+                assert entry["value"] is None
+            elif entry["unobserved"] is None:
                 assert entry["value"] == resolved, entry
             else:
                 assert resolved is None, entry
@@ -2023,6 +2045,8 @@ class TestSiteFacts:
                 assert entry["artifact"] in _publication_files(), entry
             elif entry["artifact"] == _REGISTRY:
                 assert entry["field"].startswith(("CLIENT_REGISTRY.", *_SECTION_WALKS)), entry
+            elif entry["artifact"] in SCHEDULE_ARTIFACTS:
+                assert entry["field"] in {"on.schedule.cron", "Timer.OnCalendar"}, entry
             else:
                 assert entry["artifact"] == f"tool-surface@{world.lovspor_commit}", entry
 
@@ -2044,6 +2068,7 @@ class TestSiteFacts:
             "/pl/docs/",
             "/pl/status/",
             LLMS_PAGE,
+            f"/{COVERAGE_JSON_NAME}",
         }
 
     def test_facts_json_is_companion_bytes(self, built: tuple[Path, SiteBuildReport]) -> None:
@@ -2132,14 +2157,35 @@ def _resolve_registry(field: str, checkout: Path) -> str:
     raise AssertionError(f"no {slug} in the registry")
 
 
+def _resolve_manifest(field: str, manifest_bytes: bytes) -> object:
+    """A dotted path into ``site-manifest.json``; ``None`` where the path ends early."""
+    if field == "sha256":
+        return _sha(manifest_bytes)
+    node: Any = json.loads(manifest_bytes)
+    for part in field.split("."):
+        node = None if node is None else node.get(part)
+    return node
+
+
+def _resolve_schedule(artifact: str, checkout: Path) -> str:
+    """The one schedule line of a checkout file, read independently of the builder."""
+    key = "cron:" if artifact.endswith(".yml") else "OnCalendar="
+    (line,) = [
+        line
+        for line in (checkout / artifact).read_text(encoding="utf-8").splitlines()
+        if line.strip().lstrip("- ").startswith(key)
+    ]
+    return line.split(key, 1)[1].strip().strip('"')
+
+
 def _resolve(
     entry: dict[str, Any], world: World, document: dict[str, Any], manifest_bytes: bytes
 ) -> object:
     artifact, field = entry["artifact"], entry["field"]
     if artifact == "corpus/site-manifest.json":
-        if field == "sha256":
-            return _sha(manifest_bytes)
-        return json.loads(manifest_bytes)[field]
+        return _resolve_manifest(field, manifest_bytes)
+    if artifact in SCHEDULE_ARTIFACTS:
+        return _resolve_schedule(artifact, world.checkout)
     if artifact == "deployment-capabilities.json":
         node: Any = document
         for part in field.split("."):

@@ -12,6 +12,56 @@
 <h2>Korpus</h2>
 <p>Stan korpusu opublikowano {{ fact("corpus.commit_time", kind="corpus") }}, z commita lovverk <code>{{ fact("corpus.commit", kind="corpus") }}</code>: {{ fact("corpus.documents", kind="corpus") }} dokumentów, zbudowanych przez silnik w wersji {{ fact("corpus.engine_version", kind="corpus") }}.</p>
 <p class="muted">Suma kontrolna manifestu wydania (<span data-literal>SHA-256</span>): <code>{{ fact("corpus.manifest_sha256", kind="corpus") }}</code></p>
+<p><a href="#coverage">Zakres i aktualność korpusu</a></p>
+
+<h2 id="coverage">Zakres i aktualność korpusu</h2>
+<p>Każda wartość w tej sekcji pochodzi z manifestu korpusu tego wydania albo z checkoutu lovspor, z którego zbudowano stronę. Te same wartości, ze źródłem i jednostką, są opublikowane jako JSON pod <a href="/corpus-coverage.json"><code>/corpus-coverage.json</code></a>; schemat opisuje <a href="https://github.com/bartoszkobylinski/lovspor/blob/main/docs/corpus-coverage.md">corpus-coverage.md</a> (po angielsku). Wartość, której wydanie nie zawiera, ma postać <em>nieznane</em>, z powodem — nigdy zero ani zgadnięta data.</p>
+
+<h3 id="coverage-scope">Zakres, źródło i licencja</h3>
+<ul>
+  <li>Jurysdykcja: Norwegia, obowiązujące prawo krajowe z otwartych danych Lovdata (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), na licencji <span data-literal>NLOD 2.0</span>; każdy plik zawiera licencję we własnym front matter.</li>
+  <li>Ustawy (<code>lover/</code>): {{ fact("corpus.coverage.lover.current", kind="corpus") }} aktualnych dokumentów. Rozporządzenia centralne (<code>forskrifter/</code>): {{ fact("corpus.coverage.forskrifter.current", kind="corpus") }} aktualnych dokumentów.</li>
+  <li>Jednostka liczenia: jeden aktualny rekord w manifeście korpusu. Wersja językowa to osobny rekord — konstytucja w bokmål i w nynorsk liczy się podwójnie. Rekordy usunięte (tombstones) nie są liczone.</li>
+  <li>Te liczby należą do wydania wskazanego commitem korpusu powyżej; dowodem integralności jest suma kontrolna manifestu powyżej.</li>
+</ul>
+
+<h3 id="coverage-freshness">Częstotliwość aktualizacji i aktualność</h3>
+<ul>
+  <li>Sprawdzanie źródła: <a href="https://github.com/bartoszkobylinski/lovspor/actions/workflows/sync.yml">zadanie synchronizacji</a> jest zaplanowane na <code>{{ fact("code.schedule.sync_cron", kind="code") }}</code> (cron, UTC). Porównuje zbiory Lovdata z korpusem i commituje tylko zmiany. Sprawdzenie, które nie znajdzie zmian, nie tworzy commita, więc nie przesuwa żadnej daty na tej stronie.</li>
+  <li>Ostatnia zaobserwowana zmiana źródła w tym wydaniu: manifest centralny zapisano {{ fact("corpus.coverage.central.manifest_generated_at", kind="corpus") }} (UTC), podczas ostatniej synchronizacji, która zmieniła korpus.</li>
+  <li>Ostatnie podjęte i ostatnie udane sprawdzenie: nie są rejestrowane. Żaden komponent ich nie zapisuje; jedynym śladem jest historia uruchomień zadania na GitHubie, której ta strona nie czyta.</li>
+  <li>Publikacja: ta strona i strony korpusu są publikowane jako jedno wydanie, które uruchamia operator po zweryfikowanym buildzie; nie ma harmonogramu. Wydanie, które niczego by nie zmieniło, nie jest publikowane ponownie.</li>
+  <li>Usługa hostowana odświeża własną kopię korpusu według <code>{{ fact("code.schedule.fetch_on_calendar", kind="code") }}</code> (timer systemd), niezależnie od publikacji. Może więc odpowiadać z nowszego commita korpusu niż ten opisany tutaj; narzędzie <code>corpus_status</code> podaje, z którego commita odpowiada.</li>
+</ul>
+
+<h3 id="coverage-history">Historia</h3>
+<p>Pierwszy zarejestrowany stan korpusu zawierający dokumenty pochodzi z {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (commit lovverk <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Ostatni zarejestrowany stan w tym wydaniu to commit korpusu powyżej.</p>
+<ul>
+  <li><code>get_law_at</code>, <code>diff_law_versions</code> i parametr <code>recorded_at</code> odpowiadają, co korpus <em>zarejestrował</em> na koniec doby UTC, na podstawie historii git repozytorium lovverk. Nie odpowiadają, który tekst obowiązywał prawnie (<code>legal_validity_determined: false</code>). Zarejestrowana historia to nie historia obowiązywania prawa.</li>
+  <li>Data sprzed początku zarejestrowanej historii jest odrzucana z podaniem tej granicy; data przyszła jest odrzucana; data sprzed pierwszego pojawienia się dokumentu w korpusie daje „nie znaleziono”, a nie pusty tekst.</li>
+  <li>Stany są rejestrowane wtedy, gdy korpus się zmienia. Między dwoma commitami synchronizacji korpus zawiera starszy tekst; zmiana, którą Lovdata opublikowała i wycofała między dwoma sprawdzeniami, nigdy nie została zarejestrowana.</li>
+  <li>Data ustawy — kiedy ją uchwalono — nic nie mówi o tym, jak daleko wstecz sięga ten zapis.</li>
+</ul>
+
+<h3 id="coverage-removed">Akty usunięte i uchylone</h3>
+<p>Gdy dokument znika ze zbioru Lovdata z obowiązującymi przepisami, najbliższa synchronizacja oznacza go jako usunięty: rekord zostaje w manifeście ze statusem <code>removed</code>, a tekst opuszcza aktualny korpus. W tym wydaniu tak oznaczonych jest {{ fact("corpus.coverage.lover.removed", kind="corpus") }} ustaw i {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} rozporządzeń centralnych.</p>
+<ul>
+  <li>Zniknięcie ze zbioru nie jest dowodem uchylenia. Korpus rejestruje tylko, że źródło już go nie podaje; nie odróżnia uchylenia od innego usunięcia.</li>
+  <li>Usuniętego dokumentu nie da się znaleźć po slugu w aktualnym korpusie. Jego wcześniejszy tekst zostaje w historii git lovverk i można go odczytać z <code>recorded_at</code> ustawionym na dzień, w którym był aktualny.</li>
+  <li>Akt uchylony przed początkiem zarejestrowanej historii nigdy nie został zarejestrowany i go tu nie ma.</li>
+</ul>
+
+<h3 id="coverage-local">Przepisy lokalne</h3>
+<p>Zbiór <code>lokale-forskrifter</code> zawiera {{ fact("corpus.coverage.local.current", kind="corpus") }} aktualnych przepisów lokalnych z {{ fact("corpus.coverage.local.kommune", kind="corpus") }} gmin i {{ fact("corpus.coverage.local.fylkeskommune", kind="corpus") }} okręgów (fylkeskommune); {{ fact("corpus.coverage.local.removed", kind="corpus") }} wycofano. Jego manifest zapisano {{ fact("corpus.coverage.local.manifest_generated_at", kind="corpus") }} (UTC).</p>
+<ul>
+  <li>Jednostki liczenia: jeden aktualny rekord w manifeście lokalnym to jeden przepis. Organ liczony jest raz na kod SSB KLASS — cztery cyfry dla gminy, dwie dla okręgu — i tylko gdy ma co najmniej jeden aktualny rekord.</li>
+  <li>To przepisy opublikowane w korpusie, dostępne przez <code>dataset="lokale-forskrifter"</code>: zaobserwowane na stronach samych organów, opublikowane na podstawie <span data-literal>åndsverkloven § 14</span> i oznaczone jako zaobserwowane, bez twierdzenia, że obowiązują.</li>
+  <li><a href="/observatory/">Obserwatorium</a> monitoruje więcej gmin, niż jest tutaj, i zbiera dokumenty publikowane dopiero po zaklasyfikowaniu jako uchwalone przepisy i po przeglądzie. Ani jedno, ani drugie nie jest tu liczone.</li>
+  <li>Ta liczba nie mierzy kompletności: przepis lokalny, którego tu brak, może istnieć.</li>
+</ul>
+
+<h3 id="coverage-links">Dokumentacja i kontakt</h3>
+<p><a href="/pl/docs/">Dokumentacja</a> · <a href="/observatory/">obserwatorium</a> (po norwesku) · korpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> i silnik <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> na GitHubie · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Projekt nie ma kanałów w mediach społecznościowych; pytania i zgłoszenia — na adres e-mail albo do <a href="https://github.com/bartoszkobylinski/lovspor/issues">systemu zgłoszeń</a>.</p>
 
 <h2>Usługa hostowana</h2>
 <p>To obserwacja z ostatniego wydania, a nie bieżący test działania. Wyprowadzony stan: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

@@ -11,6 +11,56 @@
 <h2>Korpuset</h2>
 <p>Korpustilstanden ble publisert {{ fact("corpus.commit_time", kind="corpus") }}, fra lovverk-commit <code>{{ fact("corpus.commit", kind="corpus") }}</code>: {{ fact("corpus.documents", kind="corpus") }} dokumenter, bygget av motorversjon {{ fact("corpus.engine_version", kind="corpus") }}.</p>
 <p class="muted">Utgivelsesmanifestets sjekksum (<span data-literal>SHA-256</span>): <code>{{ fact("corpus.manifest_sha256", kind="corpus") }}</code></p>
+<p><a href="#coverage">Korpusets dekning og ferskhet</a></p>
+
+<h2 id="coverage">Korpusets dekning og ferskhet</h2>
+<p>Hver verdi i denne delen er lest fra korpusmanifestet i denne utgivelsen eller fra lovspor-utsjekkingen siden ble bygget fra. De samme verdiene, med kilde og enhet, er publisert som JSON på <a href="/corpus-coverage.json"><code>/corpus-coverage.json</code></a>; skjemaet er dokumentert i <a href="https://github.com/bartoszkobylinski/lovspor/blob/main/docs/corpus-coverage.md">corpus-coverage.md</a> (på engelsk). En verdi utgivelsen ikke har, står som <em>ukjent</em>, med grunnen — aldri som null eller en gjettet dato.</p>
+
+<h3 id="coverage-scope">Omfang, kilde og lisens</h3>
+<ul>
+  <li>Jurisdiksjon: Norge, gjeldende nasjonalt regelverk fra Lovdatas åpne data (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), lisensiert under <span data-literal>NLOD 2.0</span>; hver fil har lisensen i sin egen front matter.</li>
+  <li>Lover (<code>lover/</code>): {{ fact("corpus.coverage.lover.current", kind="corpus") }} gjeldende dokumenter. Sentrale forskrifter (<code>forskrifter/</code>): {{ fact("corpus.coverage.forskrifter.current", kind="corpus") }} gjeldende dokumenter.</li>
+  <li>Telleenhet: én gjeldende post i korpusmanifestet. En språkutgave er en egen post — Grunnloven på bokmål og på nynorsk telles to ganger. Poster merket som fjernet (tombstones) telles ikke.</li>
+  <li>Utgivelsen tallene hører til, er korpus-commiten over, med manifestets sjekksum over som integritetsbevis.</li>
+</ul>
+
+<h3 id="coverage-freshness">Oppdateringsrytme og ferskhet</h3>
+<ul>
+  <li>Kildesjekk: <a href="https://github.com/bartoszkobylinski/lovspor/actions/workflows/sync.yml">synkroniseringsjobben</a> er planlagt til <code>{{ fact("code.schedule.sync_cron", kind="code") }}</code> (cron, UTC). Den sammenligner Lovdatas datasett med korpuset og committer bare det som er endret. En sjekk som ikke finner noen endring, skriver ingen commit og flytter derfor ingen dato på denne siden.</li>
+  <li>Siste observerte kildeendring i denne utgivelsen: det sentrale manifestet ble skrevet {{ fact("corpus.coverage.central.manifest_generated_at", kind="corpus") }} (UTC), av den siste synkroniseringen som endret korpuset.</li>
+  <li>Siste forsøkte og siste vellykkede sjekk: registreres ikke. Ingen komponent lagrer dem; jobbens kjørehistorikk på GitHub er det eneste sporet, og denne siden leser den ikke.</li>
+  <li>Publisering: dette nettstedet og korpussidene publiseres som én utgivelse, som en operatør starter etter et verifisert bygg; den har ingen fast plan. En utgivelse som ikke ville endret noe, publiseres ikke på nytt.</li>
+  <li>Den driftede tjenesten oppdaterer sin egen kopi av korpuset på <code>{{ fact("code.schedule.fetch_on_calendar", kind="code") }}</code> (systemd-timer), uavhengig av publiseringen. Den kan derfor svare fra en nyere korpus-commit enn den denne siden beskriver; verktøyet <code>corpus_status</code> oppgir hvilken commit den betjener.</li>
+</ul>
+
+<h3 id="coverage-history">Historikk</h3>
+<p>Den første registrerte korpustilstanden med dokumenter er fra {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk-commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Den siste registrerte tilstanden i denne utgivelsen er korpus-commiten over.</p>
+<ul>
+  <li><code>get_law_at</code>, <code>diff_law_versions</code> og parameteren <code>recorded_at</code> svarer på hva korpuset <em>registrerte</em> ved slutten av et UTC-døgn, fra lovverks git-historikk. De svarer ikke på hvilken tekst som var rettslig gjeldende (<code>legal_validity_determined: false</code>). Registrert historikk er ikke historikk over rettslig gyldighet.</li>
+  <li>En dato før den registrerte historikken begynner, avvises med den grensen; en dato i fremtiden avvises; en dato før et dokument først finnes i korpuset, gir «ikke funnet», ikke en tom tekst.</li>
+  <li>Tilstander registreres når korpuset endres. Mellom to synkroniserings-commits har korpuset den eldre teksten; en endring Lovdata publiserte og trakk tilbake mellom to sjekker, ble aldri registrert.</li>
+  <li>Datoen på en lov — når den ble vedtatt — sier ingenting om hvor langt tilbake denne registreringen rekker.</li>
+</ul>
+
+<h3 id="coverage-removed">Fjernet og opphevet regelverk</h3>
+<p>Når et dokument forsvinner fra Lovdatas datasett over gjeldende regelverk, markeres det som fjernet ved neste synkronisering: posten blir stående i manifestet merket <code>removed</code>, og teksten går ut av det gjeldende korpuset. I denne utgivelsen er {{ fact("corpus.coverage.lover.removed", kind="corpus") }} lover og {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} sentrale forskrifter merket som fjernet.</p>
+<ul>
+  <li>At et dokument forsvinner fra datasettet, er ikke bevis for at det er opphevet. Korpuset registrerer bare at kilden ikke lenger har det; det skiller ikke en opphevelse fra annen fjerning.</li>
+  <li>Et dokument merket som fjernet finnes ikke på sin slug i det gjeldende korpuset. Den tidligere teksten blir værende i lovverks git-historikk og kan leses med <code>recorded_at</code> satt til en dato da dokumentet var gjeldende.</li>
+  <li>En lov som ble opphevet før den registrerte historikken begynte, ble aldri registrert og finnes ikke her.</li>
+</ul>
+
+<h3 id="coverage-local">Lokale forskrifter</h3>
+<p>Datasettet <code>lokale-forskrifter</code> har {{ fact("corpus.coverage.local.current", kind="corpus") }} gjeldende lokale forskrifter fra {{ fact("corpus.coverage.local.kommune", kind="corpus") }} kommuner og {{ fact("corpus.coverage.local.fylkeskommune", kind="corpus") }} fylkeskommuner; {{ fact("corpus.coverage.local.removed", kind="corpus") }} er trukket tilbake. Manifestet ble skrevet {{ fact("corpus.coverage.local.manifest_generated_at", kind="corpus") }} (UTC).</p>
+<ul>
+  <li>Telleenheter: én gjeldende post i det lokale manifestet er én forskrift. En myndighet telles én gang per SSB KLASS-kode — fire sifre for en kommune, to for en fylkeskommune — og bare når den har minst én gjeldende post.</li>
+  <li>Dette er forskriftene som er publisert i korpuset og kan spørres med <code>dataset="lokale-forskrifter"</code>: observert på myndighetenes egne nettsteder, publisert med hjemmel i <span data-literal>åndsverkloven § 14</span> og merket som observert, ikke påstått gjeldende.</li>
+  <li><a href="/observatory/">Observatoriet</a> overvåker flere kommuner enn dem som er med her, og samler inn dokumenter som publiseres først når de er klassifisert som vedtatte forskrifter og gjennomgått. Ingen av delene telles her.</li>
+  <li>Tallet er ikke et mål på fullstendighet: en lokal forskrift som mangler her, kan finnes.</li>
+</ul>
+
+<h3 id="coverage-links">Dokumentasjon og kontakt</h3>
+<p><a href="/docs/">Dokumentasjon</a> · <a href="/observatory/">observatoriet</a> · korpuset <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> og motoren <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> på GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Prosjektet har ingen kanaler i sosiale medier; spørsmål og feilmeldinger går til e-postadressen eller <a href="https://github.com/bartoszkobylinski/lovspor/issues">saksoversikten</a>.</p>
 
 <h2>Den driftede tjenesten</h2>
 <p>Dette er observasjonen fra siste utgivelse, ikke en levende helsesjekk. Avledet tilstand: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

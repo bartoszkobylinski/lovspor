@@ -11,6 +11,56 @@
 <h2>The corpus</h2>
 <p>The corpus state was published {{ fact("corpus.commit_time", kind="corpus") }}, from lovverk commit <code>{{ fact("corpus.commit", kind="corpus") }}</code>: {{ fact("corpus.documents", kind="corpus") }} documents, built by engine version {{ fact("corpus.engine_version", kind="corpus") }}.</p>
 <p class="muted">Release manifest checksum (<span data-literal>SHA-256</span>): <code>{{ fact("corpus.manifest_sha256", kind="corpus") }}</code></p>
+<p><a href="#coverage">Corpus coverage &amp; freshness</a></p>
+
+<h2 id="coverage">Corpus coverage &amp; freshness</h2>
+<p>Every value in this section is read from this release's corpus manifest or from the lovspor checkout the page was built from. The same values, with their sources and units, are published as JSON at <a href="/corpus-coverage.json"><code>/corpus-coverage.json</code></a>; the schema is documented in <a href="https://github.com/bartoszkobylinski/lovspor/blob/main/docs/corpus-coverage.md">corpus-coverage.md</a>. A value the release does not hold reads <em>unknown</em>, with the reason — never a zero or a guessed date.</p>
+
+<h3 id="coverage-scope">Scope, source and licence</h3>
+<ul>
+  <li>Jurisdiction: Norway, national legislation in force, from Lovdata's public data (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), licensed under <span data-literal>NLOD 2.0</span>; every file carries the licence in its front matter.</li>
+  <li>Acts (<code>lover/</code>): {{ fact("corpus.coverage.lover.current", kind="corpus") }} current documents. Central regulations (<code>forskrifter/</code>): {{ fact("corpus.coverage.forskrifter.current", kind="corpus") }} current documents.</li>
+  <li>Counting unit: one current record in the corpus manifest. A language edition is a record of its own — the Constitution in bokmål and in nynorsk counts twice. Tombstoned records are not counted.</li>
+  <li>The release these counts belong to is the corpus commit above, with the manifest checksum above as its integrity evidence.</li>
+</ul>
+
+<h3 id="coverage-freshness">Update cadence and freshness</h3>
+<ul>
+  <li>Source check: the <a href="https://github.com/bartoszkobylinski/lovspor/actions/workflows/sync.yml">sync workflow</a> is scheduled at <code>{{ fact("code.schedule.sync_cron", kind="code") }}</code> (cron, UTC). It compares Lovdata's datasets with the corpus and commits only what changed. A check that finds no change writes no commit, so it moves no date on this page.</li>
+  <li>Last observed source change in this release: the central manifest was written {{ fact("corpus.coverage.central.manifest_generated_at", kind="corpus") }} (UTC), by the last sync run that changed the corpus.</li>
+  <li>Last attempted check and last successful check: not tracked. No component records them; the workflow's run history on GitHub is the only record, and this page does not read it.</li>
+  <li>Publication: this site and the corpus pages are published as one release, which an operator starts after a verified build; it has no schedule. A release that would change nothing is not published again.</li>
+  <li>The hosted service refreshes its own copy of the corpus on <code>{{ fact("code.schedule.fetch_on_calendar", kind="code") }}</code> (systemd timer), independently of publication. It can therefore answer from a newer corpus commit than this page describes; its <code>corpus_status</code> tool names the commit it serves.</li>
+</ul>
+
+<h3 id="coverage-history">History</h3>
+<p>The first recorded corpus state that holds documents is from {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). The latest recorded state at this release is the corpus commit above.</p>
+<ul>
+  <li><code>get_law_at</code>, <code>diff_law_versions</code> and the <code>recorded_at</code> parameter answer what the corpus <em>recorded</em> at the end of a UTC day, from lovverk's git history. They do not answer which text was legally in force (<code>legal_validity_determined: false</code>). Recorded history is not legal validity history.</li>
+  <li>A date before recorded history begins is refused with that boundary; a future date is refused; a date before a document first appears in the corpus is a not-found, not an empty text.</li>
+  <li>States are recorded when the corpus changed. Between two sync commits the corpus holds the earlier text; a change that Lovdata published and reversed between two checks was never recorded.</li>
+  <li>The date of an act — when it was enacted — says nothing about how far back this record reaches.</li>
+</ul>
+
+<h3 id="coverage-removed">Removed and repealed legislation</h3>
+<p>When a document leaves Lovdata's dataset of legislation in force, the next sync tombstones it: the record stays in the manifest marked <code>removed</code> and its text leaves the current corpus. At this release {{ fact("corpus.coverage.lover.removed", kind="corpus") }} acts and {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} central regulations are tombstoned.</p>
+<ul>
+  <li>Leaving the dataset is not proof of repeal. The corpus records only that the source no longer lists the document; it does not distinguish a repeal from any other removal.</li>
+  <li>A tombstoned document is not found by its slug in the current corpus. Its earlier text stays in lovverk's git history and can be read with <code>recorded_at</code> set to a date on which it was current.</li>
+  <li>An act repealed before recorded history began was never recorded and is not here.</li>
+</ul>
+
+<h3 id="coverage-local">Local regulations</h3>
+<p>The <code>lokale-forskrifter</code> dataset holds {{ fact("corpus.coverage.local.current", kind="corpus") }} current local regulations from {{ fact("corpus.coverage.local.kommune", kind="corpus") }} municipalities and {{ fact("corpus.coverage.local.fylkeskommune", kind="corpus") }} county authorities; {{ fact("corpus.coverage.local.removed", kind="corpus") }} are withdrawn. Its manifest was written {{ fact("corpus.coverage.local.manifest_generated_at", kind="corpus") }} (UTC).</p>
+<ul>
+  <li>Counting units: one current record in the local manifest is one regulation. An authority is counted once per SSB KLASS code — four digits for a municipality, two for a county authority — and only when it has at least one current record.</li>
+  <li>These are the regulations published in the corpus and queryable with <code>dataset="lokale-forskrifter"</code>: observed on the authorities' own websites, published on the basis of <span data-literal>åndsverkloven § 14</span>, and labelled as observed, not asserted to be in force.</li>
+  <li>The <a href="/observatory/">observatory</a> monitors more municipalities than appear here, and collects documents that are published only once they are classified as enacted regulations and reviewed. Neither is counted here.</li>
+  <li>The count is not a measure of completeness: a local regulation absent here may exist.</li>
+</ul>
+
+<h3 id="coverage-links">Documentation and contact</h3>
+<p><a href="/en/docs/">Documentation</a> · <a href="/observatory/">the observatory</a> (in Norwegian) · the corpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> and the engine <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> on GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. The project has no social media channels; questions and reports go to the e-mail address or the <a href="https://github.com/bartoszkobylinski/lovspor/issues">issue tracker</a>.</p>
 
 <h2>The hosted service</h2>
 <p>This is the observation from the last release, not a live health check. Derived state: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

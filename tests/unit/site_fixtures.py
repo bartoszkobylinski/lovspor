@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from lovspor.site.capabilities import Checkout, Observation, derive_state
+from lovspor.site.coverage import SCHEDULE_ARTIFACTS
 from tests.quiet_git import template_env
 
 TREE = "1" * 64
@@ -232,6 +233,9 @@ def throwaway_checkout(root: Path) -> tuple[Path, str]:
     registry = "src/lovspor/site/routes.py"
     (root / registry).parent.mkdir(parents=True)
     (root / registry).write_bytes((Path(__file__).resolve().parents[2] / registry).read_bytes())
+    for schedule in SCHEDULE_ARTIFACTS:  # the configured cadence /status/ states (#1237)
+        (root / schedule).parent.mkdir(parents=True, exist_ok=True)
+        (root / schedule).write_bytes((Path(__file__).resolve().parents[2] / schedule).read_bytes())
     return root, commit_all(root)
 
 
