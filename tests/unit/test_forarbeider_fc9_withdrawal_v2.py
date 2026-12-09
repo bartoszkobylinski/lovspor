@@ -518,6 +518,20 @@ def test_a_new_version_carrying_a_withdrawn_span_is_halted(desk: Desk) -> None:
     assert "prepare:withdrawn_material" in halt_codes(outcome)
 
 
+def test_a_new_version_carrying_a_withdrawn_attachment_is_halted(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    bench.add(1, LINKED, captures=(capture(PDF_URL, PDF),))
+    desk = Desk(tmp_path, bench)
+    scope = AttachmentScope(attachment_sha256=sha256(PDF).hexdigest())
+    desk.apply(desk.withdraw(desk.instruction(1, scope)))
+    bench.add(1, LINKED + "<p>Ny tekst.</p>", captures=(capture(PDF_URL, PDF),))
+
+    outcome = bench.prepare()
+
+    assert outcome.transaction is None
+    assert "prepare:withdrawn_material" in halt_codes(outcome)
+
+
 def test_a_new_version_without_withdrawn_material_is_still_released(desk: Desk) -> None:
     scope = _span(1, f"{document(1)}-ch2")  # "Tekst i kapittel 2.", gone from the new version
     desk.apply(desk.withdraw(desk.instruction(1, scope)))
