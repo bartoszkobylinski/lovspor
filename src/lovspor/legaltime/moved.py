@@ -2,11 +2,12 @@
 
 A change article may carry ``data-move-part="<act>/<§>/<unit>/<old>;;<act>/<§>/<unit>/<new>"``.
 A renumbering sentence the instruction before it does not imply keeps an empty address, so
-ADR-0020 D7 counted it against the whole act. The source's own move part names the provision:
-the renumbering takes that section, and only when the move part states exactly the pairs the
-sentence states, all in one section of the operation's act. It is still never applied (the
-replay refuses a renumbering no instruction implies), so the problem becomes the section's.
-Anything less leaves the address empty, as before.
+ADR-0020 D7 counted it against the whole act. The renumbering takes a section only when two
+sources agree: the move part states exactly the sentence's pairs, all in one section of the
+operation's act, and the instruction just before it, in the same part and act, names that
+section in its text. Markup alone is not proof (it is wrong in lov/2025-04-25-13 III). The
+renumbering is still never applied (the replay refuses one no instruction implies), so the
+problem becomes the section's. Anything less leaves the address empty, as before.
 """
 
 from __future__ import annotations
@@ -29,20 +30,34 @@ _UNITS = {"ledd": "ledd", "punktum": "setning"}  # the sentence's unit, as the m
 def addressed(
     document: Document, operations: tuple[Operation, ...], shift: Callable[[str], Shift | None]
 ) -> tuple[Operation, ...]:
-    """Every operation as given; a renumbering its move part proves gets that section."""
-    return tuple(_addressed(document, op, shift) for op in operations)
+    """Every operation as given; a renumbering its move part and its text prove gets a section."""
+    before = (None, *operations[:-1])
+    return tuple(
+        _addressed(document, op, prior, shift) for op, prior in zip(operations, before, strict=True)
+    )
 
 
 def _addressed(
-    document: Document, op: Operation, shift: Callable[[str], Shift | None]
+    document: Document, op: Operation, prior: Operation | None, shift: Callable[[str], Shift | None]
 ) -> Operation:
     if op.kind != "renumber" or op.absorbed_by or op.address.section or op.act is None:
         return op
     stated = shift(op.instruction)
     section = _section(_move_part(document, op.id), op.act, stated) if stated else None
-    if section is None:
+    if section is None or not _agrees(prior, op, section):
         return op
     return op.model_copy(update={"address": op.address.model_copy(update={"section": section})})
+
+
+def _agrees(prior: Operation | None, op: Operation, section: str) -> bool:
+    """The instruction just before, in the same part and act, names the same section in its text.
+
+    The move part is Lovdata's markup and is sometimes wrong (lov/2025-04-25-13 III names
+    § 3-1 where the text rewrites § 3-3), so it proves a section only when the text agrees.
+    """
+    if prior is None or prior.part != op.part or prior.act != op.act:
+        return False
+    return prior.address.section == section
 
 
 def _move_part(document: Document, op_id: str) -> tuple[str, ...]:
