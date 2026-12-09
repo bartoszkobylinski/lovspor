@@ -271,10 +271,34 @@ def test_an_intro_inside_the_list_never_binds_what_follows() -> None:
     ]  # fmt: skip
 
 
+BV_INTRO = "I lov 18. juni 2021 nr. 97 om barnevern gjøres følgende endringer:"
+
+
+@pytest.mark.parametrize("before", ["§ 1 skal lyde:", "§ 1 oppheves."])
+@pytest.mark.parametrize("css", ["legalP", "defaultP"])
+def test_the_shape_after_another_instruction_is_never_its_payload(before: str, css: str) -> None:
+    shape = f'<article class="{css}">{INTRO}{_list(ITEMS[5][0])}</article>'
+    article = f'<article class="legalArticle">{_ledd(BV_INTRO)}{_ledd(before)}{shape}</article>'
+    ops = [op for op in interpret(_law(article)).operations if op.part == "II"]
+    assert [op.kind for op in ops] == [ops[0].kind, "substitute_term_act"]
+    assert ops[0].act == BV
+    assert all(INTRO not in ledd.text for ledd in ops[0].ledd)
+
+
+def test_the_shape_closes_the_block_before_it() -> None:
+    shape = f'<article class="legalP">{INTRO}{_list(ITEMS[5][0])}</article>'
+    body = _ledd(BV_INTRO) + _ledd("§ 1 oppheves.") + shape + _ledd("§ 5 oppheves.")
+    article = f'<article class="legalArticle">{body}</article>'
+    ops = [op for op in interpret(_law(article)).operations if op.part == "II"]
+    assert [(op.kind, op.act) for op in ops] == [
+        ("repeal_section", BV), ("substitute_term_act", BV), ("repeal_section", None),
+    ]  # fmt: skip
+
+
 def test_a_paragraph_node_of_the_shape_is_never_dropped() -> None:
     document = _law(f'<article class="defaultP">{INTRO}{_list(ITEMS[5][0])}</article>')
-    ops = _actwide(document)
-    assert ops
+    # a paragraph carries no ledd markup to read the list from: one operation of no act
+    assert [(op.id, op.act) for op in _actwide(document)] == [(f"{LAW}#1:II:0.0", None)]
     assert INTRO not in " ".join(interpret(document).clauses)
 
 

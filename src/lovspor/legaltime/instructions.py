@@ -283,10 +283,10 @@ def _unbound_intro(text: str) -> bool:
 
     Any word order counts: a sentence ending in a colon that amends and names an act
     (``I lov … skal følgende endringer gjøres:``) opens a block as surely as the shapes
-    ``_UNBOUND_INTRO`` spells out.
+    ``_UNBOUND_INTRO`` spells out. So does #1196's list of acts, which ends any payload before it.
     """
-    if is_intro(text) or _SUBSTITUTE.match(text):
-        return False
+    if is_intro(text) or _SUBSTITUTE.match(text) or actwide.HEAD.match(text):
+        return not (is_intro(text) or _SUBSTITUTE.match(text))
     names_act = act_refid(text) is not None or _ACT_WORD.search(text) is not None
     instructs = _OPENS_PAYLOAD.search(text) is not None  # ``… slik § 52 a lyder etter endringer
     # ved lov …, skal … lyde:`` cites an earlier amendment, it does not open a block

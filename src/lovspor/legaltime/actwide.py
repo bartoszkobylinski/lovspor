@@ -1,9 +1,10 @@
 """A term substitution across a list of whole acts (#1196 Stage A): read, then always refused.
 
-``I følgende lover skal «a» erstattes med «b», «c» med «d» og «e» med «f»:`` over a list of
-acts with no section names no provision. ADR-0020 D7 wants a problem in every listed act, never
-a silent clause, so each list item becomes one operation of the act it cites, and the replay
-refuses that operation at act level. Nothing here locates an occurrence or replaces a term.
+``I følgende lover skal «a» erstattes med «b», «c» med «d» og «e» med «f»:`` followed by a
+list of acts, none with a section, names no provision to change. ADR-0020 D7 wants a problem
+in every listed act, never a silent clause, so each list item becomes one operation of the act
+it cites, and the replay refuses that operation at act level. Nothing here locates an
+occurrence or replaces a term.
 
 The shape is read whole or not at all. Pairs the grammar cannot account for, or a list it
 cannot read, give one operation of no act; an item that does not cite exactly one act the
