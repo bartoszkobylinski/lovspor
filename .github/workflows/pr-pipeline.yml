@@ -693,7 +693,8 @@ jobs:
       pushed_sha: ${{ steps.push.outputs.sha }}
     steps:
       # Head branch (not merge ref), with a token that can push and retrigger CI.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
@@ -1033,8 +1034,10 @@ jobs:
       # before the tests ran. The job went red, the PR got nothing, and the
       # author's whole run was discarded. #95 preserved the tests when they
       # FAILED; they must also survive the pipeline itself failing.
+      # #1248: with no checkout there is no tree to diff; the author's tests
+      # are still in its own artifact.
       - name: Preserve agent work when the pipeline fails
-        if: failure() && steps.verdict.outcome != 'failure'
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success'
         run: |
           git add -N tests/
           # Diff against BEFORE_SHA, not the worktree: the agent commits its own
@@ -1045,7 +1048,7 @@ jobs:
           git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/agent-work.patch" || true
 
       - name: Upload preserved agent work
-        if: failure() && steps.verdict.outcome != 'failure'
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent-work-${{ github.event.pull_request.head.sha }}
@@ -1070,8 +1073,12 @@ jobs:
       # label. `codex-tests-report` fires on exactly that author failure and
       # classifies it, so it owns the report. So does an author round that ran
       # no command (#489): `not_run` set means the reporter names it.
+      # #1248: a failed checkout leaves no helper to post with. The label alone
+      # then made `codex-tests-report` stand down, and its credential report
+      # (#270), the one naming the rejected push token, never reached the PR.
+      # It checks out `scripts/ci` itself, so it owns that report.
       - name: Escalate — the pipeline failed before the tests ran
-        if: failure() && steps.verdict.outcome != 'failure' && !(needs.codex-author.result == 'failure' && needs.codex-author.outputs.skip == '') && needs.codex-author.outputs.not_run == ''
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success' && !(needs.codex-author.result == 'failure' && needs.codex-author.outputs.skip == '') && needs.codex-author.outputs.not_run == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # #782: the push step fails only after the verdict passed, so the
