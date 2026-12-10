@@ -187,8 +187,10 @@ def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> Poli
     """The decisions for the version ``evidence`` shows, under ``policy``; never an authorization.
 
     Raises:
-        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6.
+        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6; ``schema_invalid`` for a
+            policy of another schema.
     """
+    _require(policy, PublicationPolicy)
     return PolicyDecision(**_fields(evidence, policy, assess_document(evidence)))
 
 
@@ -196,10 +198,19 @@ def evaluate_policy_v2(evidence: SourceEvidence, policy: PublicationPolicyV2) ->
     """Schema 2: ``policy`` against FC5 schema 2; never an authorization (#1257 A2).
 
     Raises:
-        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6.
+        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6; ``schema_invalid`` for a
+            policy of another schema.
     """
+    _require(policy, PublicationPolicyV2)
     fields = _fields(evidence, policy, assess_document_v2(evidence))
     return PolicyDecisionV2(**fields, legal_assessment_sha256=policy.legal_assessment_sha256)
+
+
+def _require(policy: object, model: type[_Policy]) -> None:
+    # Each schema evaluates only its own policy: a v2 policy under v1 would stamp a
+    # policy-eval/1 record with a v2 digest, a v1 policy under v2 has no assessment binding.
+    if type(policy) is not model:
+        raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "policy schema")
 
 
 def _fields(

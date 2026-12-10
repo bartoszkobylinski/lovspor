@@ -23,6 +23,7 @@ from lovspor.forarbeider.policy_evaluation import (
     evaluate_policy_v2,
     parse_decision,
     parse_decision_v2,
+    verify_decision,
     verify_decision_v2,
 )
 from lovspor.forarbeider.publication_policy import (
@@ -192,3 +193,48 @@ def test_the_decision_names_no_downstream_digest() -> None:
     """§3.7: the decision is upstream of approvals and releases; it never names them."""
     fields = set(PolicyDecisionV2.model_fields)
     assert not fields & {"policy_approval_sha256", "approval_sha256", "release_sha256"}
+
+
+# --- review: schema guards and tamper paths ---------------------------------------
+
+
+def test_each_evaluator_refuses_a_policy_of_the_other_schema() -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    for run in (
+        lambda: evaluate_policy(source, policy_v2()),
+        lambda: evaluate_policy_v2(source, v1_policy()),
+    ):  # type: ignore[arg-type]
+        with pytest.raises(ForarbeiderRefusedError) as raised:
+            run()
+        assert raised.value.reason is RefusalReason.SCHEMA_INVALID
+
+
+@pytest.mark.parametrize("field", ["legal_assessment_sha256", "policy_sha256"])
+def test_a_tampered_v2_decision_is_not_verified(field: str) -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    decision = evaluate_policy_v2(source, policy_v2())
+    raw = decision_text(decision).encode()
+    tampered = raw.replace(getattr(decision, field).encode(), b"c" * 64)
+    assert tampered != raw
+    with pytest.raises(ForarbeiderRefusedError):
+        verify_decision_v2(tampered, source, policy_v2())
+
+
+def test_a_decision_is_not_verified_under_another_assessment_binding() -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    raw = decision_text(evaluate_policy_v2(source, policy_v2())).encode()
+    with pytest.raises(ForarbeiderRefusedError):
+        verify_decision_v2(raw, source, policy_v2(legal_assessment_sha256="d" * 64))
+
+
+def test_each_decision_schema_refuses_the_other() -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    v1_raw = decision_text(evaluate_policy(source, v1_policy())).encode()
+    v2_raw = decision_text(evaluate_policy_v2(source, policy_v2())).encode()
+    for check in (
+        lambda: parse_decision_v2(v1_raw),
+        lambda: verify_decision(v2_raw, source, v1_policy()),
+    ):
+        with pytest.raises(ForarbeiderRefusedError) as raised:
+            check()
+        assert raised.value.reason is RefusalReason.SCHEMA_INVALID
