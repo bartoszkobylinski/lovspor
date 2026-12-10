@@ -75,7 +75,8 @@ Kinds: **O** owner act, **E** engineering, **L** legal assessment. Size: **S** o
   - in production, `ar5_*` and `ar7_quarantine_source` pass on the real pin;
   - rollback, substitution and fork of a log are refused;
   - the publisher App cannot write the pin repository (checked from its token's permissions);
-  - each slice M9-1 to M9-7 meets its acceptance in the [M9 design](forarbeider-m9-witness.md) §10.
+  - each slice M9-1 to M9-7 meets its acceptance in the [M9 design](forarbeider-m9-witness.md) §10;
+  - progress: M9-0 merged (#1233); M9-1 (the `PinAuthority` seam, the local bare authority behind it, the `github_ref` locator, fail-closed) in a draft PR. Carried to M9-2 and M9-4: observation renewal without a circular dependency, and log replacement that resets neither accounting nor inherited halts (design §10).
 - **M11:**
   - D6, D10 and D11 are judged from evidence: each missing trust-root entry, signed approval or signed assessment fails with its own reason (RED tests);
   - `release_integration_not_implemented` is still present, so FC7b still blocks.

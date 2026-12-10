@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from lovspor import git_checkpoint
 from lovspor.forarbeider import witness_checkpoint
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
@@ -262,7 +263,7 @@ def _crash_in_child(world: World, n: int) -> None:
     def crash(*_: object, **__: object) -> str:
         os._exit(17)
 
-    witness_checkpoint.git_checkpoint.advance = crash  # type: ignore[assignment]
+    git_checkpoint.advance = crash  # type: ignore[assignment]
     world.advance(n)
 
 

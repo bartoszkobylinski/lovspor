@@ -58,10 +58,13 @@ extends another; it never shows that no newer one exists. Only the pin does.
 whoever administers the authority repository can change its settings or
 rewrite the ref outside receive-pack. Against that, a caller may pass the
 newest checkpoint it already trusts (``known``): a pin behind it is
-``pin_behind_known``. In this PR the only authority is a local bare repository
-(simulation). A production authority (a GitHub ref whose ruleset forbids force
-pushes and deletion, with no bypass for the runner's App) needs those settings
-verified (AR7 settings verifier, #1046) and is not implemented.
+``pin_behind_known``. The authority is read and moved only through
+:class:`~lovspor.forarbeider.pin_authority.PinAuthority` (M9-1), whose contract
+is the tip, the whole lineage, the monotonic proof, create-once and an exact
+compare-and-swap. The only implemented authority is a local bare repository
+(simulation). A log whose bootstrap names a GitHub ref (``github_ref``) is
+``authority_unsupported`` until its transport and its monotonic proof from
+rulesets and observer evidence exist (M9-2).
 
 **Bootstrap and advancement.** Nothing is trusted on first use:
 :func:`current` never creates a pin, and a missing pin is ``pin_missing``.
@@ -88,8 +91,14 @@ from typing import Literal, NamedTuple
 
 from pydantic import ValidationError
 
-from lovspor import git_checkpoint
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.pin_authority import (
+    PinAuthority,
+    PinAuthorityUnavailableError,
+    PinCommit,
+    Unresolved,
+    resolve,
+)
 from lovspor.forarbeider.policy_trust import (
     CHECKPOINT_NAMESPACE,
     LOG_NAMESPACE,
@@ -325,12 +334,8 @@ def consistent(older: Checkpoint, newer: Checkpoint, proof: list[Checkpoint]) ->
 # --- the authority -------------------------------------------------------------------------------
 
 
-def _authority(log: _Log) -> Path | None:
-    remote = log.bootstrap.authority.remote
-    path = Path(remote)
-    return (
-        path if git_checkpoint.allowed(("ls-remote", remote, log.bootstrap.authority.ref)) else None
-    )
+def _authority(log: _Log) -> PinAuthority | Unresolved:
+    return resolve(log.bootstrap.authority)
 
 
 def _apart(paths: list[Path]) -> bool:
@@ -352,7 +357,7 @@ class _NoPin(NamedTuple):
     reason: str
 
 
-def _pin(bare: Path, log: _Log) -> _Pin | _NoPin:
+def _pin(authority: PinAuthority, log: _Log) -> _Pin | _NoPin:
     """The checkpoint the authority pins, judged with its whole lineage; or why not.
 
     Every commit from the root to the tip must have one parent at most, hold
@@ -361,19 +366,18 @@ def _pin(bare: Path, log: _Log) -> _Pin | _NoPin:
     and the absence of merges prove nothing about the commits beneath them.
 
     Raises:
-        git_checkpoint.GitCheckpointError: the authority, or any commit of its
+        PinAuthorityUnavailableError: the authority, or any commit of its
             history, cannot be read.
     """
-    flags = git_checkpoint.settings(bare)
-    if not (flags.deny_non_fast_forwards and flags.deny_deletes):
+    if not authority.monotonic():
         return _NoPin("authority_not_monotonic", "authority_settings")
-    tip = git_checkpoint.tip(bare, log.bootstrap.authority.ref)
+    tip = authority.tip()
     if tip is None:
         return _NoPin("pin_missing", "pin_ref_absent")
-    return _lineage(git_checkpoint.lineage(bare, tip), log)
+    return _lineage(authority.lineage(tip), log)
 
 
-def _lineage(commits: tuple[git_checkpoint.Pinned, ...], log: _Log) -> _Pin | _NoPin:
+def _lineage(commits: tuple[PinCommit, ...], log: _Log) -> _Pin | _NoPin:
     """The tip's checkpoint when every commit, oldest first, extends the one before it."""
     previous: Checkpoint | None = None
     for commit in commits:
@@ -390,7 +394,7 @@ def _lineage(commits: tuple[git_checkpoint.Pinned, ...], log: _Log) -> _Pin | _N
     return _Pin(previous, commits[-1].commit)
 
 
-def _pinned_checkpoint(pinned: git_checkpoint.Pinned, log: _Log) -> Checkpoint | str:
+def _pinned_checkpoint(pinned: PinCommit, log: _Log) -> Checkpoint | str:
     if set(pinned.files) != {PIN_FILE}:
         return "pin_files_unexpected"
     return _checkpoint(pinned.files[PIN_FILE], log)
@@ -432,14 +436,17 @@ def _pinned_state(witnessing: Witnessing) -> tuple[_Log, _Pin] | CheckpointVerdi
     log = _bootstrap(witnessing.log, witnessing.at)
     if isinstance(log, str):
         return _verdict("bootstrap_invalid", None)._replace(reasons=(log,))
-    bare = _authority(log)
-    places = [witnessing.store.location] + ([] if bare is None else [bare])
+    authority = _authority(log)
+    if isinstance(authority, str):
+        return _verdict(authority, log)
+    places = [witnessing.store.location]
+    places += [] if authority.location is None else [authority.location]
     places += [] if witnessing.workspace is None else [witnessing.workspace]
-    if bare is None or not _apart(places):
+    if not _apart(places):
         return _verdict("authority_not_independent", log)
     try:
-        pinned = _pin(bare, log)
-    except git_checkpoint.GitCheckpointError:
+        pinned = _pin(authority, log)
+    except PinAuthorityUnavailableError:
         return _verdict("authority_unavailable", log)
     if isinstance(pinned, _NoPin):
         return _verdict(pinned.status, log)._replace(reasons=(pinned.reason,))
@@ -513,11 +520,10 @@ def _signed(checkpoint: Checkpoint, signer: Signer) -> bytes:
 
 
 def _move(log: _Log, raw: bytes, expected: str | None, at: datetime) -> None:
-    bare = _authority(log)
-    if bare is None:
-        raise _refused("checkpoint_authority_not_independent")
-    target = git_checkpoint.Target(bare, log.bootstrap.authority.ref)
-    outcome = git_checkpoint.advance(target, expected, {PIN_FILE: raw}, at)
+    authority = _authority(log)
+    if isinstance(authority, str):
+        raise _refused(f"checkpoint_{authority}")
+    outcome = authority.advance(expected, {PIN_FILE: raw}, at)
     if outcome == "moved":
         raise _refused("checkpoint_authority_moved")
     if outcome != "advanced":
