@@ -22,9 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = (
-    "legaltime-replay-28"  # #1098: punktum insertion (23: #1196, 24/26: #1197, 25: #1230)
-)
+REPLAY_VERSION = "legaltime-replay-28"  # #1098: punktum insertion (26: #1197, 27: #1198)
 
 
 def _stamp(value: datetime | None) -> str | None:

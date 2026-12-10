@@ -523,11 +523,6 @@ def _untargeted(op: Operation, working: _Working) -> str | None:
     return f"target {named} not in the state"
 
 
-def _known_by(timing: Timing, at: date) -> bool:
-    """Uncertainty counts from the day its evidence was known; from the start if unknown."""
-    return timing.known_from is None or timing.known_from <= at
-
-
 def _order_key(event: Event) -> tuple[date, datetime, int]:
     return (event.timing.effective or date.max, event.published_at or datetime.min, event.sequence)
 
@@ -618,8 +613,12 @@ class _Run:
             self.take(event, verdict)
 
     def _unattributed(self, event: Event, verdict: str) -> None:
-        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's."""
-        if verdict == "apply" or (verdict == "unresolved" and _known_by(event.timing, self.at)):
+        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's.
+
+        Unresolved timing counts at every D: known_from records when the uncertainty became
+        knowable, never that the operation had no earlier effect (D9, #1198).
+        """
+        if verdict in ("apply", "unresolved"):
             problem = f"{event.operation.id}: unattributed operation, act unknown ({event.member})"
             reason = f"; commencement {event.timing.reason}" if verdict == "unresolved" else ""
             self.act_problems.append(problem + reason)
@@ -634,7 +633,7 @@ class _Run:
             for target in _targets(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
             untargeted = _untargeted(op, self.working)
-            if untargeted and _known_by(event.timing, self.at):  # #858, #1230: may be in effect
+            if untargeted:  # #858, #1230, #1198: may be in effect at any D, whatever its known_from
                 self.act_problems.append(f"{op.id}: {untargeted}, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)
