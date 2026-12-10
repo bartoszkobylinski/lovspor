@@ -80,6 +80,7 @@ def test_a_named_target_keeps_the_problem_on_its_section() -> None:
     assert state.act_level_problems == ()
     (one,) = [p for p in state.provisions if p.key == "§1"]
     assert one.problems == (f"x#I:0.0: commencement {REASON}",)
+    assert "§1" not in _proven(state)
 
 
 def test_known_from_stays_in_the_report() -> None:
