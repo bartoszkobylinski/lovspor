@@ -203,6 +203,25 @@ def _open() -> list[dict[str, Any]]:
 
 
 class TestDelivery:
+    def test_invalid_utf8_result_files_an_unverifiable_issue(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = tmp_path / "result.json"
+        result.write_bytes(b"\xff")
+        monkeypatch.setenv("GH_TOKEN", RUN_TOKEN)
+        calls: list[tuple[str, str, Any]] = []
+
+        def call(_self: Any, method: str, path: str, body: Any = None) -> Any:
+            calls.append((method, path, body))
+            return [] if method == "GET" else {"number": 1}
+
+        monkeypatch.setattr(alert.GitHub, "call", call)
+        assert alert.main(["--result", str(result), "--secret", NAME, "--repo", "o/r"]) == 0
+        (_, path, issue) = calls[-1]
+        assert path == "/issues"
+        assert issue["title"] == f"credential: {NAME} could not be checked"
+        assert "not a pass" in issue["body"]
+
     def test_an_expiring_token_opens_one_actionable_issue(
         self, api: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
