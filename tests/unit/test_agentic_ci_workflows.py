@@ -893,11 +893,30 @@ class TestEscalationCoversEveryFailure:
         steps = _steps("pr-pipeline.yml", "codex-tests")
         fallback = _named_step(steps, "Escalate — the pipeline failed before the tests ran")
 
-        # The one carve-out (#493) is an author that never ran a step of its
-        # own; `codex-tests-report` owns that report.
+        # The carve-outs (#493, #1248) are an author that never ran a step of
+        # its own and a checkout that failed; `codex-tests-report` owns those.
         assert fallback["if"].startswith("failure() && steps.verdict.outcome != 'failure' && ")
         assert "needs-human:pipeline" in fallback["run"]
         assert "scripts/ci/pr_sticky_comment.sh pipeline" in fallback["run"]
+
+    def test_a_failed_checkout_leaves_the_report_to_the_hosted_reporter(self) -> None:
+        """Issue #1248: with the push token rejected, checkout failed and the
+        in-job escalation added the label, then died on the missing helper
+        (exit 127). The label made `codex-tests-report` stand down, so its
+        credential report naming the token never reached the PR."""
+        steps = _steps("pr-pipeline.yml", "codex-tests")
+        checkout = steps[0]
+        needs_tree = [
+            _named_step(steps, "Preserve agent work when the pipeline fails"),
+            _named_step(steps, "Escalate — the pipeline failed before the tests ran"),
+        ]
+
+        assert checkout["id"] == "checkout"
+        assert checkout["uses"].startswith("actions/checkout@")
+        for step in needs_tree:
+            assert " && steps.checkout.outcome == 'success'" in step["if"], step["name"]
+        reporter = _workflow("pr-pipeline.yml")["jobs"]["codex-tests-report"]
+        assert "needs.codex-tests.result == 'failure'" in reporter["if"]
 
     def test_agent_work_survives_a_failure_before_the_tests(self) -> None:
         """Issue #160, second half: the independent author's whole run was
@@ -906,7 +925,9 @@ class TestEscalationCoversEveryFailure:
         steps = _steps("pr-pipeline.yml", "codex-tests")
         preserve = _named_step(steps, "Preserve agent work when the pipeline fails")
 
-        assert preserve["if"] == "failure() && steps.verdict.outcome != 'failure'"
+        assert preserve["if"] == (
+            "failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success'"
+        )
         # Written by the independent test author, which caught the first
         # version diffing the worktree instead of BEFORE_SHA: the agent
         # commits its own work, so a bare `git diff` preserves nothing.
@@ -1785,6 +1806,7 @@ class TestARunnerSetUpFailureIsNamedAsTheRunner:
 
         assert fallback["if"] == (
             "failure() && steps.verdict.outcome != 'failure' && "
+            "steps.checkout.outcome == 'success' && "
             "!(needs.codex-author.result == 'failure' && needs.codex-author.outputs.skip == '') "
             "&& needs.codex-author.outputs.not_run == ''"
         )
