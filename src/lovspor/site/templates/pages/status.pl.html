@@ -35,10 +35,12 @@
 </ul>
 
 <h3 id="coverage-history">Historia</h3>
-<p>Pierwszy zarejestrowany stan korpusu zawierający dokumenty pochodzi z {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (commit lovverk <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Ostatni zarejestrowany stan w tym wydaniu to commit korpusu powyżej.</p>
+<p>Pierwszy zarejestrowany stan korpusu z manifestem — pierwszy, który rejestruje przepisy — pochodzi z {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (commit lovverk <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Ostatni zarejestrowany stan w tym wydaniu to commit korpusu powyżej. Pierwszy commit samego repozytorium lovverk jest starszy: to pusty szkielet repozytorium, bez manifestu i bez przepisów. Zarejestrowana historia zaczyna się od commitu z manifestem, a nie od pierwszego commitu repozytorium.</p>
 <ul>
   <li><code>get_law_at</code>, <code>diff_law_versions</code> i parametr <code>recorded_at</code> odpowiadają, co korpus <em>zarejestrował</em> na koniec doby UTC, na podstawie historii git repozytorium lovverk. Nie odpowiadają, który tekst obowiązywał prawnie (<code>legal_validity_determined: false</code>). Zarejestrowana historia to nie historia obowiązywania prawa.</li>
-  <li>Data sprzed początku zarejestrowanej historii jest odrzucana z podaniem tej granicy; data przyszła jest odrzucana; data sprzed pierwszego pojawienia się dokumentu w korpusie daje „nie znaleziono”, a nie pusty tekst.</li>
+  <li>Przy <code>recorded_at</code> data sprzed pierwszego commitu lovverk jest odrzucana z podaniem granicy historii, czyli daty tego pierwszego commitu. Data od tego commitu do dnia przed pierwszym commitem z manifestem wskazuje pusty szkielet i jest odrzucana, bo ten stan nie ma manifestu.</li>
+  <li><code>get_law_at</code> i <code>diff_law_versions</code> śledzą historię jednego dokumentu. Data sprzed pierwszego pojawienia się dokumentu w korpusie, także data sprzed początku zarejestrowanej historii, daje „nie znaleziono” z odesłaniem do <code>get_law_history</code>. Nie jest to ani odmowa z podaniem granicy, ani pusty tekst.</li>
+  <li>Wszystkie trzy odrzucają datę przyszłą. Płytki klon, który nie sięga do danej daty, mówi o tym; nigdy nie zgłasza dokumentu jako nieobecnego.</li>
   <li>Stany są rejestrowane wtedy, gdy korpus się zmienia. Między dwoma commitami synchronizacji korpus zawiera starszy tekst; zmiana, którą Lovdata opublikowała i wycofała między dwoma sprawdzeniami, nigdy nie została zarejestrowana.</li>
   <li>Data ustawy — kiedy ją uchwalono — nic nie mówi o tym, jak daleko wstecz sięga ten zapis.</li>
 </ul>
@@ -61,7 +63,7 @@
 </ul>
 
 <h3 id="coverage-links">Dokumentacja i kontakt</h3>
-<p><a href="/pl/docs/">Dokumentacja</a> · <a href="/observatory/">obserwatorium</a> (po norwesku) · korpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> i silnik <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> na GitHubie · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Projekt nie ma kanałów w mediach społecznościowych; pytania i zgłoszenia — na adres e-mail albo do <a href="https://github.com/bartoszkobylinski/lovspor/issues">systemu zgłoszeń</a>.</p>
+<p><a href="/pl/docs/">Dokumentacja</a> · <a href="/observatory/">obserwatorium</a> (po norwesku) · korpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> i silnik <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> na GitHubie · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Pytania i zgłoszenia — na adres e-mail albo do <a href="https://github.com/bartoszkobylinski/lovspor/issues">systemu zgłoszeń</a>.</p>
 
 <h2>Usługa hostowana</h2>
 <p>To obserwacja z ostatniego wydania, a nie bieżący test działania. Wyprowadzony stan: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

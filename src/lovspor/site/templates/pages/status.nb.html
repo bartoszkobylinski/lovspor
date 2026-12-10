@@ -34,10 +34,12 @@
 </ul>
 
 <h3 id="coverage-history">Historikk</h3>
-<p>Den første registrerte korpustilstanden med dokumenter er fra {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk-commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Den siste registrerte tilstanden i denne utgivelsen er korpus-commiten over.</p>
+<p>Den første registrerte korpustilstanden med manifest — den første som registrerer regelverk — er fra {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk-commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). Den siste registrerte tilstanden i denne utgivelsen er korpus-commiten over. lovverks egen første commit er eldre: et tomt repositorieskjelett uten manifest og uten regelverk. Registrert historikk begynner ved manifest-commiten, ikke ved repositoriets første commit.</p>
 <ul>
   <li><code>get_law_at</code>, <code>diff_law_versions</code> og parameteren <code>recorded_at</code> svarer på hva korpuset <em>registrerte</em> ved slutten av et UTC-døgn, fra lovverks git-historikk. De svarer ikke på hvilken tekst som var rettslig gjeldende (<code>legal_validity_determined: false</code>). Registrert historikk er ikke historikk over rettslig gyldighet.</li>
-  <li>En dato før den registrerte historikken begynner, avvises med den grensen; en dato i fremtiden avvises; en dato før et dokument først finnes i korpuset, gir «ikke funnet», ikke en tom tekst.</li>
+  <li>Med <code>recorded_at</code> avvises en dato før lovverks første commit med historikkgrensen, som oppgir datoen for den første commiten. En dato fra den commiten til dagen før den første manifest-commiten velger det tomme skjelettet, og den avvises fordi den tilstanden ikke har noe manifest.</li>
+  <li><code>get_law_at</code> og <code>diff_law_versions</code> følger historikken til ett dokument. En dato før dokumentet først finnes i korpuset, også en dato før den registrerte historikken begynner, gir «ikke funnet» med henvisning til <code>get_law_history</code>. Det er verken en grenseavvisning eller en tom tekst.</li>
+  <li>Alle tre avviser en dato i fremtiden. En grunn klon som ikke rekker tilbake til en dato, sier det; den melder aldri dokumentet som fraværende.</li>
   <li>Tilstander registreres når korpuset endres. Mellom to synkroniserings-commits har korpuset den eldre teksten; en endring Lovdata publiserte og trakk tilbake mellom to sjekker, ble aldri registrert.</li>
   <li>Datoen på en lov — når den ble vedtatt — sier ingenting om hvor langt tilbake denne registreringen rekker.</li>
 </ul>
@@ -60,7 +62,7 @@
 </ul>
 
 <h3 id="coverage-links">Dokumentasjon og kontakt</h3>
-<p><a href="/docs/">Dokumentasjon</a> · <a href="/observatory/">observatoriet</a> · korpuset <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> og motoren <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> på GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Prosjektet har ingen kanaler i sosiale medier; spørsmål og feilmeldinger går til e-postadressen eller <a href="https://github.com/bartoszkobylinski/lovspor/issues">saksoversikten</a>.</p>
+<p><a href="/docs/">Dokumentasjon</a> · <a href="/observatory/">observatoriet</a> · korpuset <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> og motoren <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> på GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Spørsmål og feilmeldinger går til e-postadressen eller <a href="https://github.com/bartoszkobylinski/lovspor/issues">saksoversikten</a>.</p>
 
 <h2>Den driftede tjenesten</h2>
 <p>Dette er observasjonen fra siste utgivelse, ikke en levende helsesjekk. Avledet tilstand: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

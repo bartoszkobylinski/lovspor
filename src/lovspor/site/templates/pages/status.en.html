@@ -34,10 +34,12 @@
 </ul>
 
 <h3 id="coverage-history">History</h3>
-<p>The first recorded corpus state that holds documents is from {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). The latest recorded state at this release is the corpus commit above.</p>
+<p>The first recorded corpus state with a manifest — the first that records legislation — is from {{ fact("corpus.coverage.history.first_recorded_at", kind="corpus") }} (lovverk commit <code>{{ fact("corpus.coverage.history.first_manifest_commit", kind="corpus") }}</code>). The latest recorded state at this release is the corpus commit above. lovverk's own first commit is older: an empty repository skeleton with no manifest and no legislation. Recorded history starts at the manifest commit, not at the repository's first commit.</p>
 <ul>
   <li><code>get_law_at</code>, <code>diff_law_versions</code> and the <code>recorded_at</code> parameter answer what the corpus <em>recorded</em> at the end of a UTC day, from lovverk's git history. They do not answer which text was legally in force (<code>legal_validity_determined: false</code>). Recorded history is not legal validity history.</li>
-  <li>A date before recorded history begins is refused with that boundary; a future date is refused; a date before a document first appears in the corpus is a not-found, not an empty text.</li>
+  <li>With <code>recorded_at</code>, a date before lovverk's first commit is refused with the history boundary, which names the date of that first commit. A date from that commit up to the day before the first manifest commit selects the empty skeleton, and it is refused because that state has no manifest.</li>
+  <li><code>get_law_at</code> and <code>diff_law_versions</code> follow one document's own history. A date before that document first appears in the corpus, even a date before recorded history begins, gives a not-found that points to <code>get_law_history</code>. It is neither a boundary refusal nor an empty text.</li>
+  <li>All three refuse a future date. A shallow clone that cannot reach a date says so; it never reports the document as absent.</li>
   <li>States are recorded when the corpus changed. Between two sync commits the corpus holds the earlier text; a change that Lovdata published and reversed between two checks was never recorded.</li>
   <li>The date of an act — when it was enacted — says nothing about how far back this record reaches.</li>
 </ul>
@@ -60,7 +62,7 @@
 </ul>
 
 <h3 id="coverage-links">Documentation and contact</h3>
-<p><a href="/en/docs/">Documentation</a> · <a href="/observatory/">the observatory</a> (in Norwegian) · the corpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> and the engine <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> on GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. The project has no social media channels; questions and reports go to the e-mail address or the <a href="https://github.com/bartoszkobylinski/lovspor/issues">issue tracker</a>.</p>
+<p><a href="/en/docs/">Documentation</a> · <a href="/observatory/">the observatory</a> (in Norwegian) · the corpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> and the engine <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> on GitHub · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Questions and reports go to the e-mail address or the <a href="https://github.com/bartoszkobylinski/lovspor/issues">issue tracker</a>.</p>
 
 <h2>The hosted service</h2>
 <p>This is the observation from the last release, not a live health check. Derived state: <strong>{{ fact("hosted.state", kind="hosted") }}</strong>.</p>

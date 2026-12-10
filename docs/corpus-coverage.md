@@ -70,7 +70,7 @@ never from the working tree or the clock. Counting reuses the lovverk README blo
 | `corpus.coverage.forskrifter.current` | current document records | `source_dataset=gjeldende-sentrale-forskrifter`, `status=current` | as above | `not_in_manifest` |
 | `corpus.coverage.forskrifter.removed` | tombstoned document records | same, `status=removed` | as above | `not_in_manifest` |
 | `corpus.coverage.central.manifest_generated_at` | UTC instant | `manifest.json` `generated_at`: written only by a sync run that changed the corpus | as above | `not_in_manifest`, `not_recorded` |
-| `corpus.coverage.history.first_recorded_at` | UTC instant | author date of the first commit on the pinned ancestry that touched `manifest.json` (the history tools' axis) | never, for a full clone | `not_in_manifest`, `shallow` (shallow clone), `no_manifest` |
+| `corpus.coverage.history.first_recorded_at` | UTC instant | author date of the first commit on the pinned ancestry that touched `manifest.json` (the history tools' axis). This is the first recorded state that holds legislation (in production `57c30529`, 2026-04-26T19:05:14Z, 4,522 documents), not lovverk's first commit (`27aef251`, 2026-04-22, an empty skeleton with no manifest) | never, for a full clone | `not_in_manifest`, `shallow` (shallow clone), `no_manifest` |
 | `corpus.coverage.history.first_manifest_commit` | lovverk commit | that commit | never | as above |
 | `corpus.coverage.local.current` | current document records | `lokale-forskrifter/manifest.json`, `status=current` | a promotion commits and a release is published | `not_in_manifest`, `no_local_dataset` |
 | `corpus.coverage.local.removed` | withdrawn document records | same, `status=removed` | as above | as above |
@@ -107,8 +107,21 @@ equals the live one is not published again ("already live").
   held at the end of a UTC day — transaction time, not legal validity
   (`legal_validity_determined: false`; ADR-0002, ADR-0011, `docs/mcp.md`). Legal-time
   replay (#744, ADR-0020) is not public and is not described here.
-- A date before the history boundary is refused with the boundary; a future date is
-  refused; a date before a document's first appearance is not-found.
+- Boundaries as observed on a full lovverk clone (lovverk `a185a1dc`, lovspor `543e3f6c`,
+  probed 2026-12-10; code: `snapshot.resolve_corpus_state`, `timetravel._find_revision`):
+  - `recorded_at` resolves against the whole repository history. A date before lovverk's
+    first commit raises `HistoryBoundaryError` naming that commit's date (2026-04-22). A
+    date from 2026-04-22 to 2026-04-25 resolves to the empty skeleton and is refused with
+    "carries no manifest.json; this state predates the manifest and cannot be served".
+    From 2026-04-26 a state is served.
+  - `get_law_at` and `diff_law_versions` follow one document (`git log --follow` on its
+    current path). Any date before that document's first commit, including a date before
+    the repository's first commit, is `CorpusNotFoundError` ("did not exist in the corpus
+    on …; call get_law_history"), never `HistoryBoundaryError`.
+  - All three refuse a future date (`ValueError`). A shallow clone raises
+    `ShallowHistoryError`, never a not-found.
+  The page states this without dates beyond the two facts; history tool semantics are
+  unchanged by #1237.
 - A tombstone means the document left Lovdata's dataset of legislation in force. It is not
   proof of repeal and the corpus draws no repeal/removal distinction. A tombstoned slug is
   not found in the current corpus; its earlier text is readable with `recorded_at`.
