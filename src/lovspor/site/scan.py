@@ -96,6 +96,7 @@ class _PageScanner(HTMLParser):
         self.canonicals: list[str] = []
         self.alternate_links: list[tuple[str, str]] = []
         self.links: list[str] = []
+        self.ids: set[str] = set()
         self.findings: list[str] = []
         self._stack: list[tuple[str, bool]] = []
         self._in_body = False
@@ -109,6 +110,8 @@ class _PageScanner(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes: Attributes = dict(attrs)
         self._check_element(tag, attributes)
+        if element_id := attributes.get("id"):
+            self.ids.add(element_id)
         if tag == "body":
             self._in_body = True
         elif tag == "meta" and attributes.get("name") == "description":
@@ -212,21 +215,25 @@ def _internal_link_allowed(href: str, emitted: frozenset[str]) -> bool:
     )
 
 
-def _fragment_resolves(path: str, fragment: str, pages: dict[str, str]) -> bool:
-    """A ``#fragment`` into an emitted page names an ``id`` that page carries (#1237)."""
-    return not fragment or path not in pages or f'id="{fragment}"' in pages[path]
+def _fragment_resolves(path: str, fragment: str, ids: dict[str, frozenset[str]]) -> bool:
+    """A ``#fragment`` into an emitted page names an element ``id`` the parser found on
+    that page (#1237); a path outside the tree is judged by the allowlist alone."""
+    return not fragment or path not in ids or fragment in ids[path]
 
 
-def _check_page_links(page: str, links: list[str], pages: dict[str, str]) -> None:
-    emitted = frozenset(pages)
+def _check_page_links(page: str, links: list[str], ids: dict[str, frozenset[str]]) -> None:
+    emitted = frozenset(ids)
     for href in links:
-        if href.startswith("#") or _EXTERNAL.match(href) or re.match(r"^[a-z]+:", href):
+        if _EXTERNAL.match(href) or re.match(r"^[a-z]+:", href):
             continue
         path, _, fragment = href.partition("#")
-        if not path.startswith("/") or not _internal_link_allowed(path, emitted):
+        target = page if href.startswith("#") else path
+        if not target.startswith("/") or not _internal_link_allowed(target, emitted):
             raise SiteBuildError(f"page {page} links to {href!r}, which the tree does not serve")
-        if not _fragment_resolves(path, fragment, pages):
-            raise SiteBuildError(f"page {page} links to {href!r}, an anchor {path} does not carry")
+        if not _fragment_resolves(target, fragment, ids):
+            raise SiteBuildError(
+                f"page {page} links to {href!r}, an anchor {target} does not carry"
+            )
 
 
 def _check_reciprocity(page: str, scanners: dict[str, _PageScanner]) -> None:
@@ -249,6 +256,7 @@ def _check_reciprocity(page: str, scanners: dict[str, _PageScanner]) -> None:
 def check_links(pages: dict[str, str]) -> None:
     """Across the whole tree: internal links resolve, hreflang pairs are reciprocal."""
     scanners = {page: _scan(markup) for page, markup in pages.items()}
+    ids = {page: frozenset(scanner.ids) for page, scanner in scanners.items()}
     for page, scanner in scanners.items():
-        _check_page_links(page, scanner.links, pages)
+        _check_page_links(page, scanner.links, ids)
         _check_reciprocity(page, scanners)
