@@ -149,6 +149,32 @@ def test_two_moves_in_one_section_name_it() -> None:
 @pytest.mark.parametrize(
     "move",
     [
+        f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5",
+        f"{BV}/§10-17/ledd/5;;{BV}/§10-17/ledd/6 {BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5",
+        f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 "
+        f"{BV}/§10-17/ledd/5;;{BV}/§10-17/ledd/6 "
+        f"{BV}/§10-17/ledd/6;;{BV}/§10-17/ledd/7",
+    ],
+    ids=["missing-pair", "reversed-pairs", "extra-pair"],
+)
+def test_move_pairs_must_match_the_sentence_exactly(move: str) -> None:
+    (op,) = _renumbers(_law(_before("§ 10-17"), _change(_ledd(TWO), move=move)))
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+def test_only_the_immediately_preceding_instruction_can_agree() -> None:
+    document = _law(
+        _before("§ 10-17"),
+        _before("§ 10-18"),
+        _change(_ledd(RENUMBER), move=MOVE),
+    )
+    (op,) = _renumbers(document)
+    assert op.address.model_dump(exclude_defaults=True) == {}
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
         f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 {BV}/§10-18/ledd/5;;{BV}/§10-18/ledd/6",
         f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5 garbage",
     ],
