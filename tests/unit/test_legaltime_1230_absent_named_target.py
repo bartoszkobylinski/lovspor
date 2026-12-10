@@ -77,6 +77,23 @@ def test_from_its_known_from_on_only() -> None:
     assert len(_state(event, at=date(2024, 1, 1)).act_level_problems) == 1
 
 
+@pytest.mark.parametrize(
+    ("timing", "bucket"),
+    [
+        (Timing(status="pending", known_from=date(2022, 1, 1)), "pending"),
+        (Timing(status="dated", effective=date(2024, 1, 1)), "future"),
+    ],
+)
+def test_absent_target_not_yet_in_effect_does_not_blanket_the_act(
+    timing: Timing, bucket: str
+) -> None:
+    state = _state(_event("replace_section", Address(section="§99"), timing))
+    assert state.act_level_problems == ()
+    assert getattr(state, bucket) == ("x#I:0.0",)
+    assert state.unresolved == ()
+    assert _proven(state)
+
+
 def test_a_present_target_keeps_the_problem_on_its_provision() -> None:
     state = _state(_event("replace_section", Address(section="§3"), UNRESOLVED))
     assert state.act_level_problems == ()
