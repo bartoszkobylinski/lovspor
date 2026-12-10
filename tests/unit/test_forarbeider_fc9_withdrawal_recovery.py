@@ -1292,3 +1292,40 @@ def test_withdrawal_recovery_never_authorizes_a_commit_after_its_attempt_failed(
     assert found.receipt is not None and found.receipt.commit == oid
     assert found.receipt.authorization_reasons == ("attempt_failed",)
     assert sender.latch() == (f"published_unauthorized:{oid}",)
+
+
+def test_the_unsent_disposition_survives_recovery_interrupted_twice(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4: recovery itself dies before settling, then between settling and closing.
+
+    Once settled, the anchored ``prepared_to_send`` alone reads like a crash
+    after the mutation; the unsent disposition must survive both interruptions.
+    """
+    append = publication_attempts.append
+
+    def appended_then_dies(workspace: Path, record: Any) -> None:
+        append(workspace, record)
+        if record.state == "prepared_to_send":
+            raise SimulatedCrash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_attempts, "append", appended_then_dies)
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+    for dies_at in ("_settle_pending", "_attempt"):
+        with monkeypatch.context() as patch:
+            patch.setattr(withdrawal_recovery, dies_at, _dies)
+            with pytest.raises(SimulatedCrash):
+                recovered(sender)
+    assert states(sender) == ["prepared_to_send"] and sender.github.calls == []
+    oid = _post(sender, lambda _: None)
+
+    found = recovered(sender)
+
+    assert states(sender)[:2] == ["prepared_to_send", "refused"]
+    assert sender.records()[1].reasons == ("recovered_not_sent",)
+    assert found.classification == "published_unauthorized"
+    assert found.receipt is not None and found.receipt.authorization_reasons == ("attempt_failed",)
+    assert not _passed_over(sender, tmp_path)
+    assert found.receipt.commit == oid

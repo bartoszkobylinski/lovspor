@@ -39,8 +39,10 @@ Nothing is accounted here: the ledger's ``remediation`` entry was recorded once
 before the send (L4) and recovery never touches the ledger.
 """
 
+import os
 from datetime import datetime
-from typing import Any, NamedTuple
+from pathlib import Path
+from typing import Any, Final, NamedTuple
 
 from lovspor.forarbeider import publication_anchors, publication_attempts
 from lovspor.forarbeider.control_plane_anchor import verify
@@ -72,6 +74,10 @@ from lovspor.forarbeider.withdrawal_execute import (
     _Step,
 )
 from lovspor.forarbeider.withdrawal_integrity import authorization, integrity, ours
+
+#: Beside the attempt chains: the digests of the ``prepared_to_send`` records recovery found
+#: unanchored, so never sent (review round 4).
+UNSENT_FOLDER: Final = "withdrawal_unsent"
 
 
 class WithdrawalRecoveryOutcome(NamedTuple):
@@ -220,6 +226,30 @@ def _pending_prepared(request: WithdrawalExecutionRequest) -> bool:
     return bool(held) and held[-1].state == "prepared_to_send"
 
 
+def _unsent_mark(request: WithdrawalExecutionRequest) -> Path:
+    """Where the last attempt record's unsent disposition is kept, by its digest."""
+    tid = request.inputs.transaction.transaction_id
+    last = publication_attempts.head(request.workspace, tid)[1]
+    return request.workspace / UNSENT_FOLDER / f"{last}.json"
+
+
+def _mark_unsent(request: WithdrawalExecutionRequest) -> None:
+    mark = _unsent_mark(request)
+    if not os.path.lexists(mark.parent):
+        mark.parent.mkdir(mode=0o700)
+    if not os.path.lexists(mark):
+        publication_attempts.create_once(mark.parent, mark.name, b"recovered_not_sent\n")
+
+
+def _marked_unsent(request: WithdrawalExecutionRequest) -> bool:
+    tid = request.inputs.transaction.transaction_id
+    held = publication_attempts.records(request.workspace, tid)
+    if not held or held[-1].state != "prepared_to_send":
+        return False
+    mark = _unsent_mark(request)
+    return mark.is_file() and not mark.is_symlink()
+
+
 def _settled(request: WithdrawalExecutionRequest, environment: Simulation) -> datetime:
     """AR5b settlement, then a ``prepared_to_send`` the witness never held is closed as unsent.
 
@@ -227,12 +257,16 @@ def _settled(request: WithdrawalExecutionRequest, environment: Simulation) -> da
     (:mod:`~lovspor.forarbeider.withdrawal_execute`, step 5), so a pending one
     was never sent. Settling anchors it; the ``refused`` record that follows
     (``recovered_not_sent``) keeps that late anchoring from ever reading as a
-    send (review round 3).
+    send (review round 3). The witness holds one pending record at a time, so
+    the disposition is first kept durably beside the chain, by the record's
+    digest, before settling: a recovery interrupted anywhere in between closes
+    it on its next run (review round 4). The mark can only refuse, never admit.
     """
-    unsent = _pending_prepared(request)
+    if _pending_prepared(request):
+        _mark_unsent(request)
     _settle_pending(request)
     at = environment.clock()
-    if unsent:
+    if _marked_unsent(request):
         _attempt(request, "refused", {"reasons": ("recovered_not_sent",)}, at)
     return at
 
