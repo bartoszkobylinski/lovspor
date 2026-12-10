@@ -6,7 +6,7 @@ import pytest
 
 from lovspor.legaltime import commencement as c
 from lovspor.legaltime import instructions as ins
-from lovspor.legaltime import scopes, verify
+from lovspor.legaltime import renumbering, scopes, verify
 from lovspor.legaltime.instructions import Address
 from tests.unit.test_legaltime_mutants import ACT, _law, _op, _working
 from tests.unit.test_legaltime_remediation import xml_doc
@@ -128,7 +128,7 @@ def test_shift_preserves_pairs_and_ranges(sentence, expected):
     ],
 )
 def test_implied_shift_uses_the_requested_unit(kind, address, unit, expected):
-    assert ins._implied(_op(kind, address), unit) == expected
+    assert renumbering._implied(_op(kind, address), unit) == expected
 
 
 def test_unabsorbed_shift_discards_the_previous_ledd_address():
