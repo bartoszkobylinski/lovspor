@@ -15,12 +15,17 @@ header it cannot read, a rejected token or an unreachable API is a failure,
 never a pass. Only an accepted token with no expiry header passes without a
 date, and says so, because that is what a non-expiring token looks like.
 
+With `--json-out` it also writes the result for `credential_alert.py`, which
+files the actionable issue (#1250). That step runs on the run's own
+`GITHUB_TOKEN`, so the alert never depends on the token being checked.
+
 Stdlib only, so the workflow runs it with the runner's own python3.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import urllib.error
@@ -36,6 +41,13 @@ HTTP_UNAUTHORIZED = 401
 # No HTTP status at all: the request never reached an answering server.
 UNREACHABLE = 0
 _FORMATS = ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z")
+# GitHub refused the token itself (401), or the token cannot reach the repo it
+# exists for (403, 404): either way a run that uses it fails. Any other answer
+# is no evidence about the token.
+_REJECTED = frozenset({401, 403, 404})
+KIND_VALID = "valid"
+KIND_INVALID = "invalid"
+KIND_UNVERIFIABLE = "unverifiable"
 
 
 @dataclass(frozen=True)
@@ -111,6 +123,41 @@ def ask(api_url: str, repo: str, token: str) -> Answer:
         return Answer(UNREACHABLE, None)
 
 
+def kind_of(answer: Answer | None) -> str:
+    """Whether the answer proves the token valid, invalid, or proves nothing.
+
+    `None` is a secret that is empty or unset: there is no token to use.
+    """
+    if answer is None or answer.status in _REJECTED:
+        return KIND_INVALID
+    if answer.status != HTTP_OK:
+        return KIND_UNVERIFIABLE
+    if answer.expiry is None:
+        return KIND_VALID
+    try:
+        parse_expiry(answer.expiry)
+    except ValueError:
+        return KIND_UNVERIFIABLE
+    return KIND_VALID
+
+
+def record(answer: Answer | None, verdict: Verdict, name: str) -> dict[str, object]:
+    """The machine-readable result the alert step reads; never the token."""
+    kind = kind_of(answer)
+    expires = None
+    if kind == KIND_VALID and answer is not None and answer.expiry is not None:
+        expires = parse_expiry(answer.expiry).isoformat()
+    status = None if answer is None else answer.status
+    return {
+        "secret": name,
+        "kind": kind,
+        "status": status,
+        "expires": expires,
+        "ok": verdict.ok,
+        "message": verdict.message,
+    }
+
+
 def _report(verdict: Verdict) -> None:
     print(f"::{'notice' if verdict.ok else 'error'}::{verdict.message}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -125,15 +172,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True, help="owner/name the token must reach")
     parser.add_argument("--warn-days", type=int, default=14)
     parser.add_argument("--api-url", default="https://api.github.com")
+    parser.add_argument("--json-out", type=Path, help="write the result here for the alert step")
     args = parser.parse_args(argv)
 
     token = os.environ.get(args.secret_env, "")
+    answer = None
     if not token.strip():
         verdict = Verdict(False, f"{args.secret_env} is empty or not set")
     else:
         answer = ask(args.api_url, args.repo, token)
         verdict = judge(answer, datetime.now(UTC), args.warn_days, args.secret_env)
     _report(verdict)
+    if args.json_out is not None:
+        result = record(answer, verdict, args.secret_env)
+        args.json_out.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="utf-8")
     return 0 if verdict.ok else 1
 
 
