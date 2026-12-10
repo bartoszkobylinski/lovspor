@@ -22,7 +22,9 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-23"  # #1196: a term substitution over listed acts (22: #1212)
+REPLAY_VERSION = (
+    "legaltime-replay-27"  # #1198: known_from never bounds effect (24-26: #1241, #1242)
+)
 
 
 def _stamp(value: datetime | None) -> str | None:
