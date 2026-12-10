@@ -20,11 +20,20 @@ A ``LedgerEntry`` is one immutable, hash-linked accounting record:
   limits are replaced. It names the one successor ledger and the digest of the
   successor's limits, binds the chain's own limits and spends nothing; after
   it the ledger records nothing more;
+- ``remediation`` (schema v2, FC9 withdrawal slice 2): one published
+  withdrawal, path A, on the owner's single-use remediation authorization. It
+  names the withdrawal transaction, the authorization's and the instruction's
+  digests and what the withdrawal writes (no document, its files and bytes,
+  one commit). It opens no reservation, closes none and is never counted
+  against the ordinary budgets: a remediation repairs, it does not publish;
 - ``genesis`` (schema v2, M14 slice 2): the first entry of that successor. It
   names the predecessor, its head (the seal) and its limits, and carries over
   exactly what the predecessor's books hold: the open reservations as their
   original entries, every day's committed and consumed usage, every closed
-  release and every withheld release still unresolved.
+  release and every withheld release still unresolved. It carries nothing of
+  a ``remediation``: remediation usage and spent authorizations stay in the
+  predecessor (a replay in the successor is stopped earlier, by the register's
+  ``already_withdrawn``).
 
 v1 entries keep ``schema_version: 1`` and exactly their four operations; a v2
 entry fixes its own operation. Neither can carry the other's, and a v1 entry's
@@ -69,6 +78,8 @@ __all__ = [
     "LedgerEntry",
     "LedgerOperation",
     "LedgerPlan",
+    "RemediationEntry",
+    "RemediationOperation",
     "SealEntry",
     "SealOperation",
     "entry_from_data",
@@ -155,6 +166,47 @@ class ConsumeOperation(Frozen):
 
 class ConsumeEntry(ConsumeOperation):
     """One immutable, hash-linked v2 ledger record of an owner exception."""
+
+    schema_version: Literal[2] = 2
+    record_type: Literal["forarbeider_budget_ledger_entry"] = "forarbeider_budget_ledger_entry"
+    sequence: int = Field(ge=1)
+    previous_sha256: Digest | None
+    limits_sha256: Digest
+
+    @model_validator(mode="after")
+    def _linked(self) -> Self:
+        if (self.sequence == 1) != (self.previous_sha256 is None):
+            raise ValueError("only the first entry has no previous entry")
+        return self
+
+
+class RemediationOperation(Frozen):
+    """FC9 slice 2: one withdrawal published on a remediation authorization; not yet an entry.
+
+    ``amounts`` is what the withdrawal commit writes: no document, its files and
+    bytes, one commit. The authorization is single-use: a ledger accounts it once.
+    """
+
+    operation: Literal["remediation"] = "remediation"
+    ledger_id: str = _Id
+    day: date
+    recorded_at: Instant
+    transaction_id: Digest
+    authorization_sha256: Digest
+    instruction_sha256: Digest
+    amounts: BudgetUsage
+
+    @model_validator(mode="after")
+    def _shaped(self) -> Self:
+        if self.recorded_at.date() < self.day:
+            raise ValueError("an operation is not recorded before its day")
+        if (self.amounts.documents, self.amounts.commits) != (0, 1):
+            raise ValueError("a remediation publishes no document, in one commit")
+        return self
+
+
+class RemediationEntry(RemediationOperation):
+    """One immutable, hash-linked v2 ledger record of a remediation."""
 
     schema_version: Literal[2] = 2
     record_type: Literal["forarbeider_budget_ledger_entry"] = "forarbeider_budget_ledger_entry"
@@ -271,10 +323,11 @@ def _ordered(items: list[Any], what: str) -> None:
         raise ValueError(f"{what} are carried sorted and once each")
 
 
-AnyOperation = LedgerOperation | ConsumeOperation
-AnyEntry = LedgerEntry | ConsumeEntry | SealEntry | GenesisEntry
-_V2: dict[str, type[ConsumeEntry | SealEntry | GenesisEntry]] = {
+AnyOperation = LedgerOperation | ConsumeOperation | RemediationOperation
+AnyEntry = LedgerEntry | ConsumeEntry | SealEntry | GenesisEntry | RemediationEntry
+_V2: dict[str, type[ConsumeEntry | SealEntry | GenesisEntry | RemediationEntry]] = {
     "consume": ConsumeEntry,
+    "remediation": RemediationEntry,
     "seal": SealEntry,
     "genesis": GenesisEntry,
 }

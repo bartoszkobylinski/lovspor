@@ -22,6 +22,11 @@ it never sends: it holds no transport call, no push and no execution.
 4. Any commit after a published one is not this transaction's: it is
    receipted as foreign and the latch is set.
 
+FC9 slice 2: a commit a verified **withdrawal** receipt on record already
+accounts for (:func:`~lovspor.forarbeider.withdrawal_integrity.receipted_withdrawals`)
+is skipped, neither this transaction's nor foreign; without that receipt it is
+foreign, as before. Earlier receipts are never relabelled.
+
 ``main`` is read before and after the walk; one that moved, or that cannot be
 read the second time, is ``halted_history_unverifiable`` too, with no receipt.
 The whole recovery, from the first remote read through the receipts, the
@@ -44,7 +49,7 @@ twice and sends nothing.
 """
 
 from datetime import datetime
-from typing import Any, Literal, NamedTuple
+from typing import Any, Final, Literal, NamedTuple
 
 from lovspor.forarbeider import (
     publication_anchors,
@@ -53,7 +58,9 @@ from lovspor.forarbeider import (
     publication_receipts,
 )
 from lovspor.forarbeider import release_ledger_succession as succession
+from lovspor.forarbeider.control_plane_anchor import verify
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.publication_anchors import AnchoredRequest
 from lovspor.forarbeider.publication_attestation import (
     Expected,
     PublicationProof,
@@ -100,6 +107,12 @@ from lovspor.forarbeider.publication_source import (
 from lovspor.forarbeider.release_ledger import plan_entry
 from lovspor.forarbeider.release_ledger_models import LedgerEntry, LedgerOperation, LedgerPlan
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
+from lovspor.forarbeider.remediation_ledger import witnessed_remediations
+from lovspor.forarbeider.withdrawal_integrity import (
+    spent_on,
+    withdrawal_commit_holds,
+    withdrawal_receipt,
+)
 
 OutcomeClass = (
     Classification | Literal["not_published", "already_receipted", "halted_history_unverifiable"]
@@ -145,13 +158,13 @@ def reader_of(request: ExecutionRequest, environment: Environment) -> Reader:
     return bare_reader(environment.remote, request.root, settings)
 
 
-def _halt(request: ExecutionRequest, reasons: tuple[str, ...], at: datetime) -> None:
+def _halt(request: AnchoredRequest, reasons: tuple[str, ...], at: datetime) -> None:
     tid = request.inputs.transaction.transaction_id
     publication_attempts.latch(request.workspace, reasons, at, tid)
     publication_anchors.settle(request, "stop_latch")
 
 
-def _settle_pending(request: ExecutionRequest) -> None:
+def _settle_pending(request: AnchoredRequest) -> None:
     """Complete a record a crash left unanchored (AR5b), before recovery appends any."""
     tid = request.inputs.transaction.transaction_id
     publication_anchors.settle(request, "publication_attempts", tid)
@@ -266,13 +279,13 @@ def _drafts(
 # --- reconciling with the receipts on record ---------------------------------------------------
 
 
-def _conflict(request: ExecutionRequest, at: datetime) -> ForarbeiderRefusedError:
+def _conflict(request: AnchoredRequest, at: datetime) -> ForarbeiderRefusedError:
     _halt(request, ("receipt_conflict",), at)
     return _not_eligible("receipt_conflict")
 
 
 def _reconcile(
-    request: ExecutionRequest, drafts: list[dict[str, Any]], at: datetime
+    request: AnchoredRequest, drafts: list[dict[str, Any]], at: datetime
 ) -> list[RecoveryReceipt | dict[str, Any]]:
     """Each draft, as the receipt on record when there is one; a contradiction refuses."""
     tid = request.inputs.transaction.transaction_id
@@ -294,7 +307,7 @@ def _dumped(draft: dict[str, Any]) -> dict[str, Any]:
     return probe.model_dump(exclude=_DERIVED_ONLY)
 
 
-def _written(request: ExecutionRequest, draft: dict[str, Any]) -> RecoveryReceipt:
+def _written(request: AnchoredRequest, draft: dict[str, Any]) -> RecoveryReceipt:
     sequence, previous = publication_receipts.head(request.workspace)
     fields = {**draft, "sequence": sequence, "previous_sha256": previous}
     receipt = RecoveryReceipt.model_validate(fields)
@@ -422,6 +435,90 @@ def recover(request: ExecutionRequest, environment: Environment) -> RecoveryOutc
         return _recover(request, environment, reader)
 
 
+_FAILED: Final = ("refused", "denied")
+
+
+def _unreceipted(
+    request: ExecutionRequest, commits: tuple[RemoteCommit, ...]
+) -> tuple[RemoteCommit, ...]:
+    """FC9 slice 2: the commits but those a verified withdrawal receipt on record accounts for.
+
+    A withdrawal commit (:mod:`~lovspor.forarbeider.withdrawal_recovery`) is not
+    this release's and not foreign: once receipted it is skipped, never re-classified.
+    Without that receipt it is foreign, as before. The receipt must be in the
+    witnessed receipt chain (:func:`~lovspor.forarbeider.publication_ledger.anchored_receipts`):
+    a receipt only in the local store, or any receipt read without a witness,
+    passes nothing over. Anchoring (AR5b settles a pending receipt) proves the
+    chain, never the classification (review P2-2): the ledger's witnessed
+    remediation spend must account the receipt's transaction and instruction,
+    and that transaction's witnessed attempts must have prepared this commit.
+    """
+    if not any(withdrawal_receipt(r) for r in publication_receipts.receipts(request.workspace)):
+        return commits
+    witnessed = publication_ledger.anchored_receipts(request)
+    found = [] if isinstance(witnessed, str) else [receipt for receipt, _ in witnessed]
+    receipted = {r.commit: r for r in found if withdrawal_receipt(r)}
+    spends = _spends(request)
+    principal = request.inputs.settings.bot_principal
+    return tuple(
+        commit
+        for commit in commits
+        if commit.oid not in receipted
+        or not withdrawal_commit_holds(commit, receipted[commit.oid], request.root, principal)
+        or not spent_on(commit, receipted[commit.oid], spends)
+        or not _prepared(request, receipted[commit.oid], commit)
+    )
+
+
+def _prepared(request: ExecutionRequest, receipt: RecoveryReceipt, commit: RemoteCommit) -> bool:
+    """The withdrawal's last witnessed attempt prepared this commit, is the receipt's, and stands.
+
+    Review P2-2: the spend binds a transaction; this binds the commit to it.
+    Review round 3: only the last ``prepared_to_send`` counts, the receipt
+    must name exactly it (id and time), and no record refuses or denies it
+    (any local one suffices to refuse: it can only fail closed).
+    """
+    found = _witnessed_attempts(request, receipt.transaction_id)
+    if found is None:
+        return False
+    held, local = found
+    prepared = [r for r in held if r.state == "prepared_to_send"]
+    if not prepared:
+        return False
+    last = prepared[-1]
+    claims = (receipt.release_manifest_sha256, commit.parents, receipt.attempt_id)
+    if claims != (last.release_manifest_sha256, (last.base_commit,), last.attempt_id):
+        return False
+    if receipt.attempt_at != last.recorded_at:
+        return False
+    return not any(r.attempt_id == last.attempt_id and r.state in _FAILED for r in local)
+
+
+def _witnessed_attempts(
+    request: ExecutionRequest, tid: str
+) -> tuple[list[AttemptRecord], list[AttemptRecord]] | None:
+    """The transaction's attempt records the witness holds, and every local one; a pending last
+    record is not yet held. ``None`` when the witness verifies neither."""
+    authority = publication_anchors.attempts_authority_of(request)
+    if authority is None:
+        return None
+    found = publication_anchors.workspace_query(
+        request.inputs, request.workspace, "publication_attempts", tid
+    )
+    status = verify(found, authority).status
+    if status not in ("verified", "pending_anchor"):
+        return None
+    local = publication_attempts.records(request.workspace, tid)
+    return local[: len(found.local.digests) - (status == "pending_anchor")], local
+
+
+def _spends(request: ExecutionRequest) -> dict[str, str]:
+    authority = publication_anchors.authority_of(request)
+    if request.ledger is None or authority is None:
+        return {}
+    return witnessed_remediations(request.ledger, authority, request.inputs.settings.repository)
+
+
 def _recover(request: ExecutionRequest, environment: Simulation, reader: Reader) -> RecoveryOutcome:
     """:func:`recover` under the workspace lock, from the first remote read to the last record."""
     if request.anchoring is not None:
@@ -434,7 +531,7 @@ def _recover(request: ExecutionRequest, environment: Simulation, reader: Reader)
     if found.broken is not None:
         _halt(request, (f"remote_history_unverifiable:{found.broken}",), at)
         return RecoveryOutcome("halted_history_unverifiable", None, None, (found.broken,))
-    drafts = _drafts(request, found.commits, records, at)
+    drafts = _drafts(request, _unreceipted(request, found.commits), records, at)
     reconciled = _reconcile(request, drafts, at)
     if not reconciled:
         return _not_published(request, at)
