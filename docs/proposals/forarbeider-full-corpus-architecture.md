@@ -222,7 +222,7 @@ One owner-signed policy per **source × family** (for example regjeringen.no × 
 As of 2026-11-12, regjeringen.no publishes **no text-reuse terms**. The only reuse page is for images and video (id2715005, updated 27.02.2026) [O, owner-private terms dossier, 2026-11-12].
 
 - `terms_basis: none_identified` requires a signed `terms_search_record`: pages searched with URLs and read dates, the method, the finding, and an expiry no later than the policy's `valid_until` and **at most 30 days by default** (Pilot-1). A longer validity, up to 90 days, needs its own separate owner decision recorded in the policy; it is not implied by signing.
-- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/`) that every current proof reads. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
+- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/id450429/`, approved by the owner on 2026-12-10 after the bare `/no/om-nettstedet/` began answering 301 to it, #1258) that every current proof reads. No redirect is followed: a locus that redirects reads as `unreadable`. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
 - The absence of terms is **never** treated as a licence: the rights basis remains the statute, and the record says so.
 
 ### 3.3 Narrow CSP nonce normalization
