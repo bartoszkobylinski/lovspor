@@ -22,7 +22,9 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-24"  # #1197: renumbering move part (23: #1196)
+REPLAY_VERSION = (
+    "legaltime-replay-26"  # #1197: renumbering move part (23: #1196, 24: #1197, 25: #1230)
+)
 
 
 def _stamp(value: datetime | None) -> str | None:

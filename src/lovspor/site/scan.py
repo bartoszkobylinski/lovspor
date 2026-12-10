@@ -21,7 +21,8 @@ content, never something to patch in the output.
   page itself; ``hreflang`` alternates are reciprocal and name emitted
   pages; every internal link resolves to an emitted page or to the
   corpus namespaces the site does not build (``/lov/``, ``/forskrift/``,
-  ``/site-manifest.json``). External links in body copy are body copy;
+  ``/site-manifest.json``, and ``/corpus-coverage.json``, which the site build
+  writes beside its pages). External links in body copy are body copy;
   the chrome adds none (Decision 5, enforced by its own tests).
 
 Parsing is ``html.parser`` from the standard library: it is the output
@@ -35,7 +36,7 @@ from lovspor.site.errors import SiteBuildError
 from lovspor.site.routes import canonical_url
 
 LINK_ALLOWLIST_PREFIXES = ("/lov/", "/forskrift/")
-LINK_ALLOWLIST_EXACT = frozenset({"/site-manifest.json"})
+LINK_ALLOWLIST_EXACT = frozenset({"/site-manifest.json", "/corpus-coverage.json"})
 
 _VOID = frozenset(
     {
@@ -95,6 +96,7 @@ class _PageScanner(HTMLParser):
         self.canonicals: list[str] = []
         self.alternate_links: list[tuple[str, str]] = []
         self.links: list[str] = []
+        self.ids: set[str] = set()
         self.findings: list[str] = []
         self._stack: list[tuple[str, bool]] = []
         self._in_body = False
@@ -108,6 +110,8 @@ class _PageScanner(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes: Attributes = dict(attrs)
         self._check_element(tag, attributes)
+        if element_id := attributes.get("id"):
+            self.ids.add(element_id)
         if tag == "body":
             self._in_body = True
         elif tag == "meta" and attributes.get("name") == "description":
@@ -211,12 +215,25 @@ def _internal_link_allowed(href: str, emitted: frozenset[str]) -> bool:
     )
 
 
-def _check_page_links(page: str, links: list[str], emitted: frozenset[str]) -> None:
+def _fragment_resolves(path: str, fragment: str, ids: dict[str, frozenset[str]]) -> bool:
+    """A ``#fragment`` into an emitted page names an element ``id`` the parser found on
+    that page (#1237); a path outside the tree is judged by the allowlist alone."""
+    return not fragment or path not in ids or fragment in ids[path]
+
+
+def _check_page_links(page: str, links: list[str], ids: dict[str, frozenset[str]]) -> None:
+    emitted = frozenset(ids)
     for href in links:
-        if href.startswith("#") or _EXTERNAL.match(href) or re.match(r"^[a-z]+:", href):
+        if _EXTERNAL.match(href) or re.match(r"^[a-z]+:", href):
             continue
-        if not href.startswith("/") or not _internal_link_allowed(href, emitted):
+        path, _, fragment = href.partition("#")
+        target = page if href.startswith("#") else path
+        if not target.startswith("/") or not _internal_link_allowed(target, emitted):
             raise SiteBuildError(f"page {page} links to {href!r}, which the tree does not serve")
+        if not _fragment_resolves(target, fragment, ids):
+            raise SiteBuildError(
+                f"page {page} links to {href!r}, an anchor {target} does not carry"
+            )
 
 
 def _check_reciprocity(page: str, scanners: dict[str, _PageScanner]) -> None:
@@ -239,7 +256,7 @@ def _check_reciprocity(page: str, scanners: dict[str, _PageScanner]) -> None:
 def check_links(pages: dict[str, str]) -> None:
     """Across the whole tree: internal links resolve, hreflang pairs are reciprocal."""
     scanners = {page: _scan(markup) for page, markup in pages.items()}
-    emitted = frozenset(pages)
+    ids = {page: frozenset(scanner.ids) for page, scanner in scanners.items()}
     for page, scanner in scanners.items():
-        _check_page_links(page, scanner.links, emitted)
+        _check_page_links(page, scanner.links, ids)
         _check_reciprocity(page, scanners)
