@@ -10,6 +10,7 @@ GitHub read is the ``pre_mutation_recheck_passes`` double.
 """
 
 import base64
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
@@ -1329,3 +1330,48 @@ def test_the_unsent_disposition_survives_recovery_interrupted_twice(
     assert found.receipt is not None and found.receipt.authorization_reasons == ("attempt_failed",)
     assert not _passed_over(sender, tmp_path)
     assert found.receipt.commit == oid
+
+
+@pytest.mark.parametrize("left_by_an_earlier_run", [False, True])
+def test_the_unsent_mark_is_synced_before_the_attempt_is_settled(
+    sender: Sender, monkeypatch: pytest.MonkeyPatch, left_by_an_earlier_run: bool
+) -> None:
+    """Final round: the mark must outlive a power loss once settling anchors the attempt.
+
+    The witness keeps the anchor whatever the workspace loses, so the mark's
+    directory entries must be on disk before :func:`_settle_pending` runs: the
+    folder's entry in the workspace on first creation, and the mark's entry in
+    the folder, also when an earlier interrupted run left them unsynced.
+    """
+    append = publication_attempts.append
+
+    def appended_then_dies(workspace: Path, record: Any) -> None:
+        append(workspace, record)
+        if record.state == "prepared_to_send":
+            raise SimulatedCrash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_attempts, "append", appended_then_dies)
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+    workspace = sender.gate.workspace
+    folder = workspace / withdrawal_recovery.UNSENT_FOLDER
+    if left_by_an_earlier_run:
+        last = publication_attempts.head(workspace, sender.records()[-1].transaction_id)[1]
+        folder.mkdir(mode=0o700)
+        (folder / f"{last}.json").write_bytes(b"recovered_not_sent\n")
+    synced: set[int] = set()
+    fsync = os.fsync
+
+    def recorded(descriptor: int) -> None:
+        synced.add(os.fstat(descriptor).st_ino)
+        fsync(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", recorded)
+        patch.setattr(withdrawal_recovery, "_settle_pending", _dies)
+        with pytest.raises(SimulatedCrash):
+            recovered(sender)
+
+    assert workspace.stat().st_ino in synced
+    assert folder.stat().st_ino in synced

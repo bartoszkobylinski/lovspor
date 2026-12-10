@@ -40,12 +40,14 @@ before the send (L4) and recovery never touches the ledger.
 """
 
 import os
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
 from lovspor.forarbeider import publication_anchors, publication_attempts
 from lovspor.forarbeider.control_plane_anchor import verify
+from lovspor.forarbeider.corpus_leaves import directory
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_execute import Simulation, attempt_id_of
 from lovspor.forarbeider.publication_execution_models import AttemptRecord, AttemptState
@@ -78,6 +80,7 @@ from lovspor.forarbeider.withdrawal_integrity import authorization, integrity, o
 #: Beside the attempt chains: the digests of the ``prepared_to_send`` records recovery found
 #: unanchored, so never sent (review round 4).
 UNSENT_FOLDER: Final = "withdrawal_unsent"
+_CREATE: Final = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 
 
 class WithdrawalRecoveryOutcome(NamedTuple):
@@ -234,11 +237,25 @@ def _unsent_mark(request: WithdrawalExecutionRequest) -> Path:
 
 
 def _mark_unsent(request: WithdrawalExecutionRequest) -> None:
-    mark = _unsent_mark(request)
-    if not os.path.lexists(mark.parent):
-        mark.parent.mkdir(mode=0o700)
-    if not os.path.lexists(mark):
-        publication_attempts.create_once(mark.parent, mark.name, b"recovered_not_sent\n")
+    """Keep the mark durably before settling: both directory entries are synced on every run,
+    so one an earlier interrupted run created but never synced is synced now."""
+    name = _unsent_mark(request).name
+    with directory(request.workspace, "attempts") as workspace:
+        with suppress(FileExistsError):
+            os.mkdir(UNSENT_FOLDER, 0o700, dir_fd=workspace)
+        os.fsync(workspace)
+        with directory(Path(UNSENT_FOLDER), "attempts", workspace) as folder:
+            with suppress(FileExistsError):
+                _write_mark(folder, name)
+            os.fsync(folder)
+
+
+def _write_mark(folder: int, name: str) -> None:
+    descriptor = os.open(name, _CREATE, 0o600, dir_fd=folder)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(b"recovered_not_sent\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _marked_unsent(request: WithdrawalExecutionRequest) -> bool:
