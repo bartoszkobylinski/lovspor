@@ -981,8 +981,9 @@ Two rules follow, and they are pinned by tests:
 - Push token: fine-grained PAT (this repo only; Contents RW, Pull requests RW) as secret
   `LOVSPOR_CI_PUSH_TOKEN`. The push happens on the hosted `codex-tests` lane, so the
   commits retrigger the pipeline (`GITHUB_TOKEN` pushes would not). The token is **not**
-  checked out on the agent box: `codex-author` runs with `persist-credentials: false` and
-  `permissions: contents: read`, so an agent session cannot reach the branch.
+  checked out on the agent box: `codex-author` and the mutation `remediate` lane run with
+  `persist-credentials: false` and `permissions: contents: read`, so an agent session
+  cannot reach the branch (#1252).
 - Mutation and fast-ci run on GitHub-hosted runners — free for this public repo, no LLM
   auth anywhere near them.
 - Stranded worktrees (issue #621): a subagent that fixes a PR in
