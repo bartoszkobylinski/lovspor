@@ -120,12 +120,19 @@ The implementation therefore replaces condition 5 with two layers.
 
    Coordination with any other party fails. A self-word after a qualifier or a preposition, or inside a fronted adverbial, is not the subject.
 
+A second independent review closed the remaining gaps, which were all third-party views paraphrased under ministry headings:
+- **Own headings** are an exact list in two classes:
+  - *evaluative* headings pass "own" on to topical sub-headings: Departementets vurdering/forslag, Merknader til …, konsekvenser, Hovedinnholdet, Tilråding;
+  - *expository* headings count only as the nearest heading: Bakgrunn, Gjeldende rett, Innledning.
+- **Passives:** a passive with an agent ("støttes av X") is attribution. A span naming the report or a reporting body together with any verb of reporting fails. An agentless passive ("Det foreslås at …") in the ministry's own section remains its own voice.
+- **Vocabulary:** further verbs and reporting nouns, a genitive reaching over up to three modifiers, and a "Name:" label opening a span.
+
 Measured on the private staging, with counts only:
 - **Prop. 9 L (the FC10 candidate):** all 20 rule-8 spans still pass.
-- **Prop. 31 L:** 88 spans are authored, all inside own sections; none is in a working-group or consultation section.
+- **Prop. 31 L:** 70 spans are authored, all inside own sections; none is in a working-group or consultation section.
 - **Prop. 112 L (chapters 1, 9 and 10):** 42 spans authored and 3 fail closed.
 
-Recall is lower than precision by design: a span that only *mentions* another party's proposal by genitive fails closed.
+Recall is lower than precision by design: a span that only *mentions* another party's view fails closed.
 
 ### 3.2 Precedence (unchanged order)
 
