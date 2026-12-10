@@ -23,7 +23,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-25"  # #1230: absent named target is act-level (23: #1196, 24: #1197)
+    "legaltime-replay-26"  # #1197: renumbering move part (23: #1196, 24: #1197, 25: #1230)
 )
 
 
