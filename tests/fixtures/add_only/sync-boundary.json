@@ -27,6 +27,7 @@
    "OPENAI_API_KEY"
   ],
   "token-expiry.yml": [
+   "GITHUB_TOKEN",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "verify-lovverk-key.yml": [
