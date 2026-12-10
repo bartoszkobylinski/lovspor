@@ -541,7 +541,7 @@ def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "
 def _apply(working: _Working, event: Event, act_problems: list[str]) -> str | None:
     op = event.operation
     handler: Callable[[Operation], str | None] = getattr(working, f"apply_{op.kind}")
-    problem = handler(op)
+    problem = op.refusal or handler(op)
     targets = _targets(op, working)
     if problem is None:
         working.done.add(op.id)

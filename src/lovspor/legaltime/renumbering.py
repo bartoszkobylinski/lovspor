@@ -4,7 +4,8 @@ A sentence such as ``Nåværende annet ledd blir tredje ledd`` states the effect
 before it (an insertion or a repeal that shifts the numbers) or turns that operation into an
 insertion (``§ N annet ledd skal lyde`` followed by it). A renumbering the operation before it
 implies is *absorbed*: it carries that operation's id and moves no text of its own. Anything
-else is left as read, and the replay refuses it.
+else is left as read, and the replay refuses it. A punktum replacement whose punktum the
+renumbering moves is an insertion when the text proves it, and refused otherwise (#1098).
 
 The grammar of the sentence itself (``Shift``, ``_shift``) stays in ``instructions``, which
 passes it in, as for ``moved``.
@@ -18,6 +19,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from lovspor.legaltime.instructions import Operation, Shift
 
+REFUSED = "a later renumbering moves the replaced punktum: not provably an insertion"  # #1098
+
 
 def with_insertions(
     operations: list[Operation], shift: Callable[[str], Shift | None]
@@ -29,9 +32,51 @@ def with_insertions(
         stated = shift(current.instruction)  # only a renumbering sentence matches
         if stated is None or current.act != previous.act:
             continue
-        result[index - 1] = previous = _as_insertion(previous, stated) or previous
+        result[index - 1] = previous = _read_before(previous, current, stated)
         result[index] = _absorb(current, previous, stated)
     return tuple(result)
+
+
+def _read_before(previous: Operation, current: Operation, shift: Shift) -> Operation:
+    """The operation before a renumbering, as the renumbering shows it to be."""
+    if previous.kind == "replace_punktum" and _moves_replaced(previous, shift):
+        return _punktum_insertion(previous, current, shift)
+    return _as_insertion(previous, shift) or previous
+
+
+def _moves_replaced(previous: Operation, shift: Shift) -> bool:
+    """#1098: the renumbering moves a punktum the replacement before it rewrites.
+
+    ``siste punktum`` has no number until the replay counts the ledd, so any punktum
+    renumbering of the same section may move it.
+    """
+    address = previous.address
+    if shift.unit != "punktum" or shift.section not in (None, address.section):
+        return False
+    if address.punktum is None:
+        return True
+    end = address.punktum_end or address.punktum
+    return any(address.punktum <= old <= end for old, _ in shift.pairs)
+
+
+def _punktum_insertion(previous: Operation, current: Operation, shift: Shift) -> Operation:
+    """``§ N X punktum skal lyde`` + ``Nåværende X [og|til Y] punktum blir X+1 …`` inserts.
+
+    Only one punktum, in the same part as the renumbering, which moves exactly that punktum
+    and the ones after it up by one. Any other move of the replaced punktum leaves the
+    replacement unreadable: it is refused, never applied as if nothing moved.
+    """
+    start, end = previous.address.punktum, previous.address.punktum_end
+    single = start is not None and end in (None, start) and not previous.address.last_punktum
+    same_part = current.part == previous.part
+    if single and same_part and start is not None and _up_one_from(shift, start):
+        return previous.model_copy(update={"kind": "insert_punktum"})
+    return previous.model_copy(update={"refusal": REFUSED})
+
+
+def _up_one_from(shift: Shift, first: int) -> bool:
+    """The renumbered units run on from ``first`` without a gap, each moved up by one."""
+    return all(old == first + k and new == old + 1 for k, (old, new) in enumerate(shift.pairs))
 
 
 def _as_insertion(previous: Operation, shift: Shift) -> Operation | None:

@@ -495,4 +495,4 @@ def test_each_refusal_is_named(children: tuple[str, ...], act: str | None, reaso
 
 
 def test_the_replay_version_moves_with_the_reading() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-26"
+    assert run.REPLAY_VERSION == "legaltime-replay-28"

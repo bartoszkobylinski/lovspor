@@ -166,6 +166,7 @@ class Operation(Frozen):
     change_part: tuple[str, ...] = ()
     host_section: str | None = None
     absorbed_by: str | None = None  # renumber only: the operation whose effect this sentence states
+    refusal: str | None = None  # #1098: why a later sentence forbids applying it as read
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
 
 

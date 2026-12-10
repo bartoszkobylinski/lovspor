@@ -23,7 +23,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-26"  # #1197: renumbering move part (23: #1196, 24: #1197, 25: #1230)
+    "legaltime-replay-28"  # #1098: punktum insertion (23: #1196, 24/26: #1197, 25: #1230)
 )
 
 
