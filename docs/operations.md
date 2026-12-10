@@ -3318,13 +3318,13 @@ Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.
 
 regjeringen.no publishes no text-reuse terms. A policy can rest on that documented absence, `terms_basis: none_identified`, only with an owner-confirmed terms search. **The absence of terms is never a licence or a legal clearance:** the record says so (`grants_licence: false`, `rights_basis: åndsverkloven § 14`), and the D10 legal assessment is still required before public release.
 
-1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/`. Its stored `terms-<sha256>.html` is the locus copy.
+1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/id450429/`. Its stored `terms-<sha256>.html` is the locus copy. This is the owner-approved locus (#1258). The bare `https://www.regjeringen.no/no/om-nettstedet/` answered 301 to it on 2026-12-10, and the fetcher follows no redirect for terms, so the bare URL records `unreadable` and yields no copy. If the approved locus itself starts to redirect or fail, the run records it as `unreadable` the same way: the owner names a new locus and searches again. Nothing follows the redirect automatically.
 2. Write a private JSON request, owner-only and outside every Git checkout:
    ```json
-   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/",
+   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/id450429/",
     "locus_copy": "<fetch out>/terms-<sha256>.html",
-    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/", "read_at": "2026-12-08T10:00:00+01:00"},
-              {"url": "https://www.regjeringen.no/no/om-nettstedet/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
+    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/id450429/", "read_at": "2026-12-08T10:00:00+01:00"},
+              {"url": "https://www.regjeringen.no/no/om-nettstedet/bruk-av-bilder-og-videomateriale/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
     "method": "read the locus and every page it links to on reuse; site search for vilkår",
     "expires_at": "2027-01-07T10:30:00+01:00"}
    ```
