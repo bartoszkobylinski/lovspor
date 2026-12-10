@@ -31,6 +31,7 @@ from lovspor.forarbeider.span_assessment_models import (
     SpanAssessment,
     SpanAssessmentV2,
 )
+from lovspor.forarbeider.span_authorship import heading_kind
 from lovspor.forarbeider.version_manifest import build_version_manifest
 from tests.unit.forarbeider_version_support import evidence, pages, with_body
 
@@ -83,7 +84,6 @@ def verdict_of(body: str, edit: tuple[str, str] | None = None) -> tuple[RightsCl
         "Lovforslaget har ikke vært på høring fordi dette anses åpenbart unødvendig.",
         "At Deres Majestet godkjenner og skriver under et framlagt forslag.",
         "Stortinget vedtok ordningen i desember 2099.",
-        "Departementet er enig i arbeidsgruppens forslag.",
         "Testdepartementet satte ned en arbeidsgruppe med medlemmer fra Testtilsynet.",
         "Testdepartementet tilrår at forslaget fremmes.",
         "tilrår:",
@@ -129,6 +129,28 @@ def test_the_verified_ministry_or_a_neutral_description_is_official_authorship(
         "Det er vurdert om fristen bør forlenges.",
         "For å belyse effektene ba arbeidsgruppen Testforeningen om bistand.",
         "Testforeningen har bedt om at fristen forlenges.",
+        # independent review of fd0d770d: coordination and non-subject self-words
+        "Testtilsynet og departementet mener at fristen er kort.",
+        "Både Testforeningen og regjeringen mener at fristen er kort.",
+        "Testtilsynet, som departementet, mener at fristen er kort.",
+        "Som departementet mener Testtilsynet at fristen er kort.",
+        "Videre mener departementet og Testtilsynet at fristen er kort.",
+        "Testtilsynet har i sitt brev til departementet uttalt at fristen er kort.",
+        # self-references with a qualifier are not this Government
+        "Den svenske regjeringen har foreslått at fristen forlenges.",
+        "Det svenske departementet mener at fristen er kort.",
+        # attribution without a verb of saying, and unlisted verbs
+        "Ifølge Testtilsynet bør fristen forlenges.",
+        "Etter Testtilsynets vurdering bør fristen forlenges.",
+        "Testtilsynets syn er at fristen er kort.",
+        "Departementet deler Testtilsynets oppfatning om fristen.",
+        "Departementet er enig i arbeidsgruppens forslag.",
+        "Testtilsynet konstaterer at fristen er kort.",
+        "Testforeningen går inn for at fristen forlenges.",
+        "Testforeningen slutter seg til forslaget.",
+        "Testforeningen er kritisk til fristen.",
+        "Testforeningen tar til orde for en lengre frist.",
+        "Det heter: \u201cReglene er uklare og bør endres for å sikre bedre vern for alle.\u201d",
     ],
 )
 def test_attribution_away_from_the_verified_ministry_stays_default_rule(sentence: str) -> None:
@@ -165,6 +187,38 @@ def test_a_section_reporting_a_body_keeps_default_rule_until_the_ministry_sectio
     item, after = found["Fristen bør være kort."], found["Fristen forlenges med ett år."]
     assert (item.rights, item.evidence) == DEFAULT
     assert (after.rights, after.evidence) == AUTHORED
+
+
+@pytest.mark.parametrize(
+    ("heading", "kind"),
+    [
+        ("1 Hovedinnholdet i proposisjonen", "own"),
+        ("2 Bakgrunn for lovforslaget", "own"),
+        ("3.2 Gjeldende rett", "own"),
+        ("3.5 Departementets vurdering", "own"),
+        ("4 Økonomiske og administrative konsekvenser", "own"),
+        ("10 Merknader til de enkelte bestemmelsene", "own"),
+        ("Tilråding", "own"),
+        ("3.3 Arbeidsgruppens utredning", "reported"),
+        ("3.4 Høringsinstansenes syn", "reported"),
+        ("2.2 Høringen", "reported"),
+        ("Høringssvarene", "reported"),
+        ("Innspill i høringen", "reported"),
+        ("Lovutvalgets forslag", "reported"),
+        ("Kommisjonens vurdering", "reported"),
+        ("Komiteens merknader", "reported"),
+        ("Testtilsynets syn", "reported"),
+        ("3 Bufferfond", "topical"),
+        ("3.3.1 Nedbygging av buffer", "topical"),
+    ],
+)
+def test_heading_kinds(heading: str, kind: str) -> None:
+    assert heading_kind(heading) == kind
+
+
+def test_a_topical_chapter_without_an_own_heading_gives_no_authorship() -> None:
+    edit = ("2 Bakgrunn", "2 Frister")
+    assert verdict_of("Fristen forlenges med ett år.", edit) == DEFAULT
 
 
 # --- document conditions -----------------------------------------------------------

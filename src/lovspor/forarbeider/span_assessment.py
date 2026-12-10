@@ -30,8 +30,9 @@ this order (the first that applies decides):
 Schema 2 (:func:`assess_document_v2`, #1257 A1) splits rule 8: a paragraph
 or list item gets ``official_text`` / ``official_document_authorship`` when the
 document's issuing ministry is proved by both page sources, its part has no
-gap and is no annex, it sits in no consultation section, and every
-attribution in it resolves to that ministry or is neutral
+gap and is no annex, it sits in the ministry's own section (an own heading in
+the open chain, no reported one) and in no consultation section, and every
+attribution in it resolves to that ministry or there is none
 (:mod:`lovspor.forarbeider.span_authorship`). Otherwise rule 8 is unchanged.
 :func:`assess_document` (schema 1) never applies it, so its bytes are as before.
 
@@ -68,7 +69,7 @@ from lovspor.forarbeider.span_assessment_models import (
     SpanAssessment,
     SpanAssessmentV2,
 )
-from lovspor.forarbeider.span_authorship import attribution, document_authorship, reports_body
+from lovspor.forarbeider.span_authorship import attribution, document_authorship, heading_kind
 from lovspor.forarbeider.span_privacy import screen, screen_gap
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_manifest import build_version_manifest
@@ -278,24 +279,26 @@ def _contexts(
 ) -> Iterator[tuple[Span | Gap, _Context]]:
     """Each entry with its context: the open consultation heading and its quotation's intro.
 
-    Under an open heading that names a reporting body ("Arbeidsgruppens
-    utredning") the verified ministry is withheld, so schema 2's authorship
-    evidence never reaches what that section reports.
+    Schema 2's verified ministry is passed on only inside the ministry's own
+    section: the open heading chain holds an own heading ("Departementets
+    vurdering", "Bakgrunn", ...) and no reported one ("Arbeidsgruppens
+    utredning", a consultation heading). Elsewhere it is withheld.
     """
-    headings: list[tuple[int, str | None, bool]] = []
+    headings: list[tuple[int, str | None, str]] = []
     intros: dict[int, Span | None] = {}
     previous: Span | Gap | None = None
     for entry in part.entries:
         if isinstance(entry, Span) and entry.kind == "heading":
             headings = [item for item in headings if item[0] < entry.level]
             consulted = entry.id if _CONSULTATION.search(entry.text) else None
-            headings.append((entry.level, consulted, reports_body(entry.text)))
+            headings.append((entry.level, consulted, heading_kind(entry.text)))
         group = entry.quote_group if isinstance(entry, Span) else None
         if group is not None and group not in intros:
             intros[group] = _intro(previous)
         consultation = next((item[1] for item in reversed(headings) if item[1]), None)
         intro = intros.get(group) if group is not None else None
-        own = None if any(item[2] for item in headings) else ministry
+        kinds = {item[2] for item in headings}
+        own = ministry if "own" in kinds and "reported" not in kinds else None
         yield entry, _Context(part, unproved, consultation, intro, own)
         previous = entry
 

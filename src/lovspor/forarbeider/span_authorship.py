@@ -1,28 +1,33 @@
 """FC5 A1: positive evidence that a span is the issuing ministry's own text (#1257).
 
-Two questions, both answered from bytes and never from detector silence:
+The evidence is positive and layered; detector silence alone never grants it.
 
-1. **Who issued the document.** :func:`document_authorship` returns the facts
-   only when the family is a government proposition (``prop-l``, ``prop-ls``)
-   and every chapter page states the same ministry in **both** its
-   content-owner link and ``DC.Creator``. One source alone, or two pages
-   naming different ministries, gives ``None``.
-2. **Whose words a span gives.** :func:`attribution` resolves every clause with
-   a verb of saying (present, past or perfect; straight or inverted word
-   order; the verbs that report or assess a view count, not only "say").
-   A sentence that opens with a reporting body ("Arbeidsgruppen …",
-   "Medlemmene fra …") reports that body. A clause passes only when its
-   subject is the verified issuing
-   ministry, or a self-reference that can only mean it or its Government
-   ("departementet", "regjeringen", "proposisjonen"). Another ministry, a
-   named party, a group or pronoun, or any subject the rule cannot resolve
-   fails, and so does a consultation term or a long quotation anywhere in
-   the span. A span with no verb of saying is a neutral description.
-   "Skriver under" (to sign) is not a verb of saying.
+1. **Who issued the document** (:func:`document_authorship`): the family is a
+   government proposition (``prop-l``, ``prop-ls``) and every chapter page
+   states the same ministry in **both** its content-owner link and
+   ``DC.Creator``. One source alone, or pages naming different ministries,
+   gives ``None``.
+2. **Whose section the span is in** (:func:`heading_kind`): the open heading
+   chain must hold a heading that is structurally the ministry's own
+   ("Hovedinnholdet i proposisjonen", "Bakgrunn", "Gjeldende rett",
+   "Departementets vurdering", "Økonomiske og administrative konsekvenser",
+   "Merknader til ...", "Tilråding", ...), and no heading that reports
+   others: a consultation heading, a reporting body, or a genitive with a
+   reporting noun ("Lovutvalgets forslag", "Datatilsynets syn"). A chain of
+   topical headings only gives no evidence.
+3. **Whose words the span gives** (:func:`attribution`), a filter on top:
+   it fails on a consultation term, a quotation of 40 characters or more in
+   any quotation marks, "ifølge", a genitive with a reporting noun, a
+   sentence that opens with a reporting body ("Medlemmene fra ..."), or any
+   clause with a verb of reporting whose subject is not exactly the verified
+   ministry or a self-reference ("departementet", "regjeringen",
+   "proposisjonen"). The subject is the noun phrase next to the verb: a
+   coordination holding any other party, a self-word after a qualifier
+   ("den svenske regjeringen") or a preposition ("til departementet"), and a
+   self-word inside a fronted adverbial ("Som departementet ...") never count
+   as the ministry.
 
-The span then keeps ``default_rule`` unless :func:`attribution` passes. The
-caller (FC5, rule 8 only) has already let rules 1-7 decide everything they
-cover.
+A span failing any layer keeps ``default_rule``.
 """
 
 import hashlib
@@ -35,175 +40,95 @@ from lovspor.forarbeider.document_models import DocumentExtraction
 from lovspor.forarbeider.page import stated_ministries
 from lovspor.forarbeider.span_assessment_models import DocumentAuthorship
 
-_CONSULTATION = re.compile(r"høringsinstans|høringsuttalels|høringsinnspill|høringssvar", re.I)
-_LONG_QUOTE = re.compile(r"«[^»]{60,}»")
-_WORD = re.compile(r"[\wÆØÅæøå][\wÆØÅæøå-]*")
-#: Verbs of saying, by form; the second item is the particle the form needs nearby.
+Kind = Literal["own_authority", "other_ministry", "third_party", "ambiguous"]
+HeadingKind = Literal["own", "reported", "topical"]
+
+_TOKEN = re.compile("[\\wÆØÅæøå][\\wÆØÅæøå'-]*|[.,;:()\u2013\u2014]")
+_PUNCTUATION = frozenset(".,;:()\u2013\u2014")
+_CONSULTATION = re.compile(
+    r"høringsinstans|høringsuttalels|høringsinnspill|høringssvar|høringsrunde|høringen\b", re.I
+)
+#: Quotations of 40 characters or more: «...», \u201c...\u201d, "...", \u2018...\u2019.
+_QUOTE = re.compile('«[^»]{40,}»|\u201c[^\u201d]{40,}\u201d|"[^"]{40,}"|\u2018[^\u2019]{40,}\u2019')
+_REPORTING_NOUN = (
+    r"(?:syn|vurdering|vurderinger|oppfatning|forslag|uttalelse|uttalelser|merknad|merknader"
+    r"|anførsler|innspill|anbefaling|anbefalinger|kritikk|standpunkt|konklusjon|utredning"
+    r"|rapport)"
+)
+_GENITIVE = re.compile(rf"\b([\wÆØÅæøå-]+s)\s+(?:\w+\s+)?{_REPORTING_NOUN}\b")
+_OWN_HEADING = re.compile(
+    r"^(?:hovedinnholdet i proposisjonen|proposisjonens hovedinnhold|innledning|bakgrunn"
+    r"|gjeldende rett|departementets |regjeringens |økonomiske og administrative konsekvenser"
+    r"|merknader til |tilråding|ikrafttredelse|overgangs)",
+    re.I,
+)
+_NUMBERING = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?\s+)?")
+_SELF = frozenset({"departementet", "regjeringen", "proposisjonen"})
+_OWN_GENITIVE = frozenset({"departementets", "regjeringens", "proposisjonens"})
+_BODIES = frozenset(
+    {
+        "arbeidsgruppen", "arbeidsgruppa", "utvalget", "ekspertgruppen", "medlemmene",
+        "medlemmer", "medlemmet", "flertallet", "mindretallet", "instansene", "instansen",
+        "kommisjonen", "komiteen", "lovutvalget", "høringsinstansene",
+    }
+)  # fmt: skip
+_AMBIGUOUS = frozenset(
+    {
+        "flere", "mange", "noen", "enkelte", "andre", "samtlige", "alle", "ingen", "de",
+        "han", "hun", "den", "det", "dette", "disse", "vi", "man", "begge",
+    }
+)  # fmt: skip
+#: Words that may stand between a subject and its verb.
+_BRIDGE = frozenset(
+    {
+        "har", "hadde", "ble", "blir", "er", "var", "vil", "skal", "kan", "ikke", "også",
+        "tidligere", "derfor", "dessuten", "imidlertid", "likevel", "fortsatt",
+    }
+)  # fmt: skip
+#: Lower-case words that may open a clause just before its subject.
+_LEFT_EDGE = _BRIDGE | {"og", "at", "som", "så", "men", "dermed"}
+#: Capitalised adverbial openers: never a subject; they front the clause (V2).
+_OPENERS = frozenset(
+    {
+        "videre", "også", "etter", "for", "i", "her", "om", "både", "blant", "når",
+        "dermed", "derfor", "dessuten", "samtidig", "likevel", "først", "så", "til", "med",
+        "ved", "av", "på", "fra", "under", "som", "ifølge", "slik", "da", "nå",
+    }
+)  # fmt: skip
+_FORMS = (
+    "skriver skrev skrevet uttaler uttalte uttalt mener mente ment påpeker påpekte påpekt "
+    "anfører anførte anført bemerker bemerket foreslår foreslo foreslått støtter støttet "
+    "anbefaler anbefalte anbefalt advarer advarte advart understreker understreket fremhever "
+    "fremhevet framhever framhevet sier sa sagt drøfter drøftet vurderer vurderte vurdert "
+    "konkluderer konkluderte konkludert kommenterer kommenterte kommentert skisserer skisserte "
+    "skissert hevder hevdet opplyser opplyste opplyst argumenterer argumenterte etterlyser "
+    "etterlyste konstaterer konstaterte påstår påsto krever krevde presiserer presiserte "
+    "fremholder fremholdt framholder framholdt"
+)
+#: Verbs of reporting a view, by form; the value is a particle that must follow nearby.
 _SAYING: dict[str, str | None] = {
-    **dict.fromkeys(
-        [
-            "skriver",
-            "skrev",
-            "skrevet",
-            "uttaler",
-            "uttalte",
-            "uttalt",
-            "mener",
-            "mente",
-            "ment",
-            "påpeker",
-            "påpekte",
-            "påpekt",
-            "anfører",
-            "anførte",
-            "anført",
-            "bemerker",
-            "bemerket",
-            "bemerka",
-            "foreslår",
-            "foreslo",
-            "foreslått",
-            "støtter",
-            "støttet",
-            "anbefaler",
-            "anbefalte",
-            "anbefalt",
-            "advarer",
-            "advarte",
-            "advart",
-            "understreker",
-            "understreket",
-            "fremhever",
-            "fremhevet",
-            "framhever",
-            "framhevet",
-            "sier",
-            "sa",
-            "sagt",
-            "drøfter",
-            "drøftet",
-            "vurderer",
-            "vurderte",
-            "vurdert",
-            "konkluderer",
-            "konkluderte",
-            "konkludert",
-            "kommenterer",
-            "kommenterte",
-            "kommentert",
-            "skisserer",
-            "skisserte",
-            "skissert",
-            "hevder",
-            "hevdet",
-            "opplyser",
-            "opplyste",
-            "opplyst",
-            "argumenterer",
-            "argumenterte",
-            "etterlyser",
-            "etterlyste",
-        ]
-    ),
+    **dict.fromkeys(_FORMS.split()),
     **dict.fromkeys(["viser", "viste", "vist"], "til"),
     **dict.fromkeys(["peker", "pekte", "pekt"], "på"),
-    **dict.fromkeys(["legger", "la", "lagt"], "til grunn|vekt"),
+    **dict.fromkeys(["legger", "la", "lagt"], "grunn|vekt"),
     **dict.fromkeys(["stiller", "stilte", "stilt"], "spørsmål"),
     **dict.fromkeys(["ber", "ba", "bedt"], "om"),
-    **dict.fromkeys(["tar", "tok", "tatt"], "opp"),
+    **dict.fromkeys(["tar", "tok", "tatt"], "opp|orde"),
     **dict.fromkeys(["gir", "ga", "gitt"], "uttrykk"),
-    **dict.fromkeys(["går", "gikk", "gått"], "imot|fram|frem"),
-    **dict.fromkeys(["er", "var", "vært"], "enig|uenig"),
+    **dict.fromkeys(["går", "gikk", "gått"], "imot|inn|fram|frem"),
+    **dict.fromkeys(["slutter", "sluttet"], "seg"),
+    **dict.fromkeys(["tilrår", "tilrådde"], "at"),
+    **dict.fromkeys(
+        ["er", "var", "vært"], "enig|uenig|kritisk|kritiske|positiv|positive|negativ|negative"
+    ),
 }
 #: Passive forms that name no speaker: one asked ("blir bedt om"), an intent ("er ment å").
-_PASSIVE_REQUEST = frozenset({"bedt", "ment"})
+_PASSIVE_ONLY = frozenset({"bedt", "ment"})
+_PASSIVE_AUXILIARY = frozenset({"bli", "blir", "ble", "blitt", "er", "var", "vært"})
 #: Phrasal uses that are not a view: "skriver under" (signs), "støtter opp om" (underpins).
 _NOT_SAYING = {"skriver": "under", "skrev": "under", "skrevet": "under"} | dict.fromkeys(
     ["støtter", "støttet"], "opp"
 )
-#: Capitalised sentence openers that are adverbials, never a clause's subject.
-_OPENERS = frozenset(
-    [
-        "videre",
-        "også",
-        "etter",
-        "for",
-        "i",
-        "her",
-        "om",
-        "både",
-        "blant",
-        "når",
-        "dermed",
-        "derfor",
-        "dessuten",
-        "samtidig",
-        "likevel",
-        "først",
-        "så",
-        "til",
-        "med",
-        "ved",
-        "av",
-        "på",
-        "fra",
-        "under",
-        "som",
-        "ifølge",
-        "slik",
-    ]
-)
-_PASSIVE_AUXILIARY = frozenset({"bli", "blir", "ble", "blitt", "er", "var", "vært"})
-_SELF = frozenset({"departementet", "regjeringen", "proposisjonen"})
-_AMBIGUOUS = frozenset(
-    [
-        "høringsinstansene",
-        "flere",
-        "mange",
-        "noen",
-        "enkelte",
-        "andre",
-        "samtlige",
-        "alle",
-        "ingen",
-        "de",
-        "han",
-        "hun",
-        "den",
-        "det",
-        "dette",
-        "disse",
-        "vi",
-        "man",
-        "begge",
-    ]
-)
-#: Bodies whose views a proposition reports: as a subject they are never the ministry.
-_BODIES = frozenset(
-    [
-        "arbeidsgruppen",
-        "arbeidsgruppa",
-        "arbeidsgruppens",
-        "utvalget",
-        "utvalgets",
-        "ekspertgruppen",
-        "ekspertgruppens",
-        "medlemmene",
-        "medlemmer",
-        "medlemmet",
-        "flertallet",
-        "flertallets",
-        "mindretallet",
-        "mindretallets",
-        "instansene",
-        "instansen",
-    ]
-)
-_SENTENCE = re.compile(r"(?<=[.!?:])\s+")
-_SKIPPED = frozenset(
-    ["har", "hadde", "ble", "blir", "er", "var", "ikke", "også", "tidligere", "derfor", "dessuten"]
-)
-Kind = Literal["own_authority", "other_ministry", "third_party", "ambiguous"]
 
 
 def document_authorship(
@@ -224,98 +149,131 @@ def document_authorship(
     return DocumentAuthorship(family=extraction.document_type, ministry=owner)
 
 
+def heading_kind(heading: str) -> HeadingKind:
+    """Whether a heading opens the ministry's own section, one reporting others, or neither."""
+    text = _NUMBERING.sub("", heading).strip()
+    words = {match.group(0).casefold() for match in _TOKEN.finditer(text)}
+    if re.search(r"høring", text, re.I) or words & _BODIES or _reports_by_genitive(text):
+        return "reported"
+    return "own" if _OWN_HEADING.match(text) else "topical"
+
+
 def attribution(text: str, ministry: str) -> tuple[str, ...] | None:
     """The reasons ``text`` is the ministry's own text, or ``None`` when it may not be."""
-    if _CONSULTATION.search(text) or _LONG_QUOTE.search(text) or _opens_with_body(text):
+    if _marked(text):
         return None
-    words = [match.group(0) for match in _WORD.finditer(text)]
-    kinds = [_clause_kind(words, index, ministry) for index in _saying(words)]
+    tokens = [match.group(0) for match in _TOKEN.finditer(text)]
+    kinds = [_clause_kind(tokens, index, ministry) for index in _saying(tokens)]
     if any(kind != "own_authority" for kind in kinds):
         return None
     return ("own_authority",) if kinds else ("neutral_description",)
 
 
-def reports_body(heading: str) -> bool:
-    """Whether a heading names a reporting body, so its section reports that body's views."""
-    return any(match.group(0).casefold() in _BODIES for match in _WORD.finditer(heading))
+def _marked(text: str) -> bool:
+    """A consultation term, a long quotation, "ifølge", a reporting genitive, or a body opening."""
+    return bool(
+        _CONSULTATION.search(text)
+        or _QUOTE.search(text)
+        or re.search(r"\bifølge\b", text, re.I)
+        or _reports_by_genitive(text)
+        or _opens_with_body(text)
+    )
 
 
 def _opens_with_body(text: str) -> bool:
-    """Whether a sentence opens with a reporting body, so it reports that body."""
-    for sentence in _SENTENCE.split(text):
-        first = _WORD.match(sentence.strip())
+    """Whether a sentence opens with a reporting body ("Medlemmene fra ..."), so reports it."""
+    for sentence in re.split(r"(?<=[.!?:])\s+", text):
+        first = _TOKEN.match(sentence.strip())
         if first is not None and first.group(0).casefold() in _BODIES:
             return True
     return False
 
 
-def _saying(words: list[str]) -> Iterable[int]:
-    """The index of every verb of saying with its particle; phrasal and passive uses left out."""
-    for index, word in enumerate(words):
-        lowered = word.casefold()
-        if word.isupper() or lowered not in _SAYING or _not_a_view(words, index, lowered):
+def _reports_by_genitive(text: str) -> bool:
+    """Whether a genitive other than the ministry's own self-reference heads a reporting noun."""
+    return any(match.group(1).casefold() not in _OWN_GENITIVE for match in _GENITIVE.finditer(text))
+
+
+def _saying(tokens: list[str]) -> Iterable[int]:
+    """The index of every verb of reporting with its particle; phrasal and passive uses left out."""
+    for index, token in enumerate(tokens):
+        lowered = token.casefold()
+        if token.isupper() or lowered not in _SAYING or _not_a_view(tokens, index, lowered):
             continue
         particle = _SAYING[lowered]
-        nearby = " ".join(words[index + 1 : index + 6]).casefold()
+        nearby = " ".join(tokens[index + 1 : index + 9]).casefold()
         if particle is None or re.search(rf"\b(?:{particle})\b", nearby):
             yield index
 
 
-def _not_a_view(words: list[str], index: int, lowered: str) -> bool:
+def _not_a_view(tokens: list[str], index: int, lowered: str) -> bool:
     """A phrasal use ("skriver under", "støtter opp") or a passive naming no speaker."""
-    following = words[index + 1].casefold() if index + 1 < len(words) else ""
+    following = tokens[index + 1].casefold() if index + 1 < len(tokens) else ""
     if _NOT_SAYING.get(lowered) == following:
         return True
-    previous = words[index - 1].casefold() if index else ""
-    return lowered in _PASSIVE_REQUEST and previous in _PASSIVE_AUXILIARY
+    previous = tokens[index - 1].casefold() if index else ""
+    return lowered in _PASSIVE_ONLY and previous in _PASSIVE_AUXILIARY
 
 
-def _clause_kind(words: list[str], index: int, ministry: str) -> Kind:
-    """The clause's subject: the word before the verb, unless that is an adverbial opener.
-
-    Only after an opener ("Videre mener X") or a non-subject is the word after
-    the verb read as an inverted subject, so an object ("vurderer det") never is.
-    """
-    before = _before(words, index)
-    if before and _subject_like(before[-1]) and before[-1].casefold() not in _OPENERS:
-        own = (" " + " ".join(before).casefold()).endswith(" " + ministry.casefold())
-        return "own_authority" if own else _kind(before[-1])
-    after = words[index + 1 : index + 6]
-    if after and _subject_like(after[0]):
-        own = (" ".join(after).casefold() + " ").startswith(ministry.casefold() + " ")
-        return "own_authority" if own else _kind(after[0])
-    return _kind(before[-1]) if before else "ambiguous"
+def _clause_kind(tokens: list[str], index: int, ministry: str) -> Kind:
+    """The verb's subject: the phrase before it at a clause edge, else the phrase after it."""
+    before, left = _run_before(tokens, index)
+    if before and _at_clause_edge(left):
+        return _phrase_kind(before, ministry)
+    after = _run_after(tokens, index)
+    return _phrase_kind(after, ministry) if after else "ambiguous"
 
 
-def _before(words: list[str], index: int) -> list[str]:
-    """The words before the verb, skipping up to three auxiliaries and adverbs."""
+def _run_before(tokens: list[str], index: int) -> tuple[list[str], str | None]:
+    """The subject phrase before the verb (bridging words skipped), and the token left of it."""
     position = index
-    for _ in range(3):
-        if position > 0 and words[position - 1].casefold() in _SKIPPED:
-            position -= 1
-    return words[max(0, position - 5) : position]
+    while position > 0 and tokens[position - 1].casefold() in _BRIDGE:
+        position -= 1
+    start = position
+    while start > 0 and _in_phrase(tokens[start - 1]):
+        start -= 1
+    return tokens[start:position], tokens[start - 1] if start else None
 
 
-def _subject_like(word: str) -> bool:
-    lowered = word.casefold()
-    return (
-        lowered in _SELF
-        or lowered in _AMBIGUOUS
-        or lowered in _BODIES
-        or lowered.endswith(("departementet", "departementene"))
-        or word[:1].isupper()
-    )
+def _run_after(tokens: list[str], index: int) -> list[str]:
+    """The subject phrase just after the verb (inverted word order)."""
+    end = index + 1
+    while end < len(tokens) and _in_phrase(tokens[end]):
+        end += 1
+    return tokens[index + 1 : end]
 
 
-def _kind(head: str) -> Kind:
-    """The kind of a subject that is not the verified ministry by its exact name."""
-    lowered = head.casefold()
-    if lowered in _SELF:
+def _in_phrase(token: str) -> bool:
+    """Whether a token can belong to a subject phrase: a name, a self-word, a body, "og"."""
+    lowered = token.casefold()
+    if token in _PUNCTUATION or (lowered in _OPENERS and token[:1].isupper()):
+        return False
+    named = token[:1].isupper() or lowered.endswith(("departementet", "departementene"))
+    return named or lowered in _SELF | _BODIES | _AMBIGUOUS or lowered == "og"
+
+
+def _at_clause_edge(left: str | None) -> bool:
+    """Whether the phrase before the verb starts a clause, so it is the verb's subject."""
+    if left is None or left in _PUNCTUATION:
+        return True
+    return left.casefold() in _LEFT_EDGE and not left[:1].isupper()
+
+
+def _phrase_kind(phrase: list[str], ministry: str) -> Kind:
+    """Own authority only when the whole phrase is the verified ministry or one self-word."""
+    words = [word for word in phrase if word.casefold() != "og"]
+    whole = " ".join(phrase).casefold() == ministry.casefold()
+    if whole or (len(words) == 1 and words[0].casefold() in _SELF):
         return "own_authority"
-    if lowered.endswith(("departementet", "departementene")):
+    kinds = {_kind(word) for word in words}
+    return "third_party" if "third_party" in kinds or len(kinds) != 1 else kinds.pop()
+
+
+def _kind(word: str) -> Kind:
+    """The kind of one word of a subject phrase that is not the verified ministry."""
+    lowered = word.casefold()
+    if lowered.endswith(("departementet", "departementene")) or lowered in _SELF:
         return "other_ministry"
-    if lowered in _BODIES:
-        return "third_party"
     if lowered in _AMBIGUOUS:
         return "ambiguous"
-    return "third_party" if head[:1].isupper() else "ambiguous"
+    return "third_party"
