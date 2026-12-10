@@ -321,6 +321,12 @@ _MEASURED_PUBLISH_SECONDS = (25 * 60 + 45, 44 * 60 + 2, 43 * 60 + 19)
 class TestPublishTimeout:
     """The release keeps a bound, with room over the builds measured on the droplet (#1256)."""
 
+    def test_timeout_is_in_the_service_section(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+        service = text.split("[Service]", 1)[1].split("\n[", 1)[0]
+
+        assert _directive(service, "TimeoutStartSec") == ["5400"]
+
     def test_the_publish_unit_is_bounded_at_ninety_minutes(self) -> None:
         (timeout,) = _directive(_PUBLISH.read_text(encoding="utf-8"), "TimeoutStartSec")
 
