@@ -152,8 +152,10 @@ def test_a_payload_of_two_sentences_is_refused_and_the_text_kept() -> None:
         # the last punktum, whatever its number
         ("§ 1 første ledd siste punktum skal lyde:",
          "Nåværende tredje punktum blir nytt fjerde punktum."),
+        # two rewritten, both moved up by one: not one inserted punktum
+        ("§ 1 første ledd annet og tredje punktum skal lyde:", BVL),
     ],
-    ids=["range-ending-at-shift", "range-delta-two", "delta-two", "gap", "siste"],
+    ids=["range-ending-at-shift", "range-delta-two", "delta-two", "gap", "siste", "range-up-one"],
 )  # fmt: skip
 def test_a_shift_of_the_replaced_punktum_that_proves_no_insertion_refuses_it(
     replace: str, renumber: str
@@ -205,6 +207,21 @@ def test_a_renumbering_after_the_replaced_punktum_leaves_it_alone() -> None:
         .text
         == f"{FIRST} {NEW} {THIRD}"
     )
+
+
+def test_a_renumbering_before_the_replaced_punktum_leaves_it_alone() -> None:
+    replace = "§ 1 første ledd tredje punktum skal lyde:"
+    renumber = "Nåværende annet punktum blir nytt tredje punktum."
+    ops = _ops(_bvl(renumber, replace))
+    assert [op.kind for op in ops] == ["replace_punktum", "renumber"]
+    assert ops[0].refusal is None
+
+
+def test_a_ledd_replacement_before_a_punktum_renumbering_is_not_refused() -> None:
+    replace = "§ 1 første ledd skal lyde:"
+    ops = _ops(_bvl("Nåværende annet punktum blir nytt tredje punktum.", replace))
+    assert [op.kind for op in ops] == ["replace_ledd", "renumber"]
+    assert ops[0].refusal is None
 
 
 def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> None:
