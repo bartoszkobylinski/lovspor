@@ -15,9 +15,17 @@ name: Token Expiry
 # Renewal: create the new token, then
 #   gh secret set LOVSPOR_CI_PUSH_TOKEN --repo bartoszkobylinski/lovspor
 # and re-run this workflow (workflow_dispatch) to confirm the new date.
+#
+# #1250: the failed runs of 2026-11-30 and 2026-12-07 named the date, and the
+# token still lapsed on 2026-12-09 (#1244): a failed scheduled run is an e-mail,
+# not a tracked task. The result now also becomes one GitHub issue per kind of
+# trouble (expiring, rejected, not checkable), escalated at 30, 14, 7 and 1
+# days and closed when the check passes: scripts/ci/credential_alert.py. That
+# step authenticates with this run's GITHUB_TOKEN, never with the token it
+# reports on. Daily, so no escalation stage is skipped.
 on:
   schedule:
-    - cron: "41 6 * * 1" # Mondays 06:41 UTC
+    - cron: "41 6 * * *" # daily 06:41 UTC
   workflow_dispatch:
 
 permissions:
@@ -31,6 +39,9 @@ jobs:
   push-token:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,10 +49,39 @@ jobs:
           persist-credentials: false
 
       - name: Check LOVSPOR_CI_PUSH_TOKEN expiry
+        id: check
+        # The verdict still fails the run (last step); the alert must be filed first.
+        continue-on-error: true
         env:
           LOVSPOR_CI_PUSH_TOKEN: ${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}
         run: |
           python3 scripts/ci/token_expiry.py \
             --secret-env LOVSPOR_CI_PUSH_TOKEN \
             --repo "${{ github.repository }}" \
-            --warn-days 14
+            --warn-days 14 \
+            --json-out "$RUNNER_TEMP/token-check.json"
+
+      - name: File, escalate or close the credential issue
+        # always(): a check that crashed wrote no result, and the alert step
+        # reads a missing result as "could not be checked", never as a pass.
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A missing alert script is a failed delivery, never a skip.
+          if [ -x scripts/ci/credential_alert.py ]; then
+            python3 scripts/ci/credential_alert.py \
+              --result "$RUNNER_TEMP/token-check.json" \
+              --secret LOVSPOR_CI_PUSH_TOKEN \
+              --repo "${{ github.repository }}" \
+              --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          else
+            echo "::error::scripts/ci/credential_alert.py is missing; no credential issue was filed"
+            exit 1
+          fi
+
+      - name: Fail the run when the check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::the token check failed; see the step above and the credential issue"
+          exit 1
