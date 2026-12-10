@@ -120,7 +120,7 @@ from lovspor.forarbeider.release_ledger_models import (
     entry_from_json,
 )
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
-from lovspor.forarbeider.remediation_ledger import unspent_before
+from lovspor.forarbeider.remediation_ledger import earlier_remedy
 from lovspor.forarbeider.version_models import canonical_text
 
 if TYPE_CHECKING:
@@ -375,15 +375,13 @@ def remediate(
 ) -> LedgerOutcome:
     """Append one withdrawal's ``remediation`` and anchor it; an exact retry is ``already_applied``.
 
-    The caller has verified the owner's remediation authorization whose digest
-    ``operation`` names (built by
-    :func:`~lovspor.forarbeider.remediation_ledger.remediation_of`); the ledger
-    proves only that it is spent once.
+    The caller has verified the authorization ``operation`` names
+    (:func:`~lovspor.forarbeider.remediation_ledger.remediation_of`); the ledger
+    proves it spent once across its verified lineage (review P2-1).
 
     Raises:
         ForarbeiderRefusedError: as :func:`record`, with
-            ``ledger:remediation_authorization_spent`` for another transaction
-            under an authorization already accounted.
+            ``ledger:remediation_authorization_spent`` for any other spend of it.
     """
     with ledger_lock(ledger):
         return remediate_held(ledger, operation, limits, anchoring)
@@ -395,18 +393,18 @@ def remediate_held(
     limits: LimitsEvidence,
     anchoring: tuple[AnchorAuthority, str],
 ) -> LedgerOutcome:
-    """:func:`remediate` under the ledger lock its caller holds (the withdrawal send, L4)."""
-    authority = ledger_authority(ledger, anchoring[0])
-    unspent_before(ledger, operation, (authority, anchoring[1]))
-    return _record(ledger, operation, limits, (authority, anchoring[1]))
+    """:func:`remediate` under the lock its caller holds; a predecessor's exact spend is reused."""
+    held = (ledger_authority(ledger, anchoring[0]), anchoring[1])
+    if (earlier := earlier_remedy(ledger, operation, held)) is None:
+        return _record(ledger, operation, limits, held)
+    if (verdict := checked(ledger, *held))[2] != "verified":
+        raise _refused(f"anchor:budget_ledger:{verdict[2]}")
+    return LedgerOutcome("already_applied", earlier, verdict[1])
 
 
-def _remedy_of(chain: list[AnyEntry], authorization_sha256: str) -> RemediationEntry:
+def _remedy_of(chain: list[AnyEntry], sha: str) -> RemediationEntry:
     for entry in chain:
-        if (
-            isinstance(entry, RemediationEntry)
-            and entry.authorization_sha256 == authorization_sha256
-        ):
+        if isinstance(entry, RemediationEntry) and entry.authorization_sha256 == sha:
             return entry
     raise _refused("ledger:entry_not_found")
 

@@ -42,7 +42,11 @@ from lovspor.forarbeider.publication_remote import github_reader
 from lovspor.forarbeider.publication_sandbox import SimulatedGitHub
 from lovspor.forarbeider.publication_succession import succeed
 from lovspor.forarbeider.release_contract_models import BudgetUsage
-from lovspor.forarbeider.release_ledger_models import LedgerOperation, RemediationEntry
+from lovspor.forarbeider.release_ledger_models import (
+    LedgerOperation,
+    RemediationEntry,
+    RemediationOperation,
+)
 from lovspor.forarbeider.release_ledger_succession import parsed
 from lovspor.forarbeider.release_limits import LimitsMaterial, LimitsRequest, verify_limits
 from lovspor.forarbeider.remediation_ledger import remediation_of
@@ -780,12 +784,56 @@ def test_an_exact_retry_after_succession_still_publishes(sender: Sender) -> None
     successor = _succeeded(sender)
 
     published(sender.execute(ledger=successor))
-    spent = [
-        e.transaction_id
-        for e in map(parsed, publication_ledger.entries(successor))
-        if isinstance(e, RemediationEntry)
+    # review P2-1: the predecessor already accounted it; the successor writes no second spend
+    assert not any(
+        isinstance(parsed(raw), RemediationEntry) for raw in publication_ledger.entries(successor)
+    )
+    assert [e.transaction_id for e in sender.remediation_entries()] == [
+        sender.transaction.transaction_id
     ]
-    assert spent == [sender.transaction.transaction_id]
+
+
+def _successor_retry(sender: Sender) -> tuple[BudgetLedger, RemediationOperation, Any]:
+    """The withdrawal spent on the gate's ledger, then the same operation on its successor."""
+    sender.gate.remediate(sender.transaction)
+    successor = _succeeded(sender)
+    sha = sender.transaction.content.remediation_sha256
+    operation = remediation_of(sender.transaction, sha, SUCCESSOR_LEDGER, NOW)
+    evidence = verify_limits(LimitsRequest(policy_bytes(), sender.material, NOW), sender.gate.root)
+    return successor, operation, evidence
+
+
+def test_an_exact_retry_on_a_successor_is_the_predecessors_entry(sender: Sender) -> None:
+    successor, operation, evidence = _successor_retry(sender)
+    anchoring = (sender.gate.anchoring(), REPOSITORY)
+
+    outcome = publication_ledger.remediate(successor, operation, evidence, anchoring)
+
+    assert outcome.status == "already_applied"
+    assert outcome.entry == sender.remediation_entries()[0]
+    assert outcome.entry.ledger_id == sender.gate.ledger.ledger_id
+    assert not any(
+        isinstance(parsed(raw), RemediationEntry) for raw in publication_ledger.entries(successor)
+    )
+
+
+@pytest.mark.parametrize(
+    "altered",
+    [
+        {"instruction_sha256": "e" * 64},
+        {"amounts": BudgetUsage(documents=0, files=1, bytes=1, commits=1)},
+    ],
+    ids=["instruction", "amounts"],
+)
+def test_a_retry_differing_from_the_predecessors_entry_is_refused(
+    sender: Sender, altered: dict[str, Any]
+) -> None:
+    successor, operation, evidence = _successor_retry(sender)
+    anchoring = (sender.gate.anchoring(), REPOSITORY)
+    changed = operation.model_copy(update=altered)
+
+    with pytest.raises(ForarbeiderRefusedError, match="ledger:remediation_authorization_spent"):
+        publication_ledger.remediate(successor, changed, evidence, anchoring)
 
 
 # --- review P1-3: the owner's deadlines hold at the send itself ---------------------------------

@@ -24,11 +24,13 @@ from lovspor.forarbeider import (
     publication_ledger,
     publication_path_a,
     publication_receipts,
+    withdrawal_recovery,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import LIMITS_NAMESPACE, POLICY_NAMESPACE, RELEASE_NAMESPACE
 from lovspor.forarbeider.publication_execute import ExecutionRequest, Production
+from lovspor.forarbeider.publication_integrity import Verdict
 from lovspor.forarbeider.publication_models import (
     PublicationTransaction,
     WithdrawalTransaction,
@@ -511,7 +513,11 @@ def _release_on(
     workspace = sender.gate.workspace
     anchoring = sender.gate.anchoring() if witnessed else None
     return rig.request(
-        inputs=inputs, root=root, workspace=workspace, anchoring=anchoring, ledger=None
+        inputs=inputs,
+        root=root,
+        workspace=workspace,
+        anchoring=anchoring,
+        ledger=sender.gate.ledger,
     )
 
 
@@ -1012,3 +1018,57 @@ def test_release_recovery_without_a_witness_passes_no_withdrawal_over(
 
     assert found.classification == "halted_foreign_commit"
     assert found.receipt is not None and found.receipt.commit == outcome.commit
+
+
+# --- review P2-2: a receipt settlement anchors is not proof of its authorization ---------------
+
+
+def _pending_receipt(sender: Sender, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Withdrawal recovery appends its receipt locally, then dies before anchoring it (AR5b)."""
+    append = publication_receipts.append
+
+    def appended_then_dies(workspace: Path, receipt: RecoveryReceipt) -> None:
+        append(workspace, receipt)
+        raise SimulatedCrash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_receipts, "append", appended_then_dies)
+        with pytest.raises(SimulatedCrash):
+            recovered(sender)
+
+
+def test_a_settled_receipt_claiming_an_unproved_authorization_passes_nothing_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Posted without the pipeline: no ``prepared_to_send``, no remediation spend on the ledger.
+
+    The receipt is structurally valid and claims ``authorized`` (here: its
+    classifier is mistaken); settlement anchors it, which proves its chain,
+    never its authorization.
+    """
+    oid = _post(sender, lambda _: None)
+    authorized = Verdict("authorized", (), None)
+    with monkeypatch.context() as patch:
+        patch.setattr(withdrawal_recovery, "authorization", lambda *_: authorized)
+        _pending_receipt(sender, monkeypatch)
+    assert [r.classification for r in receipts(sender)] == ["published_authorized"]
+    release = _release_on(sender, tmp_path)
+
+    found = recover(release, sender.simulation())
+
+    assert found.classification == "halted_foreign_commit"
+    assert found.receipt is not None and found.receipt.commit == oid
+
+
+def test_a_genuine_crash_pending_receipt_still_passes_its_withdrawal_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published(sender.execute())
+    _pending_receipt(sender, monkeypatch)
+    before = chain(sender)
+    release = _release_on(sender, tmp_path)
+
+    found = recover(release, sender.simulation())
+
+    assert (found.classification, found.receipt) == ("not_published", None)
+    assert chain(sender) == before

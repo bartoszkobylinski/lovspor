@@ -106,7 +106,12 @@ from lovspor.forarbeider.publication_source import (
 from lovspor.forarbeider.release_ledger import plan_entry
 from lovspor.forarbeider.release_ledger_models import LedgerEntry, LedgerOperation, LedgerPlan
 from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
-from lovspor.forarbeider.withdrawal_integrity import withdrawal_commit_holds, withdrawal_receipt
+from lovspor.forarbeider.remediation_ledger import witnessed_remediations
+from lovspor.forarbeider.withdrawal_integrity import (
+    spent_on,
+    withdrawal_commit_holds,
+    withdrawal_receipt,
+)
 
 OutcomeClass = (
     Classification | Literal["not_published", "already_receipted", "halted_history_unverifiable"]
@@ -439,20 +444,31 @@ def _unreceipted(
     Without that receipt it is foreign, as before. The receipt must be in the
     witnessed receipt chain (:func:`~lovspor.forarbeider.publication_ledger.anchored_receipts`):
     a receipt only in the local store, or any receipt read without a witness,
-    passes nothing over.
+    passes nothing over. Anchoring (AR5b settles a pending receipt) proves the
+    chain, never the classification (review P2-2): the ledger's witnessed
+    remediation spend must account the receipt's transaction and instruction.
     """
     if not any(withdrawal_receipt(r) for r in publication_receipts.receipts(request.workspace)):
         return commits
     witnessed = publication_ledger.anchored_receipts(request)
     found = [] if isinstance(witnessed, str) else [receipt for receipt, _ in witnessed]
     receipted = {r.commit: r for r in found if withdrawal_receipt(r)}
+    spends = _spends(request)
     principal = request.inputs.settings.bot_principal
     return tuple(
         commit
         for commit in commits
         if commit.oid not in receipted
         or not withdrawal_commit_holds(commit, receipted[commit.oid], request.root, principal)
+        or not spent_on(commit, receipted[commit.oid], spends)
     )
+
+
+def _spends(request: ExecutionRequest) -> dict[str, str]:
+    authority = publication_anchors.authority_of(request)
+    if request.ledger is None or authority is None:
+        return {}
+    return witnessed_remediations(request.ledger, authority, request.inputs.settings.repository)
 
 
 def _recover(request: ExecutionRequest, environment: Simulation, reader: Reader) -> RecoveryOutcome:

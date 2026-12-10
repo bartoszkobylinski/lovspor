@@ -433,6 +433,21 @@ def withdrawal_commit_holds(
     return check.verified and entry is not None and entry.principal == principal
 
 
+def spent_on(commit: RemoteCommit, receipt: RecoveryReceipt, spends: dict[str, str]) -> bool:
+    """Whether a witnessed remediation spend accounts the receipt's transaction for this commit.
+
+    Review P2-2: anchoring proves a receipt's chain, never its classification.
+    The ledger's witnessed spend is the pipeline's own evidence that the
+    owner's remediation authorization was verified for this transaction, and
+    it must name the instruction the commit's manifest carries.
+    """
+    raw = commit.files.get(f"withdrawals/{receipt.release_manifest_sha256}.json")
+    manifest = parsed_withdrawal_manifest(raw) if raw is not None else "manifest_missing"
+    if isinstance(manifest, str):
+        return False
+    return spends.get(receipt.transaction_id) == manifest.instruction_sha256
+
+
 def receipted_withdrawals(receipts: list[RecoveryReceipt]) -> frozenset[str]:
     """The commits a verified withdrawal receipt on record already accounts for."""
     return frozenset(r.commit for r in receipts if withdrawal_receipt(r))
