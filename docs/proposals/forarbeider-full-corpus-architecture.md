@@ -1494,8 +1494,10 @@ Remaining gaps, classified:
   - It trusts no receipt, workspace, clone or runner classification.
 - **Per-commit classification:**
   - a merge, or a root, ends the walk;
-  - a commit with no release manifest and no manifest signature is `foreign`;
-  - a commit with either is a release. It is `release_invalid` when any fact fails: signature class, parent and base, file set, message, manifest or manifest signature.
+  - a commit with a release manifest or its signature is a release. It is `release_invalid` when any fact fails: signature class, parent and base, file set, message, manifest or manifest signature. A release that changes `withdrawals.json` or anything under `withdrawals/` is `release_invalid` (`release_touches_withdrawals`): a release never does;
+  - otherwise, a commit with a withdrawal manifest is a withdrawal (FC9 slice 3a, `withdrawal_verify`). It is verified from the commit and the trust root alone, never from a receipt or the runner: path A signature class and one parent; exactly one `withdrawals/<sha256>.json`, named by its digest, canonical, with the instruction's tombstones; the configured publication on the parent; the headline; exactly the manifest's files, the manifest and both signatures, bytes at their digests and removals deleted; the owner's signature on the instruction and the bot's on the manifest, judged at the audit time; a canonical register holding every tombstone of the manifest. Any failure is `withdrawal_invalid`;
+  - anything else is `foreign`.
+- **Register history across the window.** Each verified withdrawal's register must be the previous withdrawal's register in the window plus exactly its own tombstones (`register_not_folded`). The window's oldest withdrawal is checked against itself only. Releases cannot change the register, and any other commit is already an anomaly. So within an audited window, a register and its manifests can no longer be removed or rewritten unnoticed.
 - **Attestation of a valid release:**
   - `attested`;
   - `missing` (no tag; never attested);
@@ -1508,6 +1510,7 @@ Remaining gaps, classified:
   - `anomalies_found` means at least one of:
     - a foreign commit;
     - an invalid release;
+    - an invalid withdrawal, or a register not folded;
     - a missing or invalid attestation;
     - a merge;
     - duplicate or conflicting facts;
@@ -1522,12 +1525,12 @@ Remaining gaps, classified:
     - no boundary;
     - an empty window;
     - a prior report that does not hold.
-  - `verified_window` means **only** that every commit between the observed head and the boundary is a release whose facts and attestation verify, that the boundary was reached, and that the head did not move. It does not prove the history before the boundary, rollback resistance, authorization at publication, the quarantine source's identity (#1037), historical key validity (#1040), tag protection (#1046), the policy's owner signature, budget settlement, or anything about attestation tags of commits off `main`. Each report lists these under `not_verified`.
-- **Report** (`publication-history-audit/1`, canonical JSON with no time of its own beyond the audit time). It holds:
+  - `verified_window` means **only** that every commit between the observed head and the boundary is a release whose facts and attestation verify or a withdrawal whose facts and register history verify, that the boundary was reached, and that the head did not move. It does not prove the history before the boundary, rollback resistance, authorization at publication, the quarantine source's identity (#1037), historical key validity (#1040), tag protection (#1046), the policy's owner signature, budget settlement, or anything about attestation tags of commits off `main`. Each report lists these under `not_verified`.
+- **Report** (`publication-history-audit/2` since FC9 slice 3a, which added the withdrawal classes, facts and counts; a `/1` prior report no longer bounds an audit and reads as `boundary_report_unreadable`; canonical JSON with no time of its own beyond the audit time). It holds:
   - the scope and the trust-root SHA-256;
   - the boundary and its source;
   - the observed and final heads;
-  - every examined commit (newest first) with its classification, attestation state, manifest digest, plan, batch, reasons and the claimed transaction, labelled as a claim;
+  - every examined commit (newest first) with its classification, attestation state, manifest digest, plan, batch, reasons and the claimed transaction, labelled as a claim; for a withdrawal, its manifest and instruction digests, its tombstone ids and the register's digest after it;
   - the counts, the anomalies, the gaps and the verdict.
 
   It never holds document bodies or source content. The same remote, inputs and audit time give the same bytes, so a repeated or restarted audit gives an identical report.
@@ -2401,7 +2404,7 @@ Remaining gaps, classified:
   - The unsent mark (`withdrawal_unsent/`) is local and not anchored. A targeted removal or restore of the workspace that drops the mark but keeps an attempt the witness already anchored is not detected. This is the limit of any local folder: AR5 anchors heads, not side marks.
   - Revocation evidence is what the runner is handed: the instruction is re-checked against it at step 5 and again at send, and both checks record the revocation digests. Proving that the set is complete needs an anchored revocation source, which does not exist yet. Production stays denied.
   - A key revoked after receipting turns a re-run of recovery into `receipt_conflict` with the latch. This fails closed, as for releases.
-  - The auditor (`publication_audit`) still classes a withdrawal commit as `foreign_commit`. That is auditor integration, part of slice 3.
+  - ~~The auditor classes a withdrawal commit as `foreign_commit`.~~ Closed by slice 3a: the auditor verifies a withdrawal commit and the register's history across its window (AR6c above). Authorization at publication stays runner-only, as for releases.
 - **Remaining, finite:**
   - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register. Also carrying v2 (B1b) withdrawals over as document-scope tombstones (§5.2), and the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
 
