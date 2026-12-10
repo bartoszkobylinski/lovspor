@@ -37,8 +37,10 @@ caller offers, those signed by then), its remediation authorization, and the
 STOP chain (an owner STOP holds only when the authorization permits
 ``owner_stop``). A key revoked in the trust root carries no time
 (``authorization_unknown``); a missing ``prepared_to_send`` record or remote
-event is ``authorization_unknown``; otherwise the remediation held at the
-attempt and at the event within the clock uncertainty, or it did not.
+event is ``authorization_unknown``; an attempt a record refuses or
+denies published nothing (``unauthorized``, ``attempt_failed``); otherwise the
+remediation held at the attempt and at the event within the clock uncertainty,
+or it did not.
 
 A receipt of this class (:func:`withdrawal_receipt`) is what lets release
 recovery tell a receipted withdrawal from a foreign commit.
@@ -319,6 +321,32 @@ def _attempt(
     return found
 
 
+def _failed(records: list[AttemptRecord], attempt: AttemptRecord) -> bool:
+    """Whether a record refuses or denies the attempt: it published nothing (review round 3).
+
+    A refusal is GitHub's or the pre-mutation recheck's answer, or recovery's
+    ``recovered_not_sent``/``recovered_not_published``; a commit seen after it
+    is not that attempt's, whatever else holds.
+    """
+    return any(
+        r.attempt_id == attempt.attempt_id and r.state in ("refused", "denied") for r in records
+    )
+
+
+def _refuted(
+    inputs: WithdrawalAuthorizationInputs,
+    root: TrustRoot,
+    records: list[AttemptRecord],
+    attempt: AttemptRecord,
+) -> str | None:
+    """Why the attempt shows the commit unauthorized: it failed, or the remediation lapsed."""
+    if _failed(records, attempt):
+        return "attempt_failed"
+    if not held_at(inputs, root, attempt.recorded_at):
+        return "remediation_not_valid_at_attempt"
+    return None
+
+
 def authorization(
     inputs: WithdrawalAuthorizationInputs,
     root: TrustRoot,
@@ -329,8 +357,8 @@ def authorization(
     attempt = _attempt(records, inputs.transaction)
     if _untimed_revocation(root):
         return Verdict("authorization_unknown", ("untimed_key_revocation",), attempt)
-    if attempt is not None and not held_at(inputs, root, attempt.recorded_at):
-        return Verdict("unauthorized", ("remediation_not_valid_at_attempt",), attempt)
+    if attempt is not None and (refuted := _refuted(inputs, root, records, attempt)):
+        return Verdict("unauthorized", (refuted,), attempt)
     missing = _missing(attempt, event_at)
     if missing or event_at is None:
         return Verdict("authorization_unknown", missing, attempt)

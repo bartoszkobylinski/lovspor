@@ -1257,3 +1257,38 @@ def test_a_crash_before_the_prepared_record_is_anchored_is_closed_once_as_unsent
     assert sender.github.calls == [] and receipts(sender) == []
     assert recovered(sender).classification == "not_published"
     assert states(sender) == ["prepared_to_send", "refused"]  # closed once
+
+
+@pytest.mark.parametrize("refusal", ["refused", "unsent"])
+def test_withdrawal_recovery_never_authorizes_a_commit_after_its_attempt_failed(
+    sender: Sender, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """Round 3, withdrawal recovery's own class: a failed attempt published nothing.
+
+    ``refused``: GitHub refused the send (anchored). ``unsent``: the
+    ``prepared_to_send`` was never anchored, so recovery closed it unsent. A
+    commit posted afterwards outside the pipeline is not that attempt's.
+    """
+    if refusal == "refused":
+        _refused_attempt(sender)
+    else:
+        append = publication_attempts.append
+
+        def appended_then_dies(workspace: Path, record: Any) -> None:
+            append(workspace, record)
+            if record.state == "prepared_to_send":
+                raise SimulatedCrash
+
+        with monkeypatch.context() as patch:
+            patch.setattr(publication_attempts, "append", appended_then_dies)
+            with pytest.raises(SimulatedCrash):
+                sender.execute()
+        assert recovered(sender).classification == "not_published"
+    oid = _post(sender, lambda _: None)
+
+    found = recovered(sender)
+
+    assert found.classification == "published_unauthorized"
+    assert found.receipt is not None and found.receipt.commit == oid
+    assert found.receipt.authorization_reasons == ("attempt_failed",)
+    assert sender.latch() == (f"published_unauthorized:{oid}",)
