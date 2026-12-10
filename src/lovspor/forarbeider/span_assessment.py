@@ -27,6 +27,14 @@ this order (the first that applies decides):
    ("Advokatforeningen mener ..."): ``attributed_statement``;
 8. anything else: ``official_text``, by default, never as a clearance.
 
+Schema 2 (:func:`assess_document_v2`, #1257 A1) splits rule 8: a paragraph
+or list item gets ``official_text`` / ``official_document_authorship`` when the
+document's issuing ministry is proved by both page sources, its part has no
+gap and is no annex, it sits in no consultation section, and every
+attribution in it resolves to that ministry or is neutral
+(:mod:`lovspor.forarbeider.span_authorship`). Otherwise rule 8 is unchanged.
+:func:`assess_document` (schema 1) never applies it, so its bytes are as before.
+
 A gap is always ``unknown``. The word "høring" alone changes nothing: a
 consultation section is recognised only by a heading about the consultation
 bodies' views, and it only refines a quotation with no introduction.
@@ -36,7 +44,7 @@ Privacy is screened apart (:mod:`lovspor.forarbeider.span_privacy`).
 
 import re
 from collections.abc import Iterator
-from typing import NamedTuple
+from typing import Literal, NamedTuple, TypedDict
 
 from pydantic import ValidationError
 
@@ -53,11 +61,14 @@ from lovspor.forarbeider.document_models import (
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.span_assessment_models import (
+    DocumentAuthorship,
     EntryAssessment,
     Evidence,
     RightsClass,
     SpanAssessment,
+    SpanAssessmentV2,
 )
+from lovspor.forarbeider.span_authorship import attribution, document_authorship, reports_body
 from lovspor.forarbeider.span_privacy import screen, screen_gap
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_manifest import build_version_manifest
@@ -127,6 +138,7 @@ class _Context(NamedTuple):
     unproved: bool
     consultation: str | None
     intro: Span | None
+    ministry: str | None = None
 
 
 def assess_document(evidence: SourceEvidence) -> SpanAssessment:
@@ -135,12 +147,39 @@ def assess_document(evidence: SourceEvidence) -> SpanAssessment:
     Raises:
         ForarbeiderRefusedError: the refusals of FC3 extraction and FC6.
     """
+    return SpanAssessment(**_fields(evidence, None))
+
+
+def assess_document_v2(evidence: SourceEvidence) -> SpanAssessmentV2:
+    """Schema 2 of the same assessment, with ``official_document_authorship`` (#1257 A1).
+
+    Raises:
+        ForarbeiderRefusedError: the refusals of FC3 extraction and FC6.
+    """
+    facts = document_authorship(extract_document(evidence.pages), evidence.pages)
+    return SpanAssessmentV2(**_fields(evidence, facts), authorship=facts)
+
+
+class _Shared(TypedDict):
+    """The fields both schemas carry, typed so neither builder spreads an untyped dict."""
+
+    document_id: str
+    version_id: str
+    extraction_sha256: str
+    classification_sha256: str
+    source_sha256s: tuple[str, ...]
+    source_state: Literal["source_complete", "source_incomplete", "unknown"]
+    entries: tuple[EntryAssessment, ...]
+
+
+def _fields(evidence: SourceEvidence, facts: DocumentAuthorship | None) -> _Shared:
+    """The shared fields; ``facts`` (schema 2 only) enables the authorship evidence."""
     manifest = build_version_manifest(evidence)
     extraction = extract_document(evidence.pages)
     classification = classify_document(extraction)
     labels = {label.entry_id: label for label in classification.entries}
-    entries = [*_part_entries(extraction, labels), *_document_gaps(extraction, labels)]
-    return SpanAssessment(
+    entries = [*_part_entries(extraction, labels, facts), *_document_gaps(extraction, labels)]
+    return _Shared(
         document_id=extraction.document_id,
         version_id=manifest.version_id,
         extraction_sha256=manifest.provenance.extraction_sha256,
@@ -151,19 +190,32 @@ def assess_document(evidence: SourceEvidence) -> SpanAssessment:
     )
 
 
-def assessment_text(assessment: SpanAssessment) -> str:
+def assessment_text(assessment: SpanAssessment | SpanAssessmentV2) -> str:
     """The canonical bytes: sorted keys, two-space indent, one final newline."""
     return canonical_text(assessment)
 
 
 def parse_assessment(raw: bytes) -> SpanAssessment:
-    """The assessment in ``raw``, which must be its canonical bytes.
+    """The schema 1 assessment in ``raw``, which must be its canonical bytes.
 
     Raises:
-        ForarbeiderRefusedError: ``schema_invalid`` for anything else.
+        ForarbeiderRefusedError: ``schema_invalid`` for anything else, schema 2 included.
     """
+    return _parsed(raw, SpanAssessment)
+
+
+def parse_assessment_v2(raw: bytes) -> SpanAssessmentV2:
+    """The schema 2 assessment in ``raw``, which must be its canonical bytes.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` for anything else, schema 1 included.
+    """
+    return _parsed(raw, SpanAssessmentV2)
+
+
+def _parsed[M: (SpanAssessment, SpanAssessmentV2)](raw: bytes, model: type[M]) -> M:
     try:
-        assessment = SpanAssessment.model_validate(_loaded(raw))
+        assessment = model.model_validate(_loaded(raw))
     except (ValidationError, ForarbeiderRefusedError) as error:
         raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "assessment") from error
     if assessment_text(assessment).encode() != raw:
@@ -172,7 +224,7 @@ def parse_assessment(raw: bytes) -> SpanAssessment:
 
 
 def verify_assessment(raw: bytes, evidence: SourceEvidence) -> SpanAssessment:
-    """The assessment in ``raw``, when ``evidence`` reproduces exactly those bytes.
+    """The schema 1 assessment in ``raw``, when ``evidence`` reproduces exactly those bytes.
 
     Raises:
         ForarbeiderRefusedError: ``schema_invalid`` when it does not.
@@ -183,38 +235,68 @@ def verify_assessment(raw: bytes, evidence: SourceEvidence) -> SpanAssessment:
     return assessment
 
 
+def verify_assessment_v2(raw: bytes, evidence: SourceEvidence) -> SpanAssessmentV2:
+    """The schema 2 assessment in ``raw``, when ``evidence`` reproduces exactly those bytes.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` when it does not.
+    """
+    assessment = parse_assessment_v2(raw)
+    if assessment_text(assess_document_v2(evidence)).encode() != raw:
+        raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "assessment not reproduced")
+    return assessment
+
+
 # --- walking the parts -------------------------------------------------------------
 
 
 def _part_entries(
-    extraction: DocumentExtraction, labels: dict[str, EntryLabel]
+    extraction: DocumentExtraction,
+    labels: dict[str, EntryLabel],
+    authorship: DocumentAuthorship | None = None,
 ) -> Iterator[EntryAssessment]:
     for part in extraction.parts:
         unproved = any(
             isinstance(e, Gap) and e.scope == "part" and e.code in _UNPROVED for e in part.entries
         )
-        for entry, context in _contexts(part, unproved):
+        for entry, context in _contexts(part, unproved, _part_ministry(part, authorship)):
             if isinstance(entry, Span):
                 yield _span(entry, context, labels[entry.id])
             else:
                 yield _gap(entry, part, labels[entry.id])
 
 
-def _contexts(part: Part, unproved: bool) -> Iterator[tuple[Span | Gap, _Context]]:
-    """Each entry with its context: the open consultation heading and its quotation's intro."""
-    headings: list[tuple[int, str | None]] = []
+def _part_ministry(part: Part, authorship: DocumentAuthorship | None) -> str | None:
+    """The verified ministry, for a part with no gap that is no annex; else ``None``."""
+    if authorship is None or part.annex or any(isinstance(e, Gap) for e in part.entries):
+        return None
+    return authorship.ministry
+
+
+def _contexts(
+    part: Part, unproved: bool, ministry: str | None = None
+) -> Iterator[tuple[Span | Gap, _Context]]:
+    """Each entry with its context: the open consultation heading and its quotation's intro.
+
+    Under an open heading that names a reporting body ("Arbeidsgruppens
+    utredning") the verified ministry is withheld, so schema 2's authorship
+    evidence never reaches what that section reports.
+    """
+    headings: list[tuple[int, str | None, bool]] = []
     intros: dict[int, Span | None] = {}
     previous: Span | Gap | None = None
     for entry in part.entries:
         if isinstance(entry, Span) and entry.kind == "heading":
             headings = [item for item in headings if item[0] < entry.level]
-            headings.append((entry.level, entry.id if _CONSULTATION.search(entry.text) else None))
+            consulted = entry.id if _CONSULTATION.search(entry.text) else None
+            headings.append((entry.level, consulted, reports_body(entry.text)))
         group = entry.quote_group if isinstance(entry, Span) else None
         if group is not None and group not in intros:
             intros[group] = _intro(previous)
         consultation = next((item[1] for item in reversed(headings) if item[1]), None)
         intro = intros.get(group) if group is not None else None
-        yield entry, _Context(part, unproved, consultation, intro)
+        own = None if any(item[2] for item in headings) else ministry
+        yield entry, _Context(part, unproved, consultation, intro, own)
         previous = entry
 
 
@@ -348,7 +430,18 @@ def _prose(span: Span, context: _Context) -> _Verdict:
             ("reported_statement", reason, *context_reason),
             tuple(filter(None, (context.consultation,))),
         )
-    return RightsClass.OFFICIAL_TEXT, Evidence.DEFAULT_RULE, ("government_prose",), ()
+    return _government_prose(span, context)
+
+
+def _government_prose(span: Span, context: _Context) -> _Verdict:
+    """Rule 8: ``default_rule``, unless schema 2's authorship evidence holds for the span."""
+    reasons = None
+    if context.ministry is not None and context.consultation is None:
+        reasons = attribution(span.text, context.ministry)
+    if reasons is None:
+        return RightsClass.OFFICIAL_TEXT, Evidence.DEFAULT_RULE, ("government_prose",), ()
+    authored = ("official_document_prose", *reasons)
+    return RightsClass.OFFICIAL_TEXT, Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP, authored, ()
 
 
 # --- gaps --------------------------------------------------------------------------
