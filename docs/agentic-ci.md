@@ -978,12 +978,20 @@ Two rules follow, and they are pinned by tests:
   Never `OPENAI_API_KEY` on this runner. Auth self-refreshes; if it dies, log in again in
   that home (`CODEX_HOME=... codex login`). Never copy an `auth.json` between machines: two
   copies of one refresh token invalidate each other.
-- Push token: fine-grained PAT (this repo only; Contents RW, Pull requests RW) as secret
-  `LOVSPOR_CI_PUSH_TOKEN`. The push happens on the hosted `codex-tests` lane, so the
-  commits retrigger the pipeline (`GITHUB_TOKEN` pushes would not). The token is **not**
-  checked out on the agent box: `codex-author` and the mutation `remediate` lane run with
-  `persist-credentials: false` and `permissions: contents: read`, so an agent session
-  cannot reach the branch (#1252).
+- Push identity: the GitHub App `lovspor-ci-push` (Contents RW, Metadata R, installed on
+  this repo only, no ruleset bypass; owner decision 2026-12-10, #1254). Its key is the
+  secret `LOVSPOR_CI_APP_PRIVATE_KEY`, its Client ID the variable
+  `LOVSPOR_CI_APP_CLIENT_ID`. The push happens on the hosted `codex-tests` and
+  `remediate-verify` lanes, so the commits retrigger the pipeline (`GITHUB_TOKEN`
+  pushes would not). Both lanes check out with the per-run token and persist nothing;
+  the write token is minted in the step right before the push, after the tests and the
+  agent's code ran, lives in that step's environment only and is revoked when it ends.
+  No push credential reaches the agent box: `codex-author` and the mutation `remediate`
+  lane run with `persist-credentials: false` and `permissions: contents: read` (#1252).
+  Until the App is configured, or after `LOVSPOR_CI_APP_CLIENT_ID` is deleted for a
+  rollback, the push falls back to the fine-grained PAT `LOVSPOR_CI_PUSH_TOKEN`, which is
+  retired after two weeks of App pushes. Provisioning, the 90-day key rotation, rollback
+  and the PAT's retirement: `docs/ci-push-app.md`.
 - Mutation and fast-ci run on GitHub-hosted runners — free for this public repo, no LLM
   auth anywhere near them.
 - Stranded worktrees (issue #621): a subagent that fixes a PR in

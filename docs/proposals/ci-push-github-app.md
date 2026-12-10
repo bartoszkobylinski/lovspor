@@ -1,6 +1,7 @@
 # Proposal: replace the CI push PAT with a dedicated GitHub App
 
-Status: **proposal, owner decision required.** Nothing here has been created,
+Status: **decided 2026-12-10** (section 11). Implementation and owner steps:
+`docs/ci-push-app.md`. As proposed: nothing here has been created,
 installed or configured. Context: incident #1244 (the PAT expired on
 2026-12-09 and blocked every PR at `codex-tests`), alerting #1250.
 
@@ -179,3 +180,20 @@ that it stays a PAT (with an expiry date, watched by #1250).
 
 Separately, and needing no decision beyond the merge: the C2 fix (no PAT on the
 agent box), PR #1253.
+
+## 11. Owner decision (2026-12-10, #1254)
+
+1. A dedicated GitHub App, named `lovspor-ci-push`.
+2. Its private key may be stored as an Actions secret. **This exception applies
+   only to the CI push identity.** Every Forarbeider credential isolation rule,
+   `forarbeider-fc10-owner-checklist.md:10` included, stays as written.
+3. Contents read and write, Metadata read, nothing else. Installed on `lovspor`
+   only. No ruleset bypass.
+4. The private key and the installation token never reach a self-hosted agent
+   host. On hosted runners the write token is minted directly before the push,
+   not before the tests or the agent's code run.
+5. The key is rotated every 90 days, with alerts that do not depend on the key.
+6. The PAT stays as the rollback path, and is revoked after a successful
+   migration and two weeks of observation.
+7. No change to Forarbeider production gates, publication identities or the M14
+   contracts.
