@@ -69,7 +69,13 @@ from lovspor.forarbeider.span_assessment_models import (
     SpanAssessment,
     SpanAssessmentV2,
 )
-from lovspor.forarbeider.span_authorship import attribution, document_authorship, heading_kind
+from lovspor.forarbeider.span_authorship import (
+    HeadingKind,
+    attribution,
+    document_authorship,
+    heading_kind,
+    own_section,
+)
 from lovspor.forarbeider.span_privacy import screen, screen_gap
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_manifest import build_version_manifest
@@ -284,7 +290,7 @@ def _contexts(
     vurdering", "Bakgrunn", ...) and no reported one ("Arbeidsgruppens
     utredning", a consultation heading). Elsewhere it is withheld.
     """
-    headings: list[tuple[int, str | None, str]] = []
+    headings: list[tuple[int, str | None, HeadingKind]] = []
     intros: dict[int, Span | None] = {}
     previous: Span | Gap | None = None
     for entry in part.entries:
@@ -297,8 +303,7 @@ def _contexts(
             intros[group] = _intro(previous)
         consultation = next((item[1] for item in reversed(headings) if item[1]), None)
         intro = intros.get(group) if group is not None else None
-        kinds = {item[2] for item in headings}
-        own = ministry if "own" in kinds and "reported" not in kinds else None
+        own = ministry if own_section([item[2] for item in headings]) else None
         yield entry, _Context(part, unproved, consultation, intro, own)
         previous = entry
 

@@ -86,6 +86,7 @@ def verdict_of(body: str, edit: tuple[str, str] | None = None) -> tuple[RightsCl
         "Stortinget vedtok ordningen i desember 2099.",
         "Testdepartementet satte ned en arbeidsgruppe med medlemmer fra Testtilsynet.",
         "Testdepartementet tilrår at forslaget fremmes.",
+        "Det foreslås at fristen forlenges.",
         "tilrår:",
         "Stortinget blir bedt om å gjøre vedtak til lov.",
         "Departementet vurderer det som lite sannsynlig at fristen blir for kort.",
@@ -151,6 +152,24 @@ def test_the_verified_ministry_or_a_neutral_description_is_official_authorship(
         "Testforeningen er kritisk til fristen.",
         "Testforeningen tar til orde for en lengre frist.",
         "Det heter: \u201cReglene er uklare og bør endres for å sikre bedre vern for alle.\u201d",
+        # independent re-review of ff50e79d: passives, verbs, nouns, labels
+        "Forslaget støttes av Testtilsynet.",
+        "Dette anbefales av Testforeningen.",
+        "I utredningen foreslås det at fristen forlenges.",
+        "Testtilsynet anser fristen som kort.",
+        "Testforeningen frykter at fristen blir for kort.",
+        "Testforeningen ønsker en lengre frist.",
+        "Testtilsynet kritiserer fristen.",
+        "Testforeningen etterspør en lengre frist.",
+        "Testforeningen innvender at fristen er kort.",
+        "Testforeningen har uttrykt bekymring for fristen.",
+        "Testforeningen er bekymret for fristen.",
+        "Testforeningen kom til at fristen er kort.",
+        "Testforeningene er enige i at fristen er kort.",
+        "Etter Testtilsynets mening bør fristen forlenges.",
+        "Testtilsynets mer utførlige vurdering er at fristen er kort.",
+        "Departementet viser til Testforeningens brev, der det heter at fristen er kort.",
+        "Testtilsynet: reglene er uklare og bør endres.",
     ],
 )
 def test_attribution_away_from_the_verified_ministry_stays_default_rule(sentence: str) -> None:
@@ -192,13 +211,13 @@ def test_a_section_reporting_a_body_keeps_default_rule_until_the_ministry_sectio
 @pytest.mark.parametrize(
     ("heading", "kind"),
     [
-        ("1 Hovedinnholdet i proposisjonen", "own"),
+        ("1 Hovedinnholdet i proposisjonen", "evaluative"),
         ("2 Bakgrunn for lovforslaget", "own"),
         ("3.2 Gjeldende rett", "own"),
-        ("3.5 Departementets vurdering", "own"),
-        ("4 Økonomiske og administrative konsekvenser", "own"),
-        ("10 Merknader til de enkelte bestemmelsene", "own"),
-        ("Tilråding", "own"),
+        ("3.5 Departementets vurdering", "evaluative"),
+        ("4 Økonomiske og administrative konsekvenser", "evaluative"),
+        ("10 Merknader til de enkelte bestemmelsene", "evaluative"),
+        ("Tilråding", "evaluative"),
         ("3.3 Arbeidsgruppens utredning", "reported"),
         ("3.4 Høringsinstansenes syn", "reported"),
         ("2.2 Høringen", "reported"),
@@ -209,11 +228,27 @@ def test_a_section_reporting_a_body_keeps_default_rule_until_the_ministry_sectio
         ("Komiteens merknader", "reported"),
         ("Testtilsynets syn", "reported"),
         ("3 Bufferfond", "topical"),
+        ("Departementets oppsummering av innspillene", "topical"),
+        ("Regjeringens og partenes avtale", "topical"),
+        ("Regjeringens samarbeid med partene", "topical"),
+        ("4.2 Utredningens forslag", "reported"),
         ("3.3.1 Nedbygging av buffer", "topical"),
     ],
 )
 def test_heading_kinds(heading: str, kind: str) -> None:
     assert heading_kind(heading) == kind
+
+
+def test_a_topic_under_an_expository_heading_gives_no_authorship() -> None:
+    found = chapter_two("<h2>2.1 Innspill fra partene</h2><p>Fristen er kort.</p>")
+    assert (found["Fristen er kort."].rights, found["Fristen er kort."].evidence) == DEFAULT
+
+
+def test_a_topic_under_an_evaluative_heading_inherits_it() -> None:
+    edit = ("2 Bakgrunn", "2 Departementets vurdering")
+    found = chapter_two("<h2>2.1 Frister</h2><p>Fristen forlenges med ett år.</p>", edit)
+    item = found["Fristen forlenges med ett år."]
+    assert (item.rights, item.evidence) == AUTHORED
 
 
 def test_a_topical_chapter_without_an_own_heading_gives_no_authorship() -> None:

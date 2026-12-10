@@ -41,7 +41,7 @@ from lovspor.forarbeider.page import stated_ministries
 from lovspor.forarbeider.span_assessment_models import DocumentAuthorship
 
 Kind = Literal["own_authority", "other_ministry", "third_party", "ambiguous"]
-HeadingKind = Literal["own", "reported", "topical"]
+HeadingKind = Literal["evaluative", "own", "reported", "topical"]
 
 _TOKEN = re.compile("[\\wÆØÅæøå][\\wÆØÅæøå'-]*|[.,;:()\u2013\u2014]")
 _PUNCTUATION = frozenset(".,;:()\u2013\u2014")
@@ -53,15 +53,37 @@ _QUOTE = re.compile('«[^»]{40,}»|\u201c[^\u201d]{40,}\u201d|"[^"]{40,}"|\u201
 _REPORTING_NOUN = (
     r"(?:syn|vurdering|vurderinger|oppfatning|forslag|uttalelse|uttalelser|merknad|merknader"
     r"|anførsler|innspill|anbefaling|anbefalinger|kritikk|standpunkt|konklusjon|utredning"
-    r"|rapport)"
+    r"|rapport|mening|brev|innvending|innvendinger|bekymring|bekymringer|synspunkt"
+    r"|synspunkter|kommentar|kommentarer)"
 )
-_GENITIVE = re.compile(rf"\b([\wÆØÅæøå-]+s)\s+(?:\w+\s+)?{_REPORTING_NOUN}\b")
-_OWN_HEADING = re.compile(
-    r"^(?:hovedinnholdet i proposisjonen|proposisjonens hovedinnhold|innledning|bakgrunn"
-    r"|gjeldende rett|departementets |regjeringens |økonomiske og administrative konsekvenser"
-    r"|merknader til |tilråding|ikrafttredelse|overgangs)",
+_GENITIVE = re.compile(rf"\b([\wÆØÅæøå-]+s)\s+(?:[\wÆØÅæøå-]+\s+){{0,3}}{_REPORTING_NOUN}\b")
+#: Headings that are the ministry's own evaluation: they pass "own" on to topical sub-headings.
+_EVALUATIVE_HEADING = re.compile(
+    r"(?:hovedinnholdet i proposisjonen|proposisjonens hovedinnhold"
+    r"|departementets (?:vurdering|vurderinger|forslag|merknader)"
+    r"|regjeringens (?:vurdering|vurderinger|forslag)"
+    r"|økonomiske og administrative konsekvenser(?: av \w+)?"
+    r"|merknader til (?:de enkelte )?(?:bestemmelsene|lovforslaget|endringene)(?: i .+)?"
+    r"|tilråding)",
     re.I,
 )
+#: Headings of the ministry's own exposition: own only as the nearest heading.
+_OWN_HEADING = re.compile(
+    r"(?:innledning|bakgrunn(?:en)?(?: for (?:lovforslaget|forslaget|proposisjonen))?"
+    r"|gjeldende rett|ikrafttredelse(?: og overgangs\w*)?|overgangs\w*)",
+    re.I,
+)
+#: A label opening a span ("Datatilsynet: ..."): whatever follows is that party's.
+_LABEL = re.compile(r"^\s*[A-ZÆØÅ][^:.;]{0,60}:\s+\S")
+#: A passive with an agent ("støttes av X", "ble anbefalt av X") names who holds the view.
+_AGENT = re.compile(r"\b(?:\w+s|(?:ble|blir|er|var|blitt)\s+\w+)\s+av\s+[A-ZÆØÅ]")
+#: Passive forms of the verbs of reporting.
+_PASSIVE_SAYING = re.compile(
+    r"\b(?:foreslås|anbefales|støttes|påpekes|fremheves|framheves|understrekes|vurderes|anses"
+    r"|hevdes|kritiseres|etterlyses|fremholdes|framholdes)\b",
+    re.I,
+)
+_REPORTS = frozenset({"utredningen", "utredningens", "rapporten", "rapportens"})
 _NUMBERING = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?\s+)?")
 _SELF = frozenset({"departementet", "regjeringen", "proposisjonen"})
 _OWN_GENITIVE = frozenset({"departementets", "regjeringens", "proposisjonens"})
@@ -103,7 +125,9 @@ _FORMS = (
     "konkluderer konkluderte konkludert kommenterer kommenterte kommentert skisserer skisserte "
     "skissert hevder hevdet opplyser opplyste opplyst argumenterer argumenterte etterlyser "
     "etterlyste konstaterer konstaterte påstår påsto krever krevde presiserer presiserte "
-    "fremholder fremholdt framholder framholdt"
+    "fremholder fremholdt framholder framholdt anser anså ansett frykter fryktet ønsker "
+    "ønsket kritiserer kritiserte kritisert etterspør etterspurte innvender innvendte "
+    "uttrykker uttrykte uttrykt"
 )
 #: Verbs of reporting a view, by form; the value is a particle that must follow nearby.
 _SAYING: dict[str, str | None] = {
@@ -118,8 +142,11 @@ _SAYING: dict[str, str | None] = {
     **dict.fromkeys(["går", "gikk", "gått"], "imot|inn|fram|frem"),
     **dict.fromkeys(["slutter", "sluttet"], "seg"),
     **dict.fromkeys(["tilrår", "tilrådde"], "at"),
+    **dict.fromkeys(["kommer", "kom", "kommet"], "til at"),
     **dict.fromkeys(
-        ["er", "var", "vært"], "enig|uenig|kritisk|kritiske|positiv|positive|negativ|negative"
+        ["er", "var", "vært"],
+        "enig|enige|uenig|uenige|kritisk|kritiske|positiv|positive|negativ|negative"
+        "|bekymret|bekymra",
     ),
 }
 #: Passive forms that name no speaker: one asked ("blir bedt om"), an intent ("er ment å").
@@ -150,12 +177,33 @@ def document_authorship(
 
 
 def heading_kind(heading: str) -> HeadingKind:
-    """Whether a heading opens the ministry's own section, one reporting others, or neither."""
-    text = _NUMBERING.sub("", heading).strip()
+    """The ministry's own evaluation, its own exposition, a report of others, or a topic.
+
+    Own headings are an exact list: a heading that only starts like one
+    ("Departementets oppsummering av innspillene") is a topic.
+    """
+    text = _NUMBERING.sub("", heading).strip().rstrip(".")
     words = {match.group(0).casefold() for match in _TOKEN.finditer(text)}
-    if re.search(r"høring", text, re.I) or words & _BODIES or _reports_by_genitive(text):
+    if (
+        re.search(r"høring", text, re.I)
+        or words & (_BODIES | _REPORTS)
+        or _reports_by_genitive(text)
+    ):
         return "reported"
-    return "own" if _OWN_HEADING.match(text) else "topical"
+    if _EVALUATIVE_HEADING.fullmatch(text):
+        return "evaluative"
+    return "own" if _OWN_HEADING.fullmatch(text) else "topical"
+
+
+def own_section(kinds: list[HeadingKind]) -> bool:
+    """Whether the open heading chain, outermost first, is the ministry's own section.
+
+    No heading in it reports others, and either the nearest heading is own or
+    evaluative, or an evaluative heading above passes "own" on to the topics under it.
+    """
+    if not kinds or "reported" in kinds:
+        return False
+    return kinds[-1] in {"own", "evaluative"} or "evaluative" in kinds
 
 
 def attribution(text: str, ministry: str) -> tuple[str, ...] | None:
@@ -177,7 +225,18 @@ def _marked(text: str) -> bool:
         or re.search(r"\bifølge\b", text, re.I)
         or _reports_by_genitive(text)
         or _opens_with_body(text)
+        or _LABEL.match(text) is not None
+        or _AGENT.search(text) is not None
+        or _reported_by_name(text)
     )
+
+
+def _reported_by_name(text: str) -> bool:
+    """A span naming a report or reporting body together with any verb of reporting."""
+    words = {match.group(0).casefold() for match in _TOKEN.finditer(text)}
+    if not words & (_BODIES | _REPORTS):
+        return False
+    return bool(_PASSIVE_SAYING.search(text) or words & set(_SAYING))
 
 
 def _opens_with_body(text: str) -> bool:
