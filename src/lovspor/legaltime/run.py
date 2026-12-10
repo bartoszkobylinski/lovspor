@@ -23,7 +23,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-27"  # #1198: known_from never bounds effect (24-26: #1241, #1242)
+    "legaltime-replay-27"  # #1198: known_from never bounds effect (25: #1230, 26: #1197)
 )
 
 

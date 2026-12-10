@@ -8,6 +8,7 @@ two before, and must never read "cannot tell" as "fine".
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import threading
 from collections.abc import Iterator
@@ -256,10 +257,11 @@ class TestWorkflow:
         loaded: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         return loaded
 
-    def test_runs_weekly_and_on_demand(self) -> None:
+    def test_runs_daily_and_on_demand(self) -> None:
+        # #1250: daily, so the 30/14/7/1-day escalation stages cannot be skipped.
         triggers = self._workflow()[True]
         assert set(triggers) == {"schedule", "workflow_dispatch"}
-        assert triggers["schedule"] == [{"cron": "41 6 * * 1"}]
+        assert triggers["schedule"] == [{"cron": "41 6 * * *"}]
 
     def test_holds_read_only_permissions(self) -> None:
         assert self._workflow()["permissions"] == {"contents": "read"}
@@ -284,3 +286,58 @@ class TestWorkflow:
 def test_refuses_a_non_http_api_url(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit, match="must be an http"):
         _run("file:///etc/passwd", monkeypatch)
+
+
+class TestResultForTheAlert:
+    """#1250: the alert step reads this result; it must classify, never leak."""
+
+    @pytest.mark.parametrize(
+        ("answer", "kind"),
+        [
+            (None, "invalid"),
+            (token_expiry.Answer(401, None), "invalid"),
+            (token_expiry.Answer(403, None), "invalid"),
+            (token_expiry.Answer(404, None), "invalid"),
+            (token_expiry.Answer(500, None), "unverifiable"),
+            (token_expiry.Answer(0, None), "unverifiable"),
+            (token_expiry.Answer(200, "soon"), "unverifiable"),
+            (token_expiry.Answer(200, None), "valid"),
+            (token_expiry.Answer(200, "2027-01-01 00:00:00 UTC"), "valid"),
+        ],
+    )
+    def test_classifies_the_answer(self, answer: Any, kind: str) -> None:
+        assert token_expiry.kind_of(answer) == kind
+
+    def test_a_valid_expiring_token_carries_its_utc_instant(self) -> None:
+        answer = token_expiry.Answer(200, "2027-01-01 02:00:00 +0200")
+        verdict = token_expiry.judge(answer, NOW, 14, NAME)
+        assert token_expiry.record(answer, verdict, NAME) == {
+            "secret": NAME,
+            "kind": "valid",
+            "status": 200,
+            "expires": "2027-01-01T00:00:00+00:00",
+            "ok": True,
+            "message": verdict.message,
+        }
+
+    def test_writes_the_result_file_without_the_token(
+        self, api: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _Api.status = 401
+        out = tmp_path / "result.json"
+        monkeypatch.setenv(NAME, "secret-value-xyz")
+        argv = ["--secret-env", NAME, "--repo", "o/r", "--api-url", api, "--json-out", str(out)]
+        assert token_expiry.main(argv) == 1
+        text = out.read_text(encoding="utf-8")
+        assert "secret-value-xyz" not in text
+        assert json.loads(text)["kind"] == "invalid"
+        assert json.loads(text)["status"] == 401
+
+    def test_an_empty_secret_still_writes_an_invalid_result(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv(NAME, "")
+        out = tmp_path / "result.json"
+        argv = ["--secret-env", NAME, "--repo", "o/r", "--json-out", str(out)]
+        assert token_expiry.main(argv) == 1
+        assert json.loads(out.read_text(encoding="utf-8"))["kind"] == "invalid"

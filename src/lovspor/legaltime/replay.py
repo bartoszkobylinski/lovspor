@@ -508,6 +508,21 @@ def _named(op: Operation) -> bool:
     return bool(op.address.section or op.destination)
 
 
+def _untargeted(op: Operation, working: _Working) -> str | None:
+    """Why an unresolved operation no provision of the state can carry is the act's problem.
+
+    An operation naming no target (#858), or naming a provision the state does not hold
+    (#1230), as the dated path already files when its handler fails. An insertion of a new
+    section has no target until it applies, as on the dated path, so it is not one.
+    """
+    if not _named(op):
+        return "target unknown"
+    if op.kind == "insert_section" or _targets(op, working):
+        return None
+    named = op.address.section or op.destination or op.locations
+    return f"target {named} not in the state"
+
+
 def _order_key(event: Event) -> tuple[date, datetime, int]:
     return (event.timing.effective or date.max, event.published_at or datetime.min, event.sequence)
 
@@ -617,8 +632,9 @@ class _Run:
             self.unresolved.append((op.id, reason))
             for target in _targets(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
-            if not _named(op):  # #858, #1198: may be in effect at any D, whatever its known_from
-                self.act_problems.append(f"{op.id}: target unknown, commencement {reason}")
+            untargeted = _untargeted(op, self.working)
+            if untargeted:  # #858, #1230, #1198: may be in effect at any D, whatever its known_from
+                self.act_problems.append(f"{op.id}: {untargeted}, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)
         else:

@@ -191,12 +191,16 @@ jobs:
           } > "$RUNNER_TEMP/unmeasured-escalation.md"
           scripts/ci/pr_sticky_comment.sh mutation "$pr" "$RUNNER_TEMP/unmeasured-escalation.md"
 
+      # The agent box never holds the push token: this lane never pushes (its
+      # work travels to `remediate-verify` as a patch), and a persisted
+      # credential would sit in the workspace's git config while the agent runs.
+      # The run's own read-only token fetches the branch and is not kept.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.run == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
-          token: ${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          persist-credentials: false
 
       - name: Resolve PR number and remediation cycle
         id: cycle
