@@ -1567,6 +1567,20 @@ class TestTheRemediationLaneOnlyHoldsTheAgent:
         )
         assert _OPTION_HELP_GUIDANCE in instructions
 
+    def test_the_agent_box_never_holds_a_push_credential(self) -> None:
+        """The agent lane never pushes, so no write credential belongs on the
+        self-hosted box. Its checkout once carried the push PAT with the default
+        `persist-credentials: true`, which left the token in the workspace's git
+        config while the agent ran."""
+        agent = self._agent()
+        assert "self-hosted" in agent["runs-on"]
+        assert agent["permissions"]["contents"] == "read"
+        assert "LOVSPOR_CI_PUSH_TOKEN" not in yaml.safe_dump(agent)
+        for step in agent["steps"]:
+            if str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False, step.get("name")
+                assert "token" not in step["with"]
+
     def test_the_suite_runs_on_the_hosted_verifier(self) -> None:
         job = _workflow("mutation-remediation.yml")["jobs"]["remediate-verify"]
         suite = _named_step(job["steps"], "Run tests on Codex additions")
