@@ -660,6 +660,31 @@ def test_a_remediation_whose_limits_the_withdrawal_exceeds_denies(gate: Gate) ->
     assert "remediation_limits_exceeded" in reasons_of(evidence, "remediation_authorization")
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"max_files": 0},
+        {"max_files": 17},
+        {"max_bytes": 0},
+        {"max_bytes": 4 * 1024 * 1024 + 1},
+        {"valid_until": SIGNED},
+        {"valid_until": SIGNED + timedelta(days=7, microseconds=1)},
+        {"permits_under": ("owner_stop", "owner_stop")},
+        {"permits_under": ("withheld_halt", "owner_stop")},
+        {"path": "B"},
+    ],
+)
+def test_remediation_authorization_rejects_out_of_contract_bounds(
+    gate: Gate, changes: dict[str, Any]
+) -> None:
+    record, _ = verified_remediation(
+        gate.root, gate.request.remediation, gate.transaction.content.instruction_sha256, NOW
+    )
+
+    with pytest.raises(ValueError):
+        RemediationAuthorization.model_validate(record.model_dump() | changes)
+
+
 def test_a_spent_authorization_denies_and_an_exact_retry_passes(tmp_path: Path) -> None:
     spent, retried = Gate(_private(tmp_path / "spent")), Gate(_private(tmp_path / "retry"))
     content = spent.transaction.content.model_copy(
