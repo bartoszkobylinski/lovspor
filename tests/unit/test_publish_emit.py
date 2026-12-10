@@ -321,8 +321,15 @@ class TestEmitSite:
             "site_schema_version",
             "documents",
             "exclusions",
+            "coverage",
         }
         assert "build_timestamp" not in manifest
+        coverage = manifest["coverage"]
+        assert coverage["schema_version"] == "1"
+        assert coverage["central"]["lover"] == {"current": 4, "removed": 0}
+        assert coverage["central"]["forskrifter"] == {"current": 0, "removed": 0}
+        assert coverage["lokale_forskrifter"] is None
+        assert coverage["history"]["reason"] is None
 
     def test_representation_hash_matches_emitted_html_bytes(
         self,

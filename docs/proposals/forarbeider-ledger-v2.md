@@ -1,6 +1,6 @@
 # Forarbeider: budget ledger schema v2 (M14)
 
-**Status:** owner decision 4 of 2026-12-07 approves the bounded proposal in the architecture's AR5d-3 status ([owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding), ADR-0025). This document fixes the minimum schema, its replay and migration semantics and the contract the witness sees. **Slice 1** (`consume` and `account_withheld`) is merged (#1216). **Slice 2** (succession: `seal`, `genesis`, lineage) is implemented (§4) and in review. Simulation only: production stays denied, and nothing here grants a GO.
+**Status:** owner decision 4 of 2026-12-07 approves the bounded proposal in the architecture's AR5d-3 status ([owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding), ADR-0025). This document fixes the minimum schema, its replay and migration semantics and the contract the witness sees. **Slice 1** (`consume` and `account_withheld`) is merged (#1216). **Slice 2** (succession: `seal`, `genesis`, lineage) is merged (#1226, `fcbc52cf9b8e8eeaefbb76c48ddfd566a8c5aaf8`). M14 is complete. Simulation only: production stays denied, and nothing here grants a GO.
 **State read:** `main` at `f9a5f1f5` (2026-12-08) for slice 1; `a6863c0e` (2026-12-08, after #1216) for slice 2.
 **Tracking:** [#738](https://github.com/bartoszkobylinski/lovspor/issues/738), roadmap [M14](forarbeider-fc10-roadmap.md).
 

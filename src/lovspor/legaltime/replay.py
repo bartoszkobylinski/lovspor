@@ -15,6 +15,7 @@ from typing import Literal
 
 from lxml import etree
 
+from lovspor.legaltime import actwide
 from lovspor.legaltime.baseline import (
     Commencement,
     InForce,
@@ -427,6 +428,9 @@ class _Working:
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"
 
+    def apply_substitute_term_act(self, op: Operation) -> str | None:
+        return actwide.REFUSAL  # #1196 Stage A: no occurrence is located, so never applied
+
 
 def _locations(text: str) -> list[tuple[str, frozenset[int]]]:
     """``§ 14 andre ledd tredje punktum og sjette ledd, § 15`` → [(§14, {2, 6}), (§15, {})]."""
@@ -504,9 +508,19 @@ def _named(op: Operation) -> bool:
     return bool(op.address.section or op.destination)
 
 
-def _known_by(timing: Timing, at: date) -> bool:
-    """Uncertainty counts from the day its evidence was known; from the start if unknown."""
-    return timing.known_from is None or timing.known_from <= at
+def _untargeted(op: Operation, working: _Working) -> str | None:
+    """Why an unresolved operation no provision of the state can carry is the act's problem.
+
+    An operation naming no target (#858), or naming a provision the state does not hold
+    (#1230), as the dated path already files when its handler fails. An insertion of a new
+    section has no target until it applies, as on the dated path, so it is not one.
+    """
+    if not _named(op):
+        return "target unknown"
+    if op.kind == "insert_section" or _targets(op, working):
+        return None
+    named = op.address.section or op.destination or op.locations
+    return f"target {named} not in the state"
 
 
 def _order_key(event: Event) -> tuple[date, datetime, int]:
@@ -599,8 +613,12 @@ class _Run:
             self.take(event, verdict)
 
     def _unattributed(self, event: Event, verdict: str) -> None:
-        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's."""
-        if verdict == "apply" or (verdict == "unresolved" and _known_by(event.timing, self.at)):
+        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's.
+
+        Unresolved timing counts at every D: known_from records when the uncertainty became
+        knowable, never that the operation had no earlier effect (D9, #1198).
+        """
+        if verdict in ("apply", "unresolved"):
             problem = f"{event.operation.id}: unattributed operation, act unknown ({event.member})"
             reason = f"; commencement {event.timing.reason}" if verdict == "unresolved" else ""
             self.act_problems.append(problem + reason)
@@ -614,8 +632,9 @@ class _Run:
             self.unresolved.append((op.id, reason))
             for target in _targets(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
-            if not _named(op) and _known_by(event.timing, self.at):  # #858: may be in effect at D
-                self.act_problems.append(f"{op.id}: target unknown, commencement {reason}")
+            untargeted = _untargeted(op, self.working)
+            if untargeted:  # #858, #1230, #1198: may be in effect at any D, whatever its known_from
+                self.act_problems.append(f"{op.id}: {untargeted}, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)
         else:

@@ -10,9 +10,10 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, default_payload, nested_target, payload_list
+from lovspor.legaltime import actwide, attribution, default_payload, nested_target, payload_list
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
+from lovspor.legaltime.moved import addressed as moved_addressed
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
     ORDINALS,
@@ -28,7 +29,8 @@ OpKind = Literal[
     "replace_section", "insert_section", "replace_ledd", "insert_ledd", "replace_punktum",
     "insert_punktum", "replace_bokstav", "insert_bokstav", "repeal_bokstav", "repeal_section",
     "repeal_ledd", "repeal_punktum", "move_ledd", "renumber", "replace_heading", "substitute_term",
-    "replace_item_punktum", "repeal_item_punktum", "replace_nested_amendment", "unsupported",
+    "substitute_term_act", "replace_item_punktum", "repeal_item_punktum",
+    "replace_nested_amendment", "unsupported",
 ]  # fmt: skip
 
 _SEC = (  # "i" is the preposition, not a letter; ``§ 9 A-1`` carries a spaced chapter letter
@@ -87,6 +89,7 @@ _SUBSTITUTE = re.compile(
     r"(?:\s+og\s+«(?P<old2>[^»]+)»)?\s+(?:endra|endres|endrast)\s+til\s+(?:henholdsvis\s+)?"
     r"«(?P<new>[^»]+)»(?:\s+og\s+«(?P<new2>[^»]+)»)?:$"
 )
+_LIST_HEAD = re.compile(f"{_SUBSTITUTE.pattern}|{actwide.HEAD.pattern}")  # a list's intro
 _SUBSTITUTE_IN = re.compile(
     r"^(?:Ordet|Ordene|Orda|Uttrykket|Uttrykka)\s+«(?P<old>[^»]+)»\s+(?:skal\s+)?(?:endres|endrast|vert\s+endra|blir\s+endra)\s+til\s+"
     r"«(?P<new>[^»]+)»\s+i\s+(?P<locations>§.+?)\.?$"
@@ -258,8 +261,7 @@ def _addressed_act(change_part: tuple[str, ...]) -> str | None:
 
 def _pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
     """``«a» og «b» … henholdsvis «c» og «d»`` is two substitutions, in order."""
-    old, new = match.group("old"), match.group("new")
-    old2, new2 = match.group("old2"), match.group("new2")
+    old, new, old2, new2 = match.group("old", "new", "old2", "new2")
     if old2 is None and new2 is None:
         return ((old, new),)
     if old2 is None or new2 is None:
@@ -270,7 +272,7 @@ def _pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
 def _instruction_like(node: Node) -> bool:
     """Older members carry instructions as ``legalP``; recognise them by grammar."""
     if node.kind == "paragraph":
-        return True
+        return _SUBSTITUTE.match(node.text) is not None or not actwide.HEAD.match(node.text)
     if node.kind != "ledd":
         return False
     text = node.text
@@ -282,10 +284,10 @@ def _unbound_intro(text: str) -> bool:
 
     Any word order counts: a sentence ending in a colon that amends and names an act
     (``I lov … skal følgende endringer gjøres:``) opens a block as surely as the shapes
-    ``_UNBOUND_INTRO`` spells out.
+    ``_UNBOUND_INTRO`` spells out. So does #1196's list of acts, which ends any payload before it.
     """
-    if is_intro(text) or _SUBSTITUTE.match(text):
-        return False
+    if is_intro(text) or _SUBSTITUTE.match(text) or actwide.HEAD.match(text):
+        return not (is_intro(text) or _SUBSTITUTE.match(text))
     names_act = act_refid(text) is not None or _ACT_WORD.search(text) is not None
     instructs = _OPENS_PAYLOAD.search(text) is not None  # ``… slik § 52 a lyder etter endringer
     # ved lov …, skal … lyde:`` cites an earlier amendment, it does not open a block
@@ -387,12 +389,14 @@ class _Reader:
         return node.model_copy(update={"text": binding.head}) if binding.head else None
 
     def _binding(self, text: str, unbound: bool) -> Binding:
-        if _SUBSTITUTE.match(text) or (self.substitution and not unbound):
+        if _LIST_HEAD.match(text) or (self.substitution and not unbound):
             return Binding()  # a substitution intro, or an item of its list
         return attribution.bind(text, self.document.header.changes_to_documents, self.in_list)
 
     def _loose(self, node: Node, seen: bool, part: tuple[str, str], index: int) -> None:
-        if self.substitution is not None and node.kind == "ledd":
+        if actwide.HEAD.match(node.text):  # #1196: refused in every listed act, never a clause
+            self.operations.extend(actwide.read(self.document, node, (part, index), Operation))
+        elif self.substitution is not None and node.kind == "ledd":
             self._substitution_item(part, index, node)
         elif not seen and node.kind == "ledd" and not self.document.provisions:
             self.clauses.append(node.text)
@@ -525,9 +529,7 @@ def _structure_part(sentence: str) -> str | None:
     """``Annen del skal lyde:`` / ``… plasseres i annen del`` → ``del2``; None when unnamed."""
     match = _STRUCTURE.match(sentence)
     word = (match.group("part") or match.group("in")) if match else None
-    if word is None:
-        return None
-    number = ordinal(word) or _PART_WORDS.get(word.lower())
+    number = (ordinal(word) or _PART_WORDS.get(word.lower())) if word is not None else None
     return f"del{number}" if number is not None else None
 
 
@@ -685,9 +687,7 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
         shift = _shift(current.instruction)  # only a renumbering sentence matches
         if shift is None or current.act != previous.act:
             continue
-        converted = _as_insertion(previous, shift)
-        if converted is not None:
-            result[index - 1] = previous = converted
+        result[index - 1] = previous = _as_insertion(previous, shift) or previous
         result[index] = _absorb(current, previous, shift)
     return tuple(result)
 
@@ -695,6 +695,5 @@ def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, .
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
     reading = _Reader(document).run()
-    return reading.model_copy(
-        update={"operations": _with_renumber_insertions(list(reading.operations))}
-    )
+    operations = _with_renumber_insertions(list(reading.operations))
+    return reading.model_copy(update={"operations": moved_addressed(document, operations, _shift)})

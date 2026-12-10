@@ -27,6 +27,7 @@
 
 <h2>The corpus behind it</h2>
 <p>{{ fact("corpus.documents", kind="corpus") }} documents at the last release: Norwegian acts and central regulations currently in force, taken from Lovdata's open data and rendered as Markdown. Browse them here — <a href="/lov/">acts</a> and <a href="/forskrift/">regulations</a>.</p>
+<p>Counts per dataset, update cadence, how far recorded history reaches and what happens to removed acts: <a href="/en/status/#coverage">corpus coverage &amp; freshness</a>.</p>
 <p>The distinction is the source's own: <em>lover</em> are passed by the Storting, <em>sentrale forskrifter</em> are issued under the authority of an act by a ministry or directorate.</p>
 <p>Local regulations are a dataset of their own, <code>lokale-forskrifter</code>: regulations observed on the municipalities' own websites, published on the basis of <span data-literal>åndsverkloven § 14</span> and labelled as observed, not asserted to be in force (<code>asserted: false</code>). The dataset is small and growing. The tools read it only when you ask for it with <code>dataset="lokale-forskrifter"</code>; otherwise they answer from acts and central regulations.</p>
 <p class="muted">Source: Lovdata, licensed under <span data-literal>NLOD 2.0</span>, and every file carries the licence in its own front matter. The corpus is public in <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a>; the engine that builds it is <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a>, under <span data-literal>AGPL-3.0</span>.</p>

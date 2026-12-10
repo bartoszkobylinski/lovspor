@@ -496,3 +496,52 @@ def test_reader_kind_mismatch_names_page_and_leaves_ledger_empty(registry: FactR
 
     assert str(raised.value) == "/en/status/: fact 'hosted.oauth' is hosted, rendered as code"
     assert ledger.entries == ()
+
+
+class TestUnknown:
+    """A corpus or code value the release does not hold renders as unknown (#1237)."""
+
+    def _unknown(self) -> FactSource:
+        return FactSource(
+            id="corpus.coverage.history.first_recorded_at",
+            kind="corpus",
+            artifact=MANIFEST,
+            field="coverage.history.first_recorded_at",
+            unknown="shallow",
+        )
+
+    def test_renders_its_reason_in_every_language_never_a_value(self) -> None:
+        registry = FactRegistry(sources=(self._unknown(),))
+        rendered = {
+            lang: fact_renderer("/status/", lang, registry, FactLedger())(
+                "corpus.coverage.history.first_recorded_at", kind="corpus"
+            )
+            for lang in ("nb", "en", "pl")
+        }
+
+        assert "unknown at this release (shallow)" in rendered["en"]
+        assert "ukjent ved denne utgivelsen (shallow)" in rendered["nb"]
+        assert "nieznane w tym wydaniu (shallow)" in rendered["pl"]
+
+    def test_is_ledgered_with_its_reason_and_no_value(self) -> None:
+        registry = FactRegistry(sources=(self._unknown(),))
+        ledger = FactLedger()
+        reading = fact_reader("/status/", registry, ledger)
+
+        assert reading("corpus.coverage.history.first_recorded_at", kind="corpus") is None
+        assert ledger.entries[0].unknown == "shallow"
+        assert ledger.entries[0].value is None
+
+    def test_a_hosted_fact_is_never_unknown(self) -> None:
+        with pytest.raises(ValidationError, match="never unknown"):
+            FactSource(id="x", kind="hosted", artifact=CAPABILITIES, field="f", unknown="absent")
+
+    def test_unknown_and_a_value_are_exclusive(self) -> None:
+        with pytest.raises(ValidationError, match="exactly one"):
+            FactSource(
+                id="x", kind="corpus", artifact=MANIFEST, field="f", value=0, unknown="absent"
+            )
+
+    def test_a_reason_is_a_token_not_free_text(self) -> None:
+        with pytest.raises(ValidationError):
+            FactSource(id="x", kind="code", artifact="a.txt", field="f", unknown="since 2026")

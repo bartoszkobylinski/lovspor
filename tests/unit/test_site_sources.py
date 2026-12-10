@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from lovspor.site.capabilities import CapabilityDocument
+from lovspor.site.coverage import COVERAGE_FIELDS
 from lovspor.site.facts import FactSource, Unobserved
 from lovspor.site.sources import BuildArtifacts, CorpusManifest, fact_registry
 from lovspor.tool_surface import ToolSurfaceDescriptor
@@ -75,7 +76,15 @@ class TestFactRegistry:
         artifacts = _artifacts()
         manifest_sha256 = hashlib.sha256(artifacts.manifest_bytes).hexdigest()
 
-        assert fact_registry(artifacts).sources == (
+        sources = fact_registry(artifacts).sources
+        coverage = tuple(
+            source
+            for source in sources
+            if source.id.startswith(("corpus.coverage.", "code.schedule."))
+        )
+        # The coverage facts (#1237) have their own exact tests in test_site_coverage.py.
+        assert {source.id for source in coverage} == {field.id for field in COVERAGE_FIELDS}
+        assert tuple(source for source in sources if source not in coverage) == (
             _corpus("corpus.documents", "documents", 5900),
             _corpus("corpus.commit", "corpus_commit", CORPUS_COMMIT),
             _corpus("corpus.commit_time", "corpus_commit_time", CORPUS_COMMIT_TIME),
@@ -142,6 +151,9 @@ class TestFactRegistry:
         document = json.loads(artifacts.capability_bytes)
 
         for source in fact_registry(artifacts).sources:
+            if source.unknown is not None:
+                assert source.value is None, source.id
+                continue
             if source.artifact == MANIFEST:
                 expected = (
                     hashlib.sha256(artifacts.manifest_bytes).hexdigest()

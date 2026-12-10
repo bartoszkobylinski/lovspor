@@ -260,4 +260,4 @@ def test_an_undated_empty_payload_op_is_listed_and_edits_nothing() -> None:
 
 
 def test_the_replay_version_moves_with_the_texts() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-22"
+    assert run.REPLAY_VERSION == "legaltime-replay-27"

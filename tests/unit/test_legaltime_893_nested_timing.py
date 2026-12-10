@@ -241,7 +241,8 @@ def test_an_unresolved_item_is_known_from_the_outer_laws_publication() -> None:
     assert timing.known_from == date(2010, 1, 5)
 
 
-def test_an_unknown_target_in_an_unproven_region_is_no_problem_before_it_was_announced() -> None:
+def test_an_unknown_target_in_an_unproven_region_is_a_problem_before_it_was_announced() -> None:
+    """#1198: the day the region was announced does not prove it had no effect before."""
     region = (
         *REGION,
         _p("3. I lov 4. april 2003 om ukjent skal § 2 lyde:"),
@@ -252,7 +253,7 @@ def test_an_unknown_target_in_an_unproven_region_is_no_problem_before_it_was_ann
     commencement = commencement_for(evidence, events_for(evidence))
     before = replay(evidence.baseline, commencement, events, date(2009, 12, 31))
     after = replay(evidence.baseline, commencement, events, date(2010, 1, 5))
-    assert not any("unattributed" in p for p in before.act_level_problems)
+    assert any("unattributed" in p for p in before.act_level_problems)
     assert any("unattributed" in p for p in after.act_level_problems)
 
 
