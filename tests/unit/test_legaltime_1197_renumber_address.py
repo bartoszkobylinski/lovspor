@@ -305,3 +305,31 @@ def test_moves_in_two_sections_name_no_section_whatever_the_text_before_says() -
     assert stated is not None
     entries = (f"{BV}/§10-17/ledd/4;;{BV}/§10-17/ledd/5", f"{BV}/§10-18/ledd/5;;{BV}/§10-18/ledd/6")
     assert moved._section(entries, BV, stated) is None  # neither of two sections
+
+
+def test_nested_change_articles_keep_their_own_move_parts() -> None:
+    inner_move = f"{BV}/§3-2/ledd/1;;{BV}/§3-2/ledd/2"
+    document = _law(
+        _change(
+            _ledd("Outer before.")
+            + _change(_ledd("Inner with move."), move=inner_move)
+            + _change(_ledd("Inner without move."))
+            + _ledd("Outer after."),
+            move=f"{MOVE}  {inner_move}",
+        )
+    )
+    nodes = {node.text: node for part in document.parts for node in part.nodes}
+    assert nodes["Outer before."].move_part == (MOVE, inner_move)
+    assert nodes["Outer after."].move_part == (MOVE, inner_move)
+    assert nodes["Inner with move."].move_part == (inner_move,)
+    assert nodes["Inner without move."].move_part == ()
+    assert nodes["Outer before."].change == nodes["Outer after."].change
+    assert (
+        len(
+            {
+                nodes[text].change
+                for text in ("Outer before.", "Inner with move.", "Inner without move.")
+            }
+        )
+        == 3
+    )
