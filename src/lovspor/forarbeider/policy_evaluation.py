@@ -25,25 +25,41 @@ would pass everything. It is never an authorization: no verifiable mechanism
 exists for the owner's signature (D6), the approval of automatic publication
 (D11) or the legal assessment (D10), so ``authorization`` is ``pending`` and
 ``eligible`` has the single value ``False``.
+
+Schema 2 (:func:`evaluate_policy_v2`, ``policy-eval/2``, #1257 A2) evaluates a
+:class:`PublicationPolicyV2` against FC5's ``span-assessment/2``, so a rule may
+match ``official_document_authorship``, and the decision echoes the policy's
+``legal_assessment_sha256``. It still authorizes nothing: authorization against
+the signed D10 assessment is M11's. :func:`evaluate_policy` and its bytes are
+unchanged.
 """
 
 from collections import Counter
 from collections.abc import Iterator
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lovspor.forarbeider.corpus_models import _loaded
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.publication_policy import PublicationPolicy, policy_digest
-from lovspor.forarbeider.span_assessment import assess_document, assessment_text
+from lovspor.forarbeider.publication_policy import (
+    PublicationPolicy,
+    PublicationPolicyV2,
+    policy_digest,
+)
+from lovspor.forarbeider.span_assessment import (
+    assess_document,
+    assess_document_v2,
+    assessment_text,
+)
 from lovspor.forarbeider.span_assessment_models import (
     EntryAssessment,
     Evidence,
     PrivacyState,
     RightsClass,
     SpanAssessment,
+    SpanAssessmentV2,
 )
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_manifest import build_version_manifest
@@ -106,12 +122,10 @@ class DocumentDecision(_Frozen):
     eligible: Literal[False] = False
 
 
-class PolicyDecision(_Frozen):
-    """Every decision for one version under one policy, bound to the exact evidence."""
+class _DecisionBase(_Frozen):
+    """The fields both decision schemas share."""
 
-    schema_version: Literal[1] = 1
     record_type: Literal["forarbeider_policy_decision"] = "forarbeider_policy_decision"
-    evaluator_version: Literal["policy-eval/1"] = "policy-eval/1"
     release_state: Literal["private_ingestion"] = "private_ingestion"
     document_id: _Text
     version_id: _Digest
@@ -129,6 +143,36 @@ class PolicyDecision(_Frozen):
     published: Literal[False] = False
 
 
+class PolicyDecision(_DecisionBase):
+    """Every decision for one version under one policy, bound to the exact evidence."""
+
+    schema_version: Literal[1] = 1
+    evaluator_version: Literal["policy-eval/1"] = "policy-eval/1"
+
+
+class PolicyDecisionV2(_DecisionBase):
+    """Schema 2: under a v2 policy and FC5 schema 2; echoes the D10 assessment the policy names."""
+
+    schema_version: Literal[2] = 2
+    evaluator_version: Literal["policy-eval/2"] = "policy-eval/2"
+    legal_assessment_sha256: _Digest | None
+
+
+class _Fields(TypedDict):
+    document_id: str
+    version_id: str
+    assessment_sha256: str
+    source_sha256s: tuple[str, ...]
+    policy_id: str
+    policy_version: int
+    policy_sha256: str
+    source_state: SourceState
+    attachment_discovery: Literal["verified", "unverified"]
+    entries: tuple[EntryDecision, ...]
+    attachments: tuple[AttachmentDecision, ...]
+    document: DocumentDecision
+
+
 class _Finding(NamedTuple):
     decision: Decision
     rule: str
@@ -136,6 +180,7 @@ class _Finding(NamedTuple):
 
 
 _RANK = {"deny": 2, "unresolved": 1, "allow": 0}
+_Policy = PublicationPolicy | PublicationPolicyV2
 
 
 def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> PolicyDecision:
@@ -144,12 +189,29 @@ def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> Poli
     Raises:
         ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6.
     """
+    return PolicyDecision(**_fields(evidence, policy, assess_document(evidence)))
+
+
+def evaluate_policy_v2(evidence: SourceEvidence, policy: PublicationPolicyV2) -> PolicyDecisionV2:
+    """Schema 2: ``policy`` against FC5 schema 2; never an authorization (#1257 A2).
+
+    Raises:
+        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6.
+    """
+    fields = _fields(evidence, policy, assess_document_v2(evidence))
+    return PolicyDecisionV2(**fields, legal_assessment_sha256=policy.legal_assessment_sha256)
+
+
+def _fields(
+    evidence: SourceEvidence,
+    policy: PublicationPolicy | PublicationPolicyV2,
+    assessment: SpanAssessment | SpanAssessmentV2,
+) -> _Fields:
     manifest = build_version_manifest(evidence)
-    assessment = assess_document(evidence)
     applicable = manifest.content.document.document_type in policy.document_types
     entries = tuple(_entry(item, policy, applicable=applicable) for item in assessment.entries)
     attachments = tuple(_attachment(i, policy) for i in manifest.content.attachments.attachments)
-    return PolicyDecision(
+    return _Fields(
         document_id=assessment.document_id,
         version_id=manifest.version_id,
         assessment_sha256=text_digest(assessment_text(assessment)),
@@ -165,7 +227,7 @@ def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> Poli
     )
 
 
-def decision_text(decision: PolicyDecision) -> str:
+def decision_text(decision: PolicyDecision | PolicyDecisionV2) -> str:
     return canonical_text(decision)
 
 
@@ -176,8 +238,21 @@ def parse_decision(raw: bytes) -> PolicyDecision:
         ForarbeiderRefusedError: ``schema_invalid`` for anything else, including
             a record claiming eligibility, authorization or publication.
     """
+    return _parsed(raw, PolicyDecision)
+
+
+def parse_decision_v2(raw: bytes) -> PolicyDecisionV2:
+    """The schema 2 decision record in ``raw``, which must be its canonical bytes.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` for anything else, schema 1 included.
+    """
+    return _parsed(raw, PolicyDecisionV2)
+
+
+def _parsed[D: (PolicyDecision, PolicyDecisionV2)](raw: bytes, model: type[D]) -> D:
     try:
-        decision = PolicyDecision.model_validate(_loaded(raw))
+        decision = model.model_validate(_loaded(raw))
     except (ValidationError, ForarbeiderRefusedError) as error:
         raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "policy decision") from error
     if decision_text(decision).encode() != raw:
@@ -199,10 +274,24 @@ def verify_decision(
     return decision
 
 
+def verify_decision_v2(
+    raw: bytes, evidence: SourceEvidence, policy: PublicationPolicyV2
+) -> PolicyDecisionV2:
+    """The schema 2 record in ``raw``, when ``evidence`` and ``policy`` reproduce it exactly.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` when they do not.
+    """
+    decision = parse_decision_v2(raw)
+    if decision_text(evaluate_policy_v2(evidence, policy)).encode() != raw:
+        raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "decision not reproduced")
+    return decision
+
+
 # --- entries -----------------------------------------------------------------------
 
 
-def _entry(item: EntryAssessment, policy: PublicationPolicy, *, applicable: bool) -> EntryDecision:
+def _entry(item: EntryAssessment, policy: _Policy, *, applicable: bool) -> EntryDecision:
     findings = list(_findings(item, policy, applicable=applicable))
     decision, rule = _decided(findings)
     return EntryDecision(
@@ -222,16 +311,14 @@ def _decided(findings: list[_Finding]) -> tuple[Decision, str]:
     return strongest.decision, strongest.rule
 
 
-def _findings(
-    item: EntryAssessment, policy: PublicationPolicy, *, applicable: bool
-) -> Iterator[_Finding]:
+def _findings(item: EntryAssessment, policy: _Policy, *, applicable: bool) -> Iterator[_Finding]:
     if not applicable:
         yield _Finding("unresolved", "policy_scope", "policy_not_applicable")
     yield from _rights_findings(item, policy)
     yield from _privacy_findings(item)
 
 
-def _rights_findings(item: EntryAssessment, policy: PublicationPolicy) -> Iterator[_Finding]:
+def _rights_findings(item: EntryAssessment, policy: _Policy) -> Iterator[_Finding]:
     """The rights side: gaps, unknown and conflicting evidence, coverage, accepted evidence."""
     if item.entry == "gap":
         yield _Finding("unresolved", "extraction_gap", item.rights_reasons[0])
@@ -245,7 +332,7 @@ def _rights_findings(item: EntryAssessment, policy: PublicationPolicy) -> Iterat
         yield _coverage(item, policy)
 
 
-def _coverage(item: EntryAssessment, policy: PublicationPolicy) -> _Finding:
+def _coverage(item: EntryAssessment, policy: _Policy) -> _Finding:
     rule = next((r for r in policy.rights_rules if r.rights_class is item.rights), None)
     name = f"rights:{item.rights.value}"
     if rule is None:
@@ -276,7 +363,7 @@ _NOT_CAPTURED = {
 }
 
 
-def _attachment(item: VersionAttachment, policy: PublicationPolicy) -> AttachmentDecision:
+def _attachment(item: VersionAttachment, policy: _Policy) -> AttachmentDecision:
     findings = list(_attachment_findings(item, policy))
     decision, rule = _decided(findings)
     return AttachmentDecision(
@@ -289,7 +376,7 @@ def _attachment(item: VersionAttachment, policy: PublicationPolicy) -> Attachmen
     )
 
 
-def _attachment_findings(item: VersionAttachment, policy: PublicationPolicy) -> Iterator[_Finding]:
+def _attachment_findings(item: VersionAttachment, policy: _Policy) -> Iterator[_Finding]:
     rule = f"attachment:{item.kind}"
     if item.state in _NOT_CAPTURED:
         yield _Finding("deny", rule, _NOT_CAPTURED[item.state])
@@ -306,7 +393,7 @@ def _attachment_findings(item: VersionAttachment, policy: PublicationPolicy) -> 
 
 def _document(
     manifest: VersionManifest,
-    assessment: SpanAssessment,
+    assessment: SpanAssessment | SpanAssessmentV2,
     decided: tuple[tuple[EntryDecision, ...], tuple[AttachmentDecision, ...]],
     *,
     applicable: bool,
