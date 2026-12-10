@@ -43,6 +43,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from lovspor.forarbeider import publication_anchors, publication_attempts
+from lovspor.forarbeider.control_plane_anchor import verify
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_execute import Simulation, attempt_id_of
 from lovspor.forarbeider.publication_execution_models import AttemptRecord, AttemptState
@@ -204,6 +205,38 @@ def _record_published(
     _attempt(request, "published", extra, at)
 
 
+def _pending_prepared(request: WithdrawalExecutionRequest) -> bool:
+    """Whether the last attempt record is a ``prepared_to_send`` the witness does not hold yet."""
+    authority = publication_anchors.attempts_authority_of(request)
+    if authority is None:
+        return False
+    tid = request.inputs.transaction.transaction_id
+    found = publication_anchors.workspace_query(
+        request.inputs, request.workspace, "publication_attempts", tid
+    )
+    if verify(found, authority).status != "pending_anchor":
+        return False
+    held = publication_attempts.records(request.workspace, tid)
+    return bool(held) and held[-1].state == "prepared_to_send"
+
+
+def _settled(request: WithdrawalExecutionRequest, environment: Simulation) -> datetime:
+    """AR5b settlement, then a ``prepared_to_send`` the witness never held is closed as unsent.
+
+    The send runs only once the witness holds ``prepared_to_send``
+    (:mod:`~lovspor.forarbeider.withdrawal_execute`, step 5), so a pending one
+    was never sent. Settling anchors it; the ``refused`` record that follows
+    (``recovered_not_sent``) keeps that late anchoring from ever reading as a
+    send (review round 3).
+    """
+    unsent = _pending_prepared(request)
+    _settle_pending(request)
+    at = environment.clock()
+    if unsent:
+        _attempt(request, "refused", {"reasons": ("recovered_not_sent",)}, at)
+    return at
+
+
 def _settle(
     request: WithdrawalExecutionRequest, receipts: list[RecoveryReceipt], fresh: bool, at: datetime
 ) -> WithdrawalRecoveryOutcome:
@@ -249,8 +282,7 @@ def _recover(
     """:func:`recover_withdrawal` under the workspace lock."""
     if request.anchoring is not None:
         publication_anchors.scope_of(request)  # an unidentified workspace is read-only
-    _settle_pending(request)
-    at = environment.clock()
+    at = _settled(request, environment)
     tid = request.inputs.transaction.transaction_id
     records = publication_attempts.records(request.workspace, tid)
     found = history(reader, request.inputs.transaction.content.publication.base_commit)

@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from lovspor.forarbeider import (
+    publication_attempts,
     publication_ledger,
     publication_path_a,
     publication_receipts,
@@ -1094,3 +1095,165 @@ def test_a_spend_without_the_attempt_that_prepared_this_commit_passes_nothing_ov
 
     assert found.classification == "halted_foreign_commit"
     assert found.receipt is not None and found.receipt.commit == oid
+
+
+# --- review round 3: the attempt evidence is the relevant attempt, and it did not fail --------
+
+
+def _forged(sender: Sender, monkeypatch: pytest.MonkeyPatch, pick: int = -1, **change: Any) -> None:
+    """A misleading pending ``published_authorized`` receipt naming a witnessed attempt.
+
+    ``pick`` chooses which ``prepared_to_send`` it names (the last by default);
+    ``change`` alters what the receipt says of it.
+    """
+
+    def claimed(inputs: Any, root: Any, records: list[Any], event_at: Any) -> Verdict:
+        prepared = [r for r in records if r.state == "prepared_to_send"]
+        attempt = prepared[pick].model_copy(update=change) if prepared else None
+        return Verdict("authorized", (), attempt)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(withdrawal_recovery, "authorization", claimed)
+        _pending_receipt(sender, monkeypatch)
+
+
+def _passed_over(sender: Sender, tmp_path: Path) -> bool:
+    found = recover(_release_on(sender, tmp_path), sender.simulation())
+    assert found.classification in ("not_published", "halted_foreign_commit")
+    return found.classification == "not_published"
+
+
+def _refused_attempt(sender: Sender) -> None:
+    github = sender.github
+    github.reported_head, github.head_oid = sender.gate.base, "f" * 40  # main moved under us
+    assert sender.execute().status == "refused"
+    github.reported_head, github.head_oid = None, sender.gate.base
+
+
+def test_a_commit_posted_after_a_refused_attempt_is_not_passed_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 1: spend and ``prepared_to_send`` anchored, then an anchored ``refused``."""
+    _refused_attempt(sender)
+    assert states(sender) == ["prepared_to_send", "refused"]
+    _post(sender, lambda _: None)
+    _forged(sender, monkeypatch)
+
+    assert not _passed_over(sender, tmp_path)
+
+
+def test_an_older_refused_attempt_never_stands_for_the_later_one(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 2: the receipt names the first, refused attempt; a later attempt exists."""
+    _refused_attempt(sender)
+    monkeypatch.setattr(publication_path_a, "send", _dies)
+    with pytest.raises(SimulatedCrash):
+        sender.execute()
+    monkeypatch.undo()
+    assert states(sender) == ["prepared_to_send", "refused", "prepared_to_send"]
+    _post(sender, lambda _: None)
+    _forged(sender, monkeypatch, pick=0)
+
+    assert not _passed_over(sender, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"attempt_id": "0" * 64}, {"recorded_at": NOW - timedelta(hours=1)}],
+    ids=["attempt_id", "attempt_at"],
+)
+def test_a_receipt_contradicting_the_witnessed_attempt_is_not_passed_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    """Case 3: the attempt the receipt names is not the one the witness holds."""
+    sender.github.fault = "crash"
+    with pytest.raises(SimulatedCrash):
+        sender.execute()
+    sender.github.fault = None
+    _forged(sender, monkeypatch, **change)
+
+    assert not _passed_over(sender, tmp_path)
+
+
+def test_a_pending_spend_passes_nothing_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 4a: the remediation entry is written but never anchored; nothing was sent."""
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_ledger, "anchor_pending", _dies)
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+    assert len(sender.remediation_entries()) == 1 and states(sender) == []
+    _post(sender, lambda _: None)
+    _forged(sender, monkeypatch)
+
+    assert not _passed_over(sender, tmp_path)
+
+
+def test_a_pending_prepared_attempt_passes_nothing_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 4b: ``prepared_to_send`` written, never anchored; the send never ran.
+
+    Withdrawal recovery's own settlement (AR5b) anchors it afterwards: that
+    anchoring is not evidence that the attempt was ever sent.
+    """
+    append = publication_attempts.append
+
+    def appended_then_dies(workspace: Path, record: Any) -> None:
+        append(workspace, record)
+        if record.state == "prepared_to_send":
+            raise SimulatedCrash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_attempts, "append", appended_then_dies)
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+    assert states(sender) == ["prepared_to_send"] and sender.github.calls == []
+    _post(sender, lambda _: None)
+    _forged(sender, monkeypatch)
+
+    assert not _passed_over(sender, tmp_path)
+
+
+@pytest.mark.parametrize("fault", ["crash", "lost", None])
+def test_a_genuine_withdrawal_is_still_passed_over(
+    sender: Sender, tmp_path: Path, fault: str | None
+) -> None:
+    """Case 5: crash after the mutation, a lost answer, and a plain published withdrawal."""
+    sender.github.fault = fault
+    if fault == "crash":
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+    else:
+        sender.execute()
+    sender.github.fault = None
+    assert recovered(sender).classification == "published_authorized"
+
+    assert _passed_over(sender, tmp_path)
+
+
+def test_a_crash_before_the_prepared_record_is_anchored_is_closed_once_as_unsent(
+    sender: Sender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    append = publication_attempts.append
+
+    def appended_then_dies(workspace: Path, record: Any) -> None:
+        append(workspace, record)
+        if record.state == "prepared_to_send":
+            raise SimulatedCrash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_attempts, "append", appended_then_dies)
+        with pytest.raises(SimulatedCrash):
+            sender.execute()
+
+    found = recovered(sender)
+
+    assert (found.classification, found.receipt) == ("not_published", None)
+    assert states(sender) == ["prepared_to_send", "refused"]
+    assert sender.records()[-1].reasons == ("recovered_not_sent",)
+    assert sender.github.calls == [] and receipts(sender) == []
+    assert recovered(sender).classification == "not_published"
+    assert states(sender) == ["prepared_to_send", "refused"]  # closed once

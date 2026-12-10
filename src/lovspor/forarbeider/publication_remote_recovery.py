@@ -49,7 +49,7 @@ twice and sends nothing.
 """
 
 from datetime import datetime
-from typing import Any, Literal, NamedTuple
+from typing import Any, Final, Literal, NamedTuple
 
 from lovspor.forarbeider import (
     publication_anchors,
@@ -435,6 +435,9 @@ def recover(request: ExecutionRequest, environment: Environment) -> RecoveryOutc
         return _recover(request, environment, reader)
 
 
+_FAILED: Final = ("refused", "denied")
+
+
 def _unreceipted(
     request: ExecutionRequest, commits: tuple[RemoteCommit, ...]
 ) -> tuple[RemoteCommit, ...]:
@@ -468,28 +471,45 @@ def _unreceipted(
 
 
 def _prepared(request: ExecutionRequest, receipt: RecoveryReceipt, commit: RemoteCommit) -> bool:
-    """The withdrawal's witnessed attempts prepared exactly this commit's manifest on its parent.
+    """The withdrawal's last witnessed attempt prepared this commit, is the receipt's, and stands.
 
-    Review P2-2: the spend binds a transaction; this binds the commit to it. A
-    pending last record is not yet proof.
+    Review P2-2: the spend binds a transaction; this binds the commit to it.
+    Review round 3: only the last ``prepared_to_send`` counts, the receipt
+    must name exactly it (id and time), and no record refuses or denies it
+    (any local one suffices to refuse: it can only fail closed).
     """
-    authority = publication_anchors.attempts_authority_of(request)
-    tid = receipt.transaction_id
-    if authority is None:
+    found = _witnessed_attempts(request, receipt.transaction_id)
+    if found is None:
         return False
+    held, local = found
+    prepared = [r for r in held if r.state == "prepared_to_send"]
+    if not prepared:
+        return False
+    last = prepared[-1]
+    claims = (receipt.release_manifest_sha256, commit.parents, receipt.attempt_id)
+    if claims != (last.release_manifest_sha256, (last.base_commit,), last.attempt_id):
+        return False
+    if receipt.attempt_at != last.recorded_at:
+        return False
+    return not any(r.attempt_id == last.attempt_id and r.state in _FAILED for r in local)
+
+
+def _witnessed_attempts(
+    request: ExecutionRequest, tid: str
+) -> tuple[list[AttemptRecord], list[AttemptRecord]] | None:
+    """The transaction's attempt records the witness holds, and every local one; a pending last
+    record is not yet held. ``None`` when the witness verifies neither."""
+    authority = publication_anchors.attempts_authority_of(request)
+    if authority is None:
+        return None
     found = publication_anchors.workspace_query(
         request.inputs, request.workspace, "publication_attempts", tid
     )
     status = verify(found, authority).status
     if status not in ("verified", "pending_anchor"):
-        return False
-    held = publication_attempts.records(request.workspace, tid)
-    held = held[: len(found.local.digests) - (status == "pending_anchor")]
-    wanted = (receipt.release_manifest_sha256, commit.parents)
-    return any(
-        r.state == "prepared_to_send" and (r.release_manifest_sha256, (r.base_commit,)) == wanted
-        for r in held
-    )
+        return None
+    local = publication_attempts.records(request.workspace, tid)
+    return local[: len(found.local.digests) - (status == "pending_anchor")], local
 
 
 def _spends(request: ExecutionRequest) -> dict[str, str]:
