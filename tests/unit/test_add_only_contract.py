@@ -24,7 +24,7 @@ Gates, with what each pins and what it does not:
 * G2 MCP surface: the 18 tool names and each tool's parameter names. Adding
   a tool or a parameter fails here too, so an addition is reviewed as one.
   Names only: parameter types, required fields, defaults and descriptions are
-  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v9.json``
+  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v10.json``
   (``test_llhb_mcp_surface.py``, compared on the apparatus interpreter only)
   and by the wire output of existing calls (``test_mcp_existing_calls.py``),
   not here.

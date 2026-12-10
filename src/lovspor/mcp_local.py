@@ -146,16 +146,21 @@ class ServedCorpus:
         ``refresh_command`` (a copy-pasteable git command the user can
         run to refresh), and a human-readable ``notice`` summarizing
         the status (covers four cases: clock-skew, schema-stale,
-        age-stale, fresh).
+        age-stale, fresh), and ``scope``: what the corpus holds — the
+        default central corpus, the opt-in local dataset, and what
+        neither contains. An empty result is not evidence that no
+        binding rule exists.
 
         ``dataset`` (optional): ``lokale-forskrifter`` adds ``local``, the
         observed local regulations: ``current_documents``,
         ``removed_documents`` (withdrawn), ``authorities`` (per KLASS code:
         ``authority_id``, ``authority_type``, ``current``, ``removed``),
         ``manifest_generated_at``, ``asserted: false`` and a ``notice``.
-        Omitted, the answer is the central status alone. Coverage is not
-        completeness: a regulation absent here may exist, and artifacts
-        held before promotion are counted on the archive, not in the corpus.
+        Omitted, the answer is the central status alone. Local regulations
+        are observed on the authorities' websites and not asserted to be in
+        force; coverage is not completeness: a regulation absent here may
+        exist, and artifacts held before promotion are counted on the
+        archive, not in the corpus.
 
         The server itself never mutates the corpus or fetches anything —
         the user runs the suggested ``refresh_command`` manually.
