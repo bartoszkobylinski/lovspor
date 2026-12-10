@@ -1072,3 +1072,25 @@ def test_a_genuine_crash_pending_receipt_still_passes_its_withdrawal_over(
 
     assert (found.classification, found.receipt) == ("not_published", None)
     assert chain(sender) == before
+
+
+def test_a_spend_without_the_attempt_that_prepared_this_commit_passes_nothing_over(
+    sender: Sender, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger spend binds a transaction; only its witnessed attempt binds the commit.
+
+    The remediation is spent for the transaction, but no ``prepared_to_send``
+    of it names this commit's manifest on this parent: the pipeline never sent it.
+    """
+    sender.gate.remediate(sender.transaction)
+    oid = _post(sender, lambda _: None)
+    authorized = Verdict("authorized", (), None)
+    with monkeypatch.context() as patch:
+        patch.setattr(withdrawal_recovery, "authorization", lambda *_: authorized)
+        _pending_receipt(sender, monkeypatch)
+    release = _release_on(sender, tmp_path)
+
+    found = recover(release, sender.simulation())
+
+    assert found.classification == "halted_foreign_commit"
+    assert found.receipt is not None and found.receipt.commit == oid

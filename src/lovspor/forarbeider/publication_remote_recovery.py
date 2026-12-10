@@ -58,6 +58,7 @@ from lovspor.forarbeider import (
     publication_receipts,
 )
 from lovspor.forarbeider import release_ledger_succession as succession
+from lovspor.forarbeider.control_plane_anchor import verify
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_anchors import AnchoredRequest
 from lovspor.forarbeider.publication_attestation import (
@@ -446,7 +447,8 @@ def _unreceipted(
     a receipt only in the local store, or any receipt read without a witness,
     passes nothing over. Anchoring (AR5b settles a pending receipt) proves the
     chain, never the classification (review P2-2): the ledger's witnessed
-    remediation spend must account the receipt's transaction and instruction.
+    remediation spend must account the receipt's transaction and instruction,
+    and that transaction's witnessed attempts must have prepared this commit.
     """
     if not any(withdrawal_receipt(r) for r in publication_receipts.receipts(request.workspace)):
         return commits
@@ -461,6 +463,32 @@ def _unreceipted(
         if commit.oid not in receipted
         or not withdrawal_commit_holds(commit, receipted[commit.oid], request.root, principal)
         or not spent_on(commit, receipted[commit.oid], spends)
+        or not _prepared(request, receipted[commit.oid], commit)
+    )
+
+
+def _prepared(request: ExecutionRequest, receipt: RecoveryReceipt, commit: RemoteCommit) -> bool:
+    """The withdrawal's witnessed attempts prepared exactly this commit's manifest on its parent.
+
+    Review P2-2: the spend binds a transaction; this binds the commit to it. A
+    pending last record is not yet proof.
+    """
+    authority = publication_anchors.attempts_authority_of(request)
+    tid = receipt.transaction_id
+    if authority is None:
+        return False
+    found = publication_anchors.workspace_query(
+        request.inputs, request.workspace, "publication_attempts", tid
+    )
+    status = verify(found, authority).status
+    if status not in ("verified", "pending_anchor"):
+        return False
+    held = publication_attempts.records(request.workspace, tid)
+    held = held[: len(found.local.digests) - (status == "pending_anchor")]
+    wanted = (receipt.release_manifest_sha256, commit.parents)
+    return any(
+        r.state == "prepared_to_send" and (r.release_manifest_sha256, (r.base_commit,)) == wanted
+        for r in held
     )
 
 
