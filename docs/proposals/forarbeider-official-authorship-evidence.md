@@ -1,7 +1,7 @@
 # Forarbeider: positive evidence of official authorship for government prose (#1257)
 
 **Status:** PROPOSED design. It authorizes no code, signature, policy, publication or production GO.
-**State read:** `main` at `6c8faf92` (2026-12-10). **Revision 2** (2026-12-10) applies the owner's review of `8f5a407d`: §3.1 condition 5 and the walkthrough (§3.1a), §3.4 scope binding, and §3.6 compatibility.
+**State read:** `main` at `6c8faf92` (2026-12-10). **Revision 2** (2026-12-10) applies the owner's review of `8f5a407d`: §3.1 condition 5 and the walkthrough (§3.1a), §3.4 scope binding, and §3.6 compatibility. **Revision 3** (2026-12-10) applies the owner's review of `8c84050f`: the issuing ministry in condition 5, and the acyclic digest graph (§3.7).
 **Tracking:** [#1257](https://github.com/bartoszkobylinski/lovspor/issues/1257), [#738](https://github.com/bartoszkobylinski/lovspor/issues/738); roadmap M2, M2a and M11 ([FC10 roadmap](forarbeider-fc10-roadmap.md)).
 
 **Owner direction (2026-12-10).** Introduce positive, evidence-bound clearance of official government prose under åndsverkloven § 14 first paragraph. `default_rule` is **never** accepted as evidence. The mechanism must be reusable, bound to the verified source, family, document and version identity, the actual span bytes and an applicable signed legal policy. Silence of the classifiers is not enough on its own. Third-party content, ambiguous provenance, privacy and attachment findings keep precedence. Nothing is hard-coded for a document, and no per-document manual approval is added. There is no parallel authorization framework.
@@ -39,7 +39,13 @@ Document conditions, from facts the page bytes prove:
 Span conditions, which keep provenance conservative:
 4. The span is a heading-free paragraph or list item, outside any quotation and outside any consultation section (FC5's existing context).
 5. Every attribution in the span is resolved, and none points away from the issuing authority. Each clause with a verb of saying (FC5's `_VERB`, in straight or inverted word order: "Departementet foreslår", "… viser departementet til") is classified by its subject:
-   - **the issuing authority's own statement:** the subject is the ministry or the Government (FC5's `_GOVERNMENT`: departementet, regjeringen, `<x>departementet`, proposisjonen), in any case and anywhere in the clause. The clause passes.
+   - **the issuing authority's own statement:** the subject is the **verified issuing ministry** of this document, or one of the self-references that can only mean it or its Government, in any case and anywhere in the clause. The clause passes. Concretely, one of:
+     - the exact name proved by condition 2 (for example "Energidepartementet" when both page sources say so);
+     - the definite singular "departementet";
+     - "regjeringen";
+     - "proposisjonen".
+
+     A generic ministry-name pattern is **not** enough. A clause whose subject is **another** ministry by name ("Finansdepartementet mener" in an Energidepartementet proposition) is attribution to another authority, so the span fails closed. The plural "departementene" is ambiguous and also fails. FC5's `_GOVERNMENT` pattern only *finds* candidate subjects; the comparison with the verified ministry decides.
    - **attribution to a third party:** a named party or public body other than the issuing authority (FC5's `_NAME`, `_PUBLIC`). The span fails.
    - **ambiguous attribution:** a group or quantifier subject ("Høringsinstansene", "Flere", "Mange", "Noen", "Enkelte", "Andre", "Samtlige", "Alle", "Ingen"), a personal pronoun ("han", "hun", "de"), or a subject the rule cannot resolve. The span fails closed.
    
@@ -83,7 +89,7 @@ All three hold.
 | ch5/2–3, ch5/5–7 (Tilråding) | `default_rule` | **pass** | neutral: constitutional formula, no verb of saying |
 | ch5/4 | `default_rule` | **pass** | neutral: "godkjenner og skriver under" is signing, not a verb of saying |
 
-The result is 20 of 20 rule-8 spans pass; 16 spans are decided earlier, by rules 4 and 6.
+The result is 20 of 20 rule-8 spans pass; 16 spans are decided earlier, by rules 4 and 6. Revision 3's issuing-ministry check leaves this unchanged: every own-authority subject here is "departementet", and the document's verified ministry is Energidepartementet. No other ministry is the subject of a verb of saying.
 
 **What the walkthrough corrected.** A first pass, with subject detection limited to capitalised names, failed two spans closed:
 - ch2/2: the lower-case `departementet` inside a clause;
@@ -135,6 +141,18 @@ A `family` scope needs no per-document record, so policy-driven publication of t
 
 The pilot is therefore bounded by its assessment, and corpus publication needs a family-scope assessment, not per-document approvals. A bounded pilot assessment can never stand in for mass-extraction clearance (§ 24): it simply does not cover other documents.
 
+### 3.4a Two bindings, kept apart
+
+- **Assessment evidence binding.** The D10 record points *upstream*, at the evidence it assessed. A `documents` scope names, per `{document_id, version_id}` pair, the FC6 version id and, optionally, the FC5 assessment digest it read. A `family` scope names source, families and `covers` only. The record contains **no** policy digest, no policy-decision digest, no approval digest and no release digest.
+- **Downstream release binding.** Records made *after* the assessment point back at it, by its digest:
+  - the v2 policy (`legal_assessment_sha256`);
+  - the policy decision, which echoes that digest;
+  - the `AutomatedPublicationApproval` (`legal_assessment_reference`);
+  - the authorization gate;
+  - the release manifest's binding.
+
+  None of them is ever written into the assessment.
+
 ### 3.5 What does not change
 
 - `default_rule` is never evidence. `NEVER_CLEARED` and `NOT_EVIDENCE` are unchanged.
@@ -162,6 +180,28 @@ The pilot is therefore bounded by its assessment, and corpus publication needs a
 
 No released or signed real record holds any of these today, so regeneration touches staging only. **A D10 assessment that names the old FC5 digest is stale and must not be signed;** it is re-bound to the regenerated digests first.
 
+### 3.7 Digest dependency graph (acyclic)
+
+Each arrow reads "is hashed into" or "is named by". Every record is built only from records upstream of it, so no digest can depend on itself:
+
+```
+raw page bytes (source_sha256) ─> FC3 extraction (extraction_sha256)
+                                   ├─> span-candidates labels (classification_sha256)
+                                   └─> FC6 version manifest (version_id) <─ labels
+FC3 extraction + raw pages ─> FC5 span assessment (assessment_sha256, binds version_id)
+FC6 version_id, FC5 assessment_sha256 ─> D10 assessment record (scope pairs) ─> D10 digest
+D10 digest ─> FC7 policy v2 (policy_sha256)
+FC6 + FC5 + policy ─> FC7 policy decision (policy_decision_sha256, echoes D10 digest)
+policy_sha256 ─> PolicyApproval (signed) ─> AutomatedPublicationApproval (signed, names D10 digest)
+decision + approvals + D10 record ─> AuthorizationGate ─> release manifest binding ─> publication
+```
+
+Rules that keep it acyclic:
+1. The D10 record names only nodes **upstream** of it: version ids, FC5 assessment digests, source and families. It never names `policy_sha256`, `policy_decision_sha256`, an approval or a release digest. Its model refuses such a field.
+2. A policy names exactly one D10 digest, and the D10 record cannot name the policy. A new policy therefore never invalidates a signed assessment, and a new assessment requires a new policy version.
+3. FC5 and FC6 never read policy, D10 or authorization records. That already holds today (`version_manifest.py`, `span_assessment.py`), and A1 keeps it.
+4. Re-binding after A1/A2 (§3.6) moves only the FC5 digest, which is upstream of D10. D10 is then re-drafted to the new FC5 digest, and everything downstream is rebuilt from it.
+
 ## 4. Slices and dependencies
 
 | Slice | Content | Depends on | Size |
@@ -180,10 +220,20 @@ A1 and A2 can land before M11. After them the Prop. 9 L dry run is expected to s
 - A page whose ministry is stated by one source only gives `default_rule`; conflicting sources refuse as today.
 - A policy v2 rule accepting `official_document_authorship` without `legal_assessment_sha256` is refused by the model, and no rule can accept `default_rule`.
 - FC7 with a matching rule allows the span, but a privacy hit, a third-party marker or an uncaptured attachment in the same document still blocks.
+- The D10 record model refuses any policy, decision, approval or release digest field (§3.7 rule 1).
 - M11: a missing, unsigned, revoked, expired, mismatched or out-of-scope assessment each fails with its own reason. A `documents` scope never clears another document, and a valid family scope clears without any per-document record.
 - Version ids, `extraction_sha256` and `classification_sha256` of existing manifests are unchanged by A1 (pinned on a fixture).
 - Attribution cases, each a fixture:
-  - "Departementet foreslår" and "… viser departementet til" pass;
+  - in a proposition whose verified ministry is Energidepartementet, all of these pass:
+    - "Departementet foreslår";
+    - "… viser departementet til";
+    - "Energidepartementet foreslår";
+    - "Regjeringen har foreslått";
+  - in the same proposition, each of these fails closed:
+    - "Finansdepartementet mener" (another ministry);
+    - "Nærings- og fiskeridepartementet påpeker" (another ministry);
+    - "Departementene mener" (plural, ambiguous);
+  - a proposition whose ministry is stated by only one page source never reaches own-authority attribution (condition 2);
   - "Finans Norge mener", "Konkurransetilsynet påpeker", "Høringsinstansene mener", "Flere støtter", "De mener" and an unresolvable subject each fail;
   - "har ikke vært på høring" passes;
   - "skriver under" is not a verb of saying.
