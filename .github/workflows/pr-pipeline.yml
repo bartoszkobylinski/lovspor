@@ -692,13 +692,15 @@ jobs:
       pushed: ${{ steps.push.outputs.pushed }}
       pushed_sha: ${{ steps.push.outputs.sha }}
     steps:
-      # Head branch (not merge ref), with a token that can push and retrigger CI.
+      # Head branch (not merge ref). #1254: no push credential here. The tests
+      # and the agent's code run with nothing that can write; the write token
+      # is minted directly before the push and lives in that step alone.
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
-          token: ${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          persist-credentials: false
 
       - name: The author lane did not finish
         # Checked after the checkout, because the escalation steps at the end of
@@ -996,10 +998,38 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
 
+      # #1254: the push identity is the `lovspor-ci-push` GitHub App
+      # (docs/ci-push-app.md). Its token is minted here, after the tests and the
+      # agent's code have run, for this repository and `contents: write` only.
+      # The push step revokes it when it ends. Without the App
+      # (LOVSPOR_CI_APP_CLIENT_ID unset) the push falls back to the PAT, which
+      # is the rollback path until the PAT is retired.
+      - name: Mint the push token
+        id: mint
+        if: needs.codex-author.outputs.skip != 'true' && vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          skip-token-revoke: true
+
       - name: Commit and push test additions
         id: push
         if: needs.codex-author.outputs.skip != 'true'
+        env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
         run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          echo "identity=${PUSH_IDENTITY:-}" >> "$GITHUB_OUTPUT"
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked; it lapses within an hour"' EXIT
+          fi
           if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -1029,6 +1059,11 @@ jobs:
           fi
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            echo "Pushed as the lovspor-ci-push App." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Pushed with the LOVSPOR_CI_PUSH_TOKEN fallback (no App configured)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # Issue #160: an unfixable lint in agent output failed the normalize step
       # before the tests ran. The job went red, the PR got nothing, and the
@@ -1085,14 +1120,24 @@ jobs:
           # tests did run. Saying "before the tests ran" sent the reader to the
           # wrong half of the job.
           PUSH_OUTCOME: ${{ steps.push.outcome }}
+          # #1254: a key that cannot mint fails here, after the tests passed.
+          MINT_OUTCOME: ${{ steps.mint.outcome }}
+          PUSH_IDENTITY: ${{ steps.push.outputs.identity }}
         run: |
           gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
           {
-            if [ "${PUSH_OUTCOME:-}" = "failure" ]; then
+            if [ "${MINT_OUTCOME:-}" = "failure" ]; then
+              echo "codex-tests BLOCKED after the tests passed: the lovspor-ci-push App"
+              echo "could not mint a push token. A credential problem, not evidence"
+              echo "about the implementation: see docs/ci-push-app.md (key rotation,"
+              echo "rollback to the PAT)."
+            elif [ "${PUSH_OUTCOME:-}" = "failure" ]; then
               echo "codex-tests BLOCKED after the tests passed: pushing the commit"
               echo "failed. This is a pipeline failure, not evidence about the"
               echo "implementation; the push log in the run says whether GitHub"
               echo "refused it or kept answering with a server error."
+              echo "It pushed as: ${PUSH_IDENTITY:-unknown} (app = lovspor-ci-push, pat ="
+              echo "LOVSPOR_CI_PUSH_TOKEN). A refused credential: docs/ci-push-app.md."
             else
               echo "codex-tests BLOCKED before the tests ran — this is a pipeline"
               echo "failure, not evidence about the implementation."
@@ -1328,13 +1373,11 @@ jobs:
               echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             } > "$RUNNER_TEMP/lane-escalation.md"
           elif [ "${{ steps.classify.outputs.kind }}" = "credential" ]; then
-            # Issue #270: the only lane that authenticates with a stored secret
-            # is `codex-tests` (its checkout carries the push token); every
-            # other lane runs on the per-run GITHUB_TOKEN.
-            case "${{ steps.classify.outputs.job }}" in
-              codex-tests) secret="LOVSPOR_CI_PUSH_TOKEN" ;;
-              *) secret="GITHUB_TOKEN" ;;
-            esac
+            # Issue #270 named the push token here, because `codex-tests` checked
+            # out with it. Since #1254 every checkout runs on the per-run
+            # GITHUB_TOKEN; a refused push credential is reported by the
+            # lane itself, in the step that pushes.
+            secret="GITHUB_TOKEN"
             {
               echo "codex-tests BLOCKED by a REJECTED CREDENTIAL — an operator action, not the diff."
               echo ""
@@ -1344,12 +1387,7 @@ jobs:
               echo "GitHub refused the credential that job authenticates with: \`$secret\`."
               echo "A rerun reproduces this byte for byte, and no change to the code can clear it (#270)."
               echo ""
-              if [ "$secret" = "GITHUB_TOKEN" ]; then
-                echo "\`GITHUB_TOKEN\` is issued per run: check the job's \`permissions:\` block, then re-run:"
-              else
-                echo "Check the token's expiry at https://github.com/settings/tokens, store the renewed one, then re-run:"
-                echo "\`gh secret set $secret --repo ${{ github.repository }}\`"
-              fi
+              echo "\`GITHUB_TOKEN\` is issued per run: check the job's \`permissions:\` block, then re-run:"
               echo "\`gh run rerun ${{ github.run_id }} --failed\`"
               echo ""
               echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

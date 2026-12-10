@@ -501,12 +501,14 @@ jobs:
       # `steps.gate` lives on the agent lane — naming it here would evaluate to
       # empty, skip the checkout, and leave every later step running against an
       # empty workspace. The gate's verdict reaches this lane as a job output.
+      # #1254: no push credential at checkout; the write token is minted
+      # directly before the push, after the suite has run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.remediate.outputs.run == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
-          token: ${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          persist-credentials: false
 
       # No round ran, so the PR head was not checked out: take the helper from
       # the default branch, for the reason `remediate` does — this job holds a
@@ -568,15 +570,39 @@ jobs:
         if: needs.remediate.outputs.run == 'true'
         run: uv run pytest tests/unit/
 
+      # #1254: as on codex-tests, the `lovspor-ci-push` App token is minted
+      # here, after the suite, for this repository and `contents: write`
+      # only, and revoked when the push step ends. Without the App the push
+      # falls back to the PAT (rollback path, docs/ci-push-app.md).
+      - name: Mint the push token
+        id: mint
+        if: needs.remediate.outputs.run == 'true' && vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          skip-token-revoke: true
+
       - name: Commit and push, or report BLOCKED
         if: needs.remediate.outputs.run == 'true'
         env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
           # Data, never interpolated into the script: it quotes the artifact.
           BLOCKED_BY: ${{ needs.remediate.outputs.blocked }}
           # Set only when the agent ran no command (#472): then no survivor
           # was classified, and the no-change wording would claim one was.
           NOT_RUN: ${{ needs.remediate.outputs.not_run }}
         run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked; it lapses within an hour"' EXIT
+          fi
           if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
             gh pr edit "${{ needs.remediate.outputs.pr }}" --add-label "needs-human:mutation"
             {

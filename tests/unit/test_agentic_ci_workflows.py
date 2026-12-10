@@ -974,6 +974,10 @@ class TestEscalationCoversEveryFailure:
             "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
             # #782: a failed push is reported as after the tests passed.
             "PUSH_OUTCOME": "${{ steps.push.outcome }}",
+            # #1254: so is a push token that could not be minted, and a
+            # refused push names the identity it pushed as.
+            "MINT_OUTCOME": "${{ steps.mint.outcome }}",
+            "PUSH_IDENTITY": "${{ steps.push.outputs.identity }}",
         }
         assert "agent-work-${{ github.event.pull_request.head.sha }}" in command
         assert (
@@ -1888,16 +1892,17 @@ class TestARejectedCredentialIsAnOperatorAction:
         assert "$SIGNATURE" in command
 
     def test_the_comment_names_the_secret_the_failed_checkout_used(self) -> None:
-        """The secret is named from the workflow itself: `codex-tests` checks
-        out with the push token, so that is the one the comment tells the
-        operator to renew."""
+        """The secret is named from the workflow itself. Since #1254
+        `codex-tests` checks out with the per-run token and persists nothing, so
+        a refused checkout credential is `GITHUB_TOKEN`; a refused push is
+        reported by the lane's own push step."""
         checkout = _steps("pr-pipeline.yml", "codex-tests")[0]
-        secret = checkout["with"]["token"].removeprefix("${{ secrets.").removesuffix(" }}")
         command = self._report()["run"]
 
-        assert secret == "LOVSPOR_CI_PUSH_TOKEN"
-        assert f'codex-tests) secret="{secret}"' in command
-        assert "gh secret set $secret --repo ${{ github.repository }}" in command
+        assert "token" not in checkout["with"]
+        assert checkout["with"]["persist-credentials"] is False
+        assert 'secret="GITHUB_TOKEN"' in command
+        assert "LOVSPOR_CI_PUSH_TOKEN" not in command
 
     def test_the_credential_still_blocks_on_the_retractable_pipeline_label(self) -> None:
         """Same label as every other lane failure, so `ready` retracts it once

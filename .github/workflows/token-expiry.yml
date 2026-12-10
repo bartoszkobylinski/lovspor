@@ -23,6 +23,9 @@ name: Token Expiry
 # days and closed when the check passes: scripts/ci/credential_alert.py. That
 # step authenticates with this run's GITHUB_TOKEN, never with the token it
 # reports on. Daily, so no escalation stage is skipped.
+#
+# #1254: the `ci-app-key` job does the same for the `lovspor-ci-push` App's
+# private key, under the owner's 90-day rotation policy (docs/ci-push-app.md).
 on:
   schedule:
     - cron: "41 6 * * *" # daily 06:41 UTC
@@ -84,4 +87,78 @@ jobs:
         if: steps.check.outcome == 'failure'
         run: |
           echo "::error::the token check failed; see the step above and the credential issue"
+          exit 1
+
+  # #1254: the `lovspor-ci-push` App's private key (docs/ci-push-app.md). A
+  # key has no expiry of its own; the owner's policy rotates it every 90 days
+  # from LOVSPOR_CI_APP_KEY_ROTATED_AT. The token is minted with no repository
+  # narrowing and metadata read only, so the check can see the whole
+  # installation and fail when the App reaches anything but this repository.
+  # Alerts are filed with this run's GITHUB_TOKEN, independent of the key.
+  ci-app-key:
+    if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mint a read-only installation token
+        id: mint
+        # A key that cannot mint is reported by the check as invalid.
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-metadata: read
+
+      - name: Check the key, its scope and its rotation date
+        id: check
+        continue-on-error: true
+        env:
+          APP_TOKEN: ${{ steps.mint.outputs.token }}
+          KEY_ROTATED_AT: ${{ vars.LOVSPOR_CI_APP_KEY_ROTATED_AT }}
+        run: |
+          if [ -x scripts/ci/app_key_check.py ]; then
+            python3 scripts/ci/app_key_check.py \
+              --name LOVSPOR_CI_APP_PRIVATE_KEY \
+              --repo "${{ github.repository }}" \
+              --token-env APP_TOKEN \
+              --rotated-at-env KEY_ROTATED_AT \
+              --policy-days 90 \
+              --warn-days 14 \
+              --json-out "$RUNNER_TEMP/app-key-check.json"
+          else
+            echo "::error::scripts/ci/app_key_check.py is missing; the key was not checked"
+            exit 1
+          fi
+
+      - name: File, escalate or close the key issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -x scripts/ci/credential_alert.py ]; then
+            python3 scripts/ci/credential_alert.py \
+              --result "$RUNNER_TEMP/app-key-check.json" \
+              --secret LOVSPOR_CI_APP_PRIVATE_KEY \
+              --credential app-key \
+              --repo "${{ github.repository }}" \
+              --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          else
+            echo "::error::scripts/ci/credential_alert.py is missing; no key issue was filed"
+            exit 1
+          fi
+
+      - name: Fail the run when the check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::the App key check failed; see the step above and the key issue"
           exit 1
