@@ -75,6 +75,16 @@ class TestJudge:
         assert not result.ok
         assert result.message.endswith("; rotate it")
 
+    @pytest.mark.parametrize(
+        ("seconds_before_due", "ok"), [(14 * 86400, False), (14 * 86400 + 1, True)]
+    )
+    def test_warning_window_boundary(self, seconds_before_due: int, ok: bool) -> None:
+        due = datetime(2027, 3, 10, tzinfo=UTC)
+        result = check.judge(
+            _ok(), "2026-12-10", due - timedelta(seconds=seconds_before_due), _args()
+        )
+        assert (result.kind, result.ok, result.expires) == ("valid", ok, due.isoformat())
+
     def test_an_overdue_key_is_still_reported_as_due_not_as_rejected(self) -> None:
         rotated = (NOW - timedelta(days=120)).date().isoformat()
         result = check.judge(_ok(), rotated, NOW, _args())
@@ -184,6 +194,23 @@ class TestAgainstALiveServer:
         assert _run(api, monkeypatch, out) == 1
         assert len(_Api.seen) == 2
         assert json.loads(out.read_text(encoding="utf-8"))["kind"] == "invalid"
+
+    def test_a_failed_later_page_is_not_treated_as_complete(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[int] = []
+
+        def page(api_url: str, token: str, number: int) -> tuple[Any, list[str]]:
+            calls.append(number)
+            if number == 1:
+                return check.Answer(200), [REPO] * 100
+            return check.Answer(500), []
+
+        monkeypatch.setattr(check, "_page", page)
+        answer = check.ask("https://api.github.com", FAKE_TOKEN)
+        result = check.judge(answer, "2026-12-10", NOW, _args())
+        assert calls == [1, 2]
+        assert (result.kind, result.ok) == ("unverifiable", False)
 
     def test_a_refused_token_fails_and_never_prints_it(
         self,
