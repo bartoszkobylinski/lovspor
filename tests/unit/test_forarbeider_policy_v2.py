@@ -238,3 +238,43 @@ def test_each_decision_schema_refuses_the_other() -> None:
         with pytest.raises(ForarbeiderRefusedError) as raised:
             check()
         assert raised.value.reason is RefusalReason.SCHEMA_INVALID
+
+
+@pytest.mark.parametrize("record", ["policy", "decision"])
+@pytest.mark.parametrize("variant", ["crlf", "missing_newline", "invalid_utf8"])
+def test_v2_parsers_refuse_noncanonical_bytes(record: str, variant: str) -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    raw = (
+        policy_text(policy_v2())
+        if record == "policy"
+        else decision_text(evaluate_policy_v2(source, policy_v2()))
+    ).encode()
+    variants = {
+        "crlf": raw.replace(b"\n", b"\r\n"),
+        "missing_newline": raw.rstrip(b"\n"),
+        "invalid_utf8": b"\xff" + raw,
+    }
+    parser = parse_policy_v2 if record == "policy" else parse_decision_v2
+    with pytest.raises(ForarbeiderRefusedError) as raised:
+        parser(variants[variant])
+    assert raised.value.reason is RefusalReason.SCHEMA_INVALID
+
+
+def test_v2_decision_does_not_verify_against_changed_source() -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    raw = decision_text(evaluate_policy_v2(source, policy_v2())).encode()
+    changed = evidence([*pages(1, 3, 4), with_body(2, "<p>Endret.</p>")])
+    with pytest.raises(ForarbeiderRefusedError) as raised:
+        verify_decision_v2(raw, changed, policy_v2())
+    assert raised.value.reason is RefusalReason.SCHEMA_INVALID
+
+
+@pytest.mark.parametrize("field", ["eligible", "published"])
+def test_v2_decision_refuses_a_claim_of_publication_or_eligibility(field: str) -> None:
+    source = evidence(pages(1, 2, 3, 4))
+    raw = decision_text(evaluate_policy_v2(source, policy_v2())).encode()
+    forged = raw.replace(f'"{field}": false'.encode(), f'"{field}": true'.encode())
+    assert forged != raw
+    with pytest.raises(ForarbeiderRefusedError) as raised:
+        parse_decision_v2(forged)
+    assert raised.value.reason is RefusalReason.SCHEMA_INVALID
