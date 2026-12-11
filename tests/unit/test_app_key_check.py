@@ -270,3 +270,30 @@ def test_unexpected_api_response_is_unverifiable(
     answer = check.ask("https://api.github.com", FAKE_TOKEN)
     result = check.judge(answer, "2026-12-10", NOW, _args())
     assert (result.kind, result.ok) == ("unverifiable", False)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"", b"not json", b"\xff", b"{}", b'{"repositories": {}}', b'{"repositories": [{}]}'],
+)
+def test_malformed_later_page_cannot_validate_partial_scope(
+    payload: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An accepted but unreadable page cannot establish the installation scope."""
+    pages = iter([json.dumps({"repositories": [{"full_name": REPO}] * 100}).encode(), payload])
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return next(pages)
+
+    monkeypatch.setattr(check.urllib.request, "urlopen", lambda *args, **kwargs: Response())
+    answer = check.ask("https://api.github.com", FAKE_TOKEN)
+    result = check.judge(answer, "2026-12-10", NOW, _args())
+    assert (result.kind, result.ok) == ("unverifiable", False)
+    assert "not a repository list" in result.message
