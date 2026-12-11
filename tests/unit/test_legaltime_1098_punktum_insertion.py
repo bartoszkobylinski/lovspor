@@ -21,10 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from lovspor.legaltime import replay, run
+from lovspor.legaltime import renumbering, replay, run
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.document import Document, parse_document
-from lovspor.legaltime.instructions import Operation, interpret
+from lovspor.legaltime.instructions import Operation, _shift, interpret
 from lovspor.legaltime.replay import Event, ProvisionState, ReplayState
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "legaltime"
@@ -62,23 +62,24 @@ def _amending(*parts: str) -> Document:
     return parse_document(body.encode(), "lti/2021/x.xml")
 
 
-def _baseline() -> Document:
-    """The blanket fixture, with a third punktum in § 1 første ledd."""
+def _baseline(third: bool = True) -> Document:
+    """The blanket fixture, with a third punktum in § 1 første ledd unless ``third`` is off."""
     enacting = (FIXTURES / "enacting.xml").read_bytes()
-    three = enacting.replace(SECOND.encode(), f"{SECOND} {THIRD}".encode(), 1)
-    return parse_document(three, "lti/x/enacting.xml")
+    if third:
+        enacting = enacting.replace(SECOND.encode(), f"{SECOND} {THIRD}".encode(), 1)
+    return parse_document(enacting, "lti/x/enacting.xml")
 
 
 def _ops(*parts: str) -> tuple[Operation, ...]:
     return interpret(_amending(*parts)).operations
 
 
-def _state(*parts: str) -> ReplayState:
+def _state(*parts: str, third: bool = True) -> ReplayState:
     events = [
         Event(sequence=i, law=LAW, member="m", operation=op, timing=DATED, published_at=None)
         for i, op in enumerate(_ops(*parts))
     ]
-    return replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
+    return replay.replay(_baseline(third), ENACTED, events, date(2023, 1, 1))
 
 
 def _section_one(state: ReplayState) -> ProvisionState:
@@ -114,18 +115,51 @@ def test_the_new_second_punktum_goes_in_and_the_old_ones_move_up_nothing_lost() 
 @pytest.mark.parametrize(
     "renumber",
     [
-        "Nåværende annet punktum blir nytt tredje punktum.",
-        "Gjeldende annet punktum blir tredje punktum.",
         "Nåværende annet til tredje punktum blir tredje til nytt fjerde punktum.",
         "§ 1 nåværende annet og tredje punktum blir tredje og nytt fjerde punktum.",
     ],
-    ids=["one-punktum", "gjeldende", "til-range", "section-named"],
+    ids=["til-range", "section-named"],
 )
 def test_other_wordings_of_the_same_shift_insert_too(renumber: str) -> None:
     ops = _ops(_bvl(renumber))
     assert [op.kind for op in ops] == ["insert_punktum", "renumber"]
     assert ops[1].absorbed_by == ops[0].id
     assert _section_one(_state(_bvl(renumber))).ledd[0].text == f"{FIRST} {NEW} {SECOND} {THIRD}"
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        "Nåværende annet punktum blir nytt tredje punktum.",
+        "Gjeldende annet punktum blir tredje punktum.",
+    ],
+    ids=["one-punktum", "gjeldende"],
+)
+def test_a_renumbering_naming_every_later_punktum_inserts(renumber: str) -> None:
+    state = _state(_bvl(renumber), third=False)
+    assert _section_one(state).ledd[0].text == f"{FIRST} {NEW} {SECOND}"
+    assert _section_one(state).status == "replayed" and state.unresolved == ()
+
+
+UNNAMED = "the renumbering names punktum 2 to 2, the ledd has 3: not provably an insertion"
+
+
+def test_an_old_punktum_the_renumbering_does_not_name_refuses_the_insertion() -> None:
+    """``Nåværende annet punktum blir nytt tredje punktum`` on three punktum: the old third is
+    not said to move, so the source does not prove the insertion; nothing is rewritten."""
+    renumber = "Nåværende annet punktum blir nytt tredje punktum."
+    ops = _ops(_bvl(renumber))
+    assert ops[0].kind == "insert_punktum"
+    state = _state(_bvl(renumber))
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+    assert f"{ops[0].id}: {UNNAMED}" in _section_one(state).problems
+    assert (ops[0].id, UNNAMED) in state.unresolved
+
+
+def test_a_renumbering_naming_a_punktum_the_ledd_lacks_refuses_the_insertion() -> None:
+    state = _state(_bvl(), third=False)
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND}"
+    assert _section_one(state).status == "unresolved"
 
 
 def test_a_payload_of_two_sentences_is_refused_and_the_text_kept() -> None:
@@ -231,4 +265,140 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-28"
+    assert run.REPLAY_VERSION == "legaltime-replay-29"
+
+
+# 4. #1279: a renumbering sentence the grammar cannot read fails closed --------------------
+#
+# The replacement stays a replacement only when the unread sentence provably leaves the
+# replaced punktum where it is: another section, another ledd, or only later punktum named.
+
+UNREAD = "a renumbering the replay cannot read follows: the replaced punktum may move"
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        # lov/2004-12-17-94 I:6.0 (§ 224): plural "nye"
+        "Nåværende annet og tredje punktum blir nye tredje og fjerde punktum.",
+        # lov/2009-06-19-39 I:34.0: "Någjeldende"
+        "Någjeldende annet punktum blir nytt tredje punktum.",
+        # lov/2010-02-19-5 (§ 14): section and ledd before "nåværende"
+        "§ 1 første ledd nåværende annet punktum blir nytt tredje punktum.",
+        # lov/1990-06-29-50 (§ 4-2): section and ledd after "Nåværende"
+        "Nåværende § 1 første ledd annet punktum blir nytt tredje punktum.",
+        # forskrift/2021-03-24-1028 I:77.0: a comma list
+        "Nåværende annet, tredje og fjerde punktum blir tredje, fjerde og femte punktum.",
+        # forskrift/2025-06-19-2009 I:33.0: moved into another ledd
+        "Nåværende annet og tredje punktum blir annet ledd.",
+    ],
+    ids=["nye", "naagjeldende", "section-ledd-first", "section-ledd-after", "comma", "to-ledd"],
+)
+def test_an_unread_renumbering_of_the_replaced_punktum_refuses_it(renumber: str) -> None:
+    ops = _ops(_bvl(renumber))
+    assert ops[0].kind == "replace_punktum" and ops[0].refusal == UNREAD
+    state = _state(_bvl(renumber))
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+    assert f"{ops[0].id}: {UNREAD}" in _section_one(state).problems
+    assert ops[0].id not in state.applied
+
+
+def test_an_unread_renumbering_whose_numbers_cannot_be_read_refuses_too() -> None:
+    ops = _ops(_bvl("Nåværende punktum blir nytt tredje punktum."))
+    assert ops[0].refusal == UNREAD
+
+
+def test_an_unread_renumbering_after_a_replaced_last_punktum_refuses_it() -> None:
+    replace = "§ 1 første ledd siste punktum skal lyde:"
+    ops = _ops(_bvl("Nåværende fjerde og femte punktum blir nye femte og sjette punktum.", replace))
+    assert ops[0].refusal == UNREAD
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        # lov/2026-06-12-24 I:3.0: only a later punktum moves (into another ledd)
+        "Nåværende første ledd tredje punktum blir annet ledd nytt tredje punktum.",
+        # lov/1999-03-26-14 (§ 8-1 replaced, § 16-10 renumbered): another section
+        "§ 2 nåværende første ledd annet punktum blir nytt tredje punktum.",
+        # another ledd of the same section
+        "§ 1 annet ledd nåværende annet punktum blir nytt tredje punktum.",
+        # an earlier punktum only
+        "Nåværende første punktum blir nye første og annet punktum.",
+    ],
+    ids=["later-punktum", "other-section", "other-ledd", "earlier-punktum"],
+)
+def test_an_unread_renumbering_that_leaves_the_replaced_punktum_keeps_the_replacement(
+    renumber: str,
+) -> None:
+    ops = _ops(_bvl(renumber))
+    assert ops[0].kind == "replace_punktum" and ops[0].refusal is None
+    assert _section_one(_state(_bvl(renumber))).ledd[0].text == f"{FIRST} {NEW} {THIRD}"
+
+
+def test_a_repeal_after_a_replacement_is_not_an_unread_renumbering() -> None:
+    ops = _ops(_bvl("§ 1 første ledd tredje punktum blir oppheva."))
+    assert ops[0].refusal is None
+
+
+OTHER_INTRO = "I lov 1. januar 2020 nr. 1 om annet gjøres følgende endring:"
+
+
+@pytest.mark.parametrize(
+    "renumber", [BVL, "Nåværende annet og tredje punktum blir nye tredje og fjerde punktum."]
+)
+def test_a_renumbering_of_another_act_leaves_the_replacement_alone(renumber: str) -> None:
+    body = _instruction(OTHER_INTRO) + _instruction(renumber)
+    other = f'<section class="section"><h2>II</h2>{body}</section>'
+    parts = (_part("I", _instruction(REPLACE), _text(NEW)), other)
+    ops = _ops(*parts)
+    assert ops[0].act != ops[1].act
+    assert ops[0].kind == "replace_punktum" and ops[0].refusal is None
+    assert ops[1].absorbed_by is None
+    assert _section_one(_state(*parts)).ledd[0].text == f"{FIRST} {NEW} {THIRD}"
+
+
+@pytest.mark.parametrize(
+    ("replace", "renumber"),
+    [
+        # a punktum replaced without a ledd: a named ledd cannot place it elsewhere
+        ("§ 1 annet punktum skal lyde:",
+         "§ 1 annet ledd nåværende annet punktum blir nye tredje punktum."),
+        # a span names every punktum in it
+        (REPLACE, "Nåværende første til tredje punktum blir nye annet til fjerde punktum."),
+        # the end of a replaced range moves
+        ("§ 1 første ledd annet og tredje punktum skal lyde:",
+         "Nåværende tredje punktum blir nye fjerde punktum."),
+    ],
+    ids=["no-ledd-replaced", "span", "range-end"],
+)  # fmt: skip
+def test_an_unread_renumbering_that_may_reach_the_replaced_punktum_refuses_it(
+    replace: str, renumber: str
+) -> None:
+    assert _ops(_bvl(renumber, replace))[0].refusal == UNREAD
+
+
+@pytest.mark.parametrize(
+    ("replace", "renumber"),
+    [
+        # a ledd replacement is not a punktum replacement
+        ("§ 1 første ledd skal lyde:", "Nåværende annet punktum blir nye tredje punktum."),
+        # only ledd on the old side: no punktum renumbered
+        (REPLACE, "Nåværende første ledd blir nye annet ledd."),
+        # "blir" without a unit after it is no renumbering
+        (REPLACE, "Nåværende annet punktum blir stående."),
+    ],
+    ids=["ledd-replaced", "ledd-renumbered", "no-unit-after"],
+)
+def test_an_unread_sentence_that_is_no_punktum_renumbering_refuses_nothing(
+    replace: str, renumber: str
+) -> None:
+    assert _ops(_bvl(renumber, replace))[0].refusal is None
+
+
+def test_only_a_renumbering_or_unsupported_sentence_can_refuse_the_replacement() -> None:
+    replace, sentence = _ops(_bvl("Nåværende annet punktum blir nye tredje punktum."))
+    assert sentence.kind in ("renumber", "unsupported")
+    other = sentence.model_copy(update={"kind": "repeal_punktum"})
+    plain = replace.model_copy(update={"refusal": None})
+    assert renumbering.with_insertions([plain, other], _shift)[0].refusal is None

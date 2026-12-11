@@ -5,7 +5,10 @@ before it (an insertion or a repeal that shifts the numbers) or turns that opera
 insertion (``§ N annet ledd skal lyde`` followed by it). A renumbering the operation before it
 implies is *absorbed*: it carries that operation's id and moves no text of its own. Anything
 else is left as read, and the replay refuses it. A punktum replacement whose punktum the
-renumbering moves is an insertion when the text proves it, and refused otherwise (#1098).
+renumbering moves is an insertion when the text proves it, and refused otherwise (#1098). A
+renumbering of punktum the grammar cannot read refuses the replacement before it unless it
+provably leaves the replaced punktum where it is (#1279): an unread sentence never proves an
+insertion, and never lets a replacement overwrite a punktum it may move.
 
 The grammar of the sentence itself (``Shift``, ``_shift``) stays in ``instructions``, which
 passes it in, as for ``moved``.
@@ -13,13 +16,24 @@ passes it in, as for ``moved``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from lovspor.legaltime.text import ORDINAL_ALT, ORDINALS, section_key
+
 if TYPE_CHECKING:
-    from lovspor.legaltime.instructions import Operation, Shift
+    from lovspor.legaltime.instructions import Address, Operation, Shift
 
 REFUSED = "a later renumbering moves the replaced punktum: not provably an insertion"  # #1098
+REFUSED_UNREAD = (  # #1279
+    "a renumbering the replay cannot read follows: the replaced punktum may move"
+)
+_UNIT = re.compile(r"\b(?:punktum|ledd)\b", re.I)
+_JOIN = r"(?:\s*,\s*|\s+og\s+|\s+til\s+)?(?:nytt\s+|nye\s+|ny\s+)?"
+_NUMBERED = re.compile(  # ``annet, tredje og fjerde punktum``, ``første ledd``, ``til``
+    rf"(?P<list>(?:\b(?:{ORDINAL_ALT})\b{_JOIN})+)\s*(?P<unit>ledd|punktum)\b", re.I
+)
 
 
 def with_insertions(
@@ -29,12 +43,61 @@ def with_insertions(
     result = list(operations)
     for index in range(1, len(result)):
         current, previous = result[index], result[index - 1]
+        if current.act != previous.act:
+            continue
         stated = shift(current.instruction)  # only a renumbering sentence matches
-        if stated is None or current.act != previous.act:
+        if stated is None:
+            result[index - 1] = _unread_after(previous, current)
             continue
         result[index - 1] = previous = _read_before(previous, current, stated)
         result[index] = _absorb(current, previous, stated)
     return tuple(result)
+
+
+def _unread_after(previous: Operation, current: Operation) -> Operation:
+    """#1279: a punktum renumbering the grammar cannot read may move the replaced punktum.
+
+    The replacement stands only when the sentence provably leaves that punktum alone: it
+    names another section or ledd, or numbers only punktum outside the replaced ones.
+    """
+    if previous.kind != "replace_punktum" or current.kind not in ("renumber", "unsupported"):
+        return previous
+    old, joined, new = current.instruction.partition(" blir ")
+    if not joined or "punktum" not in old.lower() or _UNIT.search(new) is None:
+        return previous  # not a renumbering of punktum (a repeal says "blir oppheva")
+    numbers = _old_numbers(old)
+    if not _same_place(previous.address, section_key(old), numbers.get("ledd", set())):
+        return previous
+    if _may_move(previous.address, numbers.get("punktum", set())):
+        return previous.model_copy(update={"refusal": REFUSED_UNREAD})
+    return previous
+
+
+def _same_place(address: Address, section: str | None, ledd: set[int]) -> bool:
+    """No section or ledd named on the old side contradicts the replaced punktum's place."""
+    if section not in (None, address.section):
+        return False
+    return not ledd or address.ledd is None or address.ledd in ledd
+
+
+def _old_numbers(old: str) -> dict[str, set[int]]:
+    """The ledd and punktum numbers an unread renumbering names before ``blir``."""
+    numbers: dict[str, set[int]] = {}
+    for match in _NUMBERED.finditer(old):
+        words = [w.lower() for w in re.findall(ORDINAL_ALT, match.group("list"), re.I)]
+        values = [ORDINALS[w] for w in words]
+        if re.search(r"\btil\b", match.group("list"), re.I):  # a span names all between
+            values = list(range(min(values), max(values) + 1))
+        numbers.setdefault(match.group("unit").lower(), set()).update(values)
+    return numbers
+
+
+def _may_move(address: Address, named: set[int]) -> bool:
+    """The replaced punktum is among the named ones, or cannot be told apart from them."""
+    if address.punktum is None or address.last_punktum or not named:
+        return True
+    end = address.punktum_end or address.punktum
+    return any(address.punktum <= number <= end for number in named)
 
 
 def _read_before(previous: Operation, current: Operation, shift: Shift) -> Operation:
@@ -70,7 +133,8 @@ def _punktum_insertion(previous: Operation, current: Operation, shift: Shift) ->
     single = start is not None and end in (None, start) and not previous.address.last_punktum
     same_part = current.part == previous.part
     if single and same_part and start is not None and _up_one_from(shift, start):
-        return previous.model_copy(update={"kind": "insert_punktum"})
+        span = (start, shift.pairs[-1][0])  # the replay checks it against the ledd it finds
+        return previous.model_copy(update={"kind": "insert_punktum", "renumbered": span})
     return previous.model_copy(update={"refusal": REFUSED})
 
 
@@ -127,3 +191,11 @@ def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
     ledd = previous.address.ledd if shift.unit == "punktum" else None
     address = type(previous.address)(section=previous.address.section, ledd=ledd)
     return current.model_copy(update={"address": address, "absorbed_by": previous.id})
+
+
+def unnamed(span: tuple[int, int], count: int) -> str:
+    """#1098: an insertion read from a renumbering moves every later punktum, and the
+    renumbering must name each of them; otherwise the source does not prove it."""
+    first, last = span
+    named = f"the renumbering names punktum {first} to {last}, the ledd has {count}"
+    return f"{named}: not provably an insertion"

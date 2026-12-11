@@ -167,6 +167,7 @@ class Operation(Frozen):
     host_section: str | None = None
     absorbed_by: str | None = None  # renumber only: the operation whose effect this sentence states
     refusal: str | None = None  # #1098: why a later sentence forbids applying it as read
+    renumbered: tuple[int, int] | None = None  # #1098: the old punktum span proving an insertion
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
 
 
