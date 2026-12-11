@@ -641,6 +641,7 @@ def render_comment(verdict: Verdict, run_url: str) -> str:
             lines.append("")
             lines.append("Pre-existing tests broken by this head — a regression, never advisory:")
             lines.extend(f"- `{t.node}`" for t in verdict.foreign)
+            lines.extend(_flake_hint())
         if verdict.blocking:
             lines.append("")
             lines.append(f"{BLOCKED_PHRASE}:")
@@ -670,6 +671,16 @@ def render_comment(verdict: Verdict, run_url: str) -> str:
     lines.append("")
     lines.append(f"Run: {run_url}")
     return "\n".join(lines) + "\n"
+
+
+def _flake_hint() -> list[str]:
+    """How to retest a suspected flake: the verdict job alone re-reads the shards' junit."""
+    return [
+        "",
+        "Suspect a known flake? Re-run the shard job that ran the test "
+        "(`gh run rerun --job <shard job id>`, which also re-runs this verdict). "
+        "Re-running only this job reads the same shard junit again and tests nothing (#1292).",
+    ]
 
 
 def _induced_lines(verdict: Verdict) -> list[str]:
