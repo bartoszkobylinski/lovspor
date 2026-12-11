@@ -242,3 +242,18 @@ def test_a_round_without_foreign_failures_gives_no_rerun_hint(tmp_path: Path) ->
     (tmp_path / "tests" / "test_stray.py").write_text("def test_new(): ...\n", encoding="utf-8")
     comment = cc.render_comment(_classify(tmp_path, [mine], None, added={mine}), "https://run")
     assert "gh run rerun --job" not in comment
+
+
+def test_mixed_blockers_explain_how_to_retest_a_foreign_failure(tmp_path: Path) -> None:
+    mine = cc.TestId("tests/test_stray.py", "test_new")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_stray.py").write_text("def test_new(): ...\n", encoding="utf-8")
+    verdict = _classify(tmp_path, [OLD, mine], None, added={mine})
+
+    comment = cc.render_comment(verdict, "https://run")
+
+    assert OLD.node in comment and mine.node in comment
+    assert "gh run rerun --job <shard job id>" in comment
+    assert "also re-runs this verdict" in comment
+    assert "same shard junit again" in comment
+    assert cc.count_blocking_rounds(comment) == 1
