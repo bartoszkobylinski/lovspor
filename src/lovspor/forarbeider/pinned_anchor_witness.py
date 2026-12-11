@@ -1,0 +1,64 @@
+"""M9-3: the pinned AR5 witness, runner side (design ``forarbeider-m9-witness.md`` §§1, 5, 6).
+
+:class:`PinnedAnchorWitness` is the ``AnchorWitness`` the runner uses in
+production. It never signs and never writes: ``submit``
+goes to the witness service (:mod:`lovspor.forarbeider.anchor_witness_service`)
+through a :class:`WitnessChannel`, and ``history`` reads the witness's anchor
+store read-only and lock-free, then returns only the anchors the pinned
+``anchors`` log holds (:mod:`lovspor.forarbeider.anchor_correspondence`). A
+store that does not correspond to the log raises
+:class:`~lovspor.forarbeider.control_plane_witness.WitnessRefusedError` with
+the AR5 status the verifier reports; AR5's statuses, operations and the M14
+contract are unchanged.
+
+There is no fallback: a channel or a pin authority that cannot be reached
+refuses, and nothing falls back to the offline witness or to a grace period.
+"""
+
+from pathlib import Path
+from typing import Protocol
+
+from lovspor.forarbeider.anchor_correspondence import Refusal, correspond
+from lovspor.forarbeider.control_plane_anchor_models import ControlPlaneAnchor, WitnessedAnchor
+from lovspor.forarbeider.control_plane_witness import AnchorKey, WitnessRefusedError
+from lovspor.forarbeider.witness_checkpoint import Witnessing
+
+
+class WitnessChannel(Protocol):
+    """How the runner reaches the witness service: one anchor in, the witnessed anchor out.
+
+    Raises ``ForarbeiderRefusedError`` for every refusal and for a service that
+    cannot be reached.
+    """
+
+    def submit(self, anchor: ControlPlaneAnchor) -> WitnessedAnchor: ...
+
+
+class PinnedAnchorWitness:
+    """The runner's view of the production witness: pinned history, submissions by channel."""
+
+    __slots__ = ("_channel", "_root", "_witnessing")
+
+    def __init__(self, root: Path, witnessing: Witnessing, channel: WitnessChannel) -> None:
+        self._root = root
+        self._witnessing = witnessing
+        self._channel = channel
+
+    @property
+    def location(self) -> Path:
+        return self._root
+
+    def history(self, key: AnchorKey) -> tuple[bytes, ...]:
+        """The key's pinned anchors, as stored, when the store corresponds to the pinned log.
+
+        Raises:
+            WitnessRefusedError: the AR5 status of a store that does not correspond.
+        """
+        found = correspond(self._witnessing, self._root)
+        if isinstance(found, Refusal):
+            raise WitnessRefusedError(found.status, found.reason)
+        return found.history(key)
+
+    def submit(self, anchor: ControlPlaneAnchor) -> WitnessedAnchor:
+        """Hand ``anchor`` to the witness service; its refusals pass through unchanged."""
+        return self._channel.submit(anchor)

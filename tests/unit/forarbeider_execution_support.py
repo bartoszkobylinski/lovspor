@@ -9,6 +9,7 @@ documents. The GraphQL endpoint is
 production credential, no real repository.
 """
 
+import os
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -23,7 +24,7 @@ from lovspor.forarbeider.control_plane_anchor import (
     workspace_scope,
 )
 from lovspor.forarbeider.control_plane_chains import control_chain, ledger_chain, workspace_chain
-from lovspor.forarbeider.control_plane_witness import OfflineAnchorWitness
+from lovspor.forarbeider.control_plane_witness import AnchorWitness, OfflineAnchorWitness
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import (
@@ -138,7 +139,7 @@ class Rig:
     transaction: PublicationTransaction
     clone: Path
     inputs: AuthorizationInputs
-    witness: OfflineAnchorWitness
+    witness: AnchorWitness
     witness_key: Key
     ledger: BudgetLedger
     #: AR5 integration: the anchored quarantine chain the publication reads.
@@ -302,7 +303,7 @@ def make_rig(
     witness = (
         share.witness
         if share is not None and one_witness
-        else OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
+        else rig_witness(witness_dir, (owner, witness_key), root)
     )
     witnessing = chain_of(tmp, share, witness, root)
     source_log = source_log_of(tmp, share, (owner, witness_key), witnessing)
@@ -367,9 +368,28 @@ def make_rig(
     return rig
 
 
-def chain_of(
-    tmp: Path, share: "Rig | None", witness: OfflineAnchorWitness, root: TrustRoot
-) -> Witnessing:
+def rig_witness(store: Path, keys: tuple[Key, Key], root: TrustRoot) -> AnchorWitness:
+    """The rig's witness: offline, or the pinned witness when ``PINNED_WITNESS`` is set (M9-3).
+
+    ``LOVSPOR_TEST_PINNED_WITNESS=1`` runs every rig-based suite (M14
+    succession, initialization, predecessors) against the pinned witness on a
+    synthetic in-memory authority.
+    """
+    owner, witness_key = keys
+    if os.environ.get(PINNED_WITNESS) != "1":
+        return OfflineAnchorWitness(store, KeySigner(WITNESS, witness_key))
+    from tests.unit.forarbeider_pinned_witness_support import (  # noqa: PLC0415 (import cycle)
+        Keys,
+        memory_anchors_log,
+        pinned_witness,
+    )
+
+    shared = store.parent / "pin-authority.json"
+    log = memory_anchors_log(Keys(owner, witness_key), root, REPOSITORY_OF_RIG, shared)
+    return pinned_witness(store, log, witness_key).witness
+
+
+def chain_of(tmp: Path, share: "Rig | None", witness: AnchorWitness, root: TrustRoot) -> Witnessing:
     """AR5: the rig's quarantine chain, anchored first on the ledger's witness.
 
     The batch is prepared only once its quarantine is proved to be the anchored head's.
@@ -403,6 +423,8 @@ def source_log_of(
 
 QUARANTINE_ID = "synthetic-quarantine"
 REPOSITORY_OF_RIG = settings_for("A").repository
+#: M9-3: set to ``1`` to run the rig-based suites against the pinned witness.
+PINNED_WITNESS = "LOVSPOR_TEST_PINNED_WITNESS"
 
 
 def quarantine_store(tmp: Path) -> QuarantineStore:
