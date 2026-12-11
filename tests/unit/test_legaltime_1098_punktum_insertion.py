@@ -101,6 +101,7 @@ def test_the_pair_reads_as_an_insertion_and_an_absorbed_renumbering() -> None:
     }  # fmt: skip
     assert ops[1].absorbed_by == ops[0].id
     assert ops[1].address.model_dump(exclude_defaults=True) == {"section": "§1", "ledd": 1}
+    assert ops[0].renumbered == (2, 3)  # the replay checks the ledd has exactly 3 punktum
 
 
 def test_the_new_second_punktum_goes_in_and_the_old_ones_move_up_nothing_lost() -> None:
@@ -243,12 +244,14 @@ def test_a_renumbering_after_the_replaced_punktum_leaves_it_alone() -> None:
     )
 
 
-def test_a_renumbering_before_the_replaced_punktum_leaves_it_alone() -> None:
+def test_a_renumbering_before_the_replaced_punktum_refuses_it() -> None:
+    """Moving an earlier punktum may shift the replaced one (review F3): not provable."""
     replace = "§ 1 første ledd tredje punktum skal lyde:"
-    renumber = "Nåværende annet punktum blir nytt tredje punktum."
-    ops = _ops(_bvl(renumber, replace))
-    assert [op.kind for op in ops] == ["replace_punktum", "renumber"]
-    assert ops[0].refusal is None
+    for renumber in ("Nåværende annet punktum blir nytt tredje punktum.",
+                     "Nåværende første punktum blir annet punktum."):  # fmt: skip
+        ops = _ops(_bvl(renumber, replace))
+        assert [op.kind for op in ops] == ["replace_punktum", "renumber"]
+        assert ops[0].refusal == REFUSED
 
 
 def test_a_ledd_replacement_before_a_punktum_renumbering_is_not_refused() -> None:
@@ -265,7 +268,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-29"
+    assert run.REPLAY_VERSION == "legaltime-replay-30"
 
 
 # 4. #1279: a renumbering sentence the grammar cannot read fails closed --------------------
@@ -291,8 +294,44 @@ UNREAD = "a renumbering the replay cannot read follows: the replaced punktum may
         "Nåværende annet, tredje og fjerde punktum blir tredje, fjerde og femte punktum.",
         # forskrift/2025-06-19-2009 I:33.0: moved into another ledd
         "Nåværende annet og tredje punktum blir annet ledd.",
+        # review F1: Nynorsk "vert"
+        "Noverande andre og tredje punktum vert tredje og nytt fjerde punktum.",
+        # review F2: a compound sentence, the punktum in its second clause
+        "Nåværende annet ledd blir tredje ledd, og første ledd annet punktum blir nytt tredje "
+        "punktum.",
+        # review F2: a ledd moved into the replaced punktum's place
+        "Annet ledd blir første ledd nytt annet punktum.",
+        # review F3: an earlier punktum split in two shifts the replaced one
+        "Nåværende første punktum blir nye første og annet punktum.",
+        # review F4: a § in passing names no place
+        "Nåværende annet punktum om vedtak etter § 7 blir nytt tredje punktum.",
+        # review F5: plural unit on the new side
+        "Nåværende annet og tredje punktum blir punktumene tre og fire.",
+        # review F3: an earlier punktum moved out of the ledd shifts the replaced one down
+        "Nåværende første punktum blir annet ledd.",
+        # a punktum with no number: which one cannot be read
+        "Annet ledd blir nytt punktum.",
+        # a compound whose first clause names another section and the second this one
+        "§ 2 annet ledd blir tredje ledd, og § 1 første ledd annet punktum blir nytt tredje "
+        "punktum.",
     ],
-    ids=["nye", "naagjeldende", "section-ledd-first", "section-ledd-after", "comma", "to-ledd"],
+    ids=[
+        "nye",
+        "naagjeldende",
+        "section-ledd-first",
+        "section-ledd-after",
+        "comma",
+        "to-ledd",
+        "vert",
+        "compound",
+        "ledd-into-punktum",
+        "earlier-split",
+        "section-in-passing",
+        "punktumene",
+        "earlier-to-ledd",
+        "no-number",
+        "compound-sections",
+    ],
 )
 def test_an_unread_renumbering_of_the_replaced_punktum_refuses_it(renumber: str) -> None:
     ops = _ops(_bvl(renumber))
@@ -323,10 +362,10 @@ def test_an_unread_renumbering_after_a_replaced_last_punktum_refuses_it() -> Non
         "§ 2 nåværende første ledd annet punktum blir nytt tredje punktum.",
         # another ledd of the same section
         "§ 1 annet ledd nåværende annet punktum blir nytt tredje punktum.",
-        # an earlier punktum only
-        "Nåværende første punktum blir nye første og annet punktum.",
+        # another ledd, an earlier punktum there: the replaced ledd is not touched
+        "§ 1 annet ledd nåværende første punktum blir nytt annet punktum.",
     ],
-    ids=["later-punktum", "other-section", "other-ledd", "earlier-punktum"],
+    ids=["later-punktum", "other-section", "other-ledd", "other-ledd-earlier"],
 )
 def test_an_unread_renumbering_that_leaves_the_replaced_punktum_keeps_the_replacement(
     renumber: str,

@@ -396,4 +396,4 @@ def test_an_operation_whose_sentence_no_longer_parses_refuses() -> None:
 
 
 def test_the_replay_version_is_bumped_for_the_new_operation() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-29"
+    assert run.REPLAY_VERSION == "legaltime-replay-30"
