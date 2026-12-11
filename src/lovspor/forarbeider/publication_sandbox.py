@@ -75,7 +75,8 @@ class SimulatedCommit:
     parent: str
     headline: str
     body: str
-    changes: tuple[tuple[str, bytes], ...]
+    #: Each changed path and its new bytes; ``None`` for a path the commit removed.
+    changes: tuple[tuple[str, bytes | None], ...]
     app: AppIdentity | None
     verified: bool
     at: datetime | None
@@ -92,6 +93,15 @@ class SimulatedObject:
     verified: bool
 
 
+def _changed(files: dict[str, bytes], changes: Mapping[str, bytes | None]) -> None:
+    """Apply one commit's changes: new bytes are written, ``None`` removes the path."""
+    for path, data in changes.items():
+        if data is None:
+            files.pop(path, None)
+        else:
+            files[path] = data
+
+
 _REF_EXISTS: dict[str, Any] = {"message": "Reference already exists", "status": "422"}
 
 
@@ -101,7 +111,8 @@ class SimulatedGitHub:
     """``main`` of one repository, held in memory, answering as GitHub would.
 
     ``post`` refuses a stale ``expectedHeadOid`` with ``STALE_DATA``; otherwise
-    it creates a commit signed as ``identity`` and moves ``main``. ``fault``
+    it creates a commit signed as ``identity`` and moves ``main``; a path in
+    ``fileChanges.deletions`` (a withdrawal's removal) is removed. ``fault``
     loses the answer or kills the process after applying; ``response`` replaces
     the answer; ``reported_head`` replaces what ``head`` reads; ``now`` is the
     time the endpoint records for a ref update. ``advance`` is someone else
@@ -131,7 +142,10 @@ class SimulatedGitHub:
             raise SimulatedUnavailableError
 
     def _apply(
-        self, changes: Mapping[str, bytes], message: tuple[str, str], signer: SimulatedSigner
+        self,
+        changes: Mapping[str, bytes | None],
+        message: tuple[str, str],
+        signer: SimulatedSigner,
     ) -> str:
         oid = format(len(self.commits) + len(self.objects) + 1, "040x")
         headline, body = message
@@ -147,7 +161,7 @@ class SimulatedGitHub:
             self.now,
         )
         self.commits[oid] = made
-        self.files.update(changes)
+        _changed(self.files, changes)
         self.head_oid = oid
         return oid
 
@@ -205,10 +219,11 @@ class SimulatedGitHub:
         given = payload["variables"]["input"]
         if given["expectedHeadOid"] != self.head_oid:
             return _STALE_ANSWER
-        changes = {
+        changes: dict[str, bytes | None] = {
             item["path"]: base64.b64decode(item["contents"])
             for item in given["fileChanges"]["additions"]
         }
+        changes.update((item["path"], None) for item in given["fileChanges"].get("deletions", ()))
         message = given["message"]
         self._apply(changes, (message["headline"], message["body"]), (self.identity, True))
         if self.fault == "lost":

@@ -187,6 +187,12 @@ The step-by-step settings, key locations and verification are in the runbook ([`
 
 Order: M9-0 → M9-1 → M9-2 → M9-3 → M9-4 → M9-5 → M9-6 → M9-7. M9-4 needs only the schema, not M15's values. Owner steps interleave per §9.
 
+**Progress.** M9-0: merged (#1233). M9-1: `src/lovspor/forarbeider/pin_authority.py` (the `PinAuthority` Protocol, `LocalBareAuthority` over the unchanged `git_checkpoint`, `resolve`); `GitHubRefLocator` (`kind="github_ref"`) in `src/lovspor/forarbeider/witness_checkpoint_models.py`; a log that names it is `authority_unsupported` (fail-closed) until M9-2. Contract suite: `tests/unit/test_forarbeider_pin_authority_contract.py`, run against the local bare authority and a synthetic in-memory reference; M9-2 adds the GitHub authority to its parameters.
+
+**Requirements carried forward (accepted at the M9-0 review; not implemented by M9-1):**
+- **M9-2:** renewal of the protection observation is proved without a circular dependency: a renewed observation is judged against the previous pinned observation and the reader's rules, never against evidence that only the renewed observation itself would supply; tested RED/GREEN on the stub.
+- **M9-4:** replacing a log (a new owner bootstrap and registry entry, §4 bound and §8 root change) never resets accounting or inherited halts: usage and halts of the designated lineage carry over to the replacement, and a replacement that would start from an empty budget or without an inherited halt is refused.
+
 ## 11. FC10 prerequisites vs. later hardening
 
 **FC10 prerequisites:** M9-0…M9-7; §9 R1–R11; the `github-protection` bootstrap transitioned (first matching observation pinned); integrity/writer ruleset split; observer bypass evidence for the pin repo; auditor known pins (M9-7 + R11).

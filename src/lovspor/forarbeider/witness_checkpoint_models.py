@@ -46,6 +46,11 @@ AuthorityRef = Annotated[
     str, StringConstraints(pattern=r"^refs/heads/witness/[a-z0-9][a-z0-9-]{0,62}$")
 ]
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+#: ``<owner>/<repository>`` on GitHub: one owner, one repository, never a URL or a path.
+GitHubRepository = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$"),
+]
 
 Status = Literal[
     "verified",
@@ -53,6 +58,7 @@ Status = Literal[
     "bootstrap_invalid",
     "authority_not_independent",
     "authority_unavailable",
+    "authority_unsupported",
     "authority_not_monotonic",
     "pin_missing",
     "pin_invalid",
@@ -67,11 +73,28 @@ Standing = Literal["current", "stale", "conflicting", "unpinned", "invalid"]
 
 
 class AuthorityLocator(Frozen):
-    """Where the log's latest-state pin lives: one ref of one Git authority."""
+    """Where the log's latest-state pin lives: one ref of one local bare Git authority."""
 
     kind: Literal["git_ref"] = "git_ref"
     remote: NonBlank
     ref: AuthorityRef
+
+
+class GitHubRefLocator(Frozen):
+    """A log pinned on one ref of a GitHub repository (M9, new logs only).
+
+    The locator is part of the owner-signed bootstrap, so the log id covers it.
+    Its transport and its monotonic proof (rulesets, observer bypass evidence)
+    are M9-2; until then a log that names it is ``authority_unsupported``.
+    """
+
+    kind: Literal["github_ref"] = "github_ref"
+    repository: GitHubRepository
+    ref: AuthorityRef
+
+
+#: Either locator, by its ``kind``; a locator without one is refused.
+AnyLocator = Annotated[AuthorityLocator | GitHubRefLocator, Field(discriminator="kind")]
 
 
 class LogBootstrap(Frozen):
@@ -84,7 +107,7 @@ class LogBootstrap(Frozen):
     purpose: Slug
     nonce: Digest
     witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
-    authority: AuthorityLocator
+    authority: AnyLocator
 
     @model_validator(mode="after")
     def _distinct(self) -> Self:
@@ -109,7 +132,7 @@ class LogBootstrapV2(Frozen):
     quarantine_ledger_id: NonBlank | None
     nonce: Digest
     witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
-    authority: AuthorityLocator
+    authority: AnyLocator
 
     @model_validator(mode="after")
     def _shape(self) -> Self:

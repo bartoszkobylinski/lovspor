@@ -570,6 +570,8 @@ def test_cli_marks_advisory_proposals_and_writes_the_verdict(tmp_path: Path) -> 
         "blocking": [],
         "foreign": [],
         "advisory": ["tests/unit/test_thing.py::test_new_contract"],
+        "author_induced": [],
+        "discard": False,
         "pipeline_error": None,
     }
     assert "@pytest.mark.xfail(strict=True" in (repo / "tests/unit/test_thing.py").read_text()

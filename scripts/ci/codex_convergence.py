@@ -13,7 +13,13 @@ from the junit result and the PR's own history, which failures BLOCK and which
 are ADVISORY:
 
 * A failing test the author did not add — a pre-existing test broken by the
-  PR — always blocks. That is a regression, not a proposal.
+  PR — always blocks. That is a regression, not a proposal. Each one is first
+  run again, serially, on the author's tree and on the clean head without the
+  patch (#1273): a test that fails again with the patch and passes without it
+  was broken by the patch itself, not by the PR, so it is the author's defect.
+  The round's patch is then discarded, never pushed, and the head is not
+  blamed. A test that passes on the rerun, fails on the clean head too, or gets
+  no test verdict from either run keeps blocking.
 * A failing author test carrying ``@pytest.mark.codex_proposal`` is advisory:
   the author itself said "this is a stricter contract I propose", not "this
   violates the PR's stated contract or corpus reality".
@@ -37,9 +43,11 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +87,9 @@ class Verdict:
     blocking: list[TestId] = field(default_factory=list)
     foreign: list[TestId] = field(default_factory=list)
     advisory: list[TestId] = field(default_factory=list)
+    # Pre-existing tests that fail only with the author's patch: they pass on the
+    # clean head (#1273). The patch broke them, so it is discarded, not pushed.
+    author_induced: list[TestId] = field(default_factory=list)
     # pytest itself failed in a way the junit does not account for — a
     # collection error, a crash, an absent report. Not a test verdict at all,
     # and never something to wave through as "no failures parsed".
@@ -88,6 +99,11 @@ class Verdict:
     def blocks(self) -> bool:
         return bool(self.blocking or self.foreign or self.pipeline_error)
 
+    @property
+    def discard(self) -> bool:
+        """The author's patch broke a pre-existing test: it must never be pushed."""
+        return bool(self.author_induced)
+
     def as_json(self) -> dict[str, object]:
         return {
             "round": self.round,
@@ -96,6 +112,8 @@ class Verdict:
             "blocking": [t.node for t in self.blocking],
             "foreign": [t.node for t in self.foreign],
             "advisory": [t.node for t in self.advisory],
+            "author_induced": [t.node for t in self.author_induced],
+            "discard": self.discard,
             "pipeline_error": self.pipeline_error,
         }
 
@@ -229,23 +247,28 @@ def failed_tests(junit_path: Path) -> list[TestId]:
     for case in root.iter("testcase"):
         if case.find("failure") is None and case.find("error") is None:
             continue
-        classname = case.get("classname", "")
-        name = re.sub(r"\[.*\]$", "", case.get("name", ""))
-        file = case.get("file")
-        if file:
-            # module path = the file's dotted form; whatever follows is classes
-            module = file.removesuffix(".py").replace("/", ".")
-            classes = classname.removeprefix(module).strip(".")
-        else:
-            # No file attribute: assume the last capitalised segments are classes
-            parts = classname.split(".")
-            split = len(parts)
-            while split > 1 and parts[split - 1][:1].isupper():
-                split -= 1
-            file = "/".join(parts[:split]) + ".py"
-            classes = ".".join(parts[split:])
-        failures.append(TestId(file, f"{classes}.{name}" if classes else name))
+        failures.append(_case_id(case))
     return list(dict.fromkeys(failures))
+
+
+def _case_id(case: ET.Element) -> TestId:
+    """The test function of one junit testcase, its parametrize id dropped."""
+    classname = case.get("classname", "")
+    name = re.sub(r"\[.*\]$", "", case.get("name", ""))
+    file = case.get("file")
+    if file:
+        # module path = the file's dotted form; whatever follows is classes
+        module = file.removesuffix(".py").replace("/", ".")
+        classes = classname.removeprefix(module).strip(".")
+    else:
+        # No file attribute: assume the last capitalised segments are classes
+        parts = classname.split(".")
+        split = len(parts)
+        while split > 1 and parts[split - 1][:1].isupper():
+            split -= 1
+        file = "/".join(parts[:split]) + ".py"
+        classes = ".".join(parts[split:])
+    return TestId(file, f"{classes}.{name}" if classes else name)
 
 
 def is_proposal(repo: Path, test: TestId, before_sha: str | None = None) -> bool:
@@ -400,6 +423,127 @@ _XDIST_COLLECTION = "collection failure"
 _XDIST_CRASH = re.compile(r"worker '[^']+' crashed")
 
 
+#: Wall-clock budget for each rerun of the foreign failures (#1273).
+#: Reruns per side. A test is induced only when every author-tree run fails it
+#: and every clean run passes it. A flake with per-run failure rate p is induced
+#: with probability p**5 * (1 - p)**3, at most 0.6 % (p = 5/8), never zero.
+AUTHOR_RERUNS = 5
+CLEAN_RERUNS = 3
+#: Per run; 8 runs at most, and never beside the advisory recheck (a discard
+#: leaves no advisory test to recheck).
+CLEAN_BUDGET_SECONDS = 240
+
+
+def induced_failures(repo: Path, before_sha: str, tests: list[TestId]) -> set[TestId]:
+    """Those of ``tests`` the author's patch itself breaks (#1273).
+
+    Each side is rerun serially, selecting only ``tests``, so the runs are like
+    for like. A test counts only when it fails every one of :data:`AUTHOR_RERUNS`
+    runs on the author's tree AND runs and passes every one of
+    :data:`CLEAN_RERUNS` runs on ``before_sha`` without the patch. Any other
+    test stays the head's: one that passes any author-tree run (order- or
+    xdist-dependent, most flakes), one skipped or failing on the clean head, and
+    one with no test verdict from any run. Sampling reduces the chance that a
+    flaky head failure is induced; it cannot rule it out.
+    """
+    patched = _reruns(repo, tests, AUTHOR_RERUNS)
+    if patched is None or not patched[0]:
+        return set()
+    clean = _rerun_on(repo, before_sha, sorted(patched[0], key=lambda t: t.node))
+    return set() if clean is None else patched[0] & clean[1]
+
+
+def _reruns(tree: Path, tests: list[TestId], times: int) -> tuple[set[TestId], set[TestId]] | None:
+    """(failed every time, passed every time) over ``times`` serial runs in ``tree``."""
+    failed: set[TestId] = set(tests)
+    passed: set[TestId] = set(tests)
+    for _ in range(times):
+        run = _rerun(tree, tests)
+        if run is None:
+            return None
+        failed, passed = failed & run[0], passed & run[1]
+    return failed, passed
+
+
+def settle(verdict: Verdict, induced: set[TestId]) -> Verdict:
+    """Move the foreign failures the author's patch caused off the head (#1273)."""
+    verdict.author_induced = [t for t in verdict.foreign if t in induced]
+    verdict.foreign = [t for t in verdict.foreign if t not in induced]
+    return verdict
+
+
+def _rerun_on(repo: Path, sha: str, tests: list[TestId]) -> tuple[set[TestId], set[TestId]] | None:
+    """:func:`_rerun` on ``sha``, checked out in a temporary worktree."""
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch) / "clean"
+        if _git_quiet(repo, "worktree", "add", "--detach", "--quiet", str(tree), sha):
+            return None
+        try:
+            return _reruns(tree, tests, CLEAN_RERUNS)
+        finally:
+            _git_quiet(repo, "worktree", "remove", "--force", str(tree))
+
+
+def _rerun(tree: Path, tests: list[TestId]) -> tuple[set[TestId], set[TestId]] | None:
+    """(failed, passed) among ``tests`` run serially in ``tree``; None with no test verdict."""
+    with tempfile.TemporaryDirectory() as scratch:
+        junit = Path(scratch) / "rerun.xml"
+        status = _pytest_clean(tree, junit, [t.node for t in tests])
+        try:
+            if status not in (0, 1) or not junit.is_file() or junit_problem(junit):
+                return None
+            failed = set(failed_tests(junit)) & set(tests)
+            passed = _passed_tests(junit) & set(tests)
+        except ET.ParseError:
+            return None
+    return None if status == 1 and not failed else (failed, passed)
+
+
+def _passed_tests(junit_path: Path) -> set[TestId]:
+    """Tests every case of which ran and passed: a skip or a failure is no pass."""
+    root = ET.parse(junit_path).getroot()  # noqa: S314 - pytest-written file on the runner
+    seen: set[TestId] = set()
+    for case in root.iter("testcase"):
+        if case.find("skipped") is None:
+            seen.add(_case_id(case))
+    not_passed = set(failed_tests(junit_path)) | {
+        _case_id(case) for case in root.iter("testcase") if case.find("skipped") is not None
+    }
+    return seen - not_passed
+
+
+def _git_quiet(repo: Path, *args: str) -> int:
+    # A hook exports GIT_DIR; inherited, it would aim these at the caller's repository.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Fixed git subcommands; the only variable parts are a temp path and a sha.
+    done = subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode
+
+
+def _pytest_clean(tree: Path, junit: Path, nodes: list[str]) -> int:
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tree / "src"), str(tree)])}
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    try:
+        # No shell; the node ids come from pytest's own junit on this runner.
+        done = subprocess.run(  # noqa: S603
+            [*command, f"--junitxml={junit}", *nodes],
+            cwd=tree,
+            env=env,
+            capture_output=True,
+            check=False,
+            timeout=CLEAN_BUDGET_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return -1
+    return done.returncode
+
+
 def junit_problem(junit_path: Path) -> str | None:
     """Why this junit report is no test verdict despite a pytest exit of 1."""
     root = ET.parse(junit_path).getroot()  # noqa: S314 - pytest-written file on the runner
@@ -501,6 +645,9 @@ def render_comment(verdict: Verdict, run_url: str) -> str:
             lines.append("")
             lines.append(f"{BLOCKED_PHRASE}:")
             lines.extend(f"- `{t.node}`" for t in verdict.blocking)
+        lines.extend(_induced_lines(verdict))
+    elif verdict.discard:
+        lines.extend(_discarded_lines(verdict))
     else:
         lines.append(
             f"codex-tests ADVISORY (round {verdict.round}; blocking cap {verdict.cap} "
@@ -525,6 +672,37 @@ def render_comment(verdict: Verdict, run_url: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _induced_lines(verdict: Verdict) -> list[str]:
+    if not verdict.author_induced:
+        return []
+    return [
+        "",
+        "Pre-existing tests that pass on the clean head and fail only with the author's patch "
+        "— the author's, not this head's (#1273); the patch is not pushed:",
+        *(f"- `{t.node}`" for t in verdict.author_induced),
+    ]
+
+
+def _discarded_lines(verdict: Verdict) -> list[str]:
+    """No phrase the round counter reads: the head is not blamed for the author's patch."""
+    return [
+        f"codex-tests: the author's patch was discarded (round {verdict.round}; "
+        "not a blocking round).",
+        *_induced_lines(verdict),
+        "",
+        "Nothing was pushed and the head is unchanged. The author's own tests found no "
+        "defect in the implementation; the whole suite on this head is the required "
+        "matrix's. Author file names that make a test repository-wide are listed in "
+        "`.github/codex/pr-tests.md`.",
+        *(
+            ["", "Advisory proposals in the discarded patch (not committed):"]
+            if verdict.advisory
+            else []
+        ),
+        *(f"- `{t.node}`" for t in verdict.advisory),
+    ]
+
+
 def _render_pipeline_error(verdict: Verdict, run_url: str) -> str:
     """No test verdict: say so, and never write the phrase the round counter reads."""
     lines = [
@@ -539,6 +717,26 @@ def _render_pipeline_error(verdict: Verdict, run_url: str) -> str:
         lines += [f"- `{t.node}`" for t in seen]
     lines += ["", f"Run: {run_url}"]
     return "\n".join(lines) + "\n"
+
+
+def _verdict(args: argparse.Namespace) -> Verdict:
+    """The verdict, with every foreign failure re-run with and without the patch (#1273)."""
+    sticky = args.sticky_body.read_text(encoding="utf-8") if args.sticky_body.is_file() else ""
+    read = args.junit.is_file()
+    verdict = classify(
+        round_number=count_blocking_rounds(sticky) + 1,
+        cap=args.cap,
+        failures=failed_tests(args.junit) if read else [],
+        added=authored_tests(args.repo, args.before_sha),
+        repo=args.repo,
+        pytest_status=args.pytest_status,
+        before_sha=args.before_sha,
+        junit_read=read,
+        junit_problem=junit_problem(args.junit) if read else None,
+    )
+    if not verdict.foreign or verdict.pipeline_error:
+        return verdict
+    return settle(verdict, induced_failures(args.repo, args.before_sha, verdict.foreign))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -562,19 +760,8 @@ def main(argv: list[str] | None = None) -> int:
     # trick the workflow's preserve steps use; the push step's `git add -A`
     # supersedes it).
     subprocess.run(["git", "add", "-N", "tests/"], cwd=args.repo, check=True)  # noqa: S607
-    sticky = args.sticky_body.read_text(encoding="utf-8") if args.sticky_body.is_file() else ""
-    verdict = classify(
-        round_number=count_blocking_rounds(sticky) + 1,
-        cap=args.cap,
-        failures=failed_tests(args.junit) if args.junit.is_file() else [],
-        added=authored_tests(args.repo, args.before_sha),
-        repo=args.repo,
-        pytest_status=args.pytest_status,
-        before_sha=args.before_sha,
-        junit_read=args.junit.is_file(),
-        junit_problem=junit_problem(args.junit) if args.junit.is_file() else None,
-    )
-    if args.apply and not verdict.blocks:
+    verdict = _verdict(args)
+    if args.apply and not verdict.blocks and not verdict.discard:
         for test in verdict.advisory:
             mark_xfail(
                 args.repo,

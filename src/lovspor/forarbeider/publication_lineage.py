@@ -27,7 +27,7 @@ here writes.
 import re
 
 from lovspor.forarbeider.control_plane_anchor import AnchorAuthority, verify
-from lovspor.forarbeider.errors import ForarbeiderRefusedError
+from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_ledger_store import BudgetLedger, entries, query
 from lovspor.forarbeider.release_ledger_models import GenesisEntry, SealEntry
 from lovspor.forarbeider.release_ledger_succession import lineage_reasons, parsed
@@ -97,3 +97,36 @@ def _seals_for(candidate: BudgetLedger, successor_id: str) -> bool:
         return False
     last = parsed(held[-1]) if held else None
     return isinstance(last, SealEntry) and last.successor_ledger_id == successor_id
+
+
+def predecessor_entries(
+    ledger: BudgetLedger,
+    authority: AnchorAuthority,
+    repository: str,
+    seen: frozenset[str] = frozenset(),
+) -> tuple[bytes, ...]:
+    """Every entry of the ledger's predecessors, oldest ledger first; empty for a ledger without.
+
+    Each predecessor is read only once the witness verifies it (``authority``
+    is the ledger's own). The genesis itself is proved by :func:`lineage`, which
+    every reader of the ledger already requires; this reads the history the
+    genesis does not carry (FC9 slice 2: the remediation authorizations spent).
+
+    Raises:
+        ForarbeiderRefusedError: ``release_not_eligible`` with
+            ``ledger_lineage_predecessor:<status>`` or ``ledger_lineage_cycle``.
+    """
+    held = entries(ledger)
+    genesis = parsed(held[0]) if held else None
+    if not isinstance(genesis, GenesisEntry):
+        return ()
+    if ledger.ledger_id in seen:
+        raise ForarbeiderRefusedError(RefusalReason.RELEASE_NOT_ELIGIBLE, "ledger_lineage_cycle")
+    predecessor = BudgetLedger(ledger.root, genesis.predecessor_ledger_id, ledger.witness)
+    status = verify(query(predecessor, repository), authority).status
+    if status != "verified":
+        raise ForarbeiderRefusedError(
+            RefusalReason.RELEASE_NOT_ELIGIBLE, f"ledger_lineage_predecessor:{status}"
+        )
+    earlier = predecessor_entries(predecessor, authority, repository, seen | {ledger.ledger_id})
+    return earlier + entries(predecessor)

@@ -44,7 +44,7 @@ def nested_timings(
 
 
 def _refused(reason: str, replacement: Timing, *more: Timing) -> Timing:
-    """Unproven, but known from the outer law's publication (#858 counts it from that day)."""
+    """Unproven; known_from records the outer law's publication, never a bound on effect (#1198)."""
     proofs = tuple(proof for source in (replacement, *more) for proof in source.proofs)
     known = replacement.known_from
     return Timing(status="unresolved", reason=reason, known_from=known, proofs=proofs)
