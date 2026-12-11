@@ -268,7 +268,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-33"
+    assert run.REPLAY_VERSION == "legaltime-replay-36"
 
 
 # 4. #1279: a sentence the grammar cannot read fails closed -----------------------------------
@@ -462,6 +462,21 @@ def test_an_unread_sentence_behind_a_ledd_renumbering_refuses_the_replacement() 
         _instruction("Nåværende annet punktum blir nye tredje punktum."),
     )  # fmt: skip
     assert _ops(parts)[0].refusal == UNREAD
+
+
+def test_an_unread_sentence_after_a_proven_insertion_refuses_it() -> None:
+    parts = _part(
+        "I",
+        _instruction(REPLACE),
+        _text(NEW),
+        _instruction(BVL),
+        _instruction("Nåværende annet punktum blir nye tredje punktum."),
+    )
+    ops = _ops(parts)
+    assert ops[0].refusal == UNREAD
+    state = _state(parts)
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+    assert (ops[0].id, UNREAD) in state.unresolved
 
 
 def test_the_run_ends_at_the_first_other_operation() -> None:

@@ -89,4 +89,4 @@ def test_known_from_stays_in_the_report() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-33"
+    assert run.REPLAY_VERSION == "legaltime-replay-36"

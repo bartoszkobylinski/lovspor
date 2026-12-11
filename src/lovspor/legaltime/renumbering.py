@@ -60,10 +60,12 @@ def with_insertions(
 def _refused_by_the_run(
     operations: list[Operation], shift: Callable[[str], Shift | None]
 ) -> list[Operation]:
-    """#1279: a punktum replacement is refused when the run of renumbering (or unsupported)
-    sentences after it, in its act, may move the punktum it replaces."""
+    """#1279: a punktum replacement, or an insertion a renumbering proved, is refused when
+    the rest of the run of renumbering (or unsupported) sentences after it, in its act, may
+    move the punktum it writes."""
     for index, op in enumerate(operations):
-        if op.kind == "replace_punktum" and op.refusal is None:
+        read = op.kind == "replace_punktum" or op.renumbered is not None  # or proven insertion
+        if read and op.refusal is None:
             reason = _run_reason(op, operations[index + 1 :], shift)
             operations[index] = op.model_copy(update={"refusal": reason}) if reason else op
     return operations
@@ -76,6 +78,8 @@ def _run_reason(
     for current in later:
         if current.act != replaced.act or current.kind not in ("renumber", "unsupported"):
             return None
+        if current.absorbed_by == replaced.id:
+            continue  # the renumbering that proved the insertion
         stated = shift(current.instruction)
         if stated is not None and _moves_replaced(replaced, stated):
             return REFUSED

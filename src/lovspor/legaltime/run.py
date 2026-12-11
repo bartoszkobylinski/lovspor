@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-33"  # #1279 one-section exception (32: e16e893e, 28: #1098)
+REPLAY_VERSION = "legaltime-replay-36"  # #1279 run after a proven insertion (33: f997fceb)
 
 
 def _stamp(value: datetime | None) -> str | None:
