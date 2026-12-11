@@ -269,16 +269,20 @@ def test_codex_output_is_formatted_and_linted_before_tests(
 
 
 def test_remediation_rejected_push_is_ignored_only_for_a_superseded_head() -> None:
-    steps = _steps("mutation-remediation.yml", "remediate-verify")
-    push = _named_step(steps, "Commit and push, or report BLOCKED")["run"]
+    steps = _steps("mutation-remediation.yml", "remediate-push")
+    push = _named_step(steps, "Push the verified commit")["run"]
 
     # #805: the push goes through push_with_retry.sh; the superseded-head check
-    # still judges whatever failure it returns.
-    assert 'push=(scripts/ci/push_with_retry.sh origin "HEAD:$HEAD_BRANCH")' in push
-    assert 'push=(git push origin "HEAD:$HEAD_BRANCH")' in push
+    # still judges whatever failure it returns. #1254: the verified commit id
+    # is pushed, from the push job's own clone.
+    assert (
+        'push=("$PWD/scripts/ci/push_with_retry.sh" origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")'
+        in push
+    )
+    assert 'push=(git push origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")' in push
     assert 'if ! "${push[@]}"; then' in push
     assert 'git fetch -q origin "$HEAD_BRANCH"' in push
-    assert 'if [ "$(git rev-parse "origin/$HEAD_BRANCH")" != "$HEAD_SHA" ]; then' in push
+    assert 'if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then' in push
     assert "abandoning superseded result" in push
     assert "exit 0" in push
     assert "exit 1" in push
@@ -442,11 +446,11 @@ def test_commit_markers_name_the_actual_author() -> None:
     """A Claude-written commit stamped [agent:codex-…] would be fabricated
     provenance; the marker interpolates the author step's output."""
     pr_push = _named_step(
-        _steps("pr-pipeline.yml", "codex-tests"), "Commit and push test additions"
+        _steps("pr-pipeline.yml", "codex-tests"), "Commit the test additions for the push job"
     )["run"]
     rem_push = _named_step(
         _steps("mutation-remediation.yml", "remediate-verify"),
-        "Commit and push, or report BLOCKED",
+        "Commit, or report BLOCKED",
     )["run"]
 
     assert "[agent:${{ needs.codex-author.outputs.author || 'codex' }}-tests]" in pr_push
@@ -457,9 +461,9 @@ def test_committer_identity_names_the_actual_author() -> None:
     """The committer identity must track the author step's output, like the
     marker does — hardcoding codex-ci attributed Claude fallback commits to
     Codex in git blame and `git log --author` (fabricated provenance)."""
-    push = _named_step(_steps("pr-pipeline.yml", "codex-tests"), "Commit and push test additions")[
-        "run"
-    ]
+    push = _named_step(
+        _steps("pr-pipeline.yml", "codex-tests"), "Commit the test additions for the push job"
+    )["run"]
 
     assert "author=\"${{ needs.codex-author.outputs.author || 'codex' }}\"" in push
     assert 'git config user.name "${author}-ci"' in push
@@ -952,12 +956,16 @@ class TestEscalationCoversEveryFailure:
         before the push, this escalation could never report a push that
         failed — and a rejected non-fast-forward push is a real mode, seen in
         issue #67. It must sit last of the failure reports; only the report of a
-        cancelled round (#854), which never runs on a failure, follows it."""
+        cancelled round (#854), which never runs on a failure, follows it. The
+        push itself is codex-push's since #1254, and that job ends in its own
+        escalation."""
         names = [step.get("name") for step in _steps("pr-pipeline.yml", "codex-tests")]
 
         assert names.index("Escalate — the pipeline failed before the tests ran") > names.index(
-            "Commit and push test additions"
+            "Commit the test additions for the push job"
         )
+        push_names = [step.get("name") for step in _steps("pr-pipeline.yml", "codex-push")]
+        assert push_names[-1] == "Escalate — the verified round could not be pushed"
         assert names[-2] == "Escalate — the pipeline failed before the tests ran"
         assert names[-1] == "Report a round cancelled before its verdict"
 
@@ -972,12 +980,9 @@ class TestEscalationCoversEveryFailure:
 
         assert fallback["env"] == {
             "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-            # #782: a failed push is reported as after the tests passed.
-            "PUSH_OUTCOME": "${{ steps.push.outcome }}",
-            # #1254: so is a push token that could not be minted, and a
-            # refused push names the identity it pushed as.
-            "MINT_OUTCOME": "${{ steps.mint.outcome }}",
-            "PUSH_IDENTITY": "${{ steps.push.outputs.identity }}",
+            # #782: a failure after the verdict is reported as after the tests
+            # passed. #1254: the push, and its credential, are codex-push's.
+            "COMMIT_OUTCOME": "${{ steps.commit.outcome }}",
         }
         assert "agent-work-${{ github.event.pull_request.head.sha }}" in command
         assert (
@@ -1003,7 +1008,8 @@ class TestEscalationCoversEveryFailure:
         """A failure can only be reported by a later step. In particular, a
         rejected push must not become another red, silent remediation run. Both
         remediation lanes end in their own escalation: the agent lane can die
-        with its box before the verifier ever starts."""
+        with its box before the verifier ever starts. Since #1254 the push is
+        `remediate-push`'s, which ends in its own escalation."""
         for job_name in ("remediate", "remediate-verify"):
             names = [step.get("name") for step in _steps("mutation-remediation.yml", job_name)]
             assert names[-1] == "Escalate on remediation failure"
@@ -1012,8 +1018,12 @@ class TestEscalationCoversEveryFailure:
             step.get("name") for step in _steps("mutation-remediation.yml", "remediate-verify")
         ]
         assert verify_names.index("Escalate on remediation failure") > verify_names.index(
-            "Commit and push, or report BLOCKED"
+            "Commit, or report BLOCKED"
         )
+        push_names = [
+            step.get("name") for step in _steps("mutation-remediation.yml", "remediate-push")
+        ]
+        assert push_names[-1] == "Escalate — the verified cycle could not be pushed"
 
 
 class TestAGreenRunRetractsItsOwnVerdict:
@@ -1065,7 +1075,7 @@ class TestAGreenRunRetractsItsOwnVerdict:
             "(needs.codex-tests.result == 'success' || "
             "(needs.codex-tests.result == 'skipped' && "
             "github.event.pull_request.head.repo.full_name == github.repository)) && "
-            "needs.codex-tests.outputs.pushed != 'true'"
+            "needs.codex-tests.outputs.commit != 'true'"
         )
 
     def test_the_retraction_is_allowed_to_write_labels(self) -> None:
@@ -1310,12 +1320,13 @@ class TestEscalationsShareOneCommentPerWorkflow:
     def test_a_remediation_cycle_reports_progress_without_mailing_the_author(self) -> None:
         """The cycle notice carries no label and asks nothing of a human, so it
         belongs in the run summary. It was two of PR #230's ten mails."""
-        steps = _steps("mutation-remediation.yml", "remediate-verify")
-        push = _named_step(steps, "Commit and push, or report BLOCKED")["run"]
+        push = _named_step(_steps("mutation-remediation.yml", "remediate-push"), _PUSHED)["run"]
+        commit = _named_step(_steps("mutation-remediation.yml", "remediate-verify"), _NO_CHANGE)
 
         assert "pipeline rerunning." in push
         assert '>> "$GITHUB_STEP_SUMMARY"' in push
-        assert "pr_sticky_comment.sh mutation" in push, "the BLOCKED path still escalates"
+        assert "pr_sticky_comment.sh mutation" not in push
+        assert "pr_sticky_comment.sh mutation" in commit["run"], "the BLOCKED path still escalates"
 
     @pytest.mark.parametrize(
         ("workflow_name", "marker"),
@@ -1693,7 +1704,7 @@ class TestTheRemediationLaneOnlyHoldsTheAgent:
             "Scope guard",
             "Normalize and lint Codex output",
             "Run tests on Codex additions",
-            "Commit and push, or report BLOCKED",
+            "Commit, or report BLOCKED",
         ]
 
         for name in round_steps:
@@ -2134,7 +2145,8 @@ class TestUnmeasuredRunSkipsRemediation:
 
 
 _BLOCKED_BY = "Say what blocked the gate, should remediation change nothing"
-_NO_CHANGE = "Commit and push, or report BLOCKED"
+_NO_CHANGE = "Commit, or report BLOCKED"
+_PUSHED = "Push the verified commit"
 
 
 class TestTheNoChangeEscalationNamesWhatBlocked:
@@ -3340,7 +3352,7 @@ class TestTheRemediationReportStaysOutOfTheCommit:
         commit step re-runs the guard after staging, so nothing they leave
         behind is swept in by `git add -A`."""
         steps = _steps("mutation-remediation.yml", "remediate-verify")
-        run = _named_step(steps, "Commit and push, or report BLOCKED")["run"]
+        run = _named_step(steps, _NO_CHANGE)["run"]
         guard = 'scripts/ci/assert_codex_scope.sh "$BEFORE_SHA" remediation'
 
         assert run.index("git add -A") < run.index(guard) < run.index("git commit")

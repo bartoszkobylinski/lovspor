@@ -689,12 +689,11 @@ jobs:
       # anchored to it, and it was recorded on another machine.
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
     outputs:
-      pushed: ${{ steps.push.outputs.pushed }}
-      pushed_sha: ${{ steps.push.outputs.sha }}
+      commit: ${{ steps.commit.outputs.commit }}
+      commit_sha: ${{ steps.commit.outputs.sha }}
     steps:
-      # Head branch (not merge ref). #1254: no push credential here. The tests
-      # and the agent's code run with nothing that can write; the write token
-      # is minted directly before the push and lives in that step alone.
+      # Head branch (not merge ref). #1254: no push credential anywhere in this
+      # job; the push is `codex-push`'s, on a runner that never ran this code.
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -998,40 +997,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
 
-      # #1254: the push identity is the `lovspor-ci-push` GitHub App
-      # (docs/ci-push-app.md). Its token is minted here, after the tests and the
-      # agent's code have run, for this repository and `contents: write` only.
-      # The push step revokes it when it ends. Without the App
-      # (LOVSPOR_CI_APP_CLIENT_ID unset) the push falls back to the PAT, which
-      # is the rollback path until the PAT is retired.
-      - name: Mint the push token
-        id: mint
-        if: needs.codex-author.outputs.skip != 'true' && vars.LOVSPOR_CI_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
-          permission-contents: write
-          skip-token-revoke: true
-
-      - name: Commit and push test additions
-        id: push
+      # #1254: this job runs the agent's tests and the code under test, so it
+      # holds no push credential at all. It builds the one marker commit and
+      # hands it to `codex-push` as a git bundle; that job, on a fresh runner,
+      # verifies the commit with trusted helpers and only then mints and pushes.
+      - name: Commit the test additions for the push job
+        id: commit
         if: needs.codex-author.outputs.skip != 'true'
-        env:
-          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
-          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
         run: |
-          # #1254: the credential lives in this step's environment only, never
-          # in .git/config, and an App token is revoked when the step ends.
-          echo "identity=${PUSH_IDENTITY:-}" >> "$GITHUB_OUTPUT"
-          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
-            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked; it lapses within an hour"' EXIT
-          fi
           if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "commit=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Squash everything since BEFORE_SHA into ONE marker commit — the anti-loop
@@ -1048,22 +1023,19 @@ jobs:
           # The marker names the ACTUAL author — a Claude-written commit
           # stamped [agent:codex-tests] would be fabricated provenance.
           git commit -m "test: add independent coverage for PR #${{ github.event.pull_request.number }} [agent:${{ needs.codex-author.outputs.author || 'codex' }}-tests]"
-          # Issue #782: a GitHub 5xx on this push cost a whole green round. The
-          # script retries server errors only, bounded; a real rejection fails
-          # on its first answer. Guarded for one release cycle (#381): a head
-          # that predates the script pushes once, as before.
-          if [ -x scripts/ci/push_with_retry.sh ]; then
-            scripts/ci/push_with_retry.sh origin "HEAD:${{ github.event.pull_request.head.ref }}"
-          else
-            git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
-          fi
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          git branch -f agent-commit HEAD
+          git bundle create "$RUNNER_TEMP/agent-commit.bundle" "$BEFORE_SHA..agent-commit"
+          echo "commit=true" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
-            echo "Pushed as the lovspor-ci-push App." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Pushed with the LOVSPOR_CI_PUSH_TOKEN fallback (no App configured)." >> "$GITHUB_STEP_SUMMARY"
-          fi
+
+      - name: Hand the commit to the push job
+        if: steps.commit.outputs.commit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-commit-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-commit.bundle
+          if-no-files-found: error
+          retention-days: 1
 
       # Issue #160: an unfixable lint in agent output failed the normalize step
       # before the tests ran. The job went red, the PR got nothing, and the
@@ -1116,28 +1088,18 @@ jobs:
         if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success' && !(needs.codex-author.result == 'failure' && needs.codex-author.outputs.skip == '') && needs.codex-author.outputs.not_run == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # #782: the push step fails only after the verdict passed, so the
+          # #782: the commit step runs only after the verdict passed, so the
           # tests did run. Saying "before the tests ran" sent the reader to the
-          # wrong half of the job.
-          PUSH_OUTCOME: ${{ steps.push.outcome }}
-          # #1254: a key that cannot mint fails here, after the tests passed.
-          MINT_OUTCOME: ${{ steps.mint.outcome }}
-          PUSH_IDENTITY: ${{ steps.push.outputs.identity }}
+          # wrong half of the job. The push itself is codex-push's (#1254),
+          # which reports its own failure.
+          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
         run: |
           gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
           {
-            if [ "${MINT_OUTCOME:-}" = "failure" ]; then
-              echo "codex-tests BLOCKED after the tests passed: the lovspor-ci-push App"
-              echo "could not mint a push token. A credential problem, not evidence"
-              echo "about the implementation: see docs/ci-push-app.md (key rotation,"
-              echo "rollback to the PAT)."
-            elif [ "${PUSH_OUTCOME:-}" = "failure" ]; then
-              echo "codex-tests BLOCKED after the tests passed: pushing the commit"
-              echo "failed. This is a pipeline failure, not evidence about the"
-              echo "implementation; the push log in the run says whether GitHub"
-              echo "refused it or kept answering with a server error."
-              echo "It pushed as: ${PUSH_IDENTITY:-unknown} (app = lovspor-ci-push, pat ="
-              echo "LOVSPOR_CI_PUSH_TOKEN). A refused credential: docs/ci-push-app.md."
+            if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
+              echo "codex-tests BLOCKED after the tests passed: committing the round"
+              echo "for the push job failed. This is a pipeline failure, not evidence"
+              echo "about the implementation."
             else
               echo "codex-tests BLOCKED before the tests ran — this is a pipeline"
               echo "failure, not evidence about the implementation."
@@ -1406,6 +1368,163 @@ jobs:
           fi
           scripts/ci/pr_sticky_comment.sh pipeline "$PR" "$RUNNER_TEMP/lane-escalation.md"
 
+  # #1254: the push lane. `codex-tests` ran the agent's tests and the code
+  # under test, and anything that ran there could have outlived its step on
+  # that runner. So the write credential never enters that job: this one, on
+  # a fresh hosted runner, takes its helpers from the workflow's own commit
+  # (never from the agent's tree), checks out the round's base, verifies the
+  # handed-over commit (one commit on the base, pinned identity and message,
+  # the lane's scope, no symlink or submodule), and only then mints the
+  # `lovspor-ci-push` token, or falls back to the PAT, and pushes the
+  # verified commit id. Nothing from the agent's tree is executed here.
+  codex-push:
+    needs: [codex-author, codex-tests]
+    if: needs.codex-tests.result == 'success' && needs.codex-tests.outputs.commit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      COMMIT_SHA: ${{ needs.codex-tests.outputs.commit_sha }}
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+      pushed_sha: ${{ steps.push.outputs.sha }}
+    steps:
+      # The workflow's own commit (the PR's merge ref), sparse: the helpers
+      # this job runs come from the tree that defined it, never the bundle.
+      - name: Check out the push helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check out the round's base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.codex-author.outputs.before_sha }}
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-commit-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-commit
+
+      - name: Verify the commit before any credential exists
+        id: verify
+        env:
+          IDENTITY: ${{ needs.codex-author.outputs.author || 'codex' }}-ci
+          MESSAGE: "test: add independent coverage for PR #${{ github.event.pull_request.number }} [agent:${{ needs.codex-author.outputs.author || 'codex' }}-tests]"
+        run: |
+          if [ -x scripts/ci/verify_agent_commit.sh ]; then
+            verify="$PWD/scripts/ci/verify_agent_commit.sh"
+          else
+            echo "::error::scripts/ci/verify_agent_commit.sh is missing; an unverified commit is never pushed"
+            exit 1
+          fi
+          cd subject
+          "$verify" "$RUNNER_TEMP/agent-commit/agent-commit.bundle" "$BEFORE_SHA" "$COMMIT_SHA" tests "$IDENTITY" "$MESSAGE"
+
+      # #1254: minted only after the verification, for this repository and
+      # `contents: write`. The push step revokes it as it ends; the action's
+      # own post step revokes it again at the end of the job (a second
+      # revocation is a logged warning, never a failure), which also covers a
+      # cancelled job. Without the App (LOVSPOR_CI_APP_CLIENT_ID unset) the
+      # push falls back to the PAT, in this same job: the rollback path until
+      # the PAT is retired (docs/ci-push-app.md).
+      - name: Mint the push token
+        id: mint
+        if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the verified commit
+        id: push
+        env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          echo "identity=${PUSH_IDENTITY:-}" >> "$GITHUB_OUTPUT"
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked here; the job end revokes it, and it lapses within an hour"' EXIT
+          fi
+          # Issue #782: a GitHub 5xx on this push cost a whole green round. The
+          # script retries server errors only, bounded; a real rejection fails
+          # on its first answer. The verified id is pushed, never a branch: a
+          # branch that moved since the round's base refuses it as non-fast-forward.
+          if [ -x scripts/ci/push_with_retry.sh ]; then
+            push=("$PWD/scripts/ci/push_with_retry.sh" origin "$COMMIT_SHA:refs/heads/$BRANCH")
+          else
+            push=(git push origin "$COMMIT_SHA:refs/heads/$BRANCH")
+          fi
+          cd subject
+          "${push[@]}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            echo "Pushed as the lovspor-ci-push App." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Pushed with the LOVSPOR_CI_PUSH_TOKEN fallback (no App configured)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The tests passed in codex-tests; only the hand-over, the credential or
+      # the push failed. Also when the job is cancelled (its time limit): a
+      # cancelled job runs no `failure()` step, and must not leave the PR silent.
+      - name: Escalate — the verified round could not be pushed
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          MINT_OUTCOME: ${{ steps.mint.outcome }}
+          PUSH_OUTCOME: ${{ steps.push.outcome }}
+          PUSH_IDENTITY: ${{ steps.push.outputs.identity }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            if [ "${VERIFY_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: the handed-over commit"
+              echo "failed verification, so no credential was minted and nothing was"
+              echo "pushed. The run log names the check it failed."
+            elif [ "${MINT_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: the lovspor-ci-push App"
+              echo "could not mint a push token. A credential problem, not evidence"
+              echo "about the implementation: see docs/ci-push-app.md (key rotation,"
+              echo "rollback to the PAT)."
+            elif [ "${PUSH_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: pushing the commit"
+              echo "failed. This is a pipeline failure, not evidence about the"
+              echo "implementation; the push log in the run says whether GitHub"
+              echo "refused it or kept answering with a server error."
+              echo "It pushed as: ${PUSH_IDENTITY:-unknown} (app = lovspor-ci-push, pat ="
+              echo "LOVSPOR_CI_PUSH_TOKEN). A refused credential: docs/ci-push-app.md."
+            else
+              echo "codex-push BLOCKED after the tests passed: the push job failed or"
+              echo "was cancelled before it pushed. A pipeline failure, not evidence"
+              echo "about the implementation."
+            fi
+            echo ""
+            echo "The verified round is the artifact \`agent-commit-${{ github.event.pull_request.head.sha }}\`"
+            echo "(a git bundle of one commit, kept for a day)."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/push-escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/push-escalation.md"
+
   # Issue #798. A push skips ready for the synchronize run it fires, and on PR
   # #791 that run never came: no verdict, nothing red. This waits, bounded, for
   # a run on the exact pushed SHA. A ready PR's group does not cancel (see
@@ -1415,8 +1534,8 @@ jobs:
   # needs-human:pipeline and told how to start it. It never closes, reopens or
   # pushes anything itself.
   follow-up:
-    needs: codex-tests
-    if: needs.codex-tests.outputs.pushed == 'true'
+    needs: codex-push
+    if: needs.codex-push.outputs.pushed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1445,7 +1564,7 @@ jobs:
           # script cannot run it, and says so instead of failing.
           if [ -x scripts/ci/await_followup_run.sh ]; then
             scripts/ci/await_followup_run.sh "${{ github.event.pull_request.number }}" \
-              "${{ needs.codex-tests.outputs.pushed_sha }}" "${{ github.event.pull_request.head.sha }}"
+              "${{ needs.codex-push.outputs.pushed_sha }}" "${{ github.event.pull_request.head.sha }}"
           else
             echo "this head predates scripts/ci/await_followup_run.sh (#798); not watched"
           fi
@@ -1475,7 +1594,8 @@ jobs:
     # no objection; a failed one is. A fork PR's author is skipped because the
     # Codex runner never runs fork code: no independent round ever reviewed it,
     # so a fork never reaches READY here, as before. Not made on the run where the author just
-    # pushed: the synchronize run for that push reaches its own verdict. Not
+    # handed a commit to codex-push (#1254): pushed, the synchronize run for that push
+    # reaches its own verdict; refused, codex-push escalates. Not
     # made on a draft, which gets fast-ci only, nor on the push-to-main check.
     # Mutation is not a claim READY makes any more (nightly-mutation.yml).
     # Nor is the whole suite: fast-ci runs the diff's unit scope, and the full
@@ -1489,7 +1609,7 @@ jobs:
       (needs.codex-tests.result == 'success' ||
        (needs.codex-tests.result == 'skipped' &&
         github.event.pull_request.head.repo.full_name == github.repository)) &&
-      needs.codex-tests.outputs.pushed != 'true'
+      needs.codex-tests.outputs.commit != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

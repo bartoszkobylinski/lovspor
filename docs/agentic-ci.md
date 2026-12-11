@@ -981,15 +981,20 @@ Two rules follow, and they are pinned by tests:
 - Push identity: the GitHub App `lovspor-ci-push` (Contents RW, Metadata R, installed on
   this repo only, no ruleset bypass; owner decision 2026-12-10, #1254). Its key is the
   secret `LOVSPOR_CI_APP_PRIVATE_KEY`, its Client ID the variable
-  `LOVSPOR_CI_APP_CLIENT_ID`. The push happens on the hosted `codex-tests` and
-  `remediate-verify` lanes, so the commits retrigger the pipeline (`GITHUB_TOKEN`
-  pushes would not). Both lanes check out with the per-run token and persist nothing;
-  the write token is minted in the step right before the push, after the tests and the
-  agent's code ran, lives in that step's environment only and is revoked when it ends.
+  `LOVSPOR_CI_APP_CLIENT_ID`. The jobs that run the agent's tests (`codex-tests`,
+  `remediate-verify`) hold no write credential: they hand the round's one commit over
+  as a git bundle to a push job on a fresh hosted runner (`codex-push`,
+  `remediate-push`). That job takes its helpers from the workflow's own tree, verifies
+  the commit against the round's base (`scripts/ci/verify_agent_commit.sh`: one commit,
+  pinned identity and message, the lane's scope, no symlink or submodule), and only then
+  mints the write token and pushes the verified id, so the commits retrigger the pipeline
+  (`GITHUB_TOKEN` pushes would not). The token lives in the push step's environment
+  only, is revoked as the step ends and again by the action at the job's end.
+  `follow-up` waits on the push job.
   No push credential reaches the agent box: `codex-author` and the mutation `remediate`
   lane run with `persist-credentials: false` and `permissions: contents: read` (#1252).
   Until the App is configured, or after `LOVSPOR_CI_APP_CLIENT_ID` is deleted for a
-  rollback, the push falls back to the fine-grained PAT `LOVSPOR_CI_PUSH_TOKEN`, which is
+  rollback, the push job falls back to the fine-grained PAT `LOVSPOR_CI_PUSH_TOKEN`, which is
   retired after two weeks of App pushes. Provisioning, the 90-day key rotation, rollback
   and the PAT's retirement: `docs/ci-push-app.md`.
 - Mutation and fast-ci run on GitHub-hosted runners — free for this public repo, no LLM

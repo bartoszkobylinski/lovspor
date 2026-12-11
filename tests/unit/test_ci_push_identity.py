@@ -9,7 +9,7 @@ kept as the rollback path until it is retired.
 
 from __future__ import annotations
 
-import re
+import shutil
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -30,11 +30,21 @@ _APP_SECRETS = (
     "create-github-app-token",
     "steps.mint",
 )
-# (workflow, job, push step) for every lane that pushes as the CI identity.
+# (workflow, push job, the job that ran the agent's tests, helper ref) for
+# every lane that pushes as the CI identity.
 _PUSH_LANES = (
-    ("pr-pipeline.yml", "codex-tests", "Commit and push test additions"),
-    ("mutation-remediation.yml", "remediate-verify", "Commit and push, or report BLOCKED"),
+    ("pr-pipeline.yml", "codex-push", "codex-tests", None),
+    (
+        "mutation-remediation.yml",
+        "remediate-push",
+        "remediate-verify",
+        "${{ github.event.repository.default_branch }}",
+    ),
 )
+_PUSH_STEP = "Push the verified commit"
+_VERIFY_STEP = "Verify the commit before any credential exists"
+_MINT_STEP = "Mint the push token"
+_WRITE_CREDENTIALS = ("LOVSPOR_CI_APP_PRIVATE_KEY", "LOVSPOR_CI_PUSH_TOKEN")
 
 
 def _workflow(name: str) -> dict[str, Any]:
@@ -77,64 +87,116 @@ class TestNoAgentHostHoldsThePushIdentity:
             if "create-github-app-token" in yaml.safe_dump(job)
         ]
         assert {(w, n) for w, n, _ in minting} == {
-            ("pr-pipeline.yml", "codex-tests"),
-            ("mutation-remediation.yml", "remediate-verify"),
+            ("pr-pipeline.yml", "codex-push"),
+            ("mutation-remediation.yml", "remediate-push"),
             ("token-expiry.yml", "ci-app-key"),
         }
         for workflow, name, job in minting:
             assert job["runs-on"] == "ubuntu-latest", f"{workflow}:{name}"
 
+    def test_only_the_push_jobs_hold_a_write_credential(self) -> None:
+        """The App key and the PAT fallback alike: no job that runs the
+        agent's tests, the code under test or the agent itself can read
+        either (#1254). The two token-expiry jobs hold one each to check it,
+        and run no repository code but their own checker."""
+        holders = {
+            (workflow, name)
+            for workflow, name, job in _all_jobs()
+            for secret in _WRITE_CREDENTIALS
+            if f"secrets.{secret}" in yaml.safe_dump(job)
+        }
+        assert holders == {
+            ("pr-pipeline.yml", "codex-push"),
+            ("mutation-remediation.yml", "remediate-push"),
+            ("token-expiry.yml", "ci-app-key"),
+            ("token-expiry.yml", "push-token"),
+        }
+        key_check = yaml.safe_dump(_job("token-expiry.yml", "ci-app-key"))
+        assert "secrets.LOVSPOR_CI_PUSH_TOKEN" not in key_check
 
-@pytest.mark.parametrize(("workflow", "job", "push"), _PUSH_LANES)
+
+@pytest.mark.parametrize(("workflow", "job", "tested_in", "helper_ref"), _PUSH_LANES)
 class TestEachPushLane:
-    def test_the_checkout_holds_no_credential(self, workflow: str, job: str, push: str) -> None:
-        checkouts = [
-            step
-            for step in _job(workflow, job)["steps"]
-            if str(step.get("uses", "")).startswith("actions/checkout@")
-            and step.get("with", {}).get("fetch-depth") == 0
-        ]
-        (checkout,) = checkouts
-        assert "token" not in checkout["with"]
-        assert checkout["with"]["persist-credentials"] is False
+    def test_it_runs_only_after_a_green_round_handed_it_a_commit(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        push_job = _job(workflow, job)
+        assert tested_in in push_job["needs"]
+        assert push_job["if"] == (
+            f"needs.{tested_in}.result == 'success' && needs.{tested_in}.outputs.commit == 'true'"
+        )
+        assert push_job["runs-on"] == "ubuntu-latest"
+        assert (
+            _job(workflow, tested_in)["outputs"]["commit_sha"] == "${{ steps.commit.outputs.sha }}"
+        )
 
-    def test_the_token_is_minted_in_the_step_right_before_the_push(
-        self, workflow: str, job: str, push: str
+    def test_the_helpers_come_from_the_workflows_own_tree(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        helpers = _named(_job(workflow, job)["steps"], "Check out the push helpers")
+        expected = {"sparse-checkout": "scripts/ci", "persist-credentials": False}
+        if helper_ref is not None:
+            expected["ref"] = helper_ref
+        assert helpers["with"] == expected
+
+    def test_the_base_is_checked_out_without_a_credential(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        base = _named(_job(workflow, job)["steps"], "Check out the round's base")
+        assert base["with"]["path"] == "subject"
+        assert base["with"]["ref"].endswith(".outputs.before_sha }}")
+        assert base["with"]["persist-credentials"] is False
+        assert "token" not in base["with"]
+
+    def test_no_repository_code_runs_in_the_push_job(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        text = yaml.safe_dump(_job(workflow, job))
+        for runner in ("setup-uv", "uv run", "uv sync", "pytest", "python"):
+            assert runner not in text, runner
+
+    def test_the_bundle_it_verifies_is_the_one_the_round_uploaded(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        upload = _named(_job(workflow, tested_in)["steps"], "Hand the commit to the push job")
+        download = _named(_job(workflow, job)["steps"], "Download the commit")
+        assert upload["with"]["name"] == download["with"]["name"]
+        assert upload["with"]["path"] == "${{ runner.temp }}/agent-commit.bundle"
+        assert upload["with"]["retention-days"] == 1
+        verify = _named(_job(workflow, job)["steps"], _VERIFY_STEP)["run"]
+        assert (
+            '"$RUNNER_TEMP/agent-commit/agent-commit.bundle" "$BEFORE_SHA" "$COMMIT_SHA"' in verify
+        )
+        assert "if [ -x scripts/ci/verify_agent_commit.sh ]; then" in verify
+
+    def test_verify_then_mint_then_push(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
     ) -> None:
         steps = _job(workflow, job)["steps"]
         names = [step.get("name") for step in steps]
-        mint = _named(steps, "Mint the push token")
-
-        assert names.index("Mint the push token") + 1 == names.index(push)
+        assert names.index(_VERIFY_STEP) + 1 == names.index(_MINT_STEP)
+        assert names.index(_MINT_STEP) + 1 == names.index(_PUSH_STEP)
+        mint = _named(steps, _MINT_STEP)
         assert mint["uses"].startswith(_MINT_ACTION)
-        assert "vars.LOVSPOR_CI_APP_CLIENT_ID != ''" in mint["if"]
+        assert mint["if"] == "vars.LOVSPOR_CI_APP_CLIENT_ID != ''"
+        # No `skip-token-revoke`: the action's post step revokes again at the
+        # job's end, cancelled jobs included. No `owner` or `repositories`:
+        # the token covers the current repository only.
         assert mint["with"] == {
             "client-id": "${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}",
             "private-key": "${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}",
             "permission-contents": "write",
-            "skip-token-revoke": True,
         }
-        # No `owner` or `repositories`: the token covers the current repository only.
-
-    def test_every_test_and_agent_step_runs_before_the_mint(
-        self, workflow: str, job: str, push: str
-    ) -> None:
-        names = [step.get("name") for step in _job(workflow, job)["steps"]]
-        mint = names.index("Mint the push token")
-        for earlier in ("Run tests on Codex additions",):
-            if earlier in names:
-                assert names.index(earlier) < mint
 
     def test_the_push_reads_the_token_from_its_own_env_only(
-        self, workflow: str, job: str, push: str
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
     ) -> None:
         steps = _job(workflow, job)["steps"]
-        step = _named(steps, push)
+        step = _named(steps, _PUSH_STEP)
         assert step["env"]["PUSH_TOKEN"] == (
             "${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}"
         )
-        others = [s for s in steps if s.get("name") not in (push, "Mint the push token")]
-        for other in others:
+        for other in (s for s in steps if s.get("name") not in (_PUSH_STEP, _MINT_STEP)):
             assert "steps.mint.outputs.token" not in yaml.safe_dump(other), other.get("name")
             assert "secrets.LOVSPOR_CI_PUSH_TOKEN" not in yaml.safe_dump(other), other.get("name")
         run = step["run"]
@@ -142,6 +204,23 @@ class TestEachPushLane:
         assert "git config http" not in run
         assert "remote set-url" not in run
         assert "/installation/token" in run and "trap " in run
+        assert ":refs/heads/" in run and '"$COMMIT_SHA:' in run, "the verified id is pushed"
+
+    def test_the_push_job_reports_its_own_failure(
+        self, workflow: str, job: str, tested_in: str, helper_ref: str | None
+    ) -> None:
+        last = _job(workflow, job)["steps"][-1]
+        assert last["name"].startswith("Escalate")
+        assert last["if"] == "failure() || cancelled()"
+        assert last["env"]["VERIFY_OUTCOME"] == "${{ steps.verify.outcome }}"
+        assert last["env"]["MINT_OUTCOME"] == "${{ steps.mint.outcome }}"
+
+
+def test_the_follow_up_waits_on_the_push_job() -> None:
+    follow_up = _job("pr-pipeline.yml", "follow-up")
+    assert follow_up["needs"] == "codex-push"
+    assert follow_up["if"] == "needs.codex-push.outputs.pushed == 'true'"
+    assert "needs.codex-push.outputs.pushed_sha" in yaml.safe_dump(follow_up)
 
 
 class TestTheKeyMonitor:
@@ -211,97 +290,150 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-_EXPRESSIONS = {
-    "github.event.pull_request.head.ref": "feat/x",
-    "github.event.pull_request.number": "7",
-    "needs.codex-author.outputs.author || 'codex'": "codex",
-}
+_SCRIPTS = _ROOT / "scripts" / "ci"
+_IDENTITY = "codex-ci"
+_MESSAGE = "test: add independent coverage for PR #7 [agent:codex-tests]"
 
 
-def _render(run: str) -> str:
-    def value(match: re.Match[str]) -> str:
-        return _EXPRESSIONS[match.group(1).strip()]
-
-    return re.sub(r"\$\{\{(.*?)\}\}", value, run)
-
-
-class TestThePushStepAsItRuns:
-    """The codex-tests push step, executed: a commit pushed to a local bare
-    remote, the App token revoked when the step ends, and nothing written to
-    the repository's own config."""
+class TestTheHandOffAsItRuns:
+    """codex-push's verify and push steps, executed as written: the round's
+    commit arrives as a bundle, is verified in a clean clone of the base with
+    the helpers beside it, and is pushed to a local bare remote; the App token
+    is revoked when the push step ends, and nothing is written to the clone's
+    own config."""
 
     TOKEN = "ghs_fake_push_token_123"
 
-    def _repo(self, tmp_path: Path) -> tuple[Path, dict[str, str]]:
-        remote, repo = tmp_path / "remote.git", tmp_path / "repo"
+    def _lane(self, tmp_path: Path, identity: str = _IDENTITY) -> dict[str, str]:
+        remote, src, work = tmp_path / "remote.git", tmp_path / "src", tmp_path / "work"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
-        repo.mkdir()
-        _git(repo, "init", "-q", "-b", "feat/x")
-        (repo / "tests").mkdir()
-        (repo / "tests" / "a.py").write_text("x = 1\n", encoding="utf-8")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", "head")
-        _git(repo, "remote", "add", "origin", str(remote))
-        before = _git(repo, "rev-parse", "HEAD")
-        (repo / "tests" / "b.py").write_text("y = 2\n", encoding="utf-8")
-        env = {
+        src.mkdir()
+        _git(src, "init", "-q", "-b", "feat/x")
+        (src / "tests").mkdir()
+        (src / "tests" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        _git(src, "add", "-A")
+        _git(src, "commit", "-q", "-m", "head")
+        _git(src, "push", "-q", str(remote), "feat/x")
+        before = _git(src, "rev-parse", "HEAD")
+        (src / "tests" / "b.py").write_text("y = 2\n", encoding="utf-8")
+        _git(src, "add", "-A")
+        who = [
+            "-c",
+            f"user.name={identity}",
+            "-c",
+            f"user.email={identity}@users.noreply.github.com",
+        ]
+        _git(src, *who, "commit", "-q", "-m", _MESSAGE)
+        _git(src, "branch", "-f", "agent-commit", "HEAD")
+        runner = tmp_path / "runner"
+        (runner / "agent-commit").mkdir(parents=True)
+        bundle = runner / "agent-commit" / "agent-commit.bundle"
+        _git(src, "bundle", "create", "-q", str(bundle), f"{before}..agent-commit")
+        (work / "scripts" / "ci").mkdir(parents=True)
+        for name in ("verify_agent_commit.sh", "assert_codex_scope.sh", "push_with_retry.sh"):
+            shutil.copy2(_SCRIPTS / name, work / "scripts" / "ci" / name)
+        subprocess.run(["git", "clone", "-q", str(remote), str(work / "subject")], check=True)
+        _git(work / "subject", "checkout", "-q", "--detach", before)
+        return {
             "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
             "HOME": str(tmp_path),
+            "RUNNER_TEMP": str(runner),
             "BEFORE_SHA": before,
+            "COMMIT_SHA": _git(src, "rev-parse", "HEAD"),
             "GITHUB_OUTPUT": str(tmp_path / "out"),
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-            "PUSH_TOKEN": self.TOKEN,
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@t",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@t",
+            "PUSH_RETRY_DELAY_SECONDS": "0",
         }
-        return repo, env
 
-    def _run(self, repo: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-        step = _named(_job("pr-pipeline.yml", "codex-tests")["steps"], _PUSH_LANES[0][2])
+    def _step(self, name: str, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        step = _named(_job("pr-pipeline.yml", "codex-push")["steps"], name)
+        assert "${{" not in step["run"], "the step body is run as written"
         return subprocess.run(
-            ["bash", "-eu", "-o", "pipefail", "-c", _render(step["run"])],
-            cwd=repo,
+            ["bash", "-e", "-c", step["run"]],
+            cwd=cwd,
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
 
+    def _verify(self, tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        extra = {"IDENTITY": _IDENTITY, "MESSAGE": _MESSAGE}
+        return self._step(_VERIFY_STEP, env | extra, tmp_path / "work")
+
+    def _push(self, tmp_path: Path, env: dict[str, str], identity: str, api: str) -> Any:
+        extra = {
+            "PUSH_TOKEN": self.TOKEN,
+            "PUSH_IDENTITY": identity,
+            "BRANCH": "feat/x",
+            "GITHUB_API_URL": api,
+        }
+        return self._step(_PUSH_STEP, env | extra, tmp_path / "work")
+
+    def _remote_head(self, tmp_path: Path) -> str:
+        return _git(tmp_path / "remote.git", "rev-parse", "feat/x")
+
     def test_an_app_push_lands_is_revoked_and_leaves_no_credential(
         self, tmp_path: Path, api: str
     ) -> None:
-        repo, env = self._repo(tmp_path)
-        done = self._run(repo, env | {"PUSH_IDENTITY": "app", "GITHUB_API_URL": api})
+        env = self._lane(tmp_path)
+        verified = self._verify(tmp_path, env)
+        assert verified.returncode == 0, verified.stderr
+        done = self._push(tmp_path, env, "app", api)
 
         assert done.returncode == 0, done.stderr
-        assert _git(tmp_path / "remote.git", "log", "-1", "--format=%s", "feat/x").startswith(
-            "test: add independent coverage for PR #7"
-        )
+        assert self._remote_head(tmp_path) == env["COMMIT_SHA"]
         assert _Revocations.seen == [("DELETE", "/installation/token", f"Bearer {self.TOKEN}")]
-        config = (repo / ".git" / "config").read_text(encoding="utf-8")
+        config = (tmp_path / "work" / "subject" / ".git" / "config").read_text(encoding="utf-8")
         assert self.TOKEN not in config
         assert "extraheader" not in config
         outputs = (tmp_path / "out").read_text(encoding="utf-8")
         assert "identity=app" in outputs and "pushed=true" in outputs
+        assert f"sha={env['COMMIT_SHA']}" in outputs
         assert self.TOKEN not in done.stdout + done.stderr + outputs
         assert "Pushed as the lovspor-ci-push App." in (tmp_path / "summary").read_text("utf-8")
 
-    def test_the_pat_fallback_pushes_and_revokes_nothing(self, tmp_path: Path, api: str) -> None:
-        repo, env = self._repo(tmp_path)
-        done = self._run(repo, env | {"PUSH_IDENTITY": "pat", "GITHUB_API_URL": api})
+    def test_the_pat_fallback_pushes_from_the_same_job_and_revokes_nothing(
+        self, tmp_path: Path, api: str
+    ) -> None:
+        env = self._lane(tmp_path)
+        assert self._verify(tmp_path, env).returncode == 0
+        done = self._push(tmp_path, env, "pat", api)
 
         assert done.returncode == 0, done.stderr
+        assert self._remote_head(tmp_path) == env["COMMIT_SHA"]
         assert _Revocations.seen == []
         assert "identity=pat" in (tmp_path / "out").read_text(encoding="utf-8")
         assert "LOVSPOR_CI_PUSH_TOKEN fallback" in (tmp_path / "summary").read_text("utf-8")
 
-    def test_nothing_to_push_still_revokes_the_app_token(self, tmp_path: Path, api: str) -> None:
-        repo, env = self._repo(tmp_path)
-        (repo / "tests" / "b.py").unlink()
-        done = self._run(repo, env | {"PUSH_IDENTITY": "app", "GITHUB_API_URL": api})
+    def test_a_commit_under_another_identity_is_refused_before_any_token(
+        self, tmp_path: Path
+    ) -> None:
+        env = self._lane(tmp_path, identity="mallory-ci")
+        done = self._verify(tmp_path, env)
 
-        assert done.returncode == 0, done.stderr
-        assert "pushed=false" in (tmp_path / "out").read_text(encoding="utf-8")
+        assert done.returncode == 1
+        assert "AGENT COMMIT REFUSED" in done.stderr
+        assert self._remote_head(tmp_path) == env["BEFORE_SHA"]
+
+    def test_a_branch_that_moved_refuses_the_verified_commit(
+        self, tmp_path: Path, api: str
+    ) -> None:
+        env = self._lane(tmp_path)
+        assert self._verify(tmp_path, env).returncode == 0
+        other = tmp_path / "other"
+        subprocess.run(
+            ["git", "clone", "-q", "-b", "feat/x", str(tmp_path / "remote.git"), str(other)],
+            check=True,
+        )
+        (other / "tests" / "c.py").write_text("z = 3\n", encoding="utf-8")
+        _git(other, "add", "-A")
+        _git(other, "commit", "-q", "-m", "owner")
+        _git(other, "push", "-q", "origin", "HEAD:feat/x")
+        moved = self._remote_head(tmp_path)
+
+        done = self._push(tmp_path, env, "app", api)
+
+        assert done.returncode != 0
+        assert self._remote_head(tmp_path) == moved
         assert [call[1] for call in _Revocations.seen] == ["/installation/token"]
