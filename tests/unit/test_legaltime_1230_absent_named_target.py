@@ -115,4 +115,4 @@ def test_an_unnamed_target_keeps_its_message() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-27"
+    assert run.REPLAY_VERSION == "legaltime-replay-35"

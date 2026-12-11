@@ -413,4 +413,4 @@ def test_retitled_acts_are_unchanged() -> None:
 
 
 def test_the_replay_version_moves_with_the_new_operation_kind() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-27"
+    assert run.REPLAY_VERSION == "legaltime-replay-35"
