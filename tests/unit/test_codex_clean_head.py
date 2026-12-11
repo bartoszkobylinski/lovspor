@@ -224,3 +224,21 @@ def test_the_workflow_drops_a_discarded_patch_before_the_push() -> None:
     assert "steps.verdict.outputs.discard != 'true'" in push[: push.index("run:")]
     upload = text[text.index("- name: Upload the discarded author patch") :]
     assert "codex-tests.patch" in upload[: upload.index("- name:", 10)]
+
+
+# --- #1292: how to retest a flake ----------------------------------------------------
+
+
+def test_a_blocked_foreign_failure_names_the_shard_rerun(tmp_path: Path) -> None:
+    """Re-running only the verdict job re-reads the shards' junit (#1292)."""
+    comment = cc.render_comment(_classify(tmp_path, [OLD], None), "https://run")
+    assert "gh run rerun --job" in comment and "#1292" in comment
+    assert cc.count_blocking_rounds(comment) == 0  # the hint adds no counted phrase
+
+
+def test_a_round_without_foreign_failures_gives_no_rerun_hint(tmp_path: Path) -> None:
+    mine = cc.TestId("tests/test_stray.py", "test_new")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_stray.py").write_text("def test_new(): ...\n", encoding="utf-8")
+    comment = cc.render_comment(_classify(tmp_path, [mine], None, added={mine}), "https://run")
+    assert "gh run rerun --job" not in comment

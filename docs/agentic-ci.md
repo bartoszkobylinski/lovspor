@@ -671,6 +671,8 @@ reports into the same `pipeline` sticky comment (one marker per workflow); the a
 body never contains the counted BLOCKED phrase, so it sits in the history without
 inflating the round count.
 
+**Retesting a suspected flake (#1292).** The suite runs in the `codex-tests shard (N/4)` jobs, which succeed even when a test fails: a red suite is evidence for the verdict, not a job failure. `gh run rerun <id> --failed` therefore re-runs only the `codex-tests` verdict job, and the verdict reads the same shard junit again and blocks on the same failure. To retest, re-run the shard job that ran the failing test with `gh run rerun --job <shard job id>`. GitHub re-runs the jobs that depend on it, the verdict among them. A BLOCKED comment that names a pre-existing failure says so.
+
 The round count is read from the `pipeline` sticky comment by counting the phrase
 `Codex-authored tests fail against this head` — a blocking round pushes no commit, so
 the comment is the only durable record. The phrase is a contract shared by the verdict's
