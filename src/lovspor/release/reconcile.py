@@ -47,7 +47,8 @@ at the backup's name that is not a regular file with those bytes is
 refused for every flag, naming what differs.
 
 ``prune`` runs only when reconciled and never deletes the release named
-by R, D or M, nor the marker's ``previous``; it removes every other
+by R, D or M, nor the marker's ``previous``, nor the last fully observed
+release ``LAST_OBSERVED`` names (#1262, ``observed``); it removes every other
 id-named directory — a staged release that never went live included,
 which is thereby asserted never to become the rollback target — and
 every ``.build-*`` directory but the running build's own.
@@ -90,6 +91,7 @@ from lovspor.release.migrate import (
     rollback_first_migration,
     stranded_on_socket,
 )
+from lovspor.release.observed import note_live, read_last_observed
 
 ReconcileAction = Literal["report", "complete", "abandon"]
 
@@ -137,7 +139,9 @@ def _complete(plane: ControlPlane, triple: Triple) -> ReconcileReport:
     failure = reload_expecting(plane, triple.disk)
     if failure is not None:
         raise ReloadFailedError(f"complete failed: {failure}")
-    write_marker(plane.releases, Marker(active=triple.disk.release_id, previous=triple.marked))
+    marker = Marker(active=triple.disk.release_id, previous=triple.marked)
+    write_marker(plane.releases, marker)
+    note_live(plane.releases, marker)
     return _report(triple, Situation.reconciled, triple.disk.release_id, "completed")
 
 
@@ -171,7 +175,9 @@ def _resolve(plane: ControlPlane, triple: Triple, action: ReconcileAction) -> Re
     # R is untrusted input and the marker takes only a release id; config_pair
     # yields None for anything else, so every other R ends in a named refusal.
     if found == Situation.reloaded and live is not None:
-        write_marker(plane.releases, Marker(active=live, previous=triple.marked))
+        marker = Marker(active=live, previous=triple.marked)
+        write_marker(plane.releases, marker)
+        note_live(plane.releases, marker)
         return _report(triple, Situation.reconciled, live, "marker_written")
     if action == "complete":
         return _complete(plane, triple)
@@ -364,7 +370,8 @@ def reconcile(
 
 
 def prune(plane: ControlPlane, keep_build: Path | None = None) -> PruneReport:
-    """Only when reconciled; never R, D, M.active or M.previous; stale builds go.
+    """Only when reconciled; never R, D, M.active, M.previous or the last fully observed
+    release (#1262); stale builds go.
 
     Under ``transaction_lock``, so it never removes a candidate a concurrent
     commit is checking or staging (#820).
@@ -373,14 +380,22 @@ def prune(plane: ControlPlane, keep_build: Path | None = None) -> PruneReport:
         return _prune_locked(plane, keep_build)
 
 
+def _retained(plane: ControlPlane, triple: Triple) -> set[str]:
+    """What prune keeps: R, D, M and the last fully observed release, recorded first."""
+    if triple.marker is not None:
+        note_live(plane.releases, triple.marker)
+    named = {triple.running.release_id, triple.disk.release_id, triple.marked}
+    if triple.marker is not None:
+        named.add(triple.marker.previous)
+    named.add(read_last_observed(plane.releases))
+    return {name for name in named if name is not None}
+
+
 def _prune_locked(plane: ControlPlane, keep_build: Path | None) -> PruneReport:
     triple = read_triple(plane)
     if situation(triple) != Situation.reconciled:
         raise UnreconciledError(f"host is {situation(triple)}: {triple.describe()}; not pruning")
-    named = {triple.running.release_id, triple.disk.release_id, triple.marked}
-    if triple.marker is not None:
-        named.add(triple.marker.previous)
-    retained = {name for name in named if name is not None}
+    retained = _retained(plane, triple)
     removed: list[str] = []
     for entry in sorted(plane.releases.iterdir()):
         stale_build = is_build_dir(entry) and entry != keep_build

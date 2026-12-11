@@ -263,18 +263,37 @@ sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --rollback
 
 Publish a specific corpus commit, see what is live, or resolve a state a
 crash left (`reconcile` names it — R, D and M — and offers `--complete` or
-`--abandon` when there is a choice):
+`--abandon` when there is a choice). A publication run outside the unit has no
+`LoadCredential=`, so it names the credential's directory itself; without it
+the wrapper refuses before it reads what is live or builds anything (#1262):
 
 ```bash
-sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
+sudo CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile --complete
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
 curl -fsS https://lovspor.no/lov/ | head -c 300
 ```
 
+A release built without the credential is degraded: its hosted facts read
+`unobserved, probe_credential_missing`. Publishing one needs a separate,
+explicit owner decision, and the run says so with `--allow-degraded` (it is
+never read from the environment); the wrapper logs a warning and goes on:
+
+```bash
+sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --allow-degraded --ref <sha>
+```
+
 `prune` runs only on a reconciled host and never removes the release named
-by R, D, the marker's `active` or its `previous`. The commands read
+by R, D, the marker's `active` or its `previous`, nor the last fully observed
+release (#1262): `<releases>/LAST_OBSERVED` names the release most recently
+made live whose hosted facts in `site/site-facts.json` are all observed.
+The commit, the reconcile that writes the marker and prune record it, and a
+degraded release never replaces it, so degraded releases in a row cannot leave
+only degraded releases to go back to. A `LAST_OBSERVED` that cannot be read
+stops prune with nothing removed. `--rollback` still goes to the marker's
+`previous`; the kept release goes live again through `lovspor release commit
+<id>`, judged by URL continuity like any other. The commands read
 `LOVSPOR_RELEASES_ROOT`, `LOVSPOR_CADDYFILE`, `LOVSPOR_RELEASE_FRAGMENT` and
 `LOVSPOR_CADDY_ADMIN` (`unix//run/caddy/admin.sock`; TCP only during the
 migration) — the script exports the droplet's values.

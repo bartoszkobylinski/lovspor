@@ -17,7 +17,8 @@
 #                       release serves (URL continuity, #820), then stage the
 #                       release's fragment, validate, commit it, reload Caddy,
 #                       then write the marker; a no-op for the id already live
-#   prune    (root)     only when reconciled; never R, D, M.active or M.previous
+#   prune    (root)     only when reconciled; never R, D, M.active, M.previous or
+#                       the last fully observed release, LAST_OBSERVED (#1262)
 #
 # Nothing here ever writes into a tree Caddy is serving, and no symlink exists.
 #
@@ -29,12 +30,21 @@
 #
 #   publish-release.sh                       build HEAD of the corpus clone and switch
 #   publish-release.sh --ref <sha>           build a specific corpus commit
+#   publish-release.sh --allow-degraded [--ref <sha>]   the same without the probe
+#                                            credential — only on the owner's decision
 #   publish-release.sh --rollback            the previous release, same transaction
 #   publish-release.sh --reconcile [--complete|--abandon]
 #   publish-release.sh --prune
 #   publish-release.sh --migrate [--ref <sha>]   the FIRST envelope: build, then cut over
 #   publish-release.sh --migrate-rollback    back to the pre-envelope Caddyfile and TCP admin
 #   publish-release.sh --retire [--yes]     list what retiring removes; --yes to do it
+#
+# A publication needs the probe credential (#1262): without it the build still
+# succeeds but its hosted facts read `unobserved, probe_credential_missing`, and
+# that was found only after a ~40 min build. The unit delivers it through
+# LoadCredential=; a run outside the unit is refused before anything is read or
+# built unless CREDENTIALS_DIRECTORY names the credential's directory, or the
+# owner has decided on a degraded release and the run says --allow-degraded.
 #
 # Exit 0 on a switch or on "already live"; non-zero leaves the live release
 # exactly as it was (a reload failure puts the previous fragment back).
@@ -85,6 +95,8 @@ CORPUS=/opt/lovspor/.cache/lovverk
 LOVSPOR="$APP/.venv/bin/lovspor"
 BUILD_USER=lovspor
 LOCK=/run/lock/lovspor-publish.lock
+# Set only by --allow-degraded below, never taken from the caller's environment.
+DEGRADED_AUTHORIZED=no
 
 log() { printf '%s publish-release: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
@@ -114,8 +126,23 @@ build_as_build_user() {
 	fi
 }
 
+require_probe_credential() {
+	local token="${CREDENTIALS_DIRECTORY:-}/site-probe"
+	if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "$token" ] && [ -s "$token" ]; then
+		return 0
+	fi
+	if [ "${DEGRADED_AUTHORIZED:-no}" = owner ]; then
+		log "WARNING: no probe credential; --allow-degraded: hosted facts will read unobserved"
+		return 0
+	fi
+	die "no probe credential at \${CREDENTIALS_DIRECTORY}/site-probe; refusing before the build." \
+		"Run the unit (systemctl start lovspor-publish), or set" \
+		"CREDENTIALS_DIRECTORY=/etc/lovspor/credentials; --allow-degraded only on the owner's decision"
+}
+
 publish() {
 	local ref="${1:-HEAD}" live release_id
+	require_probe_credential
 	[ -x "$LOVSPOR" ] || die "$LOVSPOR not found; is the app deployed?"
 	[ -d "$CORPUS/.git" ] || die "$CORPUS is not a git clone; run lovspor-fetch-corpus first"
 	install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 755 "$LOVSPOR_RELEASES_ROOT"
@@ -159,6 +186,15 @@ case "${1:-}" in
 	--migrate-rollback) control migrate --rollback ;;
 	--retire) shift; control migrate --retire "$@" ;;
 	--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; publish "$2" ;;
+	--allow-degraded)
+		shift
+		DEGRADED_AUTHORIZED=owner
+		case "${1:-}" in
+			"") publish ;;
+			--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; publish "$2" ;;
+			*) die "usage: $0 --allow-degraded [--ref <commit>]" ;;
+		esac
+		;;
 	"") publish ;;
-	*) die "usage: $0 [--ref <commit> | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
+	*) die "usage: $0 [--ref <commit> | --allow-degraded [--ref <commit>] | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
 esac
