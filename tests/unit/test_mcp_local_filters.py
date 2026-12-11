@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from lovspor.local_corpus import STATUS_NOTICE
-from lovspor.mcp import build_server
+from lovspor.mcp import CORPUS_SCOPE_NOTE, build_server
 from tests.unit.local_dataset_fixtures import (
     LOCAL_ID,
     OBSERVED_FIRST,
@@ -190,3 +190,58 @@ def test_both_parameters_are_in_the_served_schemas(tmp_path: Path) -> None:
         "required" not in tools["corpus_status"].parameters
         or not (tools["corpus_status"].parameters["required"])
     )
+
+
+class TestScopeNote:
+    """The ``scope`` note is true of both answers ``corpus_status`` gives (#1238).
+
+    It once said the corpus held no municipal regulations, in the same answer
+    whose ``local`` block listed observed kommune regulations.
+    """
+
+    _EXCLUSIONS = (
+        "agency circulars (NAV/Helsedirektoratet rundskriv)",
+        "Trygderetten or court decisions",
+        "forarbeider",
+    )
+    _ABSENCE_WARNING = "an empty result is not evidence that no such rule exists"
+
+    def test_the_central_answer_scopes_the_default_corpus(self, corpus: Path) -> None:
+        scope = _call(corpus, "corpus_status")["structured"]["scope"]
+
+        assert scope == CORPUS_SCOPE_NOTE
+        assert scope.startswith(
+            "Corpus scope: by default, acts (lover) and central regulations (forskrifter)"
+        )
+        assert "not in the default scope" in scope
+        assert 'only in the opt-in dataset "lokale-forskrifter"' in scope
+        assert "which search_body and semantic_search do not cover" in scope
+
+    def test_the_local_answer_is_not_denied_by_its_own_scope(self, corpus: Path) -> None:
+        status = _call(corpus, "corpus_status", dataset=LOCAL)["structured"]
+
+        assert status["scope"] == CORPUS_SCOPE_NOTE
+        assert {a["authority_type"] for a in status["local"]["authorities"]} == {"kommune"}
+        assert "or municipal regulations" not in status["scope"]
+        assert f'opt-in dataset "{status["local"]["dataset"]}"' in status["scope"]
+
+    def test_local_coverage_reads_as_observed_incomplete_and_unasserted(self, corpus: Path) -> None:
+        status = _call(corpus, "corpus_status", dataset=LOCAL)["structured"]
+        scope = status["scope"]
+
+        assert status["local"]["asserted"] is False
+        assert "(asserted: false)" in scope
+        assert "an incomplete set of local regulations" in scope
+        assert "observed on the authorities' websites" in scope
+        assert "not asserted to be in force" in scope
+
+    @pytest.mark.parametrize("dataset", [None, LOCAL])
+    def test_the_exclusions_and_the_absence_warning_survive(
+        self, corpus: Path, dataset: str | None
+    ) -> None:
+        arguments = {"dataset": dataset} if dataset else {}
+        scope = _call(corpus, "corpus_status", **arguments)["structured"]["scope"]
+
+        assert all(excluded in scope for excluded in self._EXCLUSIONS)
+        assert "A rule can be binding and absent here" in scope
+        assert scope.endswith(self._ABSENCE_WARNING + ".")

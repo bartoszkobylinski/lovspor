@@ -256,7 +256,7 @@ class TestToolConfig:
         assert names and all(re.match(pattern, name) for name in names)
 
     def test_the_frozen_surface_document_is_what_the_code_serves(self, tmp_path: Path) -> None:
-        """tool-surface-v9.json is the expectation check_fairness compares a
+        """tool-surface-v10.json is the expectation check_fairness compares a
         run's declaration against, so it must be the code's own account,
         re-derived here on every run. Two corpora with disjoint content are
         the witness that the surface comes from build_server, not from the
@@ -341,16 +341,21 @@ class TestToolConfig:
         The call-time refusal is behaviour the hash cannot see, so the bump
         is taken between runs.
 
-        v1 through v8 stay committed untouched so the runs that recorded
+        v9 -> v10 (2026-12-10): issue #1238 — the search_body and
+        corpus_status descriptions stop saying the corpus holds no municipal
+        regulations and name the opt-in, observed, unasserted local dataset
+        instead. No tool name or schema changes; taken between runs.
+
+        v1 through v9 stay committed untouched so the runs that recorded
         their hashes remain verifiable (check_fairness --surface-path);
-        this test guards the CURRENT apparatus, which v9 describes."""
+        this test guards the CURRENT apparatus, which v10 describes."""
         committed = json.loads(
             (
                 Path(__file__).resolve().parents[2]
                 / "benchmarks"
                 / "llhb"
                 / "runner"
-                / "tool-surface-v9.json"
+                / "tool-surface-v10.json"
             ).read_text(encoding="utf-8")
         )
         corpora = (

@@ -230,6 +230,10 @@ def test_only_recovery_integrity_uses_the_historical_check() -> None:
     assert importers == {
         "forarbeider/publication_remote.py",
         "forarbeider/publication_manifest_signature.py",
+        # FC9 slice 2 (owner decision 2026-12-09): recovery's integrity of a published
+        # withdrawal, the bot's manifest signature and the owner's instruction signature.
+        "forarbeider/withdrawal_manifest_signature.py",
+        "forarbeider/withdrawal_integrity.py",
     }
     recovery = {
         name
@@ -238,6 +242,13 @@ def test_only_recovery_integrity_uses_the_historical_check() -> None:
         and name != "forarbeider/publication_manifest_signature.py"
     }
     assert recovery == {"forarbeider/publication_integrity.py"}
+    withdrawal = {
+        name
+        for name, text in texts.items()
+        if "verify_published_withdrawal_manifest_signature(" in text
+        and name != "forarbeider/withdrawal_manifest_signature.py"
+    }
+    assert withdrawal == {"forarbeider/withdrawal_integrity.py"}
 
 
 def test_a_revocation_after_an_authorized_receipt_never_rewrites_it(rig_a: Rig) -> None:

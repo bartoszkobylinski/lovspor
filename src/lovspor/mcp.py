@@ -214,21 +214,21 @@ total, which fits a single AI message line and gives enough context
 to judge relevance without overwhelming the response."""
 
 CORPUS_SCOPE_NOTE = (
-    "Corpus scope: acts (lover) and central regulations (forskrifter) from "
-    "Lovdata's public data. It does NOT contain agency circulars "
-    "(NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, "
-    "forarbeider, or municipal regulations. A rule can be binding and absent "
+    "Corpus scope: by default, acts (lover) and central regulations (forskrifter) from Lovdata's "
+    "public data. Municipal and county regulations are not in the default scope: an incomplete set "
+    "of local regulations, observed on the authorities' websites and not asserted to be in force "
+    '(asserted: false), is only in the opt-in dataset "lokale-forskrifter", which search_body and '
+    "semantic_search do not cover. Neither contains agency circulars (NAV/Helsedirektoratet "
+    "rundskriv), Trygderetten or court decisions, or forarbeider. A rule can be binding and absent "
     "here — an empty result is not evidence that no such rule exists."
 )
-"""Scope disclaimer attached to empty results.
+"""Scope disclaimer on empty results and every ``corpus_status`` answer, central or local (#1238).
 
-An AI that searches a legal corpus, finds nothing, and reports "there is
-no such rule" has made a claim the corpus cannot support. The gap is
-routine rather than exotic: the fees a Norwegian GP is paid for issuing
-a sykmelding are set by L-takster in a NAV rundskriv whose hjemmel is
-folketrygdloven § 21-4 — binding, in force, and outside every dataset
-this server ingests. Saying so costs a sentence; the alternative is a
-confident denial."""
+An AI that searches a legal corpus, finds nothing, and reports "there is no such rule" has made a
+claim the corpus cannot support. The gap is routine rather than exotic: the fees a Norwegian GP is
+paid for issuing a sykmelding are set by L-takster in a NAV rundskriv whose hjemmel is
+folketrygdloven § 21-4 — binding, in force, and outside every dataset this server ingests. Saying
+so costs a sentence; the alternative is a confident denial."""
 
 _TABLE_ROW_SNIPPET_CHARS = 1200
 """Cap on a whole-table-row snippet.
@@ -4522,12 +4522,12 @@ def build_server(
         full Lovdata key) to restrict the scan.
         ``limit``: max results (default 20). Must be non-negative.
 
-        An empty result does not mean the rule does not exist. This
-        corpus is acts and central regulations only — not agency
-        circulars (NAV/Helsedirektoratet rundskriv), court or
-        Trygderetten practice, forarbeider, or municipal regulations.
-        Say what was searched rather than concluding the rule is not
-        there; call ``corpus_status`` for the full scope statement.
+        An empty result does not mean the rule does not exist. This tool scans acts and central
+        regulations only; the observed local regulations (incomplete, not asserted to be in
+        force) are opt-in through ``search_laws(dataset="lokale-forskrifter")``. Neither has
+        agency circulars (NAV/Helsedirektoratet rundskriv), court or Trygderetten practice, or
+        forarbeider. Say what was searched rather than concluding the rule is not there; call
+        ``corpus_status`` for the full scope statement.
 
         Performance note: the body index is loaded lazily on the first
         call and stays resident. Measured on the renderer-5 corpus
