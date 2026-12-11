@@ -350,3 +350,16 @@ def test_a_missing_search_record_refuses(httpx_mock: HTTPXMock, tmp_path: Path) 
 
     assert result.exit_code != 0
     assert said("release_record_missing", result.output)
+
+
+def test_the_owner_types_a_short_phrase_that_names_the_record(tmp_path: Path) -> None:
+    """#1278: the expiry is printed, not retyped; the phrase is the act and the record."""
+    desk = PolicyDesk(tmp_path / "desk")
+    args = ["terms-search", "--request", str(_request(desk, None))]
+    args += ["--decided", f"{OWNER}@{SEARCHED}"]
+    shown = desk.invoke(args, "\n").output
+    phrase = shown_phrase(shown)
+
+    assert phrase.startswith("record terms search ") and len(phrase) <= 32
+    assert "until" in shown  # the expiry is still on the screen before the prompt
+    assert not list((desk.workspace / "terms_searches").glob("*.json"))
