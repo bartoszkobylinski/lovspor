@@ -219,7 +219,8 @@ def test_the_workflow_drops_a_discarded_patch_before_the_push() -> None:
     assert "advisory=0" in step
     report = text[text.index("- name: Report advisory proposals") :]
     assert "steps.verdict.outputs.discard == 'true'" in report[: report.index("run:")]
-    push = text[text.index("- name: Commit and push test additions") :]
+    # #1254: the commit handed to codex-push; a discarded patch is never committed.
+    push = text[text.index("- name: Commit the test additions for the push job") :]
     assert "steps.verdict.outputs.discard != 'true'" in push[: push.index("run:")]
     upload = text[text.index("- name: Upload the discarded author patch") :]
     assert "codex-tests.patch" in upload[: upload.index("- name:", 10)]

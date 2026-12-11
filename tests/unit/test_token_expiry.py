@@ -267,7 +267,7 @@ class TestWorkflow:
         assert self._workflow()["permissions"] == {"contents": "read"}
 
     def test_checks_the_push_token_the_pipeline_checks_out_with(self) -> None:
-        (job,) = self._workflow()["jobs"].values()
+        job = self._workflow()["jobs"]["push-token"]
         step = next(s for s in job["steps"] if "token_expiry.py" in s.get("run", ""))
         assert step["env"] == {NAME: "${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}"}
         assert f"--secret-env {NAME}" in step["run"]
@@ -277,7 +277,7 @@ class TestWorkflow:
         assert "secrets.LOVSPOR_CI_PUSH_TOKEN" in pipeline
 
     def test_checkout_does_not_persist_credentials(self) -> None:
-        (job,) = self._workflow()["jobs"].values()
+        job = self._workflow()["jobs"]["push-token"]
         checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
         assert checkout["with"]["persist-credentials"] is False
         assert "@" in checkout["uses"] and len(checkout["uses"].split("@")[1].split()[0]) == 40
