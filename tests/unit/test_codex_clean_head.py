@@ -215,8 +215,7 @@ def test_the_workflow_drops_a_discarded_patch_before_the_push() -> None:
     step = text[text.index("- name: Convergence verdict") :]
     step = step[: step.index("- name: Preserve Codex tests on failure")]
     assert 'echo "discard=$discard" >> "$GITHUB_OUTPUT"' in step
-    assert 'git reset --hard --quiet "$BEFORE_SHA"' in step
-    assert step.index('git diff "$BEFORE_SHA" -- tests/') < step.index("git reset --hard")
+    assert 'git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/codex-tests.patch"' in step
     assert "advisory=0" in step
     report = text[text.index("- name: Report advisory proposals") :]
     assert "steps.verdict.outputs.discard == 'true'" in report[: report.index("run:")]

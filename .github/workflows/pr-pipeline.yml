@@ -897,13 +897,11 @@ jobs:
           fi
           # #1273: the author's patch broke a pre-existing test that passes on the
           # clean head. The head is not blamed and the patch is never pushed: the
-          # tree goes back to the head, so the push step finds nothing to commit.
-          # The patch is kept as evidence first; the push step is also guarded on it.
+          # push step is skipped on discard. The patch is kept as evidence, and no
+          # advisory test of the discarded patch is marked or rechecked.
           if [ "$discard" = "true" ]; then
             git add -N tests/
             git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/codex-tests.patch"
-            git reset --hard --quiet "$BEFORE_SHA"
-            git clean -fdq
             advisory=0
             {
               echo ""
