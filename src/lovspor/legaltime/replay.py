@@ -37,6 +37,7 @@ from lovspor.legaltime.items import (
 )
 from lovspor.legaltime.nested_target import nested_target
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
+from lovspor.legaltime.unsupported_target import named_targets
 from lovspor.parsing.xml_normalizer import safe_parser
 
 ProvisionStatus = Literal["replayed", "unresolved"]
@@ -493,6 +494,8 @@ def _insert_position(order: list[str], key: str) -> int:
 
 
 def _targets(op: Operation, working: _Working) -> list[_Provision]:
+    if op.kind == "unsupported":  # #1265: as well as the act-level problem, never instead
+        return named_targets(op, working.baseline, working.map)
     keys = (
         [op.address.section, op.destination]
         if op.kind != "substitute_term"
@@ -545,7 +548,7 @@ def _apply(working: _Working, event: Event, act_problems: list[str]) -> str | No
         return None
     for target in targets:
         target.problems.append(f"{op.id}: {problem}")
-    if not targets:
+    if not targets or op.kind == "unsupported":
         act_problems.append(f"{op.id}: {problem}")
     return problem
 
@@ -645,7 +648,8 @@ class _Run:
     def _apply(self, event: Event) -> None:
         """Apply a dated operation unless its target unit is not in force at D (Decision 4)."""
         op = event.operation
-        gate = _unit_gate(op, self.working)
+        unsupported = op.kind == "unsupported"  # #1265: its act-level problem is never withheld
+        gate = None if unsupported else _unit_gate(op, self.working)
         if gate == "withheld":
             self.withheld.append(op.id)
             return
