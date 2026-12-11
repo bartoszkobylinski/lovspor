@@ -2406,7 +2406,16 @@ Remaining gaps, classified:
   - A key revoked after receipting turns a re-run of recovery into `receipt_conflict` with the latch. This fails closed, as for releases.
   - ~~The auditor classes a withdrawal commit as `foreign_commit`.~~ Closed by slice 3a: the auditor verifies a withdrawal commit and the register's history across its window (AR6c above). Authorization at publication stays runner-only, as for releases.
 - **Remaining, finite:**
-  - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register. Also carrying v2 (B1b) withdrawals over as document-scope tombstones (§5.2), and the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
+  - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register.
+    - The auditor half is slice 3a (AR6c).
+    - The `independently_verified` record is slice 3b (`withdrawal_independent`, verifier `withdrawal-independent/1`). It holds a commit only when the remote facts of 3a hold at the check time **and** slice 1's preparation, re-run on the instruction the commit carries, produces exactly the commit. That re-run is checked as of the instruction's own `signed_at`, over the reader's own base tree at the commit's parent and the reader's own artifacts.
+    - Any offered revocation that verifies and names the instruction refuses (`instruction_revoked`).
+    - A commit that the bot signed and that carries its manifest's bytes exactly, but that the instruction does not produce, is refused (`rederivation_differs:<path>`).
+    - The record states the commit, the base, the manifest and instruction digests, the tombstone ids, the register digest after the commit, `rederived_at` and `verified_at`.
+    - The record claims neither `authorization_at_publication` (runner-only, AR8) nor erasure.
+    - The reader supplies the base tree and the artifacts. Nothing here reads a receipt or the runner's workspace.
+  - **Deferred by owner decision (2026-12-11):** carrying v2 (B1b) withdrawals over as document-scope tombstones. A v2 withdrawal is a manifest member marked `withdrawn` plus unsigned local records (`identity_authenticated=False`), with no instruction, signer, `version_id` or span digests. So it cannot become a v3 tombstone without a new signed record or tombstone schema. No release has happened yet [O], so nothing published needs carrying over; it is designed when the first v2 withdrawal needs it. Until then, `withdrawn_in` does not see a v2 withdrawal.
+  - **Still open in slice 3:** the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
 
@@ -2414,7 +2423,7 @@ Remaining gaps, classified:
   - `requested`: an instruction that verifies;
   - `prepared`: the exact proposal over a stated base, from slice 1;
   - `published`: the pipeline's withdrawal commit on `main`, with its receipt;
-  - `independently_verified`: a reader other than the runner re-derived the commit from the instruction, the trust root and the base, from slice 3.
+  - `independently_verified`: a reader other than the runner re-derived the commit from the instruction, the trust root and the base, from slice 3 (3b: `WithdrawalVerification`, cited by its digest).
 - **The minimal evidence a resolution would cite**, each by digest:
   - the withheld receipt's digest, its classification as recorded and its commit;
   - the complete set of withdrawal instructions, by digest. One instruction covers one document, so a withheld commit that published several documents needs one per document. Each `release_manifest_sha256` must be the withheld commit's release manifest, and together their scopes must cover every document version that commit published. A partial set is not evidence for that commit;
