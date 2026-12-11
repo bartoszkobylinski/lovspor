@@ -35,9 +35,11 @@ from lovspor.forarbeider.policy_authorization_models import Instant
 from lovspor.forarbeider.publication_models import REPOSITORY, CommitId
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
 
-AUDIT_VERSION: Final = "publication-history-audit/1"
+AUDIT_VERSION: Final = "publication-history-audit/2"
 Verdict = Literal["verified_window", "anomalies_found", "incomplete"]
-CommitClass = Literal["release", "release_invalid", "foreign", "merge", "root"]
+CommitClass = Literal[
+    "release", "release_invalid", "withdrawal", "withdrawal_invalid", "foreign", "merge", "root"
+]
 AttestationState = Literal["attested", "missing", "invalid", "unverifiable", "not_applicable"]
 BoundarySource = Literal["none", "caller_supplied", "prior_audit"]
 BoundaryStatus = Literal["reached", "not_reached", "not_given"]
@@ -94,6 +96,11 @@ class AuditedCommit(Frozen):
     batch_sequence: int | None = Field(default=None, ge=1)
     #: A runner claim in a verified attestation; never a verified fact.
     claimed_transaction_id: Digest | None = None
+    #: FC9 slice 3: a verified withdrawal's facts, from the commit alone.
+    withdrawal_manifest_sha256: Digest | None = None
+    instruction_sha256: Digest | None = None
+    tombstone_ids: tuple[Digest, ...] = ()
+    register_sha256: Digest | None = None
     reasons: tuple[NonBlank, ...] = ()
 
 
@@ -105,6 +112,8 @@ class AuditCounts(Frozen):
     invalid_attestations: int = Field(ge=0)
     unverifiable_attestations: int = Field(ge=0)
     invalid_releases: int = Field(ge=0)
+    withdrawals: int = Field(ge=0)
+    invalid_withdrawals: int = Field(ge=0)
     foreign: int = Field(ge=0)
     merges: int = Field(ge=0)
 
@@ -116,7 +125,7 @@ class AuditReport(Frozen):
     record_type: Literal["forarbeider_publication_history_audit"] = (
         "forarbeider_publication_history_audit"
     )
-    audit_version: Literal["publication-history-audit/1"] = AUDIT_VERSION
+    audit_version: Literal["publication-history-audit/2"] = AUDIT_VERSION
     mode: Literal["simulation"] = "simulation"
     scope: AuditScope
     boundary: AuditBoundary
