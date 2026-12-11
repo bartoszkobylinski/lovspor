@@ -368,7 +368,11 @@ class TestTheReviewedWindows:
             prune(host.plane)
 
     def test_a_failed_record_write_after_the_switch_is_not_a_failed_commit(
-        self, host: Host, releases: Releases, monkeypatch: pytest.MonkeyPatch
+        self,
+        host: Host,
+        releases: Releases,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """The release is live and marked; prune, next, writes the record."""
         host.make_live(releases.d1)
@@ -382,10 +386,26 @@ class TestTheReviewedWindows:
         assert report.active == releases.o2
         assert host.running().release_id == releases.o2
         assert read_last_observed(host.releases) is None
+        assert "LAST_OBSERVED not written after the switch" in capsys.readouterr().err
 
         prune(host.plane)
 
         assert read_last_observed(host.releases) == releases.o2
+
+    def test_prune_removes_nothing_if_record_write_fails(
+        self, host: Host, releases: Releases, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        host.make_live(releases.o1)
+        before = host.snapshot()
+
+        def full_disk(path: Path, data: bytes, **_: object) -> None:
+            raise OSError(28, "No space left on device", str(path))
+
+        monkeypatch.setattr("lovspor.release.observed.atomic_write_bytes", full_disk)
+        with pytest.raises(OSError, match="No space left on device"):
+            prune(host.plane)
+
+        assert host.snapshot() == before
 
     def test_a_record_left_stale_by_a_killed_run_catches_up_from_the_marker(
         self, host: Host, releases: Releases
