@@ -38,9 +38,8 @@ _MOVE = re.compile(  # a sentence that moves something; not "blir oppheva/endret
     r"(?!\s+(?:oppheva|opphevet|opphevd|endret|endra|stående|ståande)\b)",
     re.I,
 )
-_SECTION = r"§\s*\d+(?:-\d+)?(?:\s?[a-z](?![a-zæøå]))?"
 _NOW = r"(?:nåværende|noverande|gjeldende|någjeldende|tidligere|tidlegare)"
-_HEAD = re.compile(rf"^\s*(?:{_NOW}\s+)?(?P<sec>{_SECTION})", re.I)
+_HEAD = re.compile(rf"^\s*(?:{_NOW}\s+)?§", re.I)  # the sentence opens with a section
 
 
 def with_insertions(
@@ -91,7 +90,7 @@ def _unread_may_move(address: Address, sentence: str) -> bool:
     further would be a guess."""
     if _PUNKTUM.search(sentence) is None or _MOVE.search(sentence) is None:
         return False
-    named = {section_key(label) for label in re.findall(_SECTION, sentence)}
+    named = {section_key("§" + rest) for rest in sentence.split("§")[1:]}  # the text grammar
     return _HEAD.match(sentence) is None or address.section in named  # the head is in named
 
 

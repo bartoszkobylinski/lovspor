@@ -268,7 +268,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-31"
+    assert run.REPLAY_VERSION == "legaltime-replay-32"
 
 
 # 4. #1279: a sentence the grammar cannot read fails closed -----------------------------------
@@ -331,6 +331,18 @@ def test_an_unread_sentence_about_punktum_refuses_the_replacement(renumber: str)
     assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
     assert f"{ops[0].id}: {UNREAD}" in _section_one(state).problems
     assert ops[0].id not in state.applied
+
+
+@pytest.mark.parametrize(
+    ("label", "refused"), [("§ 9 A-1", True), ("§ 9A-1", True), ("§ 9 A-2", False)]
+)
+def test_a_section_with_a_chapter_letter_is_read_whole(label: str, refused: bool) -> None:
+    """Review 3 B1: ``§ 9 A-1`` must not be read as ``§ 9``."""
+    replace = "§ 9 A-1 første ledd annet punktum skal lyde:"
+    renumber = f"{label} første ledd annet og tredje punktum blir tredje og fjerde punktum."
+    ops = _ops(_bvl(renumber, replace))
+    assert ops[0].address.section == "§9A-1"
+    assert (ops[0].refusal == UNREAD) is refused
 
 
 def test_an_unread_sentence_after_a_replaced_last_punktum_refuses_it() -> None:
