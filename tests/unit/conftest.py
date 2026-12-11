@@ -9,7 +9,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from lovspor.forarbeider import policy_trust, publication_execute, witness_log_registry
+from lovspor.forarbeider import (
+    policy_trust,
+    publication_execute,
+    withdrawal_execute,
+    witness_log_registry,
+)
 from lovspor.forarbeider.publication_pre_mutation import Gate
 
 NARROW_CONSOLE_COLUMNS = "20"
@@ -121,4 +126,5 @@ def pre_mutation_recheck_passes() -> Iterator[None]:
     unbounded = Gate((), datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UTC))
     with pytest.MonkeyPatch.context() as patch:  # its own: a test's ``monkeypatch.undo`` keeps it
         patch.setattr(publication_execute, "recheck_attempt", lambda *_: unbounded)
+        patch.setattr(withdrawal_execute, "recheck_attempt", lambda *_: unbounded)
         yield

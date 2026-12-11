@@ -8204,11 +8204,15 @@ def test_corpus_scope_note_is_pinned_verbatim() -> None:
     # mutation of the constant (both sides move together, so mutants 14-18
     # survive); pin it against an independent literal.
     assert CORPUS_SCOPE_NOTE == (
-        "Corpus scope: acts (lover) and central regulations (forskrifter) from "
-        "Lovdata's public data. It does NOT contain agency circulars "
-        "(NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, "
-        "forarbeider, or municipal regulations. A rule can be binding and absent "
-        "here — an empty result is not evidence that no such rule exists."
+        "Corpus scope: by default, acts (lover) and central regulations "
+        "(forskrifter) from Lovdata's public data. Municipal and county "
+        "regulations are not in the default scope: an incomplete set of local "
+        "regulations, observed on the authorities' websites and not asserted to "
+        'be in force (asserted: false), is only in the opt-in dataset "lokale-forskrifter", '
+        "which search_body and semantic_search do not cover. Neither contains agency "
+        "circulars (NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, or "
+        "forarbeider. A rule can be binding and absent here — an empty result is not "
+        "evidence that no such rule exists."
     )
 
 

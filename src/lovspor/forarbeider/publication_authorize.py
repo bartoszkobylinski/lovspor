@@ -309,11 +309,15 @@ def _policy(
 
 
 def _publisher(context: AuthorizationContext) -> tuple[AuthorizationCheck, str | None]:
-    principal = context.inputs.settings.bot_principal
-    entry = next((e for e in context.root.entries if e.principal == principal), None)
+    return publisher_check(context.root, context.inputs.settings.bot_principal)
+
+
+def publisher_check(root: TrustRoot, principal: str) -> tuple[AuthorizationCheck, str | None]:
+    """``publisher``: an unrevoked bot key of ``root`` in the release and publication namespaces."""
+    entry = next((e for e in root.entries if e.principal == principal), None)
     wanted = {RELEASE_NAMESPACE, PUBLICATION_NAMESPACE}
     good = entry is not None and entry.role == "bot_execution" and wanted <= set(entry.namespaces)
-    revoked = entry is not None and entry.key_blob in context.root.revoked_blobs
+    revoked = entry is not None and entry.key_blob in root.revoked_blobs
     reasons = [] if good and not revoked else ["publisher_not_a_listed_bot_key"]
     return _check("publisher", reasons), None if entry is None else entry.fingerprint
 
@@ -424,21 +428,34 @@ def _budget_check(context: AuthorizationContext, reasons: list[str]) -> Authoriz
 
 
 def _remote(context: AuthorizationContext) -> tuple[AuthorizationCheck, str | None]:
+    base = context.inputs.transaction.content.publication.base_commit
+    return remote_check(context.remote, base)
+
+
+def remote_check(
+    remote: Callable[[], str | None], base: str
+) -> tuple[AuthorizationCheck, str | None]:
+    """``remote_head``: ``main`` read now is ``base``; the head read, ``None`` when unreadable."""
     try:
-        head = context.remote()
+        head = remote()
     except Exception:
         return _check("remote_head", ["remote_unreadable"]), None
-    base = context.inputs.transaction.content.publication.base_commit
     return _check("remote_head", [] if head == base else ["remote_head_not_the_base"]), head
 
 
 def _path_identity(context: AuthorizationContext) -> AuthorizationCheck:
-    settings = context.inputs.settings
     path = context.inputs.transaction.content.publication.path
+    return path_identity_check(context.inputs.settings, path, context.facts.app)
+
+
+def path_identity_check(
+    settings: PublicationSettings, path: str, app: AppIdentity | None
+) -> AuthorizationCheck:
+    """``path_identity``: the configured path is ``path``; on A the App is the pinned one."""
     reasons = [] if settings.path == path else ["configured_path_not_the_transactions"]
-    if path == "A" and (context.facts.app is None or context.facts.app != settings.app):
+    if path == "A" and (app is None or app != settings.app):
         reasons.append("app_identity_not_the_pinned_one")
-    if path == "B" and context.facts.app is not None:
+    if path == "B" and app is not None:
         reasons.append("path_b_has_no_app")
     return _check("path_identity", reasons)
 

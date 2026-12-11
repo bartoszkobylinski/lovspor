@@ -29,6 +29,9 @@ Every tombstone states ``history_erased: false`` and
 ``prior_copies: retained_outside_control``: a withdrawal is a new commit, and
 every clone, fork, mirror, cache and earlier commit keeps the bytes.
 
+:class:`WithdrawalFile` lives in :mod:`lovspor.forarbeider.publication_models`
+(a withdrawal transaction lists it) and is re-exported here unchanged.
+
 The **register** ``withdrawals.json`` (:class:`TombstoneRegister`) lists every
 tombstone ever written, sorted, once each. It only grows: a release proposal
 carries it unchanged, and a later release whose content matches a tombstone is
@@ -51,13 +54,15 @@ from lovspor.forarbeider.batch_records import WithdrawalReason
 from lovspor.forarbeider.policy_authorization_models import Instant
 from lovspor.forarbeider.publication_models import (
     REPOSITORY,
-    FileRole,
     Publication,
+    WithdrawalFile,
     document_file,
-    role_of,
 )
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank
 from lovspor.forarbeider.version_release_models import PolicyReference, digest_of
+
+#: Re-exported: :class:`WithdrawalFile` moved to ``publication_models`` unchanged (slice 2).
+__all__ = ["WithdrawalFile"]
 
 #: The longest an instruction may stay usable after it is signed.
 MAX_WITHDRAWAL_VALIDITY: Final = timedelta(days=7)
@@ -233,26 +238,6 @@ class TombstoneRegister(Frozen):
         ]
         if len(scopes) != len(set(scopes)):
             raise ValueError("a scope of a version is withdrawn once")
-        return self
-
-
-class WithdrawalFile(Frozen):
-    """One file a withdrawal writes or removes; ``sha256`` is ``None`` for a removal."""
-
-    path: NonBlank
-    role: FileRole
-    sha256: Digest | None
-    size_bytes: int | None = Field(ge=1)
-    previous_sha256: Digest | None
-
-    @model_validator(mode="after")
-    def _shape(self) -> Self:
-        if role_of(self.path) != self.role or self.role == "release_manifest":
-            raise ValueError("a withdrawal file is a publication file, never a release manifest")
-        if (self.sha256 is None) != (self.size_bytes is None):
-            raise ValueError("a written file has a digest and a size, a removal neither")
-        if self.sha256 is None and (self.role != "document" or self.previous_sha256 is None):
-            raise ValueError("only an existing document file is removed")
         return self
 
 
