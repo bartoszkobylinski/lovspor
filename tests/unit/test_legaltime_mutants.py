@@ -119,6 +119,7 @@ def test_operation_record_has_exactly_these_keys_and_values() -> None:
         "change_part": [],
         "host_section": None,
         "absorbed_by": None,
+        "refusal": None,
         "payload": {"provision": "§2a", "ledd": 0},
     }
     bare = _op("renumber", Address())
@@ -217,7 +218,7 @@ def test_build_report_pins_oracle_sorted_inputs_and_json_mode(tmp_path: Path) ->
     report = run.build_report(evidence, [date(2023, 1, 1)], oracle, [first, second])
     assert [p["filename"] for p in report["inputs"]] == [second.name, first.name]
     assert report["oracle"] == {"member": "nl/x.xml", "sha256": oracle.sha256}
-    assert report["replay_version"] == "legaltime-replay-33"
+    assert report["replay_version"] == "legaltime-replay-34"
     assert report["verification"][0]["at"] == "2023-01-01"
     assert isinstance(report["verification"][0]["counts"], dict)
     json.dumps(report)
