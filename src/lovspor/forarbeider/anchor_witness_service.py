@@ -23,10 +23,11 @@ submissions with its own lock; the store's and the checkpoint store's locks
 stay leaves under it. :meth:`AnchorWitnessService.start` refuses unsafe store
 or key permissions, then completes whatever a crash left pending.
 
-The transport to the runner (a Unix socket in the design) is outside this
-module: the engine's package boundary admits no socket today (owner decision
-pending), so the runner reaches :meth:`AnchorWitnessService.submit` through a
-:class:`~lovspor.forarbeider.pinned_anchor_witness.WitnessChannel`.
+The runner reaches :meth:`AnchorWitnessService.submit` through a
+:class:`~lovspor.forarbeider.pinned_anchor_witness.WitnessChannel`; in
+production that is the Unix socket of :mod:`lovspor.witness_socket`, which
+lives outside this package (whose boundary admits no socket) and carries the
+bytes :mod:`lovspor.forarbeider.witness_wire` encodes.
 """
 
 import fcntl
