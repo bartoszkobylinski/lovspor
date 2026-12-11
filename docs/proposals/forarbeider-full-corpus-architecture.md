@@ -2414,7 +2414,8 @@ Remaining gaps, classified:
     - The record states the commit, the base, the manifest and instruction digests, the tombstone ids, the register digest after the commit, `rederived_at` and `verified_at`.
     - The record claims neither `authorization_at_publication` (runner-only, AR8) nor erasure.
     - The reader supplies the base tree and the artifacts. Nothing here reads a receipt or the runner's workspace.
-  - **Still open in slice 3:** carrying v2 (B1b) withdrawals over as document-scope tombstones (§5.2), and the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
+  - **Deferred by owner decision (2026-12-11):** carrying v2 (B1b) withdrawals over as document-scope tombstones. A v2 withdrawal is a manifest member marked `withdrawn` plus unsigned local records (`identity_authenticated=False`), with no instruction, signer, `version_id` or span digests. So it cannot become a v3 tombstone without a new signed record or tombstone schema. No release has happened yet [O], so nothing published needs carrying over; it is designed when the first v2 withdrawal needs it. Until then, `withdrawn_in` does not see a v2 withdrawal.
+  - **Still open in slice 3:** the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
 
