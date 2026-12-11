@@ -268,7 +268,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-36"
+    assert run.REPLAY_VERSION == "legaltime-replay-37"
 
 
 # 4. #1279: a sentence the grammar cannot read fails closed -----------------------------------
