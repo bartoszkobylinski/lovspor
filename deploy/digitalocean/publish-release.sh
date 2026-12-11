@@ -39,12 +39,16 @@
 #   publish-release.sh --migrate-rollback    back to the pre-envelope Caddyfile and TCP admin
 #   publish-release.sh --retire [--yes]     list what retiring removes; --yes to do it
 #
-# A publication needs the probe credential (#1262): without it the build still
-# succeeds but its hosted facts read `unobserved, probe_credential_missing`, and
-# that was found only after a ~40 min build. The unit delivers it through
-# LoadCredential=; a run outside the unit is refused before anything is read or
-# built unless CREDENTIALS_DIRECTORY names the credential's directory, or the
-# owner has decided on a degraded release and the run says --allow-degraded.
+# A publication needs the probe credential and a fully observed release (#1262).
+# Without the credential the build still succeeds but its hosted facts read
+# `unobserved, probe_credential_missing`, found only after a ~40 min build. The
+# unit delivers it through LoadCredential=; a run outside the unit is refused
+# before anything is read or built unless CREDENTIALS_DIRECTORY names the
+# credential's directory. After the build, `release observed` refuses the commit
+# of a release with any hosted fact unobserved (an expired or rejected
+# credential, an unreachable host). Both give way only to --allow-degraded, the
+# owner's decision on the command line. --migrate, the one-time first envelope,
+# runs without the credential by design and is not gated.
 #
 # Exit 0 on a switch or on "already live"; non-zero leaves the live release
 # exactly as it was (a reload failure puts the previous fragment back).
@@ -140,6 +144,19 @@ require_probe_credential() {
 		"CREDENTIALS_DIRECTORY=/etc/lovspor/credentials; --allow-degraded only on the owner's decision"
 }
 
+require_observed() {
+	# A credential that is present can still be expired or rejected, and a probe
+	# can fail to reach the host: the build then succeeds with hosted facts
+	# unobserved. Only the release's own site-facts.json says so.
+	control observed "$1" && return 0
+	if [ "${DEGRADED_AUTHORIZED:-no}" = owner ]; then
+		log "WARNING: release ${1:0:12} is degraded; --allow-degraded: committing it"
+		return 0
+	fi
+	die "release ${1:0:12} is degraded (see above); not committed, the live release is unchanged." \
+		"--allow-degraded only on the owner's decision"
+}
+
 publish() {
 	local ref="${1:-HEAD}" live release_id
 	require_probe_credential
@@ -151,6 +168,7 @@ publish() {
 	log "live release: $live"
 	release_id="$(build_as_build_user "$ref" "$live")"
 	log "finalized release: $release_id"
+	require_observed "$release_id"
 	control commit "$release_id"
 	control prune
 	log "live: $(control live)"

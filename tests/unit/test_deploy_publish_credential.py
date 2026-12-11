@@ -42,7 +42,11 @@ _RECORDERS = """
 log() { printf 'log: %s\\n' "$*"; }
 die() { printf 'die: %s\\n' "$*" >&2; exit 1; }
 install() { :; }
-control() { printf 'control %s\\n' "$*" >&2; [ "$1" != live ] || echo LIVE; }
+control() {
+	printf 'control %s\\n' "$*" >&2
+	[ "$1" != observed ] || [ -z "${DEGRADED_BUILD:-}" ] || return 1
+	[ "$1" != live ] || echo LIVE
+}
 build_as_build_user() { printf 'build %s\\n' "$*" >&2; echo BUILT; }
 migrate() { printf 'migrate %s\\n' "$*" >&2; }
 """
@@ -66,6 +70,7 @@ def _run(
             "BUILD_USER=lovspor",
             assignment.group(0),
             _function(code, "require_probe_credential"),
+            _function(code, "require_observed"),
             _function(code, "publish"),
             _dispatcher(code),
         )
@@ -134,7 +139,8 @@ class TestProceeds:
 
         assert result.returncode == 0, result.stderr
         calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
-        assert calls == ["live", "commit", "prune", "live"]
+        assert calls == ["live", "observed", "commit", "prune", "live"]
+        assert "control observed BUILT" in result.stderr
         assert "build abc1234 LIVE" in result.stderr
         assert "WARNING" not in result.stdout
 
@@ -190,3 +196,37 @@ class TestTheDispatcher:
 
         assert "publish-release.sh --allow-degraded [--ref <sha>]" in header
         assert "--allow-degraded [--ref <commit>]" in _dispatcher(_code())
+
+
+class TestADegradedBuild:
+    """A credential that was present but expired or rejected, or an unreachable host:
+    the build succeeds and only the release's own facts show it is degraded."""
+
+    def test_is_not_committed_and_the_live_release_stays(self, tmp_path: Path) -> None:
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "1"}
+
+        result = _run(tmp_path, "--ref", "abc1234", env=env)
+
+        assert result.returncode == 1
+        assert "release BUILT is degraded" in result.stderr
+        assert "not committed, the live release is unchanged" in result.stderr
+        calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
+        assert calls == ["live", "observed"]
+
+    def test_goes_live_only_on_the_owners_explicit_decision(self, tmp_path: Path) -> None:
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "1"}
+
+        result = _run(tmp_path, "--allow-degraded", "--ref", "abc1234", env=env)
+
+        assert result.returncode == 0, result.stderr
+        assert "WARNING: release BUILT is degraded; --allow-degraded" in result.stdout
+        calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
+        assert calls == ["live", "observed", "commit", "prune", "live"]
+
+    def test_an_inherited_authorization_does_not_commit_it(self, tmp_path: Path) -> None:
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "1", "DEGRADED_AUTHORIZED": "owner"}
+
+        result = _run(tmp_path, env=env)
+
+        assert result.returncode == 1
+        assert "control commit" not in result.stderr

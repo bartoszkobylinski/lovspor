@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from typer.testing import CliRunner
 
+from lovspor.cli import app
 from lovspor.release.control import commit_release, rollback
 from lovspor.release.envelope import is_complete, read_marker
 from lovspor.release.errors import IncompleteEnvelopeError, UnreconciledError
@@ -325,3 +327,122 @@ class TestTheRecord:
 
         assert report.action == "marker_written"
         assert read_last_observed(host.releases) == releases.o2
+
+
+class TestTheReviewedWindows:
+    def test_an_upgraded_host_with_a_degraded_release_live_keeps_the_observed_previous(
+        self, host: Host, releases: Releases
+    ) -> None:
+        """Deployed while D1 is live and O1 its previous, no record yet: the next
+        commit moves O1 out of the marker, so it is offered from the marker it replaced."""
+        host.make_live(releases.d1, previous=releases.o1)
+
+        retained = _publish(host, releases, releases.d2)
+
+        assert read_last_observed(host.releases) == releases.o1
+        assert retained == tuple(sorted((releases.o1, releases.d1, releases.d2)))
+
+    def test_an_unreadable_record_is_not_overwritten_by_an_observed_active_release(
+        self, host: Host, releases: Releases
+    ) -> None:
+        """Prune reads the record before it offers anything: it must not repair the
+        record with the active id and then delete what the damaged record named."""
+        host.make_live(releases.o1)
+        (host.releases / OBSERVED_NAME).write_bytes(b"{not json")
+        before = host.snapshot()
+
+        with pytest.raises(IncompleteEnvelopeError, match=OBSERVED_NAME):
+            prune(host.plane)
+        assert host.snapshot() == before
+
+    def test_a_commit_leaves_an_unreadable_record_for_prune_to_refuse(
+        self, host: Host, releases: Releases
+    ) -> None:
+        host.make_live(releases.d1)
+        (host.releases / OBSERVED_NAME).write_bytes(b"{not json")
+
+        commit_release(host.plane, releases.o2)
+
+        assert (host.releases / OBSERVED_NAME).read_bytes() == b"{not json"
+        with pytest.raises(IncompleteEnvelopeError, match=OBSERVED_NAME):
+            prune(host.plane)
+
+    def test_a_failed_record_write_after_the_switch_is_not_a_failed_commit(
+        self, host: Host, releases: Releases, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The release is live and marked; prune, next, writes the record."""
+        host.make_live(releases.d1)
+
+        def full_disk(path: Path, data: bytes, **_: object) -> None:
+            raise OSError(28, "No space left on device", str(path))
+
+        with monkeypatch.context() as patched:
+            patched.setattr("lovspor.release.observed.atomic_write_bytes", full_disk)
+            report = commit_release(host.plane, releases.o2)
+        assert report.active == releases.o2
+        assert host.running().release_id == releases.o2
+        assert read_last_observed(host.releases) is None
+
+        prune(host.plane)
+
+        assert read_last_observed(host.releases) == releases.o2
+
+    def test_a_record_left_stale_by_a_killed_run_catches_up_from_the_marker(
+        self, host: Host, releases: Releases
+    ) -> None:
+        """O2 went live, the run died before its record: the record still names O1.
+        O2 is offered as the next commit's previous, before it can leave the marker."""
+        host.make_live(releases.o2, previous=releases.o1)
+        note_observed(host.releases, releases.o1)
+
+        _publish(host, releases, releases.d1)
+        retained = _publish(host, releases, releases.d2)
+
+        assert read_last_observed(host.releases) == releases.o2
+        assert retained == tuple(sorted((releases.o2, releases.d1, releases.d2)))
+
+    def test_a_rollback_onto_an_observed_release_records_it_at_once(
+        self, host: Host, releases: Releases
+    ) -> None:
+        host.make_live(releases.d1, previous=releases.o1)
+
+        rollback(host.plane)
+
+        assert read_last_observed(host.releases) == releases.o1
+
+
+class TestTheCommand:
+    def test_a_fully_observed_release_exits_zero(self, host: Host, releases: Releases) -> None:
+        result = CliRunner().invoke(
+            app, ["release", "observed", releases.o1, "--releases", str(host.releases)]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert result.stdout == f"fully observed {releases.o1[:12]}\n"
+
+    def test_a_degraded_release_exits_one_naming_each_gap(
+        self, host: Host, releases: Releases
+    ) -> None:
+        result = CliRunner().invoke(
+            app, ["release", "observed", releases.d1, "--releases", str(host.releases)]
+        )
+
+        assert result.exit_code == 1
+        lines = result.stderr.splitlines()
+        assert lines and all(line.startswith(f"degraded {releases.d1[:12]}: ") for line in lines)
+        assert all("unobserved (probe_credential_missing)" in line for line in lines)
+
+    def test_a_missing_release_is_degraded_not_observed(self, tmp_path: Path) -> None:
+        result = CliRunner().invoke(
+            app, ["release", "observed", "a" * 64, "--releases", str(tmp_path)]
+        )
+
+        assert result.exit_code == 1
+        assert "absent or unreadable" in result.stderr
+
+    def test_a_non_id_is_refused(self, tmp_path: Path) -> None:
+        result = CliRunner().invoke(
+            app, ["release", "observed", "../etc", "--releases", str(tmp_path)]
+        )
+
+        assert result.exit_code == 2

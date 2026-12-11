@@ -275,10 +275,16 @@ sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
 curl -fsS https://lovspor.no/lov/ | head -c 300
 ```
 
-A release built without the credential is degraded: its hosted facts read
-`unobserved, probe_credential_missing`. Publishing one needs a separate,
-explicit owner decision, and the run says so with `--allow-degraded` (it is
-never read from the environment); the wrapper logs a warning and goes on:
+A release with any hosted fact `unobserved` is degraded: built without the
+credential (`probe_credential_missing`), with an expired or rejected one, or
+while the host could not be reached. After the build and before the commit the
+wrapper runs `lovspor release observed <id>`, which reads the release's own
+`site/site-facts.json`; a degraded release is not committed and the live
+release stays. Publishing a degraded release — without the credential, or one
+the observation refused — needs a separate, explicit owner decision, and the
+run says so with `--allow-degraded` (never read from the environment); the
+wrapper logs a warning and goes on. `--migrate`, the one-time first envelope,
+runs without the credential by design and is not gated:
 
 ```bash
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --allow-degraded --ref <sha>

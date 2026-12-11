@@ -91,7 +91,7 @@ from lovspor.release.migrate import (
     rollback_first_migration,
     stranded_on_socket,
 )
-from lovspor.release.observed import note_live, read_last_observed
+from lovspor.release.observed import note_live, note_switched, read_last_observed
 
 ReconcileAction = Literal["report", "complete", "abandon"]
 
@@ -141,7 +141,7 @@ def _complete(plane: ControlPlane, triple: Triple) -> ReconcileReport:
         raise ReloadFailedError(f"complete failed: {failure}")
     marker = Marker(active=triple.disk.release_id, previous=triple.marked)
     write_marker(plane.releases, marker)
-    note_live(plane.releases, marker)
+    note_switched(plane.releases, marker, triple.marker)
     return _report(triple, Situation.reconciled, triple.disk.release_id, "completed")
 
 
@@ -177,7 +177,7 @@ def _resolve(plane: ControlPlane, triple: Triple, action: ReconcileAction) -> Re
     if found == Situation.reloaded and live is not None:
         marker = Marker(active=live, previous=triple.marked)
         write_marker(plane.releases, marker)
-        note_live(plane.releases, marker)
+        note_switched(plane.releases, marker, triple.marker)
         return _report(triple, Situation.reconciled, live, "marker_written")
     if action == "complete":
         return _complete(plane, triple)
@@ -382,6 +382,7 @@ def prune(plane: ControlPlane, keep_build: Path | None = None) -> PruneReport:
 
 def _retained(plane: ControlPlane, triple: Triple) -> set[str]:
     """What prune keeps: R, D, M and the last fully observed release, recorded first."""
+    read_last_observed(plane.releases)  # an unreadable record stops prune here
     if triple.marker is not None:
         note_live(plane.releases, triple.marker)
     named = {triple.running.release_id, triple.disk.release_id, triple.marked}
