@@ -108,3 +108,26 @@ def test_long_flat_act_gives_the_total_only(tmp_path: Path) -> None:
         "section '99' not found in 'langloven'; "
         "available: 70 § in total — call list_sections for the full list"
     )
+
+
+@pytest.mark.parametrize("count", [60, 61])
+def test_inventory_cutoff_counts_sections_not_blocks(tmp_path: Path, count: int) -> None:
+    body = "".join(f"### § 1-{n}. P\nx\n" for n in range(1, count + 1))
+    body += "### Vedlegg 1. Skjema\nSkjema.\n"
+    msg = _missing_message(_reader(tmp_path, body), "2-1")
+    suffix = "1 non-§ content block(s) — call list_sections to see them"
+    if count == 60:
+        inventory = ", ".join(f"§ 1-{n}" for n in range(1, 61))
+    else:
+        inventory = (
+            "no § in chapter 2; chapters: 1; 61 § in total — call list_sections for the full list"
+        )
+    assert msg == f"section '2-1' not found in 'langloven'; available: {inventory}; {suffix}"
+
+
+def test_validate_citation_reason_matches_lookup_error(tmp_path: Path) -> None:
+    reader = _reader(tmp_path, _long_body(blocks=True))
+    expected = _missing_message(reader, "3-99")
+    result = reader.validate_citation("§ 3-99 langloven")
+    assert result["valid"] is False
+    assert result["reason"] == expected
