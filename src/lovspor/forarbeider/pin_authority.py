@@ -5,11 +5,16 @@ lineage from genesis, store comparison, known pins); a :class:`PinAuthority`
 only reads and moves one ref. The contract every authority keeps:
 
 - :meth:`~PinAuthority.monotonic` reports whether the authority itself refuses
-  a rewind and a deletion of the ref; the caller refuses a pin without it;
+  a rewind and a deletion of the ref: ``True``, ``False``, or a
+  :class:`NotMonotonic` naming a more precise state (a GitHub pin whose
+  protection is still being bootstrapped, or whose declaration expired); the
+  caller refuses a pin without ``True``;
 - :meth:`~PinAuthority.tip` and :meth:`~PinAuthority.lineage` read the ref and
   its whole first-parent history, oldest first; an authority, or any object of
   it, that cannot be read raises :class:`PinAuthorityUnavailableError` and
-  never answers short;
+  never answers short. The caller does not rely on this: it checks that the
+  oldest commit is a root, that each commit's parent is the one before it, and
+  that the newest is the tip it read;
 - :meth:`~PinAuthority.advance` is create-once (``expected`` ``None`` only
   while there is no ref) and an **exact** compare-and-swap: the ref moves only
   from ``expected`` itself, to a child of it; a ref anywhere else, a descendant
@@ -18,11 +23,13 @@ only reads and moves one ref. The contract every authority keeps:
 The authority is named by the owner-signed bootstrap's locator, never by a
 caller. :func:`resolve` maps a locator to its authority: ``git_ref`` to the
 local bare repository (:mod:`lovspor.git_checkpoint`, unchanged), and
-``github_ref`` to ``authority_unsupported`` until its transport and monotonic
-proof exist (M9-2). An unsupported authority fails closed.
+``github_ref`` to what the caller's :data:`AuthorityFactory` builds for that
+locator (:mod:`~lovspor.forarbeider.github_pin_authority`, M9-2). The caller
+supplies the access (transport, evidence), never the repository or the ref.
+Without a factory a GitHub locator is ``authority_unsupported``: fail closed.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, NamedTuple, Protocol
@@ -33,6 +40,13 @@ from lovspor.forarbeider.witness_checkpoint_models import AuthorityLocator, GitH
 
 MoveOutcome = Literal["advanced", "moved", "unknown"]
 Unresolved = Literal["authority_not_independent", "authority_unsupported"]
+
+
+class NotMonotonic(NamedTuple):
+    """Why an authority cannot prove its ref monotonic, as the verdict will say it."""
+
+    status: Literal["authority_not_monotonic", "authority_bootstrapping", "bootstrap_expired"]
+    reason: str
 
 
 class PinAuthorityUnavailableError(LovsporError):
@@ -54,7 +68,7 @@ class PinAuthority(Protocol):
         the workspace; ``None`` for an authority that is not on this host."""
         ...
 
-    def monotonic(self) -> bool: ...
+    def monotonic(self) -> bool | NotMonotonic: ...
 
     def tip(self) -> str | None: ...
 
@@ -105,10 +119,16 @@ class LocalBareAuthority:
         return git_checkpoint.advance(target, expected, files, at)
 
 
-def resolve(locator: AuthorityLocator | GitHubRefLocator) -> PinAuthority | Unresolved:
+#: Builds the GitHub authority for the locator a bootstrap names, or says why it cannot.
+AuthorityFactory = Callable[[GitHubRefLocator], "PinAuthority | Unresolved"]
+
+
+def resolve(
+    locator: AuthorityLocator | GitHubRefLocator, github: AuthorityFactory | None = None
+) -> PinAuthority | Unresolved:
     """The authority ``locator`` names, or why there is none to read."""
     if isinstance(locator, GitHubRefLocator):
-        return "authority_unsupported"
+        return "authority_unsupported" if github is None else github(locator)
     if not git_checkpoint.allowed(("ls-remote", locator.remote, locator.ref)):
         return "authority_not_independent"
     return LocalBareAuthority(Path(locator.remote), locator.ref)
