@@ -17,6 +17,7 @@ before anything else and stops, removing nothing, when it cannot.
 """
 
 import json
+import sys
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -83,10 +84,12 @@ def fully_observed(release_root: Path) -> bool:
 def read_last_observed(releases: Path) -> str | None:
     """The recorded release, ``None`` when none was ever recorded."""
     path = releases / OBSERVED_NAME
-    if not path.exists():
-        return None
     try:
         return ObservedRecord.model_validate_json(path.read_bytes()).release
+    except FileNotFoundError:
+        if path.is_symlink():  # dangling: not "never recorded"
+            raise IncompleteEnvelopeError(f"{path} is a dangling symlink") from None
+        return None
     except (OSError, ValidationError) as error:
         raise IncompleteEnvelopeError(f"{path} is not a {OBSERVED_NAME} record: {error}") from error
 
@@ -126,5 +129,5 @@ def note_switched(releases: Path, marker: Marker, prior: Marker | None) -> None:
     """
     try:
         note_live(releases, marker, prior)
-    except OSError:
-        return
+    except OSError as error:
+        print(f"{OBSERVED_NAME} not written after the switch: {error}", file=sys.stderr)

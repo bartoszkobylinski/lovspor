@@ -31,7 +31,8 @@
 #   publish-release.sh                       build HEAD of the corpus clone and switch
 #   publish-release.sh --ref <sha>           build a specific corpus commit
 #   publish-release.sh --allow-degraded [--ref <sha>]   the same without the probe
-#                                            credential — only on the owner's decision
+#                                            credential, and commit a build whose hosted
+#                                            facts are unobserved — the owner's decision
 #   publish-release.sh --rollback            the previous release, same transaction
 #   publish-release.sh --reconcile [--complete|--abandon]
 #   publish-release.sh --prune
@@ -140,15 +141,20 @@ require_probe_credential() {
 		return 0
 	fi
 	die "no probe credential at \${CREDENTIALS_DIRECTORY}/site-probe; refusing before the build." \
-		"Run the unit (systemctl start lovspor-publish), or set" \
-		"CREDENTIALS_DIRECTORY=/etc/lovspor/credentials; --allow-degraded only on the owner's decision"
+		"Run the unit (systemctl start lovspor-publish), or run this as" \
+		"sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials $0 ...;" \
+		"--allow-degraded only on the owner's decision"
 }
 
 require_observed() {
 	# A credential that is present can still be expired or rejected, and a probe
 	# can fail to reach the host: the build then succeeds with hosted facts
 	# unobserved. Only the release's own site-facts.json says so.
-	control observed "$1" && return 0
+	local status=0
+	control observed "$1" || status=$?
+	[ "$status" -eq 0 ] && return 0
+	# Exit 1 is the command's "degraded"; anything else is a check that did not run.
+	[ "$status" -eq 1 ] || die "release observed exited $status; release ${1:0:12} not committed"
 	if [ "${DEGRADED_AUTHORIZED:-no}" = owner ]; then
 		log "WARNING: release ${1:0:12} is degraded; --allow-degraded: committing it"
 		return 0
@@ -168,7 +174,9 @@ publish() {
 	log "live release: $live"
 	release_id="$(build_as_build_user "$ref" "$live")"
 	log "finalized release: $release_id"
-	require_observed "$release_id"
+	# The live id back means nothing new was built and the commit is a no-op:
+	# nothing is published, so there is nothing to authorize.
+	[ "$release_id" = "$live" ] || require_observed "$release_id"
 	control commit "$release_id"
 	control prune
 	log "live: $(control live)"

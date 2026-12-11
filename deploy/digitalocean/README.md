@@ -268,7 +268,7 @@ crash left (`reconcile` names it — R, D and M — and offers `--complete` or
 the wrapper refuses before it reads what is live or builds anything (#1262):
 
 ```bash
-sudo CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
+sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile --complete
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
@@ -297,7 +297,17 @@ made live whose hosted facts in `site/site-facts.json` are all observed.
 The commit, the reconcile that writes the marker and prune record it, and a
 degraded release never replaces it, so degraded releases in a row cannot leave
 only degraded releases to go back to. A `LAST_OBSERVED` that cannot be read
-stops prune with nothing removed. `--rollback` still goes to the marker's
+stops prune with nothing removed, and no release is recorded until it is
+repaired. With no publish running, look at it and remove it, then prune: prune
+records the marker's `previous` or `active` again if either is fully observed.
+A fully observed release that neither names is no longer protected, so check
+`ls` first and keep its id if one is meant to stay:
+
+```bash
+sudo cat /var/www/lovspor-releases/LAST_OBSERVED; sudo ls /var/www/lovspor-releases
+sudo rm /var/www/lovspor-releases/LAST_OBSERVED
+sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
+``` `--rollback` still goes to the marker's
 `previous`; the kept release goes live again through `lovspor release commit
 <id>`, judged by URL continuity like any other. The commands read
 `LOVSPOR_RELEASES_ROOT`, `LOVSPOR_CADDYFILE`, `LOVSPOR_RELEASE_FRAGMENT` and

@@ -44,10 +44,10 @@ die() { printf 'die: %s\\n' "$*" >&2; exit 1; }
 install() { :; }
 control() {
 	printf 'control %s\\n' "$*" >&2
-	[ "$1" != observed ] || [ -z "${DEGRADED_BUILD:-}" ] || return 1
+	[ "$1" != observed ] || [ -z "${DEGRADED_BUILD:-}" ] || return "$DEGRADED_BUILD"
 	[ "$1" != live ] || echo LIVE
 }
-build_as_build_user() { printf 'build %s\\n' "$*" >&2; echo BUILT; }
+build_as_build_user() { printf 'build %s\\n' "$*" >&2; echo "${BUILD_ID:-BUILT}"; }
 migrate() { printf 'migrate %s\\n' "$*" >&2; }
 """
 
@@ -121,7 +121,7 @@ class TestRefusedBeforeTheBuild:
         result = _run(tmp_path)
 
         assert "systemctl start lovspor-publish" in result.stderr
-        assert "CREDENTIALS_DIRECTORY=/etc/lovspor/credentials" in result.stderr
+        assert "sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials" in result.stderr
         assert "--allow-degraded only on the owner's decision" in result.stderr
 
     def test_an_inherited_authorization_is_not_an_authorization(self, tmp_path: Path) -> None:
@@ -230,3 +230,24 @@ class TestADegradedBuild:
 
         assert result.returncode == 1
         assert "control commit" not in result.stderr
+
+    def test_a_check_that_did_not_run_is_never_taken_for_degraded(self, tmp_path: Path) -> None:
+        """Exit 1 is the command's verdict; a crash or a usage error stops the run,
+        --allow-degraded or not."""
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "2"}
+
+        result = _run(tmp_path, "--allow-degraded", env=env)
+
+        assert result.returncode == 1
+        assert "release observed exited 2" in result.stderr
+        assert "control commit" not in result.stderr
+
+    def test_the_live_release_built_again_is_not_judged(self, tmp_path: Path) -> None:
+        """The build hands back the live id: the commit is a no-op, nothing is published."""
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "1", "BUILD_ID": "LIVE"}
+
+        result = _run(tmp_path, env=env)
+
+        assert result.returncode == 0, result.stderr
+        calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
+        assert calls == ["live", "commit", "prune", "live"]

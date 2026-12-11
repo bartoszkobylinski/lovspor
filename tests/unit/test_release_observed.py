@@ -446,3 +446,13 @@ class TestTheCommand:
         )
 
         assert result.exit_code == 2
+
+
+def test_a_dangling_record_symlink_stops_prune(host: Host, releases: Releases) -> None:
+    """Not "never recorded": a write would replace the link and lose what it named."""
+    host.make_live(releases.o1)
+    (host.releases / OBSERVED_NAME).symlink_to(host.releases / "gone")
+
+    with pytest.raises(IncompleteEnvelopeError, match="dangling"):
+        prune(host.plane)
+    assert (host.releases / OBSERVED_NAME).is_symlink()
