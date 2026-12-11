@@ -124,10 +124,12 @@ def read_private_key(location: str, app: str = "reader") -> bytes:
     return data
 
 
-def _granted(grant: dict[str, Any], repository_id: int) -> str:
-    """The token, when its grant is exactly the requested scope on exactly the one repository."""
+def _granted(
+    grant: dict[str, Any], repository_id: int, scope: dict[str, str] = READER_SCOPE
+) -> str:
+    """The token, when its grant is exactly ``scope`` on exactly the one repository."""
     repositories = [r.get("id") for r in grant.get("repositories") or [] if isinstance(r, dict)]
-    wanted = (READER_SCOPE, "selected", [repository_id])
+    wanted = (scope, "selected", [repository_id])
     found = (grant.get("permissions"), grant.get("repository_selection"), repositories)
     if found != wanted or not isinstance(grant.get("token"), str):
         raise TransportRefused(f"the token grant is {found!r}, not {wanted!r}")
