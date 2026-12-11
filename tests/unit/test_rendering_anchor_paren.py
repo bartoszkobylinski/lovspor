@@ -75,3 +75,10 @@ def test_table_cell_anchor_is_fixed_too() -> None:
         b'<td>se (<a href="lov/1">CAT)</a></td></tr></table></main></body></html>',
     )
     assert md == "|  |\n| --- |\n| se ([CAT](lov/1)) |\n"
+
+
+def test_stray_paren_after_balanced_link_text_preserves_url_and_is_deterministic() -> None:
+    article = b'se (<a href="lov/a%20b (1)">lov (endret))</a> videre'
+    expected = "se ([lov (endret)](lov/a%20b%20%281%29)) videre\n"
+    assert _render(article) == expected
+    assert _render(article) == expected
