@@ -76,7 +76,7 @@ Kinds: **O** owner act, **E** engineering, **L** legal assessment. Size: **S** o
   - rollback, substitution and fork of a log are refused;
   - the publisher App cannot write the pin repository (checked from its token's permissions);
   - each slice M9-1 to M9-7 meets its acceptance in the [M9 design](forarbeider-m9-witness.md) §10;
-  - progress: M9-0 merged (#1233); M9-1 merged (#1240: the `PinAuthority` seam, the local bare authority behind it, the `github_ref` locator, fail-closed); M9-2 (the GitHub pin authority, its monotonic proof from the reader's rules and the observer's pinned evidence, the bounded protection bootstrap, renewal without a circular dependency; stub and synthetic keys only) in a draft PR. Carried to M9-4: log replacement that resets neither accounting nor inherited halts (design §10).
+  - progress: M9-0 merged (#1233); M9-1 merged (#1240: the `PinAuthority` seam, the local bare authority behind it, the `github_ref` locator, fail-closed); M9-2 (the GitHub pin authority, its monotonic proof from the reader's rules and the observer's pinned evidence, the bounded protection bootstrap, renewal without a circular dependency; stub and synthetic keys only) in PR #1285; owner accepted the 24 h evidence validity and the transport boundary, future observer target 6 h renewal, 12 h alert, fail closed on expiry. Carried to M9-4: log replacement that resets neither accounting nor inherited halts (design §10).
 - **M11:**
   - D6, D10 and D11 are judged from evidence: each missing trust-root entry, signed approval or signed assessment fails with its own reason (RED tests);
   - `release_integration_not_implemented` is still present, so FC7b still blocks.
