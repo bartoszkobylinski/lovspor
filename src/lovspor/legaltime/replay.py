@@ -36,7 +36,7 @@ from lovspor.legaltime.items import (
     edit_item_punktum,
 )
 from lovspor.legaltime.nested_target import nested_target
-from lovspor.legaltime.renumbering import unnamed
+from lovspor.legaltime.renumbering import show_refusal, unnamed
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -628,6 +628,8 @@ class _Run:
 
     def take(self, event: Event, verdict: str) -> None:
         op = event.operation
+        if verdict in ("unresolved", "pending"):  # #1268: refused whatever its timing
+            show_refusal(op, _targets(op, self.working), self.act_problems)
         if verdict == "apply":
             self._apply(event)
         elif verdict == "unresolved":
