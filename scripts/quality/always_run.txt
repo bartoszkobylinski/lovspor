@@ -63,6 +63,7 @@ tests/unit/test_quality_hook_config.py
 tests/unit/test_quality_ratchets.py
 tests/unit/test_quality_run_suite.py
 tests/unit/test_quality_security_scan.py
+tests/unit/test_quality_slot_queue.py
 tests/unit/test_quality_stranded_worktrees.py
 tests/unit/test_quality_unit_scope.py
 tests/unit/test_release_cli.py
