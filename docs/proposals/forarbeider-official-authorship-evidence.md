@@ -140,6 +140,7 @@ Recall is lower than precision by design: a span that only *mentions* another pa
 - **Verbs and phrases:** "stiller seg bak/kritisk/skeptisk", "gir sin tilslutning/støtte/godkjennelse/oppslutning/aksept", "er imot/mot/skeptisk", "går mot", "tar avstand", "motsetter seg", "protesterer", "deler synet", "slår fast", "har innvendinger", "møtte motstand", "varsler", "tviler på", "savner", "anslår", "vil/ville heller/helst ha".
 - **Agentless passives keep their neutral reading:** "er anslått til", "er varslet", "er savnet", "vil heller ikke".
 - **Heading:** "Departementets/Regjeringens vurdering(er) og forslag" is evaluative.
+- **A second probe round** closed one more step in each family: definite and plural nouns ("støtten fra", "kritikken fra"), up to two words between the passive and "av" ("støttes også av"), every party in a coordinated agent ("av departementet og politiet"), "er for/ikke mot/motstander av/tilhenger av", "har en innvending", "har møtt motstand" and "stemte mot". Only participles of plain verbs of reporting take an agent: a particle verb's participle ("tatt med av pedagogiske hensyn") does not.
 
 Re-measured on the same staging: not one span changes on Prop. 9 L, Prop. 31 L or Prop. 112 L (20, 70 and 42 authored). None of the closed forms occurs in those texts.
 

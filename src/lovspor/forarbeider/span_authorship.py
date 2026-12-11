@@ -79,8 +79,8 @@ _LABEL = re.compile(r"^\s*[A-ZÆØÅ][^:.;]{0,60}:\s+\S")
 _AGENT = re.compile(r"\b(?:\w+s|(?:ble|blir|er|var|blitt)\s+\w+)\s+av\s+[A-ZÆØÅ]")
 #: Support or opposition from a party ("støtte fra kommunene"): that party holds the view.
 _BACKING = re.compile(
-    r"\b(?:støtte|tilslutning|oppslutning|godkjennelse|aksept|motstand|gehør|kritikk"
-    r"|innvendinger|innvending|anslag|anslagene)\s+(?:fra|hos|av)\s+"
+    r"\b(?:støtte|tilslutning|oppslutning|godkjennelse|godkjenning|aksept|motstand|gehør"
+    r"|kritikk|innvending|anslag)\w*\s+(?:fra|hos|av)\s+"
     r"(?!(?:departementet|regjeringen)s?\b)\w",
     re.I,
 )
@@ -155,7 +155,11 @@ _SAYING: dict[str, str | None] = {
     **dict.fromkeys(["vil", "ville"], "(?:heller|helst) (?:ha|se|at)"),
     **dict.fromkeys(["deler", "delte", "delt"], "synet|syn|oppfatningen|bekymringen"),
     **dict.fromkeys(["slår", "slo", "slått"], "fast"),
-    **dict.fromkeys(["har", "hadde"], "innvendinger|motforestillinger|betenkeligheter"),
+    **dict.fromkeys(
+        ["har", "hadde"],
+        "innvending|innvendinger|motforestillinger|betenkeligheter|møtt (?:motstand|kritikk)",
+    ),
+    **dict.fromkeys(["stemmer", "stemte", "stemt"], "mot|for"),
     **dict.fromkeys(["møter", "møtte"], "innvendinger|motstand|kritikk"),
     **dict.fromkeys(["går", "gikk", "gått"], "imot|mot|inn|fram|frem"),
     **dict.fromkeys(["slutter", "sluttet"], "seg"),
@@ -164,7 +168,9 @@ _SAYING: dict[str, str | None] = {
     **dict.fromkeys(
         ["er", "var", "vært"],
         "enig|enige|uenig|uenige|kritisk|kritiske|positiv|positive|negativ|negative"
-        "|bekymret|bekymra|imot|skeptisk|skeptiske|^mot",
+        "|bekymret|bekymra|imot|skeptisk|skeptiske|tilhenger|tilhengere|motstander|motstandere"
+        "|^(?:ikke )?mot|^(?:ikke )?for (?:forslaget|forslagene|endringen|endringene|dette|en slik"
+        "|et slikt)",
     ),
 }
 #: Passive forms that name no speaker: one asked ("blir bedt om"), an intent ("er ment å"),
@@ -253,21 +259,39 @@ def _marked(text: str) -> bool:
 
 
 def _reported_agent(text: str) -> bool:
-    """A verb of reporting in the passive with any agent but the ministry, "ikke" allowed
-    between ("støttes ikke av politiet", "ble varslet av politiet")."""
+    """A verb of reporting in the passive, up to two words before "av", whose agent
+    phrase holds any party but the ministry ("støttes også av politiet",
+    "støttes av departementet og politiet")."""
     words = [match.group(0).casefold() for match in _TOKEN.finditer(text)]
-    for index in range(1, len(words) - 1):
-        verb = words[index - 2] if words[index - 1] == "ikke" and index > 1 else words[index - 1]
-        if words[index] != "av" or not _passive_of_saying(verb):
+    for index, word in enumerate(words):
+        before = words[max(0, index - 3) : index]
+        if word != "av" or not any(_passive_of_saying(w) for w in before):
             continue
-        if words[index + 1].removesuffix("s") not in _SELF:
+        if any(w.removesuffix("s") not in _SELF for w in _agent_phrase(words[index + 1 :])):
             return True
     return False
 
 
+#: Words that end an agent phrase: a clause or a following prepositional phrase.
+_PHRASE_END = frozenset({"at", "som", "i", "på", "for", "til", "med", "om", "fra", "ved", "etter"})
+
+
+def _agent_phrase(words: list[str]) -> list[str]:
+    """The agent after "av", up to punctuation or a clause or preposition; "og" dropped."""
+    phrase: list[str] = []
+    for word in words:
+        if word in _PUNCTUATION or word in _PHRASE_END:
+            break
+        if word != "og":
+            phrase.append(word)
+    return phrase
+
+
 def _passive_of_saying(word: str) -> bool:
-    """An s-passive or a participle of a verb of reporting; "vært" (been) is neither."""
-    participle = word in _SAYING and word.endswith("t") and word != "vært"
+    """An s-passive, or a participle of a plain verb of reporting. A particle verb
+    ("tatt med", "gitt", "lagt") reports only with its particle, so its participle
+    before "av" is no reporting passive ("tatt med av pedagogiske hensyn")."""
+    participle = word.endswith("t") and word in _SAYING and _SAYING[word] is None
     return participle or _PASSIVE_SAYING.fullmatch(word) is not None
 
 

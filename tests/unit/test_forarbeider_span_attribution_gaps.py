@@ -139,3 +139,48 @@ def test_departementets_vurderinger_og_forslag_is_the_ministrys_evaluation() -> 
 )
 def test_an_av_phrase_that_is_no_reporting_agent_stays_authored(sentence: str) -> None:
     assert verdict_of(sentence) == AUTHORED
+
+
+#: Review of the second fix: one step further in each family.
+REPORTED_ROUND_3 = [
+    "Forslaget har fått støtten fra kommunene.",
+    "Forslaget har fått oppslutningen fra kommunene.",
+    "Forslaget har fått godkjenningen fra kommunene.",
+    "Forslaget møtte kritikken fra Datatilsynet.",
+    "Forslaget møtte innvendingene fra kommunene.",
+    "Forslaget støttes også av politiet.",
+    "Forslaget støttes derfor av kommunene.",
+    "Forslaget støttes sterkt av kommunene.",
+    "Forslaget støttes nå av Fagforbundet.",
+    "Forslaget støttes av departementet og politiet.",
+    "Forslaget ble varslet av departementet og Statsforvalteren.",
+    "Fagforbundet er for forslaget.",
+    "Kommunene var for endringen.",
+    "Fagforbundet er ikke mot forslaget.",
+    "Fagforbundet er motstander av forslaget.",
+    "Fagforbundet er tilhenger av forslaget.",
+    "Fagforbundet har en innvending mot forslaget.",
+    "Fagforbundet har møtt motstand mot forslaget.",
+    "Fagforbundet stemte mot forslaget.",
+]
+
+
+@pytest.mark.parametrize("sentence", REPORTED_ROUND_3)
+def test_a_round_3_variant_is_not_the_ministrys(sentence: str) -> None:
+    assert attribution(sentence, MINISTRY) is None
+    assert verdict_of(sentence) == DEFAULT
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Fristen er for kort til å gjennomføre endringen.",
+        "Forslaget støttes også av departementet.",
+        "Forslaget støttes av departementet i denne saken.",
+        "Departementet er for forslaget.",
+        "Departementet har en innvending mot forslaget.",
+        "Eksempelet er tatt med av pedagogiske hensyn.",
+    ],
+)
+def test_round_3_neutral_and_own_uses_stay_authored(sentence: str) -> None:
+    assert verdict_of(sentence) == AUTHORED
