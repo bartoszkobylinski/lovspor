@@ -54,14 +54,14 @@ _REPORTING_NOUN = (
     r"(?:syn|vurdering|vurderinger|oppfatning|forslag|uttalelse|uttalelser|merknad|merknader"
     r"|anførsler|innspill|anbefaling|anbefalinger|kritikk|standpunkt|konklusjon|utredning"
     r"|rapport|mening|brev|innvending|innvendinger|bekymring|bekymringer|synspunkt"
-    r"|synspunkter|kommentar|kommentarer)"
+    r"|synspunkter|kommentar|kommentarer|anslag|anslagene|innvending|innvendingene)"
 )
 _GENITIVE = re.compile(rf"\b([\wÆØÅæøå-]+s)\s+(?:[\wÆØÅæøå-]+\s+){{0,3}}{_REPORTING_NOUN}\b")
 #: Headings that are the ministry's own evaluation: they pass "own" on to topical sub-headings.
 _EVALUATIVE_HEADING = re.compile(
     r"(?:hovedinnholdet i proposisjonen|proposisjonens hovedinnhold"
-    r"|departementets (?:vurdering|vurderinger|forslag|merknader)"
-    r"|regjeringens (?:vurdering|vurderinger|forslag)"
+    r"|departementets (?:vurdering|vurderinger|forslag|merknader)(?: og forslag)?"
+    r"|regjeringens (?:vurdering|vurderinger|forslag)(?: og forslag)?"
     r"|økonomiske og administrative konsekvenser(?: av \w+)?"
     r"|merknader til (?:de enkelte )?(?:bestemmelsene|lovforslaget|endringene)(?: i .+)?"
     r"|tilråding)",
@@ -77,10 +77,17 @@ _OWN_HEADING = re.compile(
 _LABEL = re.compile(r"^\s*[A-ZÆØÅ][^:.;]{0,60}:\s+\S")
 #: A passive with an agent ("støttes av X", "ble anbefalt av X") names who holds the view.
 _AGENT = re.compile(r"\b(?:\w+s|(?:ble|blir|er|var|blitt)\s+\w+)\s+av\s+[A-ZÆØÅ]")
+#: Support or opposition from a party ("støtte fra kommunene"): that party holds the view.
+_BACKING = re.compile(
+    r"\b(?:støtte|tilslutning|oppslutning|godkjennelse|godkjenning|aksept|motstand|gehør"
+    r"|kritikk|innvending|anslag)\w*\s+(?:fra|hos|av)\s+"
+    r"(?!(?:departementet|regjeringen)s?\b)\w",
+    re.I,
+)
 #: Passive forms of the verbs of reporting.
 _PASSIVE_SAYING = re.compile(
     r"\b(?:foreslås|anbefales|støttes|påpekes|fremheves|framheves|understrekes|vurderes|anses"
-    r"|hevdes|kritiseres|etterlyses|fremholdes|framholdes)\b",
+    r"|hevdes|kritiseres|etterlyses|fremholdes|framholdes|anslås|varsles|tviles|savnes)\b",
     re.I,
 )
 _REPORTS = frozenset({"utredningen", "utredningens", "rapporten", "rapportens"})
@@ -127,7 +134,8 @@ _FORMS = (
     "etterlyste konstaterer konstaterte påstår påsto krever krevde presiserer presiserte "
     "fremholder fremholdt framholder framholdt anser anså ansett frykter fryktet ønsker "
     "ønsket kritiserer kritiserte kritisert etterspør etterspurte innvender innvendte "
-    "uttrykker uttrykte uttrykt"
+    "uttrykker uttrykte uttrykt varsler varslet savner savnet anslår anslo anslått "
+    "motsetter motsatte protesterer protesterte"
 )
 #: Verbs of reporting a view, by form; the value is a particle that must follow nearby.
 _SAYING: dict[str, str | None] = {
@@ -135,22 +143,39 @@ _SAYING: dict[str, str | None] = {
     **dict.fromkeys(["viser", "viste", "vist"], "til"),
     **dict.fromkeys(["peker", "pekte", "pekt"], "på"),
     **dict.fromkeys(["legger", "la", "lagt"], "grunn|vekt"),
-    **dict.fromkeys(["stiller", "stilte", "stilt"], "spørsmål"),
+    **dict.fromkeys(
+        ["stiller", "stilte", "stilt"], "spørsmål|seg (?:bak|kritisk|skeptisk|negativ|positiv)"
+    ),
     **dict.fromkeys(["ber", "ba", "bedt"], "om"),
-    **dict.fromkeys(["tar", "tok", "tatt"], "opp|orde"),
-    **dict.fromkeys(["gir", "ga", "gitt"], "uttrykk"),
-    **dict.fromkeys(["går", "gikk", "gått"], "imot|inn|fram|frem"),
+    **dict.fromkeys(["tar", "tok", "tatt"], "opp|orde|avstand"),
+    **dict.fromkeys(
+        ["gir", "ga", "gitt"], "uttrykk|sin (?:tilslutning|støtte|godkjennelse|oppslutning|aksept)"
+    ),
+    **dict.fromkeys(["tviler", "tvilte", "tvilt"], "på"),
+    **dict.fromkeys(["vil", "ville"], "(?:heller|helst) (?:ha|se|at)"),
+    **dict.fromkeys(["deler", "delte", "delt"], "synet|syn|oppfatningen|bekymringen"),
+    **dict.fromkeys(["slår", "slo", "slått"], "fast"),
+    **dict.fromkeys(
+        ["har", "hadde"],
+        "innvending|innvendinger|motforestillinger|betenkeligheter|møtt (?:motstand|kritikk)",
+    ),
+    **dict.fromkeys(["stemmer", "stemte", "stemt"], "mot|for"),
+    **dict.fromkeys(["møter", "møtte"], "innvendinger|motstand|kritikk"),
+    **dict.fromkeys(["går", "gikk", "gått"], "imot|mot|inn|fram|frem"),
     **dict.fromkeys(["slutter", "sluttet"], "seg"),
     **dict.fromkeys(["tilrår", "tilrådde"], "at"),
     **dict.fromkeys(["kommer", "kom", "kommet"], "til at"),
     **dict.fromkeys(
         ["er", "var", "vært"],
         "enig|enige|uenig|uenige|kritisk|kritiske|positiv|positive|negativ|negative"
-        "|bekymret|bekymra",
+        "|bekymret|bekymra|imot|skeptisk|skeptiske|tilhenger|tilhengere|motstander|motstandere"
+        "|^(?:ikke )?mot|^(?:ikke )?for (?:forslaget|forslagene|endringen|endringene|dette|en slik"
+        "|et slikt)",
     ),
 }
-#: Passive forms that name no speaker: one asked ("blir bedt om"), an intent ("er ment å").
-_PASSIVE_ONLY = frozenset({"bedt", "ment"})
+#: Passive forms that name no speaker: one asked ("blir bedt om"), an intent ("er ment å"),
+#: an estimate ("er anslått til"), a notice ("er varslet"), a lack ("er savnet").
+_PASSIVE_ONLY = frozenset({"bedt", "ment", "anslått", "varslet", "savnet"})
 _PASSIVE_AUXILIARY = frozenset({"bli", "blir", "ble", "blitt", "er", "var", "vært"})
 #: Phrasal uses that are not a view: "skriver under" (signs), "støtter opp om" (underpins).
 _NOT_SAYING = {"skriver": "under", "skrev": "under", "skrevet": "under"} | dict.fromkeys(
@@ -227,8 +252,47 @@ def _marked(text: str) -> bool:
         or _opens_with_body(text)
         or _LABEL.match(text) is not None
         or _AGENT.search(text) is not None
+        or _BACKING.search(text) is not None
+        or _reported_agent(text)
         or _reported_by_name(text)
     )
+
+
+def _reported_agent(text: str) -> bool:
+    """A verb of reporting in the passive, up to two words before "av", whose agent
+    phrase holds any party but the ministry ("støttes også av politiet",
+    "støttes av departementet og politiet")."""
+    words = [match.group(0).casefold() for match in _TOKEN.finditer(text)]
+    for index, word in enumerate(words):
+        before = words[max(0, index - 3) : index]
+        if word != "av" or not any(_passive_of_saying(w) for w in before):
+            continue
+        if any(w.removesuffix("s") not in _SELF for w in _agent_phrase(words[index + 1 :])):
+            return True
+    return False
+
+
+#: Words that end an agent phrase: a clause or a following prepositional phrase.
+_PHRASE_END = frozenset({"at", "som", "i", "på", "for", "til", "med", "om", "fra", "ved", "etter"})
+
+
+def _agent_phrase(words: list[str]) -> list[str]:
+    """The agent after "av", up to punctuation or a clause or preposition; "og" dropped."""
+    phrase: list[str] = []
+    for word in words:
+        if word in _PUNCTUATION or word in _PHRASE_END:
+            break
+        if word != "og":
+            phrase.append(word)
+    return phrase
+
+
+def _passive_of_saying(word: str) -> bool:
+    """An s-passive, or a participle of a plain verb of reporting. A particle verb
+    ("tatt med", "gitt", "lagt") reports only with its particle, so its participle
+    before "av" is no reporting passive ("tatt med av pedagogiske hensyn")."""
+    participle = word.endswith("t") and word in _SAYING and _SAYING[word] is None
+    return participle or _PASSIVE_SAYING.fullmatch(word) is not None
 
 
 def _reported_by_name(text: str) -> bool:
