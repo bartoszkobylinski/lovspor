@@ -9,9 +9,9 @@ renumbering moves (a pair whose old or new number is at or before it) is an inse
 text proves it, and refused otherwise (#1098); the replay applies the insertion only when the
 ledd has exactly the punktum the renumbering names. The whole run of renumbering and
 unsupported sentences after a punktum replacement counts: a parsed one is read as above, and
-one the grammar cannot read refuses it whenever it moves something and speaks of punktum, unless it
-opens with another section and never names the replaced one (#1279). An unread sentence never
-proves an insertion and is never read further.
+one the grammar cannot read refuses it whenever it moves something and speaks of punktum,
+unless it opens with one other section and holds no other number (#1279). An unread
+sentence never proves an insertion and is never read further.
 
 The grammar of the sentence itself (``Shift``, ``_shift``) stays in ``instructions``, which
 passes it in, as for ``moved``.
@@ -86,12 +86,17 @@ def _run_reason(
 
 def _unread_may_move(address: Address, sentence: str) -> bool:
     """An unread sentence that moves something and speaks of punktum may move any punktum,
-    unless it opens with another section and never names the replaced one: reading it
-    further would be a guess."""
+    unless it opens with one other section and holds no other number: reading it further
+    would be a guess."""
     if _PUNKTUM.search(sentence) is None or _MOVE.search(sentence) is None:
         return False
-    named = {section_key("§" + rest) for rest in sentence.split("§")[1:]}  # the text grammar
-    return _HEAD.match(sentence) is None or address.section in named  # the head is in named
+    if _HEAD.match(sentence) is None or sentence.count("§") != 1:
+        return True
+    head = section_key(sentence)  # the text grammar: ``§ 9 A-1`` is ``§9A-1``
+    digits = re.findall(r"\d+", sentence)  # any other number may name this section too
+    if head is None or head == address.section:
+        return True
+    return digits != re.findall(r"\d+", head)
 
 
 def _read_before(previous: Operation, current: Operation, shift: Shift) -> Operation:

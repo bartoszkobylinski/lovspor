@@ -268,7 +268,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-32"
+    assert run.REPLAY_VERSION == "legaltime-replay-33"
 
 
 # 4. #1279: a sentence the grammar cannot read fails closed -----------------------------------
@@ -343,6 +343,47 @@ def test_a_section_with_a_chapter_letter_is_read_whole(label: str, refused: bool
     ops = _ops(_bvl(renumber, replace))
     assert ops[0].address.section == "§9A-1"
     assert (ops[0].refusal == UNREAD) is refused
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        "§§ 2 og 1 første ledd annet og tredje punktum blir tredje og fjerde punktum.",
+        "§ 2 og 1 første ledd annet og tredje punktum blir tredje og fjerde punktum.",
+        "§§ 0 til 2 første ledd annet punktum blir nytt tredje punktum.",
+        "§ 2, 1 første ledd annet punktum blir nytt tredje punktum.",
+        "§ 2 nr. 1 annet punktum blir nytt tredje punktum.",
+        "§ første ledd annet punktum blir nytt tredje punktum.",
+    ],
+    ids=[
+        "paragraphs-og",
+        "section-og",
+        "paragraphs-til",
+        "section-comma",
+        "other-number",
+        "no-label",
+    ],
+)
+def test_a_sentence_naming_more_than_its_head_section_refuses(renumber: str) -> None:
+    """Review 4 B1: a list of sections is not "another section"."""
+    assert _ops(_bvl(renumber))[0].refusal == UNREAD
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        "Noverande § 2 første ledd annet punktum vert nytt tredje punktum.",
+        "Gjeldende § 2 første ledd annet punktum blir nytt tredje punktum.",
+        "Tidligere § 2 annet punktum blir nytt tredje punktum.",
+    ],
+)
+def test_other_openings_before_another_section_keep_the_replacement(renumber: str) -> None:
+    assert _ops(_bvl(renumber))[0].refusal is None
+
+
+@pytest.mark.parametrize("word", ["oppheva", "opphevet", "opphevd", "endret", "endra"])
+def test_a_verb_that_moves_nothing_keeps_the_replacement(word: str) -> None:
+    assert _ops(_bvl(f"Annet punktum i første ledd blir {word}."))[0].refusal is None
 
 
 def test_an_unread_sentence_after_a_replaced_last_punktum_refuses_it() -> None:
