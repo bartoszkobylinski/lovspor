@@ -5,13 +5,13 @@ before it (an insertion or a repeal that shifts the numbers) or turns that opera
 insertion (``§ N annet ledd skal lyde`` followed by it). A renumbering the operation before it
 implies is *absorbed*: it carries that operation's id and moves no text of its own. Anything
 else is left as read, and the replay refuses it. A punktum replacement whose punktum the
-renumbering moves (or may shift, by moving an earlier punktum) is an insertion when the text
-proves it, and refused otherwise (#1098); the replay applies the insertion only when the ledd
-has exactly the punktum the renumbering names. A renumbering of punktum the grammar cannot
-read refuses the replacement before it unless one of the shapes it does read shows the
-replaced punktum stays where it is (#1279): an unread sentence never proves an insertion.
-Wordings outside those shapes (other verbs, clause joins) are not covered: they leave the
-replacement as read, as before #1279.
+renumbering moves (a pair whose old or new number is at or before it) is an insertion when the
+text proves it, and refused otherwise (#1098); the replay applies the insertion only when the
+ledd has exactly the punktum the renumbering names. The whole run of renumbering and
+unsupported sentences after a punktum replacement counts: a parsed one is read as above, and
+one the grammar cannot read refuses it whenever it moves something and speaks of punktum, unless it
+opens with another section and never names the replaced one (#1279). An unread sentence never
+proves an insertion and is never read further.
 
 The grammar of the sentence itself (``Shift``, ``_shift``) stays in ``instructions``, which
 passes it in, as for ``moved``.
@@ -23,7 +23,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from lovspor.legaltime.text import ORDINAL_ALT, ORDINALS, section_key
+from lovspor.legaltime.text import section_key
 
 if TYPE_CHECKING:
     from lovspor.legaltime.instructions import Address, Operation, Shift
@@ -32,15 +32,15 @@ REFUSED = "a later renumbering moves the replaced punktum: not provably an inser
 REFUSED_UNREAD = (  # #1279
     "a renumbering the replay cannot read follows: the replaced punktum may move"
 )
-_UNIT = re.compile(r"\b(?:punktum|ledd)\w*", re.I)  # ``punktumene``, ``leddene`` too
-_VERB = re.compile(r"\s(?:blir|vert)\s", re.I)  # bokmål and nynorsk
-_CLAUSE = re.compile(r",\s*og\s+|;\s*|\.\s+")
-_NOW = r"(?:nåværende|noverande|gjeldende|någjeldende|tidligere|tidlegare)"
-_HEAD = re.compile(rf"^\s*(?:{_NOW}\s+)?(?P<sec>§\s*\d+(?:-\d+)?(?:\s?[a-z](?![a-zæøå]))?)", re.I)
-_JOIN = r"(?:\s*,\s*|\s+og\s+|\s+til\s+)?(?:nytt\s+|nye\s+|ny\s+)?"
-_NUMBERED = re.compile(  # ``annet, tredje og fjerde punktum``, ``første ledd``, ``til``
-    rf"(?P<list>(?:\b(?:{ORDINAL_ALT})\b{_JOIN})+)\s*(?P<unit>ledd|punktum)\w*", re.I
+_PUNKTUM = re.compile(r"\bpunktum", re.I)  # ``punktum``, ``punktumet``, ``punktumene``
+_MOVE = re.compile(  # a sentence that moves something; not "blir oppheva/endret/stående"
+    r"\b(?:blir|vert|flyttes|flyttast|nummereres|skal\s+bli)\b"
+    r"(?!\s+(?:oppheva|opphevet|opphevd|endret|endra|stående|ståande)\b)",
+    re.I,
 )
+_SECTION = r"§\s*\d+(?:-\d+)?(?:\s?[a-z](?![a-zæøå]))?"
+_NOW = r"(?:nåværende|noverande|gjeldende|någjeldende|tidligere|tidlegare)"
+_HEAD = re.compile(rf"^\s*(?:{_NOW}\s+)?(?P<sec>{_SECTION})", re.I)
 
 
 def with_insertions(
@@ -50,74 +50,49 @@ def with_insertions(
     result = list(operations)
     for index in range(1, len(result)):
         current, previous = result[index], result[index - 1]
-        if current.act != previous.act:
-            continue
         stated = shift(current.instruction)  # only a renumbering sentence matches
-        if stated is None:
-            result[index - 1] = _unread_after(previous, current)
+        if stated is None or current.act != previous.act:
             continue
         result[index - 1] = previous = _read_before(previous, current, stated)
         result[index] = _absorb(current, previous, stated)
-    return tuple(result)
+    return tuple(_refused_by_the_run(result, shift))
 
 
-def _unread_after(previous: Operation, current: Operation) -> Operation:
-    """#1279: a punktum renumbering the grammar cannot read may move the replaced punktum.
-
-    Each clause (``…, og …``) is read on both sides of ``blir``/``vert``. The replacement
-    stands only when every clause provably leaves that punktum alone: it names another
-    section at its head, or numbers only punktum of another ledd or after the replaced ones.
-    """
-    if previous.kind != "replace_punktum" or current.kind not in ("renumber", "unsupported"):
-        return previous
-    clauses = _CLAUSE.split(current.instruction)
-    if any(_clause_may_move(previous.address, clause) for clause in clauses):
-        return previous.model_copy(update={"refusal": REFUSED_UNREAD})
-    return previous
+def _refused_by_the_run(
+    operations: list[Operation], shift: Callable[[str], Shift | None]
+) -> list[Operation]:
+    """#1279: a punktum replacement is refused when the run of renumbering (or unsupported)
+    sentences after it, in its act, may move the punktum it replaces."""
+    for index, op in enumerate(operations):
+        if op.kind == "replace_punktum" and op.refusal is None:
+            reason = _run_reason(op, operations[index + 1 :], shift)
+            operations[index] = op.model_copy(update={"refusal": reason}) if reason else op
+    return operations
 
 
-def _clause_may_move(address: Address, clause: str) -> bool:
-    """One clause of an unread renumbering may move the punktum ``address`` replaces."""
-    verb = _VERB.search(clause)
-    old, new = (clause[: verb.start()], clause[verb.end() :]) if verb else (clause, "")
-    if verb is None or "punktum" not in clause.lower() or _UNIT.search(new) is None:
-        return False  # no renumbering of punktum (a repeal says "blir oppheva")
-    head = _HEAD.match(old)
-    if head is not None and section_key(head.group("sec")) not in (None, address.section):
+def _run_reason(
+    replaced: Operation, later: list[Operation], shift: Callable[[str], Shift | None]
+) -> str | None:
+    """Why the sentences right after ``replaced`` may move its punktum, if they may."""
+    for current in later:
+        if current.act != replaced.act or current.kind not in ("renumber", "unsupported"):
+            return None
+        stated = shift(current.instruction)
+        if stated is not None and _moves_replaced(replaced, stated):
+            return REFUSED
+        if stated is None and _unread_may_move(replaced.address, current.instruction):
+            return REFUSED_UNREAD
+    return None
+
+
+def _unread_may_move(address: Address, sentence: str) -> bool:
+    """An unread sentence that moves something and speaks of punktum may move any punktum,
+    unless it opens with another section and never names the replaced one: reading it
+    further would be a guess."""
+    if _PUNKTUM.search(sentence) is None or _MOVE.search(sentence) is None:
         return False
-    before, after = _numbers(old), _numbers(new)
-    if "punktum" in old.lower() and not before.get("punktum"):
-        return True  # the punktum it moves cannot be read
-    place = after if "ledd" in after else before  # the new side may name its own ledd
-    mine = _here(address, before, before) | _here(address, after, place)
-    named = before.get("punktum", set()) | after.get("punktum", set())
-    return _may_move(address, mine) if mine or not named else False
-
-
-def _here(address: Address, numbers: dict[str, set[int]], place: dict[str, set[int]]) -> set[int]:
-    """The punktum numbers of one side that lie in the replaced punktum's ledd."""
-    ledd = place.get("ledd", set())
-    if ledd and address.ledd is not None and address.ledd not in ledd:
-        return set()
-    return numbers.get("punktum", set())
-
-
-def _numbers(side: str) -> dict[str, set[int]]:
-    """The ledd and punktum numbers one side of an unread renumbering names."""
-    numbers: dict[str, set[int]] = {}
-    for match in _NUMBERED.finditer(side):
-        words = [w.lower() for w in re.findall(ORDINAL_ALT, match.group("list"), re.I)]
-        # a span's lowest number decides (_may_move): ``til`` needs no filling in
-        numbers.setdefault(match.group("unit").lower(), set()).update(ORDINALS[w] for w in words)
-    return numbers
-
-
-def _may_move(address: Address, named: set[int]) -> bool:
-    """A named punktum at or before the replaced ones may move them (review F3)."""
-    if address.punktum is None or address.last_punktum or not named:
-        return True
-    end = address.punktum_end or address.punktum
-    return any(number <= end for number in named)
+    named = {section_key(label) for label in re.findall(_SECTION, sentence)}
+    return _HEAD.match(sentence) is None or address.section in named  # the head is in named
 
 
 def _read_before(previous: Operation, current: Operation, shift: Shift) -> Operation:
@@ -139,7 +114,7 @@ def _moves_replaced(previous: Operation, shift: Shift) -> bool:
     if address.punktum is None:
         return True
     end = address.punktum_end or address.punktum
-    return any(old <= end for old, _ in shift.pairs)  # an earlier move shifts it too
+    return any(min(old, new) <= end for old, new in shift.pairs)  # review F3, B4
 
 
 def _punktum_insertion(previous: Operation, current: Operation, shift: Shift) -> Operation:

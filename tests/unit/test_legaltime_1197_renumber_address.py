@@ -323,7 +323,7 @@ def test_without_an_address_it_stays_an_act_level_problem() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-30"
+    assert run.REPLAY_VERSION == "legaltime-replay-31"
 
 
 def test_moves_in_two_sections_name_no_section_whatever_the_text_before_says() -> None:
