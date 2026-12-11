@@ -313,6 +313,36 @@ class TestNoUnitStopsALongRunningJob:
         assert "lovspor-fetch-corpus.service" in _directive(text, "After")
 
 
+_MEASURED_PUBLISH_SECONDS = (25 * 60 + 45, 44 * 60 + 2, 43 * 60 + 19)
+"""End-to-end droplet publish durations (#1256): 2026-11-30, then the two
+2026-12-10 runs. Both of those ran past the old 1800 s limit."""
+
+
+class TestPublishTimeout:
+    """The release keeps a bound, with room over the builds measured on the droplet (#1256)."""
+
+    def test_timeout_is_in_the_service_section(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+        service = text.split("[Service]", 1)[1].split("\n[", 1)[0]
+
+        assert _directive(service, "TimeoutStartSec") == ["5400"]
+
+    def test_the_publish_unit_is_bounded_at_ninety_minutes(self) -> None:
+        (timeout,) = _directive(_PUBLISH.read_text(encoding="utf-8"), "TimeoutStartSec")
+
+        assert timeout == "5400"
+
+    def test_the_bound_leaves_room_over_every_measured_build(self) -> None:
+        (timeout,) = _directive(_PUBLISH.read_text(encoding="utf-8"), "TimeoutStartSec")
+
+        assert int(timeout) >= 1.5 * max(_MEASURED_PUBLISH_SECONDS)
+
+    def test_a_timed_out_release_still_alerts(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+
+        assert any("lovspor-alert@" in value for value in _directive(text, "OnFailure"))
+
+
 def _root_venv_units() -> list[Path]:
     return [
         unit

@@ -70,10 +70,11 @@ def test_the_dated_path_already_files_it_at_act_level(kind: str, address: Addres
     assert _proven(state) == set()
 
 
-def test_from_its_known_from_on_only() -> None:
+def test_before_its_known_from_too() -> None:
+    """#1198: known_from dates the evidence, not the effect, so it bounds nothing."""
     timing = UNRESOLVED.model_copy(update={"known_from": date(2024, 1, 1)})
     event = _event("replace_section", Address(section="§99"), timing)
-    assert _state(event).act_level_problems == ()
+    assert len(_state(event).act_level_problems) == 1
     assert len(_state(event, at=date(2024, 1, 1)).act_level_problems) == 1
 
 
@@ -114,4 +115,4 @@ def test_an_unnamed_target_keeps_its_message() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-25"
+    assert run.REPLAY_VERSION == "legaltime-replay-27"

@@ -17,6 +17,7 @@ The clone's status is read with the untracked *and* ignored files listed, so a
 
 import os
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
@@ -124,3 +125,27 @@ def changed_paths(clone: Path) -> tuple[tuple[str, str], ...]:
             raise _refused("status") from error
         found.append((text[:_XY], text[_XY + 1 :]))
     return tuple(found)
+
+
+def committed_files(clone: Path, commit: str, paths: Iterable[str]) -> dict[str, bytes]:
+    """The exact bytes ``commit``'s own tree holds at each of ``paths``; absent paths are left out.
+
+    Read from the clone's object store, never from its work tree, journal or staging.
+
+    Raises:
+        ForarbeiderRefusedError: ``checkout_unverifiable: ls-tree|cat-file`` for
+            anything Git cannot answer, or an entry at a wanted path that is not
+            a plain file.
+    """
+    wanted = set(paths)
+    found: dict[str, bytes] = {}
+    for record in _git(clone, ("ls-tree", "-r", "-z", commit)).split(b"\0"):
+        meta, _, raw = record.partition(b"\t")
+        name = raw.decode("utf-8", "replace")
+        if name not in wanted:
+            continue
+        mode, kind, oid = meta.decode("ascii", "replace").split(" ")
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise _refused("ls-tree")
+        found[name] = _git(clone, ("cat-file", "blob", oid))
+    return found

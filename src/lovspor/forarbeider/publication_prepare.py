@@ -50,6 +50,7 @@ from lovspor.forarbeider.publication_clone import (
     work_directory,
 )
 from lovspor.forarbeider.publication_models import (
+    AnyTransaction,
     PreparationHalt,
     PreparationJournal,
     PublicationTransaction,
@@ -312,8 +313,11 @@ def _abandoned(clone: Path, detail: str) -> PreparationOutcome:
 # --- recovery ------------------------------------------------------------------------------
 
 
-def recover_preparation(clone: Path, expected: PublicationTransaction | None) -> RecoveryOutcome:
+def recover_preparation(clone: Path, expected: AnyTransaction | None) -> RecoveryOutcome:
     """Reconstruct and verify the exact proposal, or roll it back; never publish.
+
+    A withdrawal transaction (FC9 slice 2) recovers the same way: a rollback
+    restores a removed file from its staged previous bytes.
 
     Raises:
         ForarbeiderRefusedError: ``corpus_locked`` while a live preparation holds
@@ -349,7 +353,7 @@ def require_head(clone: Path, journal: PreparationJournal) -> bool:
     return True
 
 
-def _matches(journal: PreparationJournal, expected: PublicationTransaction | None) -> bool:
+def _matches(journal: PreparationJournal, expected: AnyTransaction | None) -> bool:
     return journal.state in _RECONSTRUCTIBLE and expected == journal.transaction
 
 

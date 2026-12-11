@@ -73,6 +73,21 @@ def test_a_verified_revision_is_head_main_or_a_peeled_commit(revision: str, fits
     assert allowed(("rev-parse", "--verify", "--quiet", revision)) is fits
 
 
+@pytest.mark.parametrize(
+    ("argv", "fits"),
+    [
+        (("ls-tree", "-r", "-z", _COMMIT), True),
+        (("cat-file", "blob", _COMMIT), True),
+        (("ls-tree", "-r", "-z", "HEAD"), False),  # a commit by its 40-hex id only
+        (("cat-file", "blob", f"{_COMMIT}:catalogue.json"), False),  # no revision path
+        (("cat-file", "-p", _COMMIT), False),
+        (("ls-tree", "-r", "-z", _COMMIT, "--", "documents"), False),
+    ],
+)
+def test_reading_a_commit_tree_is_read_only_and_exact(argv: tuple[str, ...], fits: bool) -> None:
+    assert allowed(argv) is fits
+
+
 def test_a_refused_vector_is_reported_by_its_command_alone(tmp_path: Path) -> None:
     with pytest.raises(GitPrepareError) as refused:
         run_git(tmp_path, ("push", "--force", "origin", "main"))

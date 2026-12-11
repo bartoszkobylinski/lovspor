@@ -670,7 +670,9 @@ jobs:
     # own budget and ends in an explicit pipeline error. Two full runs (the
     # advisory recheck is the second), each with its 60 s kill grace, plus 15
     # minutes for set-up, the verdict and the push fit under it, so the budget
-    # always fires first. A job GitHub cancels at this limit runs none of its
+    # always fires first. The verdict's reruns of foreign failures (#1273: eight
+    # at most, 240 s each, in codex_convergence.py) never run beside the
+    # advisory recheck: a round that reruns has no advisory test to recheck. A job GitHub cancels at this limit runs none of its
     # own escalation steps; codex-tests-report speaks for it then.
     timeout-minutes: 100
     permissions:
@@ -885,12 +887,28 @@ jobs:
           blocks=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["blocks"]).lower())' "$RUNNER_TEMP/verdict.json")
           advisory=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["advisory"]))' "$RUNNER_TEMP/verdict.json")
           perror=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["pipeline_error"] is not None).lower())' "$RUNNER_TEMP/verdict.json")
+          discard=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("discard", False)).lower())' "$RUNNER_TEMP/verdict.json")
           echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
+          echo "discard=$discard" >> "$GITHUB_OUTPUT"
           echo "advisory=$advisory" >> "$GITHUB_OUTPUT"
           echo "pipeline_error=$perror" >> "$GITHUB_OUTPUT"
           if [ "$blocks" = "true" ]; then
             echo "codex-tests BLOCKED — see the verdict" >&2
             exit 1
+          fi
+          # #1273: the author's patch broke a pre-existing test that passes on the
+          # clean head. The head is not blamed and the patch is never pushed: the
+          # push step is skipped on discard. The patch is kept as evidence, and no
+          # advisory test of the discarded patch is marked or rechecked.
+          if [ "$discard" = "true" ]; then
+            git add -N tests/
+            git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/codex-tests.patch"
+            advisory=0
+            {
+              echo ""
+              echo "The discarded patch: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`."
+            } >> "$RUNNER_TEMP/escalation.md"
+            echo "::notice::codex-tests discarded the author's patch: it broke pre-existing tests that pass on the clean head (#1273)"
           fi
           # Advisory tests were just marked xfail in place; prove the tree is green
           # before it is committed, and normalize the one line the marker added.
@@ -991,8 +1009,17 @@ jobs:
       # reads it. Same sticky marker as the blocked rounds — one per workflow —
       # and the advisory body never contains the counted BLOCKED phrase, so it
       # sits in the history without inflating the round count.
+      - name: Upload the discarded author patch
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && steps.verdict.outputs.discard == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-tests-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/codex-tests.patch
+            ${{ runner.temp }}/codex-pytest.log
+
       - name: Report advisory proposals
-        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && steps.verdict.outputs.advisory != '0'
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && (steps.verdict.outputs.advisory != '0' || steps.verdict.outputs.discard == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
@@ -1001,9 +1028,10 @@ jobs:
       # holds no push credential at all. It builds the one marker commit and
       # hands it to `codex-push` as a git bundle; that job, on a fresh runner,
       # verifies the commit with trusted helpers and only then mints and pushes.
+      # #1273: a discarded patch is never committed, so never handed over.
       - name: Commit the test additions for the push job
         id: commit
-        if: needs.codex-author.outputs.skip != 'true'
+        if: needs.codex-author.outputs.skip != 'true' && steps.verdict.outputs.discard != 'true'
         run: |
           if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
             echo "commit=false" >> "$GITHUB_OUTPUT"

@@ -23,7 +23,7 @@ from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
 REPLAY_VERSION = (
-    "legaltime-replay-25"  # #1230: absent named target is act-level (23: #1196, 24: #1197)
+    "legaltime-replay-27"  # #1198: known_from never bounds effect (25: #1230, 26: #1197)
 )
 
 

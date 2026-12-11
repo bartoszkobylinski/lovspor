@@ -222,7 +222,7 @@ One owner-signed policy per **source × family** (for example regjeringen.no × 
 As of 2026-11-12, regjeringen.no publishes **no text-reuse terms**. The only reuse page is for images and video (id2715005, updated 27.02.2026) [O, owner-private terms dossier, 2026-11-12].
 
 - `terms_basis: none_identified` requires a signed `terms_search_record`: pages searched with URLs and read dates, the method, the finding, and an expiry no later than the policy's `valid_until` and **at most 30 days by default** (Pilot-1). A longer validity, up to 90 days, needs its own separate owner decision recorded in the policy; it is not implied by signing.
-- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/`) that every current proof reads. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
+- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/id450429/`, approved by the owner on 2026-12-10 after the bare `/no/om-nettstedet/` began answering 301 to it, #1258) that every current proof reads. No redirect is followed: a locus that redirects reads as `unreadable`. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
 - The absence of terms is **never** treated as a licence: the rights basis remains the statute, and the record says so.
 
 ### 3.3 Narrow CSP nonce normalization
@@ -484,6 +484,14 @@ The repository's configured path is part of the expected settings that AR7 verif
 
    Any failure aborts without publishing. A stop or revocation **sets a persistent stop latch**; once set, no step initiates another publication until an owner-signed `resume` record clears it.
 
+   **Exception, FC9 remediation (owner decisions D-A to D-E, 2026-12-09).** A forward-only withdrawal is a distinct remediation operation, not a publication of content. It may pass:
+   - the owner-signed `stop`, only when its single-use owner `RemediationAuthorization` names `owner_stop`;
+   - a latch whose every reason is an owner stop (`owner_stop:`, `active_stop:`), again only with `owner_stop`;
+   - a latch whose every reason is a withheld outcome (`published_authorization_unknown:`, `published_unauthorized:`), only with `withheld_halt`;
+   - the ledger halt `ledger_withheld_unresolved`, only with `withheld_halt`.
+
+   It never passes any other latch reason: an integrity failure, a foreign commit, an unknown outcome, an unverifiable history, a receipt conflict, anything naming a revocation, or the legacy single-file latch. It never passes a revoked credential or an unverifiable control chain either. It clears nothing: the latch, the STOP and the ledger halt stay exactly as they were.
+
 #### Path A: GitHub App (primary)
 
 - **A6. Publish.** Call GraphQL `createCommitOnBranch` on `main`, at once after step 5, with:
@@ -544,7 +552,11 @@ A runner that fails around a publication event may not know whether it happened.
      - path B, `bot_key`: the signature verifies with `ssh-keygen -Y verify` against the bot key in `allowed_signers` (namespace `lovspor-forarbeider-release`), the key valid at the commit's stated time.
 
      A commit of the wrong class, of another App, or with a signature GitHub does not verify, fails integrity;
-   - the tree holds exactly one new `releases/<digest>.json`, whose digest matches the commit message;
+   - the tree holds exactly one new `releases/<digest>.json`, whose digest matches the commit message (a release commit). A **withdrawal commit** (FC9 slice 2) is its own class instead. It holds:
+     - exactly one new `withdrawals/<digest>.json`, named in its message (`forarbeider withdrawal <digest>`);
+     - the bot's signature beside it (`withdrawals/<digest>.sig`) and the owner's instruction signature (`withdrawals/<digest>.instruction.sig`);
+     - only the files its transaction lists, removals included;
+     - its parent at the base.
    - the manifest's own bot signature verifies. **A valid App commit carrying a manifest whose bot signature is invalid fails integrity**;
    - every file the commit changed is listed in the manifest, and no file outside the dataset changed;
    - the manifest names a policy that verifies against the owner key.
@@ -572,7 +584,7 @@ A runner that fails around a publication event may not know whether it happened.
    - **integrity valid, `authorization_unknown` or `unauthorized`:**
      - the commit is recorded as **published**, because it is public, and **never republished**;
      - it is counted against budgets once, and **reported** to the owner with the evidence;
-     - the **stop latch is set**: **unknown authorization halts every subsequent release** until an owner-signed record resolves it (acknowledge, or withdraw forward-only).
+     - the **stop latch is set**: **unknown authorization halts every subsequent release** until a separate owner-signed record resolves it (acknowledge, or a resolution citing a completed forward-only withdrawal as evidence; the withdrawal itself resolves nothing).
 4. Even when the policy is expired or revoked *now*:
    - nothing is republished, re-planned or re-sent on its authority;
    - a policy revoked with a withdrawal-relevant reason makes recovery **report** the affected commit for an owner-signed withdrawal decision (§9.7), which it never performs on its own.
@@ -615,13 +627,13 @@ A runner that fails around a publication event may not know whether it happened.
 
 ### 9.5 Kill switch, budgets, anomalies, notification
 
-- **Kill switch, three independent levels.** Any one stops publication before the next push:
+- **Kill switch, three independent levels.** Any one stops publication before the next push (a remediation withdrawal passes level 2 only as §9.3 step 5 allows, and never levels 1 or 3):
   1. a local stop file in the runner's private workspace, checked before every step;
   2. an owner-signed `stop` record (policy namespace). Revoking the policy has the same effect;
   3. revoking the bot credential on GitHub (immediate, outside the runner).
 
   Resuming needs an owner-signed `resume` record, or a new policy.
-- **Budgets per day and per source:** documents, files, bytes, commits, fetch requests. Budgets are part of the signed policy. Reaching one ends the run cleanly, with no partial batch.
+- **Budgets per day and per source:** documents, files, bytes, commits, fetch requests. Budgets are part of the signed policy. Reaching one ends the run cleanly, with no partial batch. A remediation withdrawal is not counted against them. It is bounded by its own owner authorization (files and bytes) and recorded once, as a `remediation` ledger entry kept apart from settled, consumed and reserved usage. Exhausting the ordinary budget never blocks it, and spending its authorization twice is refused.
 - **Each batch is counted exactly once.** The budget ledger is keyed by the release manifest digest. A batch is counted when its commit is confirmed on the remote: after post-publication verification (§9.3 A7 or B10), or by recovery (§9.3a). A retried, recovered or `UNCHANGED` batch never counts twice. A batch that never reached the remote never counts against publication budgets.
 - Step 5 checks the ledger *plus* the batch about to be published, so a publication never exceeds a budget.
 - **Anomaly detection.** Each item halts the run and notifies. Thresholds are in the policy:
@@ -1221,7 +1233,7 @@ Owner decisions left open:
 - **Why exceptional accounting is a design, not code.** Closing a withheld reservation means recording budget consumed by a publication that was not proved authorized. The v1 ledger can say this only as a `commit`, which `verify_ledger` reads as a routine settlement (`settled`). A reader of the ledger alone could not tell an owner exception from a verified, authorized publication. The entry also cannot name the owner instruction: every field is in the canonical bytes, so adding one changes every entry. Revoked limits are worse: each entry binds the limits' digest, so new limits make the whole ledger fail replay (`ledger_limits_mismatch`). **Bounded proposal (ledger schema v2, owner decision):**
   - a `consume` operation, distinct from `commit`, naming the receipt's digest, its classification as recorded, the owner instruction's digest and the basis `owner_exception`. It closes the reservation at the batch's exact usage, and `verify_ledger` reports it apart from settled usage;
   - an owner instruction `account_withheld`, bound like the cancellation to one receipt and one reservation, which neither relabels authorization nor clears a latch;
-  - RESUME unchanged: an unknown or unauthorized receipt still blocks it until a separate owner decision (acknowledge, or withdraw forward-only);
+  - RESUME unchanged: an unknown or unauthorized receipt still blocks it until a separate owner decision (acknowledge, or a resolution citing a completed forward-only withdrawal; the withdrawal alone resolves nothing);
   - ledger succession under new limits: a new ledger whose first entry names the predecessor's head and carries its open reservations over;
   - (no longer needed: the review fix anchors every reserved transaction's attempts on the ledger's witness, which makes every begun send of a shared ledger visible wherever it is cancelled.)
 
@@ -2351,11 +2363,46 @@ Remaining gaps, classified:
   - a manifest is not its canonical bytes, does not sit at the path its own digest names, carries an instruction whose canonical digest is not the one it states, or holds a tombstone of another instruction, version, release manifest, FC6 manifest, policy or reason (`manifest_invalid`);
   - a tombstone is in two manifests, the register holds fewer or more tombstones than the manifests together, or there are manifests without a register or a register without any manifest (`register_inconsistent`).
   - A tree with neither a register nor a manifest is a genuine pre-withdrawal repository and reads as no withdrawal. This is the consistency of one base tree, not historical authentication. A tree from which the register and every manifest were removed together still reads as never withdrawn; catching that needs the commit history and is slice 3's.
-- **Unchanged:** receipts, their authorization classifications and the ledger. A withdrawal is not a release, so it reserves no budget, writes no receipt and relabels nothing. The B1b `batch withdraw` of the manual corpus stays as it is.
+- **Unchanged in slice 1:** receipts, their authorization classifications and the ledger. A prepared withdrawal reserves no budget, writes no receipt and relabels nothing (slice 2 publishes it, below). The B1b `batch withdraw` of the manual corpus stays as it is.
+**FC9 status, withdrawal v2, slice 2 of 3: controlled withdrawal publication (simulation only).** Owner decisions D-A to D-E (2026-12-09): a withdrawal is a remediation operation, path A only, with production denied. Each layer reuses the release pipeline's components; there is no second publishing or ledger system.
+
+- **Transaction** (`publication_models.WithdrawalTransaction`). It binds:
+  - the instruction digest and its owner signature's digest;
+  - the owner `RemediationAuthorization` digest;
+  - the proposal's files, removals included, and the withdrawal manifest;
+  - the path and the base.
+
+  Its validator refuses any other file: one document (the instruction's), `INDEX.md`, `catalogue.json`, `withdrawals.json` and one new manifest. A release manifest or a second document is refused.
+- **AR4a journal** (`publication_stage`). An operation with no target removes its file. A rollback restores it from staging, and the read-back expects the deletion. A release journal serialises byte-identically.
+- **Preparation** (`withdrawal_publication.prepare_withdrawal_publication`). It runs slice 1 over the clone's base tree, verifies the remediation and its bounds, keeps the owner signature as a create-only private record, and writes the journal. Crash recovery reconstructs or rolls back.
+- **Remediation authorization** (`withdrawal_remediation`). An owner record in the policy namespace. It is single-use and bound to one instruction and to path A. It carries `max_files`, `max_bytes`, a validity of at most 7 days, and the conditions it may pass (`permits_under`: `owner_stop`, `withheld_halt`). To revoke it, the owner revokes its instruction.
+- **Accounting** (`release_ledger_models.RemediationEntry`, `publication_ledger.remediate`). One `remediation` entry per authorization, kept apart from the ordinary books. A second spend is refused (`remediation_authorization_spent`), and an exact retry is `already_applied`. A successor ledger's genesis carries no spends (the M14 format is unchanged), so single use is read across the verified lineage: step 5 and the ledger write both read every predecessor's witnessed chain (`publication_lineage.predecessor_entries`), and an authorization spent before a succession stays spent after it, even when nothing was published. An exact retry (same transaction, instruction and amounts) stays allowed and is `already_applied` from the predecessor's own entry: the successor writes no second entry, so the whole lineage holds one spend per authorization. Any other spend under it is refused. A replay of a published withdrawal is also stopped by the register (`already_withdrawn`).
+- **Step 5** (`withdrawal_authorize.authorize_withdrawal`, decided by the unchanged `decide`):
+  - the prepared journal of exactly this transaction, equal to the one recomputed over the base. Every previous byte string the journal stages is proved against the base commit's own Git tree, never only against the journal's digests;
+  - the instruction with the offered revocations, and its owner signature;
+  - the remediation, its bounds and its single use;
+  - publisher, trust root, remote head, path A identity and repository settings, as for a release;
+  - the bot's AR6 signature on the withdrawal manifest (`lovspor-forarbeider-release`, with its own record type);
+  - the STOP, latch and ledger-halt rules of §9.3 step 5.
+
+  Ordinary publication stays denied: release authorization is unchanged.
+- **Send** (`withdrawal_execute.execute_withdrawal`). In order:
+  1. a re-check under the locks;
+  2. the proposal bytes re-hashed;
+  3. the authorization spent once in the ledger;
+  4. `prepared_to_send`;
+  5. the pre-mutation gate;
+  6. the instruction's and the remediation authorization's `valid_until`, read on the engine clock immediately before the mutation: either one expired refuses the send;
+  7. one `createCommitOnBranch` with `expectedHeadOid` = base: the written files, both signatures, and a deletion per removal.
+
+  A lost response is `outcome_unknown`, latched and never re-sent. The public entry point with evidence in hand (`publish_withdrawal_authorized`) keeps the same rule: a transaction already sent, or with an attempt pending or of unknown outcome, is never sent again. Path B is refused. A withdrawal never clears a latch.
+- **Integrity, receipts and recovery** (`withdrawal_integrity`, `withdrawal_recovery`). The commit class of §9.3a 2a. A key revoked since is judged as for a release (#1040), and the revocation then decides the authorization. Recovery writes one receipt and never re-sends or accounts twice. It halts with the latch on a foreign or invalid commit, and never relabels an earlier receipt. Release recovery passes over a withdrawal commit only when a `published_authorized` withdrawal receipt in the **witnessed** receipt chain names it **and** the commit, re-derived from the remote, is that withdrawal: path A, verified by GitHub for the App, on the manifest's base, changing exactly the manifest's files, the manifest and both signatures, with the bot's signature on the manifest and the owner's on its instruction. The receipt's classification is not proof on its own: recovery settles a crash-pending receipt (AR5b) before reading the chain, and anchoring proves continuity, not authorization. So the budget ledger's witnessed lineage must also hold the `remediation` spend for the receipt's transaction, naming the instruction the commit's manifest carries, and that transaction's witnessed attempts chain must hold a `prepared_to_send` naming this commit's manifest on its parent (the spend binds a transaction, the attempt binds the commit to it). Only the **last** `prepared_to_send` counts, the receipt must name exactly it (attempt id and time), and no record may refuse or deny that attempt. A pending ledger entry or attempt record does not count. Withdrawal recovery closes a `prepared_to_send` the witness never held as `refused` (`recovered_not_sent`) right after settling it, since the send runs only once the witness holds that record. So a late anchor never reads as a send. The witness holds one pending record at a time, so before settling, recovery first keeps this disposition durably beside the chain (`withdrawal_unsent/<record digest>.json`). Every run syncs the mark's directory entries, the folder's in the workspace and the mark's in the folder, before settling: the witness keeps the anchor through a power loss, so the mark must too, also when an earlier interrupted run created it unsynced. A recovery interrupted between settling and closing then closes the attempt on its next run. The mark can only refuse, never admit. Withdrawal recovery's own classification applies the same rule: a commit judged against an attempt that a record refuses or denies is `published_unauthorized` (`attempt_failed`), with the latch set. Without a witness or a ledger, nothing is passed over.
+- **Known limits, carried to slice 3 or a later decision:**
+  - The unsent mark (`withdrawal_unsent/`) is local and not anchored. A targeted removal or restore of the workspace that drops the mark but keeps an attempt the witness already anchored is not detected. This is the limit of any local folder: AR5 anchors heads, not side marks.
+  - Revocation evidence is what the runner is handed: the instruction is re-checked against it at step 5 and again at send, and both checks record the revocation digests. Proving that the set is complete needs an anchored revocation source, which does not exist yet. Production stays denied.
+  - A key revoked after receipting turns a re-run of recovery into `receipt_conflict` with the latch. This fails closed, as for releases.
+  - The auditor (`publication_audit`) still classes a withdrawal commit as `foreign_commit`. That is auditor integration, part of slice 3.
 - **Remaining, finite:**
-  - **slice 2, publication:** write the proposal through the AR4a journal and read-back (`publication_stage`, which today takes only a release transaction), then authorization (STOP, latch, policy and settings checks) and the path A and path B send of the same pipeline, with no other route. Also the commit integrity rules for a withdrawal commit (`publication_integrity` and the auditor accept only release commits today), receipts and remote recovery for it.
-    - The published withdrawal keeps the instruction's detached owner signature beside its manifest, so an independent reader can verify the instruction itself. The publication proves the revocation evidence current at its check time, not only the revocations it was handed.
-    - Before slice 2 is implemented, a bounded remediation authorization and budget contract (AR5) is defined. It lets a necessary withdrawal through under STOP without reopening ordinary publication. Production stays path A only.
   - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register. Also carrying v2 (B1b) withdrawals over as document-scope tombstones (§5.2), and the owner record that lifts a tombstone. Historical verification here also catches a tree from which the register and every manifest were removed together.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.

@@ -245,8 +245,9 @@ runs `caddy validate` and `caddy adapt` on the composed configuration,
 renames the fragment into place, `systemctl reload caddy`, reads the running
 configuration back, and only then writes the marker. A reload failure puts
 the previous release's fragment back and exits non-zero; the live release is
-untouched throughout. `~4 min` to build ~93k pages, then the link pass and a
-hash of every page.
+untouched throughout. A full release measured 26–44 min end to end on the
+2 GB droplet (#1256: I/O- and swap-bound); `lovspor-publish.service` is bounded at 90 min
+(`TimeoutStartSec=5400`) and alerts on a timeout like any other failure.
 
 Rollback is the previous release's own fragment through the same transaction
 — the marker's `previous` is kept for exactly this; run it twice to roll

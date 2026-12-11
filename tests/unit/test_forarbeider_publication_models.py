@@ -134,7 +134,9 @@ def test_only_the_publication_clone_imports_the_preparation_git() -> None:
 def test_the_preparation_git_can_never_publish() -> None:
     commands = {shape[0] for shape in git_prepare.COMMANDS}
 
-    assert commands <= {"clone", "checkout", "remote", "rev-parse", "status"}
+    # ls-tree and cat-file read a base commit's own objects (M6 slice 2 review P1-1; owner
+    # approved widening this guard). Their shapes are pinned in test_git_prepare.
+    assert commands <= {"clone", "checkout", "remote", "rev-parse", "status", "ls-tree", "cat-file"}
     assert not commands & {"commit", "push", "fetch", "merge", "tag", "update-ref", "add"}
 
 

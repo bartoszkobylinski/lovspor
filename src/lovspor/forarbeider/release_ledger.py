@@ -32,6 +32,16 @@ so every cap still counts what the predecessor spent. Whether the genesis is
 the one its predecessor names is the lineage's to prove
 (:mod:`~lovspor.forarbeider.release_ledger_succession`).
 
+**Remediation (FC9 withdrawal slice 2).** A ``remediation`` accounts one
+withdrawal published on the owner's single-use authorization. Its usage is kept
+apart (``remediated``), never in the settled, consumed or reserved usage, so
+the ordinary caps ignore it and it is never refused by them. It opens and
+closes no release and never touches the withheld halt. Each authorization is
+accounted once: a second entry naming it makes the chain invalid
+(``ledger_duplicate_remediation``); planning answers ``already_applied`` for an
+exact retry and refuses another transaction under a spent authorization
+(``remediation_authorization_spent``).
+
 Nothing here writes. **A local hash chain proves neither append-only storage
 nor concurrency safety**: whoever holds the file can truncate or rewrite it,
 and two writers can fork it. The evidence is therefore ``unanchored`` and the
@@ -62,7 +72,10 @@ from lovspor.forarbeider.release_ledger_models import (
     ConsumeOperation,
     GenesisEntry,
     LedgerEntry,
+    LedgerOperation,
     LedgerPlan,
+    RemediationEntry,
+    RemediationOperation,
     SealEntry,
     entry_from_data,
 )
@@ -72,6 +85,8 @@ from lovspor.forarbeider.version_models import canonical_text
 
 _ZERO = BudgetUsage(documents=0, files=0, bytes=0, commits=0)
 _RESOURCES = ("documents", "files", "bytes", "commits")
+#: An ordinary accounting operation: one that reserves or closes a release.
+_Accounted = LedgerOperation | ConsumeOperation
 _DUPLICATE = {
     "reserve": "ledger_duplicate_reservation",
     "commit": "ledger_duplicate_settlement",
@@ -122,6 +137,9 @@ class _Books:
     sealed: SealEntry | None = None
     originals: dict[str, LedgerEntry] = field(default_factory=dict)
     halted: set[str] = field(default_factory=set)
+    #: FC9 slice 2: remediation usage per day, and each spent authorization's remediation.
+    remediated: dict[date, BudgetUsage] = field(default_factory=dict)
+    remedies: dict[str, tuple[str, str, BudgetUsage]] = field(default_factory=dict)
 
 
 def entry_bytes(entry: AnyEntry) -> bytes:
@@ -187,9 +205,16 @@ def plan_entry(
         "previous_sha256": books.head,
         "limits_sha256": limits_sha256,
     }
-    model = ConsumeEntry if isinstance(operation, ConsumeOperation) else LedgerEntry
-    entry = model.model_validate(operation.model_dump() | linked)
+    entry = _entry_model(operation).model_validate(operation.model_dump() | linked)
     return LedgerPlan(outcome="append", reasons=(), entry=entry)
+
+
+def _entry_model(
+    operation: AnyOperation,
+) -> type[LedgerEntry | ConsumeEntry | RemediationEntry]:
+    if isinstance(operation, RemediationOperation):
+        return RemediationEntry
+    return ConsumeEntry if isinstance(operation, ConsumeOperation) else LedgerEntry
 
 
 def _refusals(books: _Books, operation: AnyOperation, limits: LimitsEvidence) -> list[str]:
@@ -233,6 +258,8 @@ def _take(books: _Books, entry: AnyEntry, raw: bytes) -> None:
     books.reasons += _limits_reasons(books, entry)
     if isinstance(entry, SealEntry | GenesisEntry):
         _succession(books, entry)
+    elif isinstance(entry, RemediationEntry):
+        _remediated(books, entry)
     else:
         _judged(books, entry)
     books.ledger_id = books.ledger_id or entry.ledger_id
@@ -262,6 +289,19 @@ def _judged(books: _Books, entry: LedgerEntry | ConsumeEntry) -> None:
     books.reasons += judged.reasons
     if judged.outcome == "new":
         _record(books, entry)
+
+
+def _remediated(books: _Books, entry: RemediationEntry) -> None:
+    """Account one remediation apart from every ordinary budget; its authorization once."""
+    if entry.authorization_sha256 in books.remedies:
+        books.reasons.append("ledger_duplicate_remediation")
+        return
+    books.remedies[entry.authorization_sha256] = _remedy(entry)
+    books.remediated[entry.day] = _plus(books.remediated.get(entry.day, _ZERO), entry.amounts)
+
+
+def _remedy(operation: RemediationOperation) -> tuple[str, str, BudgetUsage]:
+    return (operation.transaction_id, operation.instruction_sha256, operation.amounts)
 
 
 def _succession(books: _Books, entry: SealEntry | GenesisEntry) -> None:
@@ -304,7 +344,7 @@ def _limits_reasons(books: _Books, entry: AnyEntry) -> list[str]:
     return []
 
 
-def _record(books: _Books, entry: AnyOperation) -> None:
+def _record(books: _Books, entry: _Accounted) -> None:
     if entry.operation == "reconcile" or entry.release_id is None or entry.batch_id is None:
         return
     if entry.operation == "reserve":
@@ -328,6 +368,8 @@ def _record(books: _Books, entry: AnyOperation) -> None:
 
 
 def _judge(books: _Books, operation: AnyOperation) -> _Judgement:
+    if isinstance(operation, RemediationOperation):
+        return _remediate(books, operation)
     if isinstance(operation, ConsumeOperation):
         return _consume(books.slots.get(operation.release_id), operation)
     if operation.operation == "reconcile":
@@ -342,7 +384,17 @@ def _judge(books: _Books, operation: AnyOperation) -> _Judgement:
     return _cancel(slot, operation)
 
 
-def _same(slot: _Slot, operation: AnyOperation) -> bool:
+def _remediate(books: _Books, operation: RemediationOperation) -> _Judgement:
+    """A remediation spends its authorization once; only an exact retry finds it again."""
+    spent = books.remedies.get(operation.authorization_sha256)
+    if spent is None:
+        return _Judgement("new")
+    if spent == _remedy(operation):
+        return _Judgement("repeat")
+    return _Judgement("refused", ("remediation_authorization_spent",))
+
+
+def _same(slot: _Slot, operation: _Accounted) -> bool:
     return (slot.batch_id, slot.day, slot.amounts) == (
         operation.batch_id,
         operation.day,
@@ -350,7 +402,7 @@ def _same(slot: _Slot, operation: AnyOperation) -> bool:
     )
 
 
-def _reserve(books: _Books, slot: _Slot | None, operation: AnyOperation) -> _Judgement:
+def _reserve(books: _Books, slot: _Slot | None, operation: _Accounted) -> _Judgement:
     if slot is not None:
         spent = {
             "settled": "ledger_reservation_after_commit",
@@ -366,7 +418,7 @@ def _reserve(books: _Books, slot: _Slot | None, operation: AnyOperation) -> _Jud
     return _Judgement("refused", over) if over else _Judgement("new")
 
 
-def _settle(slot: _Slot | None, operation: AnyOperation) -> _Judgement:
+def _settle(slot: _Slot | None, operation: _Accounted) -> _Judgement:
     if slot is None or slot.state == "cancelled":
         return _Judgement("refused", ("ledger_commit_without_reservation",))
     if slot.state == "consumed":
@@ -383,7 +435,7 @@ def _settle(slot: _Slot | None, operation: AnyOperation) -> _Judgement:
     return _Judgement("refused", reasons) if reasons else _Judgement("new")
 
 
-def _same_settlement(slot: _Slot, operation: AnyOperation) -> bool:
+def _same_settlement(slot: _Slot, operation: _Accounted) -> bool:
     return (slot.batch_id, slot.day, slot.settled) == (
         operation.batch_id,
         operation.day,
@@ -419,7 +471,7 @@ def _consume(slot: _Slot | None, operation: ConsumeOperation) -> _Judgement:
     return _Judgement("refused", reasons) if reasons else _Judgement("new")
 
 
-def _cancel(slot: _Slot | None, operation: AnyOperation) -> _Judgement:
+def _cancel(slot: _Slot | None, operation: _Accounted) -> _Judgement:
     if slot is not None and slot.state == "cancelled" and _same(slot, operation):
         return _Judgement("repeat")
     if slot is None or slot.state != "reserved":
@@ -448,7 +500,7 @@ def _reserved(books: _Books, day: date) -> BudgetUsage:
     return total
 
 
-def _over_budget(books: _Books, operation: AnyOperation) -> tuple[str, ...]:
+def _over_budget(books: _Books, operation: _Accounted) -> tuple[str, ...]:
     constraints = books.limits.constraints
     if constraints is None or not verified("publication_limits", books.limits):
         return ()
