@@ -134,6 +134,17 @@ Measured on the private staging, with counts only:
 
 Recall is lower than precision by design: a span that only *mentions* another party's view fails closed.
 
+**Third review round, closed in #1275.** The owner accepted the round-3 residuals for the A1 merge only, not for production clearance, and required them closed before FC10 and the final D10 signing. An independent review of the first fix probed close variants of each family; those are closed too. Each form now gives the view to its subject, and only the verified ministry or a single self-word is own authority:
+- **Passives:** an s-passive or a participle of a verb of reporting with any agent but the ministry, "ikke" allowed between ("støttes ikke av politiet", "ble varslet av politiet"). An "av" phrase after any other word is not an agent ("er av betydning", "omfattes av loven").
+- **Backing and objection nouns:** støtte, tilslutning, oppslutning, godkjennelse, aksept, motstand, gehør, kritikk, innvending(er) and anslag from ("fra", "hos", "av") any other party. "anslag" and "innvending" are also reporting nouns after a genitive ("Kommunenes anslag").
+- **Verbs and phrases:** "stiller seg bak/kritisk/skeptisk", "gir sin tilslutning/støtte/godkjennelse/oppslutning/aksept", "er imot/mot/skeptisk", "går mot", "tar avstand", "motsetter seg", "protesterer", "deler synet", "slår fast", "har innvendinger", "møtte motstand", "varsler", "tviler på", "savner", "anslår", "vil/ville heller/helst ha".
+- **Agentless passives keep their neutral reading:** "er anslått til", "er varslet", "er savnet", "vil heller ikke".
+- **Heading:** "Departementets/Regjeringens vurdering(er) og forslag" is evaluative.
+
+Re-measured on the same staging: not one span changes on Prop. 9 L, Prop. 31 L or Prop. 112 L (20, 70 and 42 authored). None of the closed forms occurs in those texts.
+
+**The limit that remains.** The sentence layer is still a list. A sentence with no listed verb, noun or marker reads as neutral, so a reporting paraphrase outside the lists can still pass inside an own section. The section layer bounds this, since reported and consultation sections never get the evidence. Closing the lists removes the named families; it cannot close every paraphrase. A fresh probe set should be run against the lists before FC10, and the D10 assessment should name this limit.
+
 ### 3.2 Precedence (unchanged order)
 
 The new evidence exists only where rules 1–7 did not decide, so it never overrides them:
