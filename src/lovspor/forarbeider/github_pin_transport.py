@@ -87,7 +87,8 @@ class PinReader(_PinClient):
     _AGENT = "lovspor-forarbeider-pin-reader"
 
     def get(self, path: str) -> tuple[int, Any]:
-        if not path.startswith(f"/repos/{self._target.repository}"):
+        base = f"/repos/{self._target.repository}"
+        if path != base and not path.startswith(f"{base}/"):
             raise TransportRefused(f"{path}: not a path of the pin repository")
         return self._request("GET", path, self._bearer())
 

@@ -13,6 +13,7 @@ import re
 import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from email.message import Message
 from functools import cache
 from pathlib import Path
@@ -209,6 +210,18 @@ def test_a_reader_token_cannot_write_and_the_reader_has_no_post(https: Https) ->
     assert not hasattr(reader, "post")
     with pytest.raises(TransportRefused, match="not a path of the pin repository"):
         reader.get("/repos/bartoszkobylinski/lovverk-forarbeider/rulesets")
+
+
+@pytest.mark.parametrize("suffix", ["-other/rulesets", ".git/rulesets"])
+def test_reader_refuses_repository_names_sharing_the_pin_prefix(
+    monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    reader = PinReader(PinTarget(READER, PIN_REPO, PIN_REPO_ID), lambda: datetime.now(UTC), b"")
+    monkeypatch.setattr(reader, "_token", "synthetic-token")
+    monkeypatch.setattr(reader, "_request", lambda *args: (200, {}))
+
+    with pytest.raises(TransportRefused, match="not a path of the pin repository"):
+        reader.get(f"/repos/{PIN_REPO}{suffix}")
 
 
 @pytest.mark.parametrize(
