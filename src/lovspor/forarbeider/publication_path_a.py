@@ -10,7 +10,14 @@ The mutation binds the repository, ``main``, ``expectedHeadOid`` = the base
 commit, a headline naming the release manifest digest, a body naming the
 transaction, plan and batch, exactly the proposed files, each as the bytes
 the AR4a read-back proved, and (AR6b) the manifest's bot signature as
-``releases/<manifest sha256>.sig``, base64-encoded. There are no deletions.
+``releases/<manifest sha256>.sig``, base64-encoded. A release has no deletions.
+
+A withdrawal (FC9 slice 2, :func:`withdrawal_payload_of`) is the same mutation:
+headline ``forarbeider withdrawal <manifest sha256>``, a body naming the
+transaction, instruction, remediation authorization and path, the written
+files plus ``withdrawals/<sha256>.sig`` (the bot's manifest signature) and
+``withdrawals/<sha256>.instruction.sig`` (the owner's instruction signature)
+as additions, and each removed document as a ``deletions`` entry.
 
 The answer is one of three, and never guessed:
 
@@ -27,7 +34,13 @@ from collections.abc import Mapping
 from typing import Any, Literal, NamedTuple, Protocol
 
 from lovspor.forarbeider.publication_execution_models import AppIdentity, PublicationSettings
-from lovspor.forarbeider.publication_models import PublicationTransaction, release_signature_path
+from lovspor.forarbeider.publication_models import (
+    PublicationTransaction,
+    WithdrawalTransaction,
+    instruction_signature_path,
+    release_signature_path,
+    withdrawal_signature_path,
+)
 
 MUTATION = (
     "mutation($input: CreateCommitOnBranchInput!) "
@@ -84,15 +97,65 @@ def payload_of(
     """
     published = {item.path: files[item.path] for item in transaction.content.files}
     published[release_signature_path(transaction.content.release_manifest_sha256)] = signature
+    message = (headline(transaction), body(transaction))
+    base = transaction.content.publication.base_commit
+    return _mutation(settings, base, message, (published, ()))
+
+
+def withdrawal_headline(transaction: WithdrawalTransaction) -> str:
+    """The headline naming the withdrawal manifest the commit carries."""
+    return f"forarbeider withdrawal {transaction.content.withdrawal_manifest_sha256}"
+
+
+def withdrawal_body(transaction: WithdrawalTransaction) -> str:
+    content = transaction.content
+    return (
+        f"transaction {transaction.transaction_id}\ninstruction {content.instruction_sha256}\n"
+        f"remediation {content.remediation_sha256}\npath {content.publication.path}\n"
+    )
+
+
+def withdrawal_payload_of(
+    transaction: WithdrawalTransaction,
+    files: Mapping[str, bytes],
+    settings: PublicationSettings,
+    signatures: tuple[bytes, bytes],
+) -> dict[str, Any]:
+    """The exact mutation for a withdrawal: its written files, removals and both signatures.
+
+    ``signatures`` is the bot's on the withdrawal manifest (published as
+    ``withdrawals/<sha256>.sig``) and the owner's on the instruction
+    (``withdrawals/<sha256>.instruction.sig``), each the one the authorization
+    bound. A removal is a ``deletions`` entry, never an addition.
+    """
+    content = transaction.content
+    manifest = content.withdrawal_manifest_sha256
+    published = {item.path: files[item.path] for item in content.files if item.sha256 is not None}
+    published[withdrawal_signature_path(manifest)] = signatures[0]
+    published[instruction_signature_path(manifest)] = signatures[1]
+    removed = tuple(sorted(item.path for item in content.files if item.sha256 is None))
+    message = (withdrawal_headline(transaction), withdrawal_body(transaction))
+    base = content.publication.base_commit
+    return _mutation(settings, base, message, (published, removed))
+
+
+def _mutation(
+    settings: PublicationSettings,
+    base: str,
+    message: tuple[str, str],
+    changes: tuple[Mapping[str, bytes], tuple[str, ...]],
+) -> dict[str, Any]:
+    """``createCommitOnBranch`` on ``main`` at ``base``: additions sorted, then deletions."""
+    published, removed = changes
     additions = [
         {"path": path, "contents": base64.b64encode(data).decode("ascii")}
         for path, data in sorted(published.items())
     ]
     given = {
         "branch": {"repositoryNameWithOwner": settings.repository, "branchName": settings.branch},
-        "message": {"headline": headline(transaction), "body": body(transaction)},
-        "expectedHeadOid": transaction.content.publication.base_commit,
-        "fileChanges": {"additions": additions, "deletions": []},
+        "message": {"headline": message[0], "body": message[1]},
+        "expectedHeadOid": base,
+        "fileChanges": {"additions": additions, "deletions": [{"path": p} for p in removed]},
     }
     return {"query": MUTATION, "variables": {"input": given}}
 

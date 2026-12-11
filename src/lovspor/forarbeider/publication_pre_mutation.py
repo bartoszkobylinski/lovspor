@@ -73,6 +73,8 @@ from lovspor.forarbeider.version_models import Digest, Frozen, canonical_text
 
 if TYPE_CHECKING:
     from lovspor.forarbeider.publication_execute import ExecutionRequest
+    from lovspor.forarbeider.withdrawal_authorize import WithdrawalAuthorizationEvidence
+    from lovspor.forarbeider.withdrawal_execute import WithdrawalExecutionRequest
 
 FOLDER: Final = "pre-mutation-rechecks"
 #: The first reason of a ``refused`` attempt the recheck stopped before sending.
@@ -117,13 +119,16 @@ class BeforeSend(NamedTuple):
 
 
 def recheck_attempt(
-    request: "ExecutionRequest", evidence: AuthorizationEvidence, at: datetime
+    request: "ExecutionRequest | WithdrawalExecutionRequest",
+    evidence: "AuthorizationEvidence | WithdrawalAuthorizationEvidence",
+    at: datetime,
 ) -> Gate:
     """:func:`recheck_before_send` for the attempt ``evidence`` authorized, at the engine's ``at``.
 
     The settings, offer and workspace are the request's; the attempt and
     transaction are the sealed evidence's, so the challenge is the one
-    authorization used.
+    authorization used. A release's send and a withdrawal's (FC9 slice 2) pass
+    the same gate.
     """
     inputs = request.inputs
     claim = SettingsClaim(inputs.settings, evidence.attempt_id, evidence.transaction_id)

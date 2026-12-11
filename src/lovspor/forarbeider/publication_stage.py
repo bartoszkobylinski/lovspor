@@ -22,8 +22,14 @@ Rules, as in B1b:
   directories it left empty, proves every operation's file holds its previous
   bytes, and only then removes the journal and the staging;
 - the read-back (:func:`verify_proposal`) proves ``HEAD`` is the base, Git
-  reports exactly the proposal's paths (new ``??``, replaced `` M``; nothing
-  ignored, staged, deleted or elsewhere), and every file holds its digest.
+  reports exactly the proposal's paths (new ``??``, replaced `` M``, removed
+  `` D``; nothing ignored, staged, deleted or elsewhere), and every file holds
+  its digest, a removed one being absent.
+
+FC9 slice 2: a withdrawal transaction goes through the same journal. An
+operation with no target (``sha256`` ``None``) removes its file, only while it
+holds its previous bytes; a rollback restores it from the staged previous
+bytes, as for any replaced file. A release never removes anything.
 
 Nothing here runs ``git add``, commits or pushes.
 """
@@ -41,10 +47,12 @@ from lovspor.forarbeider import publication_clone
 from lovspor.forarbeider.corpus_leaves import directory, read_leaf, write_leaf
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.publication_models import (
+    INSTRUCTION_SIGNATURE_FILE,
     RELEASE_SIGNATURE_FILE,
+    WITHDRAWAL_SIGNATURE_FILE,
+    AnyTransaction,
     PreparationJournal,
     PreparationState,
-    PublicationTransaction,
     operations_of,
     phase_of,
     publication_path,
@@ -56,6 +64,8 @@ STAGING = ".git/lovspor-publication-staging"
 _JOURNAL_NAME = Path(JOURNAL).name
 _STAGING_NAME = Path(STAGING).name
 _TREE_DIRECTORIES = ("documents", "releases", "withdrawals")
+#: Published signature companions: added at send, never proposed, skipped in a base tree.
+_COMPANIONS = (RELEASE_SIGNATURE_FILE, WITHDRAWAL_SIGNATURE_FILE, INSTRUCTION_SIGNATURE_FILE)
 _PHASES: tuple[tuple[int, PreparationState], ...] = (
     (0, "documents_written"),
     (1, "index_written"),
@@ -192,7 +202,7 @@ def advance(
 
 
 def begin(
-    clone: Path, transaction: PublicationTransaction, payloads: Mapping[str, bytes]
+    clone: Path, transaction: AnyTransaction, payloads: Mapping[str, bytes]
 ) -> PreparationJournal:
     """Journal the transaction, then stage every new and every previous byte string.
 
@@ -221,13 +231,17 @@ def _make(clone: Path, path: str, sha: str) -> None:
     replace(clone / STAGING / f"{sha}.next", target)
 
 
-def _perform(clone: Path, path: str, sha: str, previous: str | None) -> None:
+def _perform(clone: Path, path: str, sha: str | None, previous: str | None) -> None:
+    """Make ``path`` hold ``sha``; ``None`` removes it (already absent is done)."""
     found = current(clone, path)
     if found == sha:
         return
     if found != previous:
         raise _mismatch("edited")
-    _make(clone, path, sha)
+    if sha is None:
+        unlink(clone / path)
+    else:
+        _make(clone, path, sha)
 
 
 def write_all(clone: Path, journal: PreparationJournal) -> PreparationJournal:
@@ -240,7 +254,14 @@ def write_all(clone: Path, journal: PreparationJournal) -> PreparationJournal:
     return journal
 
 
-def verify_proposal(clone: Path, transaction: PublicationTransaction) -> None:
+def _status(sha: str | None, previous: str | None) -> str:
+    """What Git reports for a proposed file: removed, replaced or new."""
+    if sha is None:
+        return " D"
+    return " M" if previous else "??"
+
+
+def verify_proposal(clone: Path, transaction: AnyTransaction) -> None:
     """The read-back: ``HEAD`` at the base, Git reports exactly the proposal, every byte its digest.
 
     Raises:
@@ -249,7 +270,7 @@ def verify_proposal(clone: Path, transaction: PublicationTransaction) -> None:
     content = transaction.content
     if publication_clone.head_of(clone) != content.publication.base_commit:
         raise _mismatch("head")
-    expected = {(" M" if f.previous_sha256 else "??", f.path) for f in content.files}
+    expected = {(_status(f.sha256, f.previous_sha256), f.path) for f in content.files}
     reported = publication_clone.changed_paths(clone)
     if len(reported) != len(expected) or set(reported) != expected:
         raise _mismatch("unexpected_change")
@@ -266,7 +287,7 @@ def read_back(clone: Path, journal: PreparationJournal) -> PreparationJournal:
 # --- back ----------------------------------------------------------------------------------
 
 
-def _undo(clone: Path, path: str, sha: str, previous: str | None) -> None:
+def _undo(clone: Path, path: str, sha: str | None, previous: str | None) -> None:
     found = current(clone, path)
     if found == previous:
         return
@@ -340,17 +361,26 @@ def _tree_files(clone: Path) -> list[str]:
     return found
 
 
+_FIXED_FILES = ("INDEX.md", "catalogue.json", "withdrawals.json")
+
+
+def _removed(journal: PreparationJournal | None) -> list[str]:
+    """The paths a pending journal removes: absent now, present in the base it was made over."""
+    return [] if journal is None else [i.path for i in journal.operations if i.sha256 is None]
+
+
 def base_files(clone: Path, journal: PreparationJournal | None) -> dict[str, bytes]:
     """The publication tree at the base: what a pending journal changed is read from its staging.
 
     Raises:
         ForarbeiderRefusedError: ``corpus_tree_mismatch: base_tree`` for anything
             in ``documents/``, ``releases/`` or ``withdrawals/`` that is not a publication file
-            or an earlier batch's published manifest signature (AR6b).
+            or a published signature companion (AR6b ``releases/*.sig``; FC9
+            ``withdrawals/*.sig`` and ``withdrawals/*.instruction.sig``).
     """
     changed = {} if journal is None else {i.path: i.previous_sha256 for i in journal.operations}
     found: dict[str, bytes] = {}
-    for path in sorted({*_tree_files(clone), "INDEX.md", "catalogue.json", "withdrawals.json"}):
+    for path in sorted({*_tree_files(clone), *_removed(journal), *_FIXED_FILES}):
         if path in changed:
             previous = changed[path]
             if previous is not None:
@@ -358,8 +388,8 @@ def base_files(clone: Path, journal: PreparationJournal | None) -> dict[str, byt
             continue
         if not os.path.lexists(clone / path):
             continue
-        if RELEASE_SIGNATURE_FILE.fullmatch(path) and path not in changed:
-            continue  # AR6b: an earlier batch's published manifest signature, never proposed
+        if any(item.fullmatch(path) for item in _COMPANIONS):
+            continue  # AR6b / FC9: a published signature companion, never proposed
         if not publication_path(path):
             raise _mismatch("base_tree")
         found[path] = read_file(clone, path)
