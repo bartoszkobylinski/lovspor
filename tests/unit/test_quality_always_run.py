@@ -52,3 +52,11 @@ def test_every_listed_file_exists_and_appears_once() -> None:
 def test_the_ratchet_test_that_history_missed_is_listed() -> None:
     """The one real selector miss on four months of failures (docs/ci-performance.md §8)."""
     assert "tests/unit/test_quality_ratchets.py" in unit_scope.always_run(REPO)
+
+
+def test_the_author_prompt_reserves_every_repository_wide_name() -> None:
+    """#1273: the CI test author is told every name and trait that makes a file repository-wide."""
+    prompt = (REPO / ".github" / "codex" / "pr-tests.md").read_text(encoding="utf-8")
+    families = FAMILIES.pattern.removeprefix("test_(").removesuffix(")").split("|")
+    assert [f for f in families if f.replace(".*", "") not in prompt] == []
+    assert all(trait in prompt for trait in ("pytest.mark.structural", "`src/`", "always_run.txt"))

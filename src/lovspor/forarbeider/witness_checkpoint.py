@@ -36,11 +36,13 @@ D. **Non-equivocation.** Two signed successors of one checkpoint can exist
 Because any writer of the authority can push fast-forward commits (an older,
 validly signed checkpoint replayed, an invalid commit, a fork under a valid
 last link), the tip, its depth and its last link prove nothing about the
-commits beneath. The verifier reads the ref's whole first-parent lineage: every
-commit has one parent at most, holds exactly the pin file and holds a
-witness-signed checkpoint of this log extending the one before it, from
-genesis (#1051). A commit that cannot be read is ``authority_unavailable``; an
-invalid one fails the log closed for good.
+commits beneath. The verifier reads the ref's whole first-parent lineage: the
+oldest commit is a root, every later commit's one parent is the commit before
+it, the newest is the tip read, and every commit holds exactly the pin file
+and a witness-signed checkpoint of this log extending the one before it, from
+genesis (#1051, M9-2). An authority's answer is checked, never trusted. A
+commit that cannot be read is ``authority_unavailable``; an invalid one fails
+the log closed for good.
 
 **Selection is not validity.** The bootstrap comes from the caller. Two logs
 the owner approved for one repository and purpose each verify: a verdict says
@@ -58,10 +60,17 @@ extends another; it never shows that no newer one exists. Only the pin does.
 whoever administers the authority repository can change its settings or
 rewrite the ref outside receive-pack. Against that, a caller may pass the
 newest checkpoint it already trusts (``known``): a pin behind it is
-``pin_behind_known``. In this PR the only authority is a local bare repository
-(simulation). A production authority (a GitHub ref whose ruleset forbids force
-pushes and deletion, with no bypass for the runner's App) needs those settings
-verified (AR7 settings verifier, #1046) and is not implemented.
+``pin_behind_known``. The authority is read and moved only through
+:class:`~lovspor.forarbeider.pin_authority.PinAuthority` (M9-1), whose contract
+is the tip, the whole lineage, the monotonic proof, create-once and an exact
+compare-and-swap. Two authorities exist: a local bare repository
+(simulation) and a GitHub ref (M9-2,
+:mod:`~lovspor.forarbeider.github_pin_authority`), read and moved only when
+the caller passes GitHub access (``Witnessing.github``); without it a
+``github_ref`` log is ``authority_unsupported``. A GitHub pin's monotonic
+proof comes from the pin repository's rulesets and the observer's pinned
+evidence, and may also report ``authority_bootstrapping`` or
+``bootstrap_expired`` (M9 design §4).
 
 **Bootstrap and advancement.** Nothing is trusted on first use:
 :func:`current` never creates a pin, and a missing pin is ``pin_missing``.
@@ -83,13 +92,21 @@ import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, NamedTuple
 
 from pydantic import ValidationError
 
-from lovspor import git_checkpoint
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.pin_authority import (
+    AuthorityFactory,
+    PinAuthority,
+    PinAuthorityUnavailableError,
+    PinCommit,
+    Unresolved,
+    resolve,
+)
 from lovspor.forarbeider.policy_trust import (
     CHECKPOINT_NAMESPACE,
     LOG_NAMESPACE,
@@ -101,9 +118,8 @@ from lovspor.forarbeider.publication_path_b import Signer
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint_models import (
     PIN_FILE,
+    Bootstrap,
     Checkpoint,
-    LogBootstrap,
-    LogBootstrapV2,
     SignedCheckpoint,
     Standing,
     Status,
@@ -133,7 +149,8 @@ class Witnessing(NamedTuple):
 
     ``known`` is the canonical bytes of the newest signed checkpoint the caller
     already trusts, if any; ``workspace`` is the runner's, which neither the
-    store nor the authority may share.
+    store nor the authority may share. ``github`` builds the authority of a
+    log pinned on a GitHub ref; ``None`` leaves such a log unsupported.
     """
 
     log: TrustedLog
@@ -141,6 +158,7 @@ class Witnessing(NamedTuple):
     at: datetime
     known: bytes | None = None
     workspace: Path | None = None
+    github: AuthorityFactory | None = None
 
 
 class CheckpointVerdict(NamedTuple):
@@ -240,7 +258,7 @@ def _sync(folder: Path) -> None:
 
 
 class _Log(NamedTuple):
-    bootstrap: LogBootstrap | LogBootstrapV2
+    bootstrap: Bootstrap
     log_id: str
     root: TrustRoot
     at: datetime
@@ -260,7 +278,7 @@ def _bootstrap(log: TrustedLog, at: datetime) -> _Log | str:
     return _Log(parsed, log_id_of(parsed), log.root, at)
 
 
-def approved_bootstrap(log: TrustedLog, at: datetime) -> LogBootstrap | LogBootstrapV2 | str:
+def approved_bootstrap(log: TrustedLog, at: datetime) -> Bootstrap | str:
     """The bootstrap in ``log`` when it is canonical and owner-signed; else why not.
 
     Owner approval only: it never says the log is pinned, current or selected.
@@ -325,12 +343,8 @@ def consistent(older: Checkpoint, newer: Checkpoint, proof: list[Checkpoint]) ->
 # --- the authority -------------------------------------------------------------------------------
 
 
-def _authority(log: _Log) -> Path | None:
-    remote = log.bootstrap.authority.remote
-    path = Path(remote)
-    return (
-        path if git_checkpoint.allowed(("ls-remote", remote, log.bootstrap.authority.ref)) else None
-    )
+def _authority(log: _Log, github: AuthorityFactory | None) -> PinAuthority | Unresolved:
+    return resolve(log.bootstrap.authority, github)
 
 
 def _apart(paths: list[Path]) -> bool:
@@ -352,7 +366,7 @@ class _NoPin(NamedTuple):
     reason: str
 
 
-def _pin(bare: Path, log: _Log) -> _Pin | _NoPin:
+def _pin(authority: PinAuthority, log: _Log) -> _Pin | _NoPin:
     """The checkpoint the authority pins, judged with its whole lineage; or why not.
 
     Every commit from the root to the tip must have one parent at most, hold
@@ -361,36 +375,66 @@ def _pin(bare: Path, log: _Log) -> _Pin | _NoPin:
     and the absence of merges prove nothing about the commits beneath them.
 
     Raises:
-        git_checkpoint.GitCheckpointError: the authority, or any commit of its
+        PinAuthorityUnavailableError: the authority, or any commit of its
             history, cannot be read.
     """
-    flags = git_checkpoint.settings(bare)
-    if not (flags.deny_non_fast_forwards and flags.deny_deletes):
-        return _NoPin("authority_not_monotonic", "authority_settings")
-    tip = git_checkpoint.tip(bare, log.bootstrap.authority.ref)
+    proof = authority.monotonic()
+    if proof is not True:
+        return _NoPin(*proof) if proof else _NoPin("authority_not_monotonic", "authority_settings")
+    tip = authority.tip()
     if tip is None:
         return _NoPin("pin_missing", "pin_ref_absent")
-    return _lineage(git_checkpoint.lineage(bare, tip), log)
+    found = _lineage(authority.lineage(tip), log, tip)
+    return found if isinstance(found, _NoPin) else _Pin(found[-1], tip)
 
 
-def _lineage(commits: tuple[git_checkpoint.Pinned, ...], log: _Log) -> _Pin | _NoPin:
-    """The tip's checkpoint when every commit, oldest first, extends the one before it."""
-    previous: Checkpoint | None = None
+def _linked(commits: tuple[PinCommit, ...], tip: str) -> str | None:
+    """Why ``commits`` is not the whole first-parent history of ``tip``, oldest first."""
+    if not commits:
+        return "pin_lineage_empty"
+    if any(len(commit.parents) > 1 for commit in commits):
+        return "pin_lineage_merge"
+    if commits[0].parents:
+        return "pin_lineage_truncated"
+    if any(c.parents != (p.commit,) for p, c in pairwise(commits)):
+        return "pin_lineage_unlinked"
+    return None if commits[-1].commit == tip else "pin_lineage_tip_mismatch"
+
+
+def _lineage(commits: tuple[PinCommit, ...], log: _Log, tip: str) -> list[Checkpoint] | _NoPin:
+    """Every commit's checkpoint, genesis first, when each extends the one before it."""
+    broken = _linked(commits, tip)
+    if broken is not None:
+        return _NoPin("pin_invalid", broken)
+    chain: list[Checkpoint] = []
     for commit in commits:
-        if len(commit.parents) > 1:
-            return _NoPin("pin_invalid", "pin_lineage_merge")
         found = _pinned_checkpoint(commit, log)
         if isinstance(found, str):
             return _NoPin("pin_invalid", f"pin_lineage_{found}")
-        if not _follows(previous, found):
+        if not _follows(chain[-1] if chain else None, found):
             return _NoPin("pin_invalid", "pin_lineage_inconsistent")
-        previous = found
-    if previous is None:
-        return _NoPin("pin_invalid", "pin_lineage_empty")
-    return _Pin(previous, commits[-1].commit)
+        chain.append(found)
+    return chain
 
 
-def _pinned_checkpoint(pinned: git_checkpoint.Pinned, log: _Log) -> Checkpoint | str:
+def pinned_chain(
+    log: TrustedLog, at: datetime, commits: tuple[PinCommit, ...], tip: str
+) -> tuple[Checkpoint, ...] | str:
+    """The checkpoints ``commits`` pin for ``log``, genesis first; or why they pin none.
+
+    The same judgment as a verification's (owner-approved bootstrap, complete
+    linked lineage of ``tip``, witness-signed checkpoints from genesis), for a
+    reader that needs the whole pinned history of another log: the GitHub
+    authority reads the protection observer's log with it (M9-2).
+    """
+    approved = _bootstrap(log, at)
+    if isinstance(approved, str):
+        return f"bootstrap_invalid: {approved}"
+    found = _lineage(commits, approved, tip)
+    return f"{found.status}: {found.reason}" if isinstance(found, _NoPin) else tuple(found)
+
+
+def _pinned_checkpoint(pinned: PinCommit, log: _Log) -> Checkpoint | str:
     if set(pinned.files) != {PIN_FILE}:
         return "pin_files_unexpected"
     return _checkpoint(pinned.files[PIN_FILE], log)
@@ -432,14 +476,17 @@ def _pinned_state(witnessing: Witnessing) -> tuple[_Log, _Pin] | CheckpointVerdi
     log = _bootstrap(witnessing.log, witnessing.at)
     if isinstance(log, str):
         return _verdict("bootstrap_invalid", None)._replace(reasons=(log,))
-    bare = _authority(log)
-    places = [witnessing.store.location] + ([] if bare is None else [bare])
+    authority = _authority(log, witnessing.github)
+    if isinstance(authority, str):
+        return _verdict(authority, log)
+    places = [witnessing.store.location]
+    places += [] if authority.location is None else [authority.location]
     places += [] if witnessing.workspace is None else [witnessing.workspace]
-    if bare is None or not _apart(places):
+    if not _apart(places):
         return _verdict("authority_not_independent", log)
     try:
-        pinned = _pin(bare, log)
-    except git_checkpoint.GitCheckpointError:
+        pinned = _pin(authority, log)
+    except PinAuthorityUnavailableError:
         return _verdict("authority_unavailable", log)
     if isinstance(pinned, _NoPin):
         return _verdict(pinned.status, log)._replace(reasons=(pinned.reason,))
@@ -512,12 +559,11 @@ def _signed(checkpoint: Checkpoint, signer: Signer) -> bytes:
     return canonical_text(SignedCheckpoint(checkpoint=checkpoint, signature=signature)).encode()
 
 
-def _move(log: _Log, raw: bytes, expected: str | None, at: datetime) -> None:
-    bare = _authority(log)
-    if bare is None:
-        raise _refused("checkpoint_authority_not_independent")
-    target = git_checkpoint.Target(bare, log.bootstrap.authority.ref)
-    outcome = git_checkpoint.advance(target, expected, {PIN_FILE: raw}, at)
+def _move(witnessing: Witnessing, log: _Log, raw: bytes, expected: str | None) -> None:
+    authority = _authority(log, witnessing.github)
+    if isinstance(authority, str):
+        raise _refused(f"checkpoint_{authority}")
+    outcome = authority.advance(expected, {PIN_FILE: raw}, witnessing.at)
     if outcome == "moved":
         raise _refused("checkpoint_authority_moved")
     if outcome != "advanced":
@@ -555,7 +601,7 @@ def bootstrap(witnessing: Witnessing, signer: Signer) -> AdvanceOutcome:
             raise _refused("checkpoint_store_not_empty")
         if not stored:
             _store_write(witnessing, first, raw)
-        _move(log, raw, None, witnessing.at)
+        _move(witnessing, log, raw, None)
     return AdvanceOutcome("bootstrapped", first)
 
 
@@ -590,7 +636,7 @@ def advance(witnessing: Witnessing, signer: Signer, entry_sha256: str) -> Advanc
         following = successor(head, entry_sha256)
         raw = _signed(following, signer)
         _store_write(witnessing, following, raw)
-        _move(log, raw, expected, witnessing.at)
+        _move(witnessing, log, raw, expected)
     return AdvanceOutcome("advanced", following)
 
 
@@ -602,7 +648,7 @@ def _complete(
     if pending is None:
         raise _refused(f"checkpoint_{verdict.status}")
     raw = witnessing.store.history(log.log_id)[pending.sequence]
-    _move(log, raw, verdict.pin_commit, witnessing.at)
+    _move(witnessing, log, raw, verdict.pin_commit)
     return AdvanceOutcome("completed", pending) if pending.entry_sha256 == entry_sha256 else None
 
 
