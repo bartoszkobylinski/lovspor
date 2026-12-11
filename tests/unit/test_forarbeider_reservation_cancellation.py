@@ -70,6 +70,7 @@ from tests.unit.forarbeider_execution_support import (
     ledger_query,
     make_rig,
     record_cancel,
+    witness_is_pinned,
 )
 from tests.unit.forarbeider_release_control_support import BOT, OWNER, signed_by
 
@@ -852,11 +853,14 @@ def test_a_receipt_without_any_attempt_record_refuses_the_cancellation(
 def test_an_unanchored_ledger_refuses_before_anything_is_written(rig: Rig) -> None:
     """Added after sabotage: the ledger is proved before the decision is recorded."""
     offered = signed(rig)
-    shutil.rmtree(rig.tmp / "witness" / "budget_ledger")
+    shutil.rmtree(rig.witness.location / "budget_ledger")
 
     error = refused(lambda: cancel(rig, offered, environment_of(rig)))
 
-    assert error.detail.startswith("cancel:anchor:budget_ledger:"), error.detail
+    if witness_is_pinned():  # the lost ledger anchors break the whole store's correspondence
+        assert error.detail.endswith(":anchor_rolled_back"), error.detail
+    else:
+        assert error.detail.startswith("cancel:anchor:budget_ledger:"), error.detail
     assert cancel_records(rig) == []
 
 
@@ -938,7 +942,10 @@ def test_a_rolled_back_witness_refuses_the_cancellation(rig: Rig) -> None:
 
     error = refused(lambda: cancel(rig, offered, environment_of(rig)))
 
-    assert error.detail.startswith("cancel:anchor:publication_attempts"), error.detail
+    if witness_is_pinned():  # the restored checkpoint store is behind the pin
+        assert error.detail.endswith(":store_unavailable"), error.detail
+    else:
+        assert error.detail.startswith("cancel:anchor:publication_attempts"), error.detail
     assert ledger_bytes(rig) == before
 
 

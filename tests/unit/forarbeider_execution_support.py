@@ -427,6 +427,16 @@ REPOSITORY_OF_RIG = settings_for("A").repository
 PINNED_WITNESS = "LOVSPOR_TEST_PINNED_WITNESS"
 
 
+def witness_is_pinned() -> bool:
+    """M9-3: whether the rig-based suites run against the pinned witness.
+
+    A store tampered with outside the witness is then judged against the pinned
+    log as a whole (design §5): a lost or truncated anchor is ``anchor_rolled_back``
+    and is never completed again, a planted record is ``anchor_invalid``.
+    """
+    return os.environ.get(PINNED_WITNESS) == "1"
+
+
 def quarantine_store(tmp: Path) -> QuarantineStore:
     """The rig's quarantine chain (AR5d-4), one per ledger, beside the budget ledger."""
     return QuarantineStore(tmp / "quarantine", QUARANTINE_ID)
