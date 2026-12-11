@@ -104,6 +104,8 @@ from lovspor.hosted_calls import offload_to_thread as _offload_to_thread
 from lovspor.hosted_calls import record_usage
 from lovspor.mcp_contract import ContractServer
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
+from lovspor.section_inventory import available_ids_message
+from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
 from lovspor.slug_index import SlugEntry, SlugIndex, build_slug_index, cited_acts, short_name_entry
 from lovspor.snapshot import (
@@ -629,8 +631,9 @@ class CorpusReader:
 
         Raises ``CorpusNotFoundError`` if the slug is unknown OR the
         section is absent — the error message lists the act's
-        available section ids in natural order so the AI can recover
-        without a separate get_law call.
+        available section ids in natural order (on an act of more than
+        60, only the requested chapter's, plus the total) so the AI can
+        recover without a separate get_law call.
 
         Reads only this act's Markdown file (plus the files of acts
         its cross-references point at) — never the corpus-wide body
@@ -2221,26 +2224,6 @@ def _parse_sections(body: str) -> list[ParsedSection]:
     return sections
 
 
-def _available_ids_message(by_id: dict[str, list[ParsedSection]]) -> str:
-    """Render the recovery list for a failed section lookup.
-
-    Enumerates ``§`` ids, and only counts content blocks. An act like
-    takstforskriften has a handful of ``§`` and dozens of blocks, so
-    listing both inline would bury the thing the caller asked for. The
-    count still has to be there: this message is what an AI reads as the
-    act's inventory, and silently omitting a whole category of
-    addressable content is how it concludes something is not in the
-    corpus when it is.
-    """
-    sections = sorted((sid for sid in by_id if not is_block_id(sid)), key=_natural_section_key)
-    blocks = sum(1 for sid in by_id if is_block_id(sid))
-    listed = ", ".join(f"§ {sid}" for sid in sections)
-    if blocks:
-        suffix = f"{blocks} non-§ content block(s) — call list_sections to see them"
-        return f"{listed}; {suffix}" if listed else suffix
-    return listed or "(no sections in this act)"
-
-
 def _sections_by_id(sections: list[ParsedSection]) -> dict[str, list[ParsedSection]]:
     """Group parsed sections by id, preserving document order within each id.
 
@@ -2285,24 +2268,6 @@ def _select_occurrence(
         f"occurrence {occurrence} of section {section_id!r} not found in {slug!r}; "
         f"it has {len(matches)} (valid: 1-{len(matches)})",
     )
-
-
-def _natural_section_key(section_id: str) -> tuple[tuple[int, int | str], ...]:
-    """Sort key that orders ``5-2``, ``5-10``, ``5-11`` numerically
-    rather than lexicographically. Falls back to string for any non-
-    numeric component (e.g. trailing letter suffix in ``5-12a``).
-
-    Each segment becomes a ``(kind, value)`` pair where ``kind`` is
-    ``0`` for numeric and ``1`` for string. This keeps comparisons
-    type-homogeneous: a numeric segment always sorts before a string
-    segment (so ``5-12 < 5-12a``), and within either kind the natural
-    int / str comparison applies. Without the kind tag, mixing
-    ``(5, 12)`` and ``(5, '12a')`` in the same sort raises
-    ``TypeError`` in Python 3 — exactly the crash that turned the
-    available-sections recovery message into an unhelpful traceback
-    on acts that contain both ``§ 5-12`` and ``§ 5-12a``.
-    """
-    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in section_id.split("-"))
 
 
 def _section_text(data: ParsedSection) -> str:
@@ -2820,7 +2785,7 @@ def _section_from_body(
     if not matches:
         raise CorpusNotFoundError(
             f"section {section_id!r} not found in {slug!r}; "
-            f"available: {_available_ids_message(by_id)}",
+            f"available: {available_ids_message(by_id, section_id)}",
         )
     return _select_occurrence(slug, section_id, matches, occurrence), by_id
 
@@ -3613,7 +3578,7 @@ def _require_section_id(slug: str, body: str, section_id: str) -> str:
     if canonical not in by_id:
         raise CorpusNotFoundError(
             f"section {section_id!r} not found in {slug!r}; "
-            f"available: {_available_ids_message(by_id)}",
+            f"available: {available_ids_message(by_id, canonical)}",
         )
     return canonical
 
