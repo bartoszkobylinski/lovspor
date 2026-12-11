@@ -479,6 +479,24 @@ def test_an_unread_sentence_after_a_proven_insertion_refuses_it() -> None:
     assert (ops[0].id, UNREAD) in state.unresolved
 
 
+def test_a_parsed_shift_after_a_proven_insertion_refuses_it() -> None:
+    parts = _part(
+        "I",
+        _instruction(REPLACE),
+        _text(NEW),
+        _instruction(BVL),
+        _instruction("Nåværende første punktum blir annet punktum."),
+    )
+    ops = _ops(parts)
+    assert ops[0].kind == "insert_punktum"
+    assert ops[1].absorbed_by == ops[0].id
+    assert ops[0].refusal == REFUSED
+    state = _state(parts)
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+    assert (ops[0].id, REFUSED) in state.unresolved
+    assert ops[0].id not in state.applied
+
+
 def test_the_run_ends_at_the_first_other_operation() -> None:
     parts = _part(
         "I", _instruction(REPLACE), _text(NEW),
