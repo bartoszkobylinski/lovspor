@@ -37,6 +37,7 @@
 #   publish-release.sh --reconcile [--complete|--abandon]
 #   publish-release.sh --prune
 #   publish-release.sh --migrate [--ref <sha>]   the FIRST envelope: build, then cut over
+#   publish-release.sh --allow-degraded --migrate [--ref <sha>]   the same, degraded
 #   publish-release.sh --migrate-rollback    back to the pre-envelope Caddyfile and TCP admin
 #   publish-release.sh --retire [--yes]     list what retiring removes; --yes to do it
 #
@@ -48,8 +49,8 @@
 # credential's directory. After the build, `release observed` refuses the commit
 # of a release with any hosted fact unobserved (an expired or rejected
 # credential, an unreachable host). Both give way only to --allow-degraded, the
-# owner's decision on the command line. --migrate, the one-time first envelope,
-# runs without the credential by design and is not gated.
+# owner's decision on the command line. --migrate, the first envelope, passes
+# the same two gates.
 #
 # Exit 0 on a switch or on "already live"; non-zero leaves the live release
 # exactly as it was (a reload failure puts the previous fragment back).
@@ -188,12 +189,14 @@ migrate() {
 	# the build needs (nothing to hard-link against), and the preflight of
 	# `release migrate` checks the running configuration over TCP instead.
 	local ref="$1" release_id
+	require_probe_credential
 	[ -x "$LOVSPOR" ] || die "$LOVSPOR not found; is the app deployed?"
 	[ -d "$CORPUS/.git" ] || die "$CORPUS is not a git clone; run lovspor-fetch-corpus first"
 	install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 755 "$LOVSPOR_RELEASES_ROOT"
 
 	release_id="$(build_as_build_user "$ref" none)"
 	log "finalized release: $release_id"
+	require_observed "$release_id"
 	control migrate "$release_id"
 }
 
@@ -218,9 +221,17 @@ case "${1:-}" in
 		case "${1:-}" in
 			"") publish ;;
 			--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; publish "$2" ;;
-			*) die "usage: $0 --allow-degraded [--ref <commit>]" ;;
+			--migrate)
+				shift
+				case "${1:-}" in
+					"") migrate HEAD ;;
+					--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; migrate "$2" ;;
+					*) die "usage: $0 --allow-degraded --migrate [--ref <commit>]" ;;
+				esac
+				;;
+			*) die "usage: $0 --allow-degraded [--migrate] [--ref <commit>]" ;;
 		esac
 		;;
 	"") publish ;;
-	*) die "usage: $0 [--ref <commit> | --allow-degraded [--ref <commit>] | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
+	*) die "usage: $0 [--ref <commit> | --allow-degraded [--migrate] [--ref <commit>] | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
 esac

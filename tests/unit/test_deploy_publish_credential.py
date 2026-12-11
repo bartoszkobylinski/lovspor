@@ -48,7 +48,6 @@ control() {
 	[ "$1" != live ] || echo LIVE
 }
 build_as_build_user() { printf 'build %s\\n' "$*" >&2; echo "${BUILD_ID:-BUILT}"; }
-migrate() { printf 'migrate %s\\n' "$*" >&2; }
 """
 
 
@@ -72,6 +71,7 @@ def _run(
             _function(code, "require_probe_credential"),
             _function(code, "require_observed"),
             _function(code, "publish"),
+            _function(code, "migrate"),
             _dispatcher(code),
         )
     )
@@ -173,7 +173,8 @@ class TestTheDispatcher:
         [
             ("--allow-degraded", "--rollback"),
             ("--allow-degraded", "--prune"),
-            ("--allow-degraded", "--migrate"),
+            ("--allow-degraded", "--migrate", "--now"),
+            ("--allow-degraded", "--migrate", "--ref"),
             ("--allow-degraded", "--ref"),
         ],
     )
@@ -183,7 +184,7 @@ class TestTheDispatcher:
         result = _run(tmp_path, *argv)
 
         assert result.returncode == 1
-        assert "control " not in result.stderr and "migrate " not in result.stderr
+        assert "control " not in result.stderr and "build " not in result.stderr
 
     def test_the_rollback_and_prune_need_no_credential(self, tmp_path: Path) -> None:
         """They build nothing, so nothing is observed; refusing them would block recovery."""
@@ -195,7 +196,8 @@ class TestTheDispatcher:
         header = text[: text.index("set -euo pipefail")]
 
         assert "publish-release.sh --allow-degraded [--ref <sha>]" in header
-        assert "--allow-degraded [--ref <commit>]" in _dispatcher(_code())
+        assert "publish-release.sh --allow-degraded --migrate [--ref <sha>]" in header
+        assert "--allow-degraded [--migrate] [--ref <commit>]" in _dispatcher(_code())
 
 
 class TestADegradedBuild:
@@ -251,3 +253,56 @@ class TestADegradedBuild:
         assert result.returncode == 0, result.stderr
         calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
         assert calls == ["live", "commit", "prune", "live"]
+
+
+class TestTheMigration:
+    """The first envelope passes the same two gates (#1262 finalization)."""
+
+    def test_without_the_credential_it_is_refused_before_the_build(self, tmp_path: Path) -> None:
+        result = _run(tmp_path, "--migrate")
+
+        assert result.returncode == 1 and "no probe credential" in result.stderr
+        assert "build " not in result.stderr and "control " not in result.stderr
+
+    def test_with_the_credential_it_builds_checks_and_cuts_over(self, tmp_path: Path) -> None:
+        result = _run(tmp_path, "--migrate", "--ref", "abc1234", env=_credentials(tmp_path))
+
+        assert result.returncode == 0, result.stderr
+        assert "build abc1234 none" in result.stderr
+        calls = re.findall(r"^control (\w+)", result.stderr, re.MULTILINE)
+        assert calls == ["observed", "migrate"]
+        assert "WARNING" not in result.stdout
+
+    def test_a_degraded_first_envelope_is_not_cut_over(self, tmp_path: Path) -> None:
+        env = {**_credentials(tmp_path), "DEGRADED_BUILD": "1"}
+
+        result = _run(tmp_path, "--migrate", env=env)
+
+        assert result.returncode == 1
+        assert "release BUILT is degraded" in result.stderr
+        assert "control migrate" not in result.stderr
+
+    @pytest.mark.parametrize(
+        ("argv", "ref"),
+        [
+            (("--allow-degraded", "--migrate"), "HEAD"),
+            (("--allow-degraded", "--migrate", "--ref", "abc1234"), "abc1234"),
+        ],
+        ids=["head", "ref"],
+    )
+    def test_the_owners_explicit_decision_migrates_degraded_with_a_warning(
+        self, tmp_path: Path, argv: tuple[str, ...], ref: str
+    ) -> None:
+        result = _run(tmp_path, *argv, env={"DEGRADED_BUILD": "1"})
+
+        assert result.returncode == 0, result.stderr
+        assert "WARNING: no probe credential; --allow-degraded" in result.stdout
+        assert "WARNING: release BUILT is degraded; --allow-degraded" in result.stdout
+        assert f"build {ref} none" in result.stderr
+        assert "control migrate BUILT" in result.stderr
+
+    def test_an_inherited_authorization_does_not_migrate(self, tmp_path: Path) -> None:
+        result = _run(tmp_path, "--migrate", env={"DEGRADED_AUTHORIZED": "owner"})
+
+        assert result.returncode == 1
+        assert "control migrate" not in result.stderr

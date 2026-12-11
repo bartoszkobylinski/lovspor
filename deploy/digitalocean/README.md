@@ -283,8 +283,8 @@ wrapper runs `lovspor release observed <id>`, which reads the release's own
 release stays. Publishing a degraded release — without the credential, or one
 the observation refused — needs a separate, explicit owner decision, and the
 run says so with `--allow-degraded` (never read from the environment); the
-wrapper logs a warning and goes on. `--migrate`, the one-time first envelope,
-runs without the credential by design and is not gated:
+wrapper logs a warning and goes on. `--migrate`, the first envelope, passes
+the same two gates (`--allow-degraded --migrate` for a degraded one):
 
 ```bash
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --allow-degraded --ref <sha>
@@ -811,7 +811,7 @@ Exit 0 or **stop here**; nothing has moved.
 ### 5. Build and cut over
 
 ```bash
-sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --migrate
+sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --migrate
 ```
 
 About five minutes: ~4 min to render ~93k pages, then the link pass and a hash of
@@ -819,12 +819,15 @@ every page, then the cutover. It prints the three report lines —
 `migrated: <id> (admin unix//run/caddy/admin.sock)`, the running configuration,
 and the path of the kept previous Caddyfile.
 
-This run has **no probe credential** (that is delivered by
-`lovspor-publish.service`'s `LoadCredential=`, and this is a manual run), so the
-first `deployment-capabilities.json` records `hosted_state: unknown` with
-`probe_credential_missing`. That is a truthful reading, not a failure: the site
-says "not attested (unobserved: …)" rather than claiming anything. Step 7
-replaces it with a document a credentialed observation produced.
+The migration passes the same gates as any publication (#1262): without the
+probe credential it is refused before the build, and a build whose hosted facts
+are unobserved is not cut over. A box whose credential does not exist yet
+(step 7 issues it) migrates degraded only on the owner's explicit decision —
+`publish-release.sh --allow-degraded --migrate` — and its first
+`deployment-capabilities.json` then records `hosted_state: unknown` with
+`probe_credential_missing`. That is a truthful reading: the site says "not
+attested (unobserved: …)" rather than claiming anything, and step 7 replaces it
+with a document a credentialed observation produced.
 
 If the reload at the end is refused, nothing public has changed — Caddy keeps
 serving the previous configuration — but its admin endpoint may not be where it
