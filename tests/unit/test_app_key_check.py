@@ -248,3 +248,25 @@ class TestAgainstALiveServer:
     ) -> None:
         with pytest.raises(SystemExit, match="must be an http"):
             _run("file:///etc/passwd", monkeypatch, tmp_path / "r.json")
+
+
+@pytest.mark.parametrize("payload", [b"[]", b'{"repositories": [null]}'])
+def test_unexpected_api_response_is_unverifiable(
+    payload: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An accepted response that cannot describe the scope is not a verdict."""
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return payload
+
+    monkeypatch.setattr(check.urllib.request, "urlopen", lambda *args, **kwargs: Response())
+    answer = check.ask("https://api.github.com", FAKE_TOKEN)
+    result = check.judge(answer, "2026-12-10", NOW, _args())
+    assert (result.kind, result.ok) == ("unverifiable", False)

@@ -43,6 +43,8 @@ from typing import Any
 HTTP_OK = 200
 _REJECTED = frozenset({401, 403, 404})
 UNREACHABLE = 0
+# An accepted answer that does not list repositories: not a scope to judge.
+MALFORMED = -1
 _PAGE = 100
 
 
@@ -87,13 +89,30 @@ def _page(api_url: str, token: str, page: int) -> tuple[Answer, list[str]]:
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
-            payload: dict[str, Any] = json.loads(response.read() or b"{}")
+            body = response.read()
     except urllib.error.HTTPError as exc:
         return Answer(exc.code), []
-    except (urllib.error.URLError, ValueError):
+    except urllib.error.URLError:
         return Answer(UNREACHABLE), []
-    repos = [str(r.get("full_name")) for r in payload.get("repositories") or []]
+    repos = _names(body)
+    if repos is None:
+        return Answer(MALFORMED), []
     return Answer(HTTP_OK), repos
+
+
+def _names(body: bytes) -> list[str] | None:
+    """The page's repository names, or None when the body is not that list."""
+    try:
+        payload: Any = json.loads(body or b"{}")
+    except ValueError:
+        return None
+    items = payload.get("repositories") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return None
+    names = [item.get("full_name") if isinstance(item, dict) else None for item in items]
+    if not all(isinstance(name, str) for name in names):
+        return None
+    return [str(name) for name in names]
 
 
 def deadline(rotated_at: str, policy_days: int) -> datetime | None:
@@ -113,8 +132,11 @@ def _access(answer: Answer | None, repo: str, name: str) -> Result | None:
     if answer.status in _REJECTED:
         return Result("invalid", False, f"{name}: GitHub refused the token (HTTP {answer.status})")
     if answer.status != HTTP_OK:
-        where = "unreachable" if answer.status == UNREACHABLE else f"HTTP {answer.status}"
-        return Result("unverifiable", False, f"{name} could not be checked: the API was {where}")
+        why = {
+            UNREACHABLE: "the API was unreachable",
+            MALFORMED: "the API's answer was not a repository list",
+        }.get(answer.status, f"the API answered HTTP {answer.status}")
+        return Result("unverifiable", False, f"{name} could not be checked: {why}")
     if answer.repositories != (repo,):
         reached = ", ".join(answer.repositories) or "no repository"
         return Result("invalid", False, f"{name}: the App reaches {reached}, not only {repo}")
