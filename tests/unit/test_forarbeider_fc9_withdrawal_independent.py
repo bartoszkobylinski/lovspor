@@ -182,3 +182,43 @@ def test_a_revoked_instruction_is_not_verified(sender: Sender) -> None:
     verified = verify_independently(commit, _evidence(sender, revocations=(signed,)), NOW)
 
     assert verified.reasons == ("instruction_revoked",)
+
+
+def test_only_a_verified_revocation_of_this_instruction_refuses(sender: Sender) -> None:
+    commit = _published(sender)
+    revocation = WithdrawalRevocation(
+        instruction_sha256=sender.transaction.content.instruction_sha256,
+        signer_principal="owner",
+        signed_at=SIGNED,
+    )
+    raw = canonical_text(revocation).encode()
+    unsigned = SignedRecord(raw, None)
+    unrelated = revocation.model_copy(update={"instruction_sha256": "0" * 64})
+    unrelated_raw = canonical_text(unrelated).encode()
+    signed_unrelated = SignedRecord(
+        unrelated_raw, ssh_sign(sender.gate.room.desk.owner, unrelated_raw)
+    )
+    evidence = _evidence(sender, revocations=(unsigned, signed_unrelated))
+
+    baseline = verify_independently(commit, _evidence(sender), NOW)
+    verified = verify_independently(commit, evidence, NOW)
+
+    assert baseline.record is not None
+    assert verified == baseline
+
+
+def test_matching_revocation_is_found_after_unrelated_records(sender: Sender) -> None:
+    commit = _published(sender)
+    revocation = WithdrawalRevocation(
+        instruction_sha256=sender.transaction.content.instruction_sha256,
+        signer_principal="owner",
+        signed_at=SIGNED,
+    )
+    raw = canonical_text(revocation).encode()
+    signed = SignedRecord(raw, ssh_sign(sender.gate.room.desk.owner, raw))
+
+    verified = verify_independently(
+        commit, _evidence(sender, revocations=(SignedRecord(raw, None), signed)), NOW
+    )
+
+    assert verified == Verified(None, None, ("instruction_revoked",))
