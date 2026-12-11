@@ -197,3 +197,29 @@ agent box), PR #1253.
    migration and two weeks of observation.
 7. No change to Forarbeider production gates, publication identities or the M14
    contracts.
+
+## 12. Review before merge (2026-12-10, #1266)
+
+The owner's review of #1266 at `54a10494` accepted the identity, permissions,
+rotation, monitoring and rollback design, and required four changes before merge:
+
+1. **Runner isolation, not step isolation.** Minting in the step after the tests
+   still left the token on a runner where the agent's code and the code under test
+   had run. The push now has its own job on a fresh hosted runner. It receives the
+   round as a git bundle, verifies it with helpers from the workflow's own tree, and
+   only then mints and pushes: `docs/ci-push-app.md`, "Trust boundary".
+2. **Two revocations.** The push step revokes the token as it ends, and the action's
+   own post-job revocation stays on as the fallback: "Revocation and cancellation".
+3. **Provisioning order.** The key and the rotation date go in first, then the
+   installation, the permissions and the rulesets are checked, then the key is
+   validated by a manual `token-expiry.yml` run that names the Client ID as an input.
+   `LOVSPOR_CI_APP_CLIENT_ID` is set last, as the activation switch.
+4. **The PAT fallback, same isolation.** The PAT is read only by the push jobs
+   (and by its own `push-token` check), never by a job that runs the agent's code. A
+   unit test pins the set of jobs that can read either credential.
+
+Cost: two jobs and one helper script, no change to the test evidence the
+rounds produce. The existing artifacts stay as they were: `agent-tests-*`,
+`codex-shard-*`, `codex-tests-*` and `agent-work-*`. So do the
+`follow-up`/`ready` semantics. The added wall time is one hosted job of about a
+minute, on rounds that push.

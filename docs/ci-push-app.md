@@ -20,10 +20,12 @@ the personal access token `LOVSPOR_CI_PUSH_TOKEN`.
 - **Not on agent hosts:** the key and every token minted from it appear only in
   jobs on GitHub-hosted runners. No job on `[self-hosted, ...]` references them,
   and a unit test enforces that.
-- **Minimal exposure on hosted runners:** each lane mints its write token in the
-  step directly before the push, after the tests and the agent's code have
-  run. It holds `contents: write` on `lovspor` only, lives in that one step's
-  environment (never in `.git/config`), and is revoked when the step ends.
+- **Never on a runner that ran the agent's code:** the push happens in its own
+  job on a fresh hosted runner (see "Trust boundary" below). That job mints the
+  write token after it has verified the commit, holds `contents: write` on
+  `lovspor` only, keeps the token in the push step's environment (never in
+  `.git/config`), and revokes it as the step ends. The PAT fallback lives in
+  the same job, under the same rules.
 - **Key rotation every 90 days**, recorded in the repository variable
   `LOVSPOR_CI_APP_KEY_ROTATED_AT`. The daily `token-expiry.yml` run opens an
   issue 30 days before the rotation is due, and escalates it at 14, 7 and 1 day.
@@ -34,10 +36,81 @@ the personal access token `LOVSPOR_CI_PUSH_TOKEN`.
 Only the owner creates, installs, rotates or revokes this App and its keys. No
 agent, tool or script does, and no agent ever sees the private key.
 
+## Trust boundary
+
+The jobs that run the agent's tests (`codex-tests` in `pr-pipeline.yml`,
+`remediate-verify` in `mutation-remediation.yml`) execute code the agent wrote
+and the code under test. Anything that ran there can outlive its step on that
+runner, for example as a background process reading a later step's
+environment, or by rewriting `.git` or the files that later steps read. A
+separate step on the same runner is therefore not a boundary. Those jobs hold
+no write credential at all: neither the App key nor the PAT.
+
+Each lane hands its round to a push job (`codex-push`, `remediate-push`) on a
+fresh GitHub-hosted runner:
+
+1. **Hand-over.** The test job builds the one marker commit, writes it as a git
+   bundle and uploads it as the artifact `agent-commit-<head>` (or
+   `remediation-commit-<head>`), kept for one day. It declares the commit id as a
+   job output.
+2. **Trusted helpers.** The push job checks out `scripts/ci` from the
+   workflow's own tree: the pull request's merge commit for the PR Pipeline,
+   the default branch for the remediation (a `workflow_run` workflow). The
+   scope guard keeps the agent out of `scripts/ci` in every round.
+3. **Clean base.** It checks out the round's base commit (`before_sha`) in
+   `subject/`, without a credential, and never checks out the agent's commit.
+4. **Verification, before any credential exists**
+   (`scripts/ci/verify_agent_commit.sh`). The bundle must carry exactly the
+   declared commit. That commit must have exactly one parent, the base. Its
+   author and committer must be the pinned `<author>-ci` identity, and its
+   message exactly the pinned marker. Its changes must pass the lane's scope
+   guard (`assert_codex_scope.sh <base> <lane> <commit>`: allowlist, protected
+   contracts, no deleted test), and it must add no symlink and no submodule.
+   Git checks every object against its id as it fetches the bundle, so the id
+   pins the content.
+5. **Mint and push.** Only then does the job mint the App token, or take the PAT
+   when the App is not configured. It pushes the verified commit id to the PR
+   branch, never by force: a branch that moved since the base refuses it.
+6. **Escalation.** A failed verification, mint or push, or a cancelled job,
+   labels the PR and comments on it: `needs-human:pipeline`, or
+   `needs-human:mutation` for the remediation.
+
+Nothing from the agent's tree runs in the push job: no `uv`, no Python, no test.
+`follow-up` waits on the push job's `pushed` output, and `ready` still stands
+down on any round that handed over a commit. The commit's tests still carry
+the agent's content by design. The run that GitHub starts on the pushed head
+runs them again under every required check.
+
+The residual risk is narrow. Code in the test job could replace the bundle with
+a different commit that passes every check above: the same identity, the same
+message, tests only. Such a commit changes only what the agent could have
+written anyway, and the run on the pushed head runs it again. It cannot reach a
+credential.
+
+## Revocation and cancellation
+
+- **Immediate.** The push step revokes an App token in an `EXIT` trap
+  (`DELETE /installation/token`). The trap runs when the step succeeds, fails,
+  or is stopped with SIGINT or SIGTERM, which is how the runner cancels a step.
+- **Fallback.** `actions/create-github-app-token` keeps its own revocation:
+  `skip-token-revoke` is not set. Its post step runs at the end of the job,
+  after a cancelled job too. A token the trap already revoked produces only a
+  warning there (`Token revocation failed`), never a failed job.
+- **Neither ran.** If the runner itself is lost, or the post step never runs,
+  the token lapses one hour after it was minted.
+- **The PAT** is not revoked per run. It is a long-lived secret, held only by
+  the push jobs and the `push-token` check until it is retired.
+- **A cancelled push job** labels the PR and comments, and its bundle stays
+  available for a day. A cancelled test job never reaches the push job, so
+  nothing is minted.
+
 ## Owner-only provisioning (once)
 
 Do these steps in order, in a browser signed in as the owner and a terminal with
-`gh` authenticated as the owner.
+`gh` authenticated as the owner. The key and its rotation date go in first. The
+installation, the permissions and the rulesets are checked next. Setting
+`LOVSPOR_CI_APP_CLIENT_ID` comes last: that variable is the switch that moves
+both push lanes onto the App. Until then they push with the PAT, as before.
 
 1. **Create the App.** Open https://github.com/settings/apps/new and fill in:
    - GitHub App name: `lovspor-ci-push`
@@ -57,11 +130,10 @@ Do these steps in order, in a browser signed in as the owner and a terminal with
 4. **Install the App on `lovspor` only.** In the left menu select **Install
    App**, then **Install** next to your account. Choose **Only select
    repositories**, pick `lovspor` and nothing else, then select **Install**.
-5. **Store the identity in the repository.** In the terminal, with the path of
-   the downloaded file and the Client ID filled in:
+5. **Store the key and its rotation date, not yet the Client ID.** In the
+   terminal, with the path of the downloaded file filled in:
 
    ```bash
-   gh variable set LOVSPOR_CI_APP_CLIENT_ID --repo bartoszkobylinski/lovspor --body "<Client ID from step 2>"
    gh secret set LOVSPOR_CI_APP_PRIVATE_KEY --repo bartoszkobylinski/lovspor < "<path to the downloaded .pem>"
    gh variable set LOVSPOR_CI_APP_KEY_ROTATED_AT --repo bartoszkobylinski/lovspor --body "$(date -u +%Y-%m-%d)"
    rm -P "<path to the downloaded .pem>"
@@ -69,24 +141,38 @@ Do these steps in order, in a browser signed in as the owner and a terminal with
 
    The last line deletes the local copy. If you want to keep one, store it in
    your password manager, never in a repository.
-6. **Confirm that no ruleset lets the App bypass it.** This prints every
+6. **Check the installation's permissions.** Open
+   https://github.com/settings/installations, then **Configure** next to
+   `lovspor-ci-push`. Under **Permissions** the page must list exactly
+   **Read access to metadata** and **Read and write access to code**. Under
+   **Repository access** it must say **Only select repositories** with `lovspor`
+   alone.
+7. **Confirm that no ruleset lets the App bypass it.** This prints every
    ruleset's bypass list. `lovspor-ci-push` must appear in none of them:
 
    ```bash
    for id in $(gh api repos/bartoszkobylinski/lovspor/rulesets --jq '.[].id'); do gh api repos/bartoszkobylinski/lovspor/rulesets/$id --jq '"\(.name): \(.bypass_actors)"'; done
    ```
-7. **Check the key, the scope and the rotation date:**
+8. **Validate the key, the installation's scope and the rotation date**, still
+   before activation. The Client ID goes in as a one-off input of this run:
 
    ```bash
-   gh workflow run token-expiry.yml --repo bartoszkobylinski/lovspor
+   gh workflow run token-expiry.yml --repo bartoszkobylinski/lovspor -f app_client_id="<Client ID from step 2>"
    ```
 
    In the run, job `ci-app-key` should end green with
    `LOVSPOR_CI_APP_PRIVATE_KEY is due for rotation <date> (90.0 days from now)`.
-   A failure opens an issue that says what is wrong.
+   A key that cannot mint, or an installation that reaches any repository besides
+   `lovspor`, fails the job and opens an issue that says what is wrong. Do not go
+   on until this run is green.
+9. **Activate.** Only now set the switch:
 
-From step 5 on, both push lanes push as the App. Before step 5 they push with
-the PAT, as they always have.
+   ```bash
+   gh variable set LOVSPOR_CI_APP_CLIENT_ID --repo bartoszkobylinski/lovspor --body "<Client ID from step 2>"
+   ```
+
+From step 9 on, both push lanes push as the App, and the daily `ci-app-key` check
+runs on its own. Before step 9 they push with the PAT, as they always have.
 
 ## Verification after provisioning
 
@@ -99,7 +185,8 @@ the PAT, as they always have.
   ```bash
   gh api repos/bartoszkobylinski/lovspor/events --jq '.[] | select(.type=="PushEvent") | "\(.actor.login) \(.payload.ref)"' | head -5
   ```
-- **The step summary says which identity pushed:** `pushed as the lovspor-ci-push App`.
+- **The step summary says which identity pushed:** in job `codex-push` (or
+  `remediate-push`), `Pushed as the lovspor-ci-push App.`
 
 ## Key rotation (every 90 days, or at once after any suspected leak)
 
@@ -129,7 +216,7 @@ Nothing else has to change:
 gh variable delete LOVSPOR_CI_APP_CLIENT_ID --repo bartoszkobylinski/lovspor
 ```
 
-Restore the App with step 5's first line.
+Restore the App with step 9.
 
 ## Retiring the PAT (after two weeks without a credential failure)
 
@@ -139,7 +226,8 @@ credential failure for two weeks. Then:
 1. Revoke the token behind `LOVSPOR_CI_PUSH_TOKEN` (regenerated on 2026-12-10) at
    https://github.com/settings/personal-access-tokens.
 2. A PR removes every reference to `LOVSPOR_CI_PUSH_TOKEN`: the PAT fallback in
-   both push steps, the `push-token` job of `token-expiry.yml`, and the docs.
+   the push steps of `codex-push` and `remediate-push`, the `push-token` job of
+   `token-expiry.yml`, and the docs.
 3. After that PR merges:
 
    ```bash

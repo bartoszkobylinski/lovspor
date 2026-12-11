@@ -227,8 +227,24 @@ class TestTheKeyMonitor:
     def _job(self) -> dict[str, Any]:
         return _job("token-expiry.yml", "ci-app-key")
 
-    def test_runs_only_once_the_app_is_configured(self) -> None:
-        assert self._job()["if"] == "vars.LOVSPOR_CI_APP_CLIENT_ID != ''"
+    def test_runs_once_the_app_is_configured_or_named_for_validation(self) -> None:
+        """The owner validates the key before CLIENT_ID switches the push
+        lanes over: a manual run names the Client ID as an input."""
+        assert self._job()["if"] == (
+            "vars.LOVSPOR_CI_APP_CLIENT_ID != '' || inputs.app_client_id != ''"
+        )
+        mint = _named(self._job()["steps"], "Mint a read-only installation token")
+        assert mint["with"]["client-id"] == (
+            "${{ inputs.app_client_id || vars.LOVSPOR_CI_APP_CLIENT_ID }}"
+        )
+        dispatch = _workflow("token-expiry.yml")[True]["workflow_dispatch"]
+        assert dispatch["inputs"]["app_client_id"]["required"] is False
+
+    def test_the_push_lanes_switch_on_the_variable_alone(self) -> None:
+        for workflow, job, _, _ in _PUSH_LANES:
+            mint = _named(_job(workflow, job)["steps"], _MINT_STEP)
+            assert mint["if"] == "vars.LOVSPOR_CI_APP_CLIENT_ID != ''"
+            assert "inputs." not in yaml.safe_dump(_job(workflow, job))
         assert self._job()["permissions"] == {"contents": "read", "issues": "write"}
 
     def test_mints_read_only_across_the_whole_installation(self) -> None:

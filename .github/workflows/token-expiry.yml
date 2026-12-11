@@ -26,10 +26,18 @@ name: Token Expiry
 #
 # #1254: the `ci-app-key` job does the same for the `lovspor-ci-push` App's
 # private key, under the owner's 90-day rotation policy (docs/ci-push-app.md).
+# A manual run may name the App's Client ID itself: the owner validates the
+# key, the installation's scope and the rotation date that way BEFORE setting
+# LOVSPOR_CI_APP_CLIENT_ID, the variable that switches the push lanes over.
 on:
   schedule:
     - cron: "41 6 * * *" # daily 06:41 UTC
   workflow_dispatch:
+    inputs:
+      app_client_id:
+        description: "lovspor-ci-push Client ID, to validate the App before LOVSPOR_CI_APP_CLIENT_ID is set (empty: use the variable)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -96,7 +104,7 @@ jobs:
   # installation and fail when the App reaches anything but this repository.
   # Alerts are filed with this run's GITHUB_TOKEN, independent of the key.
   ci-app-key:
-    if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+    if: vars.LOVSPOR_CI_APP_CLIENT_ID != '' || inputs.app_client_id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -114,7 +122,7 @@ jobs:
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          client-id: ${{ inputs.app_client_id || vars.LOVSPOR_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           permission-metadata: read
