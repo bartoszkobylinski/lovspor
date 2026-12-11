@@ -184,3 +184,31 @@ def test_a_round_3_variant_is_not_the_ministrys(sentence: str) -> None:
 )
 def test_round_3_neutral_and_own_uses_stay_authored(sentence: str) -> None:
     assert verdict_of(sentence) == AUTHORED
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Forslaget støttes ikke lenger av politiet.",
+        "Forslaget ble varslet svært tydelig av kommunene.",
+        "Forslaget støttes av politiet og departementet.",
+        "Forslaget fikk tilslutning hos kommunene.",
+        "Kommunenes innvendinger gjelder fristen.",
+    ],
+)
+def test_reported_forms_cover_intervening_words_and_agent_order(sentence: str) -> None:
+    assert attribution(sentence, MINISTRY) is None
+    assert verdict_of(sentence) == DEFAULT
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Forslaget støttes ikke lenger av departementet.",
+        "Forslaget støttes av departementet og regjeringen.",
+        "Forslaget fikk tilslutning hos regjeringen.",
+        "Dokumentet er savnet i arkivet.",
+    ],
+)
+def test_own_and_agentless_forms_keep_authorship(sentence: str) -> None:
+    assert verdict_of(sentence) == AUTHORED
