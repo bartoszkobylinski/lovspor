@@ -2420,6 +2420,7 @@ Remaining gaps, classified:
     - It is published as `withdrawals/lifts/<sha256>.json`, with the owner's signature in `withdrawals/lifts/<sha256>.sig`.
     - The register never removes a tombstone: a lifted one stays listed. A lift only stops that tombstone blocking a later release, and never re-publishes anything by itself.
     - Slice 3c-2a adds the record and its check (`withdrawal_lift.verify_lift`). The check requires the owner's signature as of the check time, this repository, not expired, and a tombstone in the register for the same document and instruction.
+    - **Slice 3c-2b-i:** a lift and its signature are publication files (roles `tombstone_lift` and `tombstone_lift_signature`), so a base tree holding them is read, not refused. `withdrawal_lift.read_lifts` holds each published lift. Its owner signature is judged as of its own `signed_at`, since a key revoked later does not unpublish it, and its `valid_until` is not checked again. The base is refused (`lift_invalid:<path>:<reason>`) for a lift that is misnamed, unsigned, not the owner's, foreign, or naming no tombstone in the register. It is also refused for a signature without its lift (`lift_orphan_signature`) or for two lifts of one tombstone (`lift_repeated`).
     - **Slice 3c-2b, still open:**
       - the release transaction carries the lift files;
       - `prepare:withdrawn_material` skips a tombstone only for a lift that verifies;

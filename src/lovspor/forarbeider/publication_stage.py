@@ -362,6 +362,8 @@ def _tree_files(clone: Path) -> list[str]:
 
 
 _FIXED_FILES = ("INDEX.md", "catalogue.json", "withdrawals.json")
+#: FC9 slice 3c: the one folder below the publication tree's directories.
+LIFT_FOLDER = "withdrawals/lifts"
 
 
 def _removed(journal: PreparationJournal | None) -> list[str]:
@@ -376,7 +378,8 @@ def base_files(clone: Path, journal: PreparationJournal | None) -> dict[str, byt
         ForarbeiderRefusedError: ``corpus_tree_mismatch: base_tree`` for anything
             in ``documents/``, ``releases/`` or ``withdrawals/`` that is not a publication file
             or a published signature companion (AR6b ``releases/*.sig``; FC9
-            ``withdrawals/*.sig`` and ``withdrawals/*.instruction.sig``).
+            ``withdrawals/*.sig`` and ``withdrawals/*.instruction.sig``). FC9 slice 3c's
+            lifts and their signatures are publication files, read with the rest.
     """
     changed = {} if journal is None else {i.path: i.previous_sha256 for i in journal.operations}
     found: dict[str, bytes] = {}
@@ -390,6 +393,10 @@ def base_files(clone: Path, journal: PreparationJournal | None) -> dict[str, byt
             continue
         if any(item.fullmatch(path) for item in _COMPANIONS):
             continue  # AR6b / FC9: a published signature companion, never proposed
+        if path == LIFT_FOLDER:
+            if (clone / path).is_symlink():
+                raise _unsafe(path)
+            continue  # FC9 slice 3c: the folder holding published tombstone lifts
         if not publication_path(path):
             raise _mismatch("base_tree")
         found[path] = read_file(clone, path)
