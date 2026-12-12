@@ -2421,12 +2421,18 @@ Remaining gaps, classified:
     - The register never removes a tombstone: a lifted one stays listed. A lift only stops that tombstone blocking a later release, and never re-publishes anything by itself.
     - Slice 3c-2a adds the record and its check (`withdrawal_lift.verify_lift`). The check requires the owner's signature as of the check time, this repository, not expired, and a tombstone in the register for the same document and instruction.
     - **Slice 3c-2b-i:** a lift and its signature are publication files (roles `tombstone_lift` and `tombstone_lift_signature`), so a base tree holding them is read, not refused. `withdrawal_lift.read_lifts` holds each published lift at the check time, as a live gate. It never uses the historical check that only recovery's integrity may use (#1040), so a key revoked or expired since makes the lift fail, and the base with it: fail-closed. Only `valid_until` is not checked again, since the lift was already published. The base is refused (`lift_invalid:<path>:<reason>`) for a lift that is misnamed, unsigned, not the owner's, foreign, or naming no tombstone in the register. It is also refused for a signature without its lift (`lift_orphan_signature`) or for two lifts of one tombstone (`lift_repeated`).
-    - **Slice 3c-2b, still open:**
-      - the release transaction carries the lift files;
-      - `prepare:withdrawn_material` skips a tombstone only for a lift that verifies;
-      - `release_touches_withdrawals` admits exactly lift files;
-      - the auditor checks every lift file a release adds.
-      Until then no lift changes what any release may publish.
+    - **Slice 3c-2b-ii (the gate, owner-approved 2026-12-11):** a preparation may be given a `Lifting` (trust root, check time, offered lifts; `release_lifts`).
+      - A tombstone stops halting the release (`prepare:withdrawn_material`) only for a lift that holds. That is either one published in the base tree, or one the owner offers that verifies at the check time; the release then carries the offered lift and its signature as new files.
+      - Without a `Lifting`, nothing is lifted.
+      - An offered lift that does not verify halts the preparation (`prepare:lift_invalid`).
+      - So does a lift that is already published or lifts an already lifted tombstone (`prepare:lift_repeated`), and one that re-admits nothing this release publishes (`prepare:lift_unused`).
+      - `TransactionContent` admits exactly the carried lifts with their signatures beside the documents, index, catalogue and manifest.
+      - The index still counts and lists a lifted tombstone: the register is append-only.
+    - **Slice 3c-2b-iii (send, attestation, audit):**
+      - The path A payload and the path B commit publish every file of the transaction, so a carried lift and its signature are sent with the release. Integrity and recovery compare the commit with the same file list.
+      - `derive_facts`, which both the release attestation and the auditor use, admits exactly the lift files a release lists in its bot-signed manifest. `release_touches_withdrawals` still refuses the register and anything else under `withdrawals/`.
+      - Each carried lift must be added with its signature and be the owner's at the check time, judged live (`lift_invalid:<path>:<reason>`, `lift_not_published:<path>`). A key revoked since makes the release invalid: fail-closed.
+    - **Slice 3c-2b, still open (iv):** the auditor does not yet check that a carried lift names a tombstone of the register in its window. The release gate does check it, at preparation.
   - **Still open in slice 3:** slice 3c-2b above.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
