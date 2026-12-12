@@ -14,6 +14,7 @@ tests/unit/test_agentic_ci_partial_round.py
 tests/unit/test_agentic_ci_scripts.py
 tests/unit/test_agentic_ci_workflows.py
 tests/unit/test_capture_add_only_baseline.py
+tests/unit/test_ci_push_identity.py
 tests/unit/test_crosswalk_research_hint_boundaries.py
 tests/unit/test_delta_embed_boundaries.py
 tests/unit/test_delta_embed_provenance.py

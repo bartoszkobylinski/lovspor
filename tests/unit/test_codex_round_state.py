@@ -261,7 +261,7 @@ class TestWiring:
         assert "needs.codex-author.outputs.patch != 'false'" in condition
 
     def test_the_push_and_escalation_steps_are_untouched(self) -> None:
-        assert "NO_CHANGE" not in str(_step("Commit and push test additions")["if"])
+        assert "NO_CHANGE" not in str(_step("Commit the test additions for the push job")["if"])
         assert "NO_CHANGE" not in str(
             _step("Escalate — Codex test exposed an implementation defect")["if"]
         )

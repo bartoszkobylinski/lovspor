@@ -4,8 +4,12 @@
 # nothing is committed or pushed.
 set -euo pipefail
 
-BASE_SHA="${1:?usage: assert_codex_scope.sh <base-sha> [tests|remediation]}"
+BASE_SHA="${1:?usage: assert_codex_scope.sh <base-sha> [tests|remediation] [<commit>]}"
 LANE="${2:-tests}"
+# #1254: the push job guards the agent's commit itself, in a clean clone that
+# never checks it out. Given a commit, only BASE..commit is read; without one,
+# the working tree is, as before.
+COMMIT="${3:-}"
 
 # Patterns are shell `case` globs (fnmatch, `*` crosses `/`), so tests/*.py
 # covers every Python file in the tests/ tree. Code and fixtures only, never
@@ -31,14 +35,20 @@ esac
 
 # Committed range + staged + unstaged + untracked: the guard holds no matter
 # whether Codex committed its edits or left them in the working tree.
-changed="$(
-  {
-    git diff --name-only "$BASE_SHA"..HEAD
-    git diff --name-only
-    git diff --name-only --cached
-    git ls-files --others --exclude-standard
-  } | sort -u
-)"
+if [ -n "$COMMIT" ]; then
+  changed="$(git diff --name-only "$BASE_SHA".."$COMMIT" | sort -u)"
+  against=("$BASE_SHA" "$COMMIT")
+else
+  changed="$(
+    {
+      git diff --name-only "$BASE_SHA"..HEAD
+      git diff --name-only
+      git diff --name-only --cached
+      git ls-files --others --exclude-standard
+    } | sort -u
+  )"
+  against=("$BASE_SHA")
+fi
 
 # Preservation contracts: snapshots, goldens and the gate modules that pin
 # them. Each freezes a served surface on purpose (#958;
@@ -107,7 +117,7 @@ fi
 # write passes the check above untouched (issue #162). Rename detection is off
 # on purpose: moving a human test out from under the name its failures are
 # reported by is the same loss as deleting it.
-deleted="$(git diff --no-renames --diff-filter=D --name-only "$BASE_SHA" -- 'tests/*')"
+deleted="$(git diff --no-renames --diff-filter=D --name-only "${against[@]}" -- 'tests/*')"
 if [ -n "$deleted" ]; then
   echo "SCOPE VIOLATION — Codex removed test files that existed at $BASE_SHA:" >&2
   # One path per line, quoted. Unquoted expansion splits on IFS, so a filename
@@ -126,7 +136,7 @@ fi
 # through shell word splitting. Pairing a count with a path by splitting would
 # not merely mangle a spaced path, it would print a plausible line count
 # against a filename that does not exist.
-rewritten="$(git diff --no-renames --numstat "$BASE_SHA" -- 'tests/*' \
+rewritten="$(git diff --no-renames --numstat "${against[@]}" -- 'tests/*' \
   | awk -F'\t' '$2 ~ /^[0-9]+$/ && $2 > 0 {print "  -" $2 " line(s)  " $3}')"
 if [ -n "$rewritten" ]; then
   {

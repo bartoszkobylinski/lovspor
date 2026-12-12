@@ -59,8 +59,9 @@ from lxml import etree
 
 from lovspor.errors import ParseError, RenderError
 from lovspor.parsing.xml_normalizer import safe_parser
+from lovspor.rendering.anchors import markdown_link
 
-RENDERER_VERSION = 8
+RENDERER_VERSION = 9
 """Stamp recorded on every rendered document (``ManifestRecord.renderer_version``).
 
 Change detection keys on the *upstream XML* hash, so a renderer fix leaves every
@@ -175,15 +176,6 @@ def _escape_line_leading(line: str) -> str:
     if marker:
         return f"{marker.group(1)}\\{marker.group(2)}{line[marker.end() :]}"
     return line
-
-
-def _escape_href(href: str) -> str:
-    """Percent-encode the characters that break a Markdown link
-    destination: parentheses (which close the ``(...)``) and spaces (which
-    would start a link title). Everything else is left verbatim so an
-    already-encoded URL is not double-encoded.
-    """
-    return href.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
 
 
 def render_markdown(xml_bytes: bytes) -> str:
@@ -545,7 +537,7 @@ def _render_mixed_article(
             blocks.append(_render_element(child))
             inline = [_escape_inline_text(child.tail or "")]
         else:
-            _append_inline(inline, _inline_for_child(child))
+            _append_inline(inline, _child_chunk(child, inline))
             _append_inline(inline, _escape_inline_text(child.tail or ""))
     blocks.append(_flush_inline(inline))
     return "".join(block for block in blocks if block)
@@ -749,7 +741,7 @@ def _list_item_lines(li: etree._Element, *, prefix: str, indent: str) -> list[st
 def _inline(elem: etree._Element) -> str:
     parts = [_escape_inline_text(elem.text or "")]
     for child in elem:
-        _append_inline(parts, _inline_for_child(child))
+        _append_inline(parts, _child_chunk(child, parts))
         _append_inline(parts, _escape_inline_text(child.tail or ""))
     return "".join(parts).strip()
 
@@ -772,6 +764,13 @@ def _append_inline(parts: list[str], chunk: str) -> None:
 
 def _last_char(parts: list[str]) -> str:
     return next((part[-1] for part in reversed(parts) if part), "")
+
+
+def _child_chunk(child: etree._Element, parts: list[str]) -> str:
+    """Render an inline child, telling an anchor whether a ``(`` precedes it."""
+    if child.tag == "a":
+        return _render_anchor(child, after_paren=_last_char(parts) == "(")
+    return _inline_for_child(child)
 
 
 def _inline_for_child(child: etree._Element) -> str:
@@ -818,9 +817,7 @@ def _render_footnote_reference(elem: etree._Element) -> str:
     return f"[^{_inline(elem)}]"
 
 
-def _render_anchor(elem: etree._Element) -> str:
+def _render_anchor(elem: etree._Element, *, after_paren: bool = False) -> str:
     text = _inline(elem)
     href = elem.get("href") or ""
-    if href:
-        return f"[{text}]({_escape_href(href)})"
-    return text
+    return markdown_link(text, href, after_paren=after_paren) if href else text

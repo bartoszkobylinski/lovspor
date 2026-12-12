@@ -41,7 +41,13 @@ from lovspor.forarbeider.publication_execution_models import LatchEvent
 from lovspor.forarbeider.publication_remote_recovery import recover
 from lovspor.forarbeider.publication_sandbox import SimulatedCrash, SimulatedGitHub
 from lovspor.forarbeider.publication_stop_resume import record_stop, resume
-from tests.unit.forarbeider_execution_support import APP, NOW, Rig, make_rig
+from tests.unit.forarbeider_execution_support import (
+    APP,
+    NOW,
+    Rig,
+    make_rig,
+    witness_is_pinned,
+)
 from tests.unit.test_forarbeider_publication_stop_resume import (
     LATER,
     first,
@@ -255,6 +261,12 @@ def test_an_unprovable_legacy_history_is_never_taken_for_none(rig: Rig, neighbou
     forged.write_bytes(b'{"anchor": "not signed by the witness"}')
     forged.chmod(0o600)
     github = endpoint(neighbour)
+    if witness_is_pinned():  # an unsigned record in the store breaks its correspondence
+        with pytest.raises(ForarbeiderRefusedError, match="anchor_invalid"):
+            recover(neighbour.request(), sim(github))
+        assert status(rig, "stop_latch", legacy, scope) == "anchor_invalid"
+        assert github.calls == []
+        return
 
     recover(neighbour.request(), sim(github))
 

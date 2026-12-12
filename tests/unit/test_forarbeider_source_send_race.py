@@ -105,7 +105,7 @@ def bypass(chosen: Rig, entry: str = "e" * 64, *, move: bool = True) -> Checkpoi
     raw = witness_checkpoint._signed(following, _signer(chosen))
     witness_checkpoint._store_write(_log(chosen), following, raw)
     if move:
-        witness_checkpoint._move(log, raw, verdict.pin_commit, _log(chosen).at)
+        witness_checkpoint._move(_log(chosen), log, raw, verdict.pin_commit)
     return following
 
 
@@ -262,7 +262,7 @@ def test_a_diverging_successor_is_rejected_by_the_authoritys_cas(
         diverging = successor(head, "d" * 64)
         raw = witness_checkpoint._signed(diverging, _signer(rig))
         with pytest.raises(ForarbeiderRefusedError) as raised:
-            witness_checkpoint._move(log, raw, base.pin_commit, _log(rig).at)
+            witness_checkpoint._move(_log(rig), log, raw, base.pin_commit)
         rejected.append(raised.value.detail)
         assert _pinned(rig) == first
 

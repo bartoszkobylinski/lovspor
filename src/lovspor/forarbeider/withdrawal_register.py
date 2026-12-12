@@ -74,7 +74,7 @@ def _canonical[T: (TombstoneRegister, WithdrawalManifestFile)](
 _BOUND = attrgetter("version_id", "release_manifest_sha256", "manifest_sha256", "policy", "reason")
 
 
-def _agrees(manifest: WithdrawalManifestFile) -> bool:
+def agrees(manifest: WithdrawalManifestFile) -> bool:
     """Whether the manifest's instruction is the one it names, and its tombstones that one's."""
     instruction = manifest.instruction
     if sha256(canonical_text(instruction).encode()).hexdigest() != manifest.instruction_sha256:
@@ -91,7 +91,7 @@ def _manifest_tombstones(path: str, raw: bytes) -> tuple[Tombstone, ...]:
     if path != f"withdrawals/{sha256(raw).hexdigest()}.json":
         raise _invalid("manifest_invalid")
     manifest = _canonical(WithdrawalManifestFile, raw, "manifest_invalid")
-    if not _agrees(manifest):
+    if not agrees(manifest):
         raise _invalid("manifest_invalid")
     return manifest.tombstones
 

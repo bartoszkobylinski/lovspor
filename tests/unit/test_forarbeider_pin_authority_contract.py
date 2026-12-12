@@ -7,9 +7,12 @@ proof, a create-once bootstrap and an **exact** compare-and-swap advance (a
 pin that moved anywhere, even to a descendant of the expected commit, refuses
 the move). An authority that cannot be read says so and never answers short.
 
-The suite runs against the real local bare repository and against a
-synthetic in-memory reference, so the contract does not lean on Git's own
-behaviour. M9-2 adds the GitHub authority to the same parameter list.
+The suite runs against the real local bare repository, a synthetic
+in-memory reference, so the contract does not lean on Git's own behaviour,
+and (M9-2) the GitHub authority on the stub pin repository, with its
+protection log bootstrapped and first observed. A GitHub authority's
+"without its monotonic settings" is a ruleset the reader no longer sees
+active, and it says why (a ``NotMonotonic``) rather than a bare ``False``.
 """
 
 from collections.abc import Callable, Mapping
@@ -20,15 +23,20 @@ from pathlib import Path
 
 import pytest
 
+from lovspor.forarbeider.github_pin_authority import GitHubPinAuthority
 from lovspor.forarbeider.pin_authority import (
     LocalBareAuthority,
     MoveOutcome,
+    NotMonotonic,
     PinAuthority,
     PinAuthorityUnavailableError,
     PinCommit,
 )
+from lovspor.forarbeider.witness_checkpoint_models import GitHubRefLocator
 from tests.unit.forarbeider_authorization_support import CHECKED_AT
 from tests.unit.forarbeider_checkpoint_support import REF, make_authority
+from tests.unit.forarbeider_github_pin_stub import PIN_REPO
+from tests.unit.forarbeider_github_pin_support import make_pin_world
 
 
 @dataclass
@@ -48,7 +56,7 @@ class MemoryAuthority:
         if not self.reachable:
             raise PinAuthorityUnavailableError("memory authority unreachable")
 
-    def monotonic(self) -> bool:
+    def monotonic(self) -> bool | NotMonotonic:
         self._reach()
         return self.monotonic_settings
 
@@ -118,12 +126,32 @@ def _memory(_: Path, monotonic: bool) -> Rig:
     return Rig(authority, breaks, rewinds)
 
 
+def _github(tmp_path: Path, monotonic: bool, monkeypatch: pytest.MonkeyPatch) -> Rig:
+    world = make_pin_world(tmp_path, monkeypatch)
+    world.ready()
+    authority = GitHubPinAuthority(GitHubRefLocator(repository=PIN_REPO, ref=REF), world.access)
+    if not monotonic:
+        world.github.rulesets[0]["enforcement"] = "disabled"
+
+    def breaks() -> None:
+        world.github.reachable = False
+
+    def rewinds(commit: str) -> None:
+        world.github.refs[REF] = commit
+
+    return Rig(authority, breaks, rewinds)
+
+
 KINDS = {"local_bare": _local, "memory": _memory}
 
 
-@pytest.fixture(params=sorted(KINDS))
-def make(request: pytest.FixtureRequest, tmp_path: Path) -> Callable[..., Rig]:
+@pytest.fixture(params=[*sorted(KINDS), "github"])
+def make(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Rig]:
     def build(monotonic: bool = True) -> Rig:
+        if request.param == "github":
+            return _github(tmp_path, monotonic, monkeypatch)
         return KINDS[request.param](tmp_path, monotonic)
 
     return build
@@ -153,7 +181,9 @@ def test_a_fresh_authority_has_no_tip_and_proves_its_settings(make: Callable[...
 
 
 def test_an_authority_without_its_monotonic_settings_says_so(make: Callable[..., Rig]) -> None:
-    assert make(monotonic=False).authority.monotonic() is False
+    found = make(monotonic=False).authority.monotonic()
+
+    assert found is False or (isinstance(found, NotMonotonic) and found.reason)
 
 
 def test_create_once_then_exact_advances_grow_one_first_parent_lineage(

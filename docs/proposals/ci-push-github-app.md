@@ -1,6 +1,7 @@
 # Proposal: replace the CI push PAT with a dedicated GitHub App
 
-Status: **proposal, owner decision required.** Nothing here has been created,
+Status: **decided 2026-12-10** (section 11). Implementation and owner steps:
+`docs/ci-push-app.md`. As proposed: nothing here has been created,
 installed or configured. Context: incident #1244 (the PAT expired on
 2026-12-09 and blocked every PR at `codex-tests`), alerting #1250.
 
@@ -179,3 +180,46 @@ that it stays a PAT (with an expiry date, watched by #1250).
 
 Separately, and needing no decision beyond the merge: the C2 fix (no PAT on the
 agent box), PR #1253.
+
+## 11. Owner decision (2026-12-10, #1254)
+
+1. A dedicated GitHub App, named `lovspor-ci-push`.
+2. Its private key may be stored as an Actions secret. **This exception applies
+   only to the CI push identity.** Every Forarbeider credential isolation rule,
+   `forarbeider-fc10-owner-checklist.md:10` included, stays as written.
+3. Contents read and write, Metadata read, nothing else. Installed on `lovspor`
+   only. No ruleset bypass.
+4. The private key and the installation token never reach a self-hosted agent
+   host. On hosted runners the write token is minted directly before the push,
+   not before the tests or the agent's code run.
+5. The key is rotated every 90 days, with alerts that do not depend on the key.
+6. The PAT stays as the rollback path, and is revoked after a successful
+   migration and two weeks of observation.
+7. No change to Forarbeider production gates, publication identities or the M14
+   contracts.
+
+## 12. Review before merge (2026-12-10, #1266)
+
+The owner's review of #1266 at `54a10494` accepted the identity, permissions,
+rotation, monitoring and rollback design, and required four changes before merge:
+
+1. **Runner isolation, not step isolation.** Minting in the step after the tests
+   still left the token on a runner where the agent's code and the code under test
+   had run. The push now has its own job on a fresh hosted runner. It receives the
+   round as a git bundle, verifies it with helpers from the workflow's own tree, and
+   only then mints and pushes: `docs/ci-push-app.md`, "Trust boundary".
+2. **Two revocations.** The push step revokes the token as it ends, and the action's
+   own post-job revocation stays on as the fallback: "Revocation and cancellation".
+3. **Provisioning order.** The key and the rotation date go in first, then the
+   installation, the permissions and the rulesets are checked, then the key is
+   validated by a manual `token-expiry.yml` run that names the Client ID as an input.
+   `LOVSPOR_CI_APP_CLIENT_ID` is set last, as the activation switch.
+4. **The PAT fallback, same isolation.** The PAT is read only by the push jobs
+   (and by its own `push-token` check), never by a job that runs the agent's code. A
+   unit test pins the set of jobs that can read either credential.
+
+Cost: two jobs and one helper script, no change to the test evidence the
+rounds produce. The existing artifacts stay as they were: `agent-tests-*`,
+`codex-shard-*`, `codex-tests-*` and `agent-work-*`. So do the
+`follow-up`/`ready` semantics. The added wall time is one hosted job of about a
+minute, on rounds that push.

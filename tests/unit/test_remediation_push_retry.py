@@ -1,16 +1,19 @@
 """The mutation-remediation push retries a GitHub server error (#805).
 
-`git push` ran once in `Commit and push, or report BLOCKED`: a superseded head
+`git push` ran once in the remediation push step: a superseded head
 was benign, and anything else, a transient 5xx included, failed the job and lost
 a green remediation round, the #782 class that `push_with_retry.sh` fixed for
 codex-tests. The push block of the step runs here as written, against a `git`
-stub that plays back one scripted answer per call.
+stub that plays back one scripted answer per call. Since #1254 the step is
+`Push the verified commit` in `remediate-push`: it pushes the verified commit
+id from the job's own clone in `subject/`, with the helpers beside it.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,6 +23,8 @@ import yaml  # type: ignore[import-untyped]
 _ROOT = Path(__file__).parents[2]
 _HEAD = "a" * 40
 _OTHER = "b" * 40
+_COMMIT = "c" * 40
+_REFSPEC = f"{_COMMIT}:refs/heads/feat/x"
 _GIT_STUB = """#!/usr/bin/env python3
 import json, os, pathlib, sys
 state = pathlib.Path(os.environ["GIT_STUB_STATE"])
@@ -46,15 +51,27 @@ def _push_block() -> str:
         step
         for job in workflow["jobs"].values()
         for step in job.get("steps", [])
-        if step.get("name") == "Commit and push, or report BLOCKED"
+        if step.get("name") == "Push the verified commit"
     )
     run = step["run"]
     return run[run.index("# Issue #67") : run.index("# Progress, not an escalation")]
 
 
+def _workdir(tmp_path: Path, *, real_script: bool = True) -> Path:
+    """The push job's workspace: the helpers, and the clone in `subject/`."""
+    work = tmp_path / "work"
+    (work / "subject").mkdir(parents=True)
+    if real_script:
+        ci = work / "scripts" / "ci"
+        ci.mkdir(parents=True)
+        shutil.copy2(_ROOT / "scripts" / "ci" / "push_with_retry.sh", ci / "push_with_retry.sh")
+    return work
+
+
 def _run(
-    tmp_path: Path, answers: list[tuple[int, str, str]], *, cwd: Path = _ROOT
+    tmp_path: Path, answers: list[tuple[int, str, str]], *, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    cwd = cwd if cwd is not None else _workdir(tmp_path)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     git = bin_dir / "git"
@@ -66,6 +83,7 @@ def _run(
         "GIT_STUB_STATE": str(tmp_path),
         "HEAD_BRANCH": "feat/x",
         "HEAD_SHA": _HEAD,
+        "COMMIT_SHA": _COMMIT,
         "PUSH_RETRY_DELAY_SECONDS": "0",
     }
     return subprocess.run(
@@ -87,7 +105,7 @@ def test_a_server_error_on_the_remediation_push_is_retried(tmp_path: Path) -> No
     result = _run(tmp_path, [_SERVER_502, _OK])
 
     assert result.returncode == 0, result.stderr
-    assert _pushes(tmp_path) == [["push", "origin", "HEAD:feat/x"]] * 2
+    assert _pushes(tmp_path) == [["push", "origin", _REFSPEC]] * 2
 
 
 def test_a_superseded_head_is_still_abandoned_quietly(tmp_path: Path) -> None:
@@ -120,8 +138,9 @@ def test_without_an_executable_retry_script_pushes_once(
     tmp_path: Path, script_present: bool, outcome: str
 ) -> None:
     """The workflow promises a one-push fallback for older heads (#381)."""
+    work = _workdir(tmp_path, real_script=False)
     if script_present:
-        script = tmp_path / "scripts" / "ci" / "push_with_retry.sh"
+        script = work / "scripts" / "ci" / "push_with_retry.sh"
         script.parent.mkdir(parents=True)
         script.write_text("#!/bin/sh\nexit 99\n")
         script.chmod(0o644)
@@ -130,12 +149,12 @@ def test_without_an_executable_retry_script_pushes_once(
         remote_head = _OTHER if outcome == "superseded" else _HEAD
         answers = [_SERVER_502, (0, "", ""), (0, f"{remote_head}\n", "")]
 
-    result = _run(tmp_path, answers, cwd=tmp_path)
+    result = _run(tmp_path, answers, cwd=work)
 
     assert result.returncode == (1 if outcome == "same-head" else 0), result.stderr
     calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
-    expected = [["push", "origin", "HEAD:feat/x"]]
+    expected = [["push", "origin", _REFSPEC]]
     if outcome != "success":
-        expected += [["fetch", "-q", "origin", "feat/x"], ["rev-parse", "origin/feat/x"]]
+        expected += [["fetch", "-q", "origin", "feat/x"], ["rev-parse", "FETCH_HEAD"]]
     assert calls == expected
     assert ("abandoning superseded result" in result.stdout) == (outcome == "superseded")

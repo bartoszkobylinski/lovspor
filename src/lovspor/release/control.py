@@ -64,6 +64,7 @@ from lovspor.release.errors import (
     UnobservableError,
     UnreconciledError,
 )
+from lovspor.release.observed import note_switched
 
 Checkpoint = Callable[[str], None]
 
@@ -257,7 +258,9 @@ def _commit(plane: ControlPlane, content_id: str, triple: Triple, checkpoint: Ch
         _restore(plane, triple.marker)
         raise ReloadFailedError(f"release {content_id[:12]} not switched: {failure}")
     checkpoint("reloaded")
-    write_marker(plane.releases, Marker(active=content_id, previous=triple.marked))
+    marker = Marker(active=content_id, previous=triple.marked)
+    write_marker(plane.releases, marker)
+    note_switched(plane.releases, marker, triple.marker)
     checkpoint("marked")
 
 

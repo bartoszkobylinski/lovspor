@@ -29,9 +29,9 @@ from lovspor.publish.pages import SITE_ORIGIN
 from lovspor.release.admin_socket import DEFAULT_UNPRIVILEGED_USER, AdminSocket
 from lovspor.release.caddy import DEFAULT_ADMIN, SubprocessRunner
 from lovspor.release.check import publish_check_summary
-from lovspor.release.commands import release_app
 from lovspor.release.errors import AdminSocketError, ControlPlaneError, ReleaseError
 from lovspor.release.migrate import DEFAULT_RELEASE_GROUP
+from lovspor.release.observed_cli import release_app
 from lovspor.rendering.markdown_renderer import RENDERER_VERSION
 from lovspor.settings import Settings, load_env
 from lovspor.site.build import SiteInputs, build_site, discover_checkout

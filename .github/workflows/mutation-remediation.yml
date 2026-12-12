@@ -497,16 +497,21 @@ jobs:
       # Recorded on the agent's machine; every diff and squash below is anchored
       # to it.
       BEFORE_SHA: ${{ needs.remediate.outputs.before_sha }}
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+      commit_sha: ${{ steps.commit.outputs.sha }}
     steps:
       # `steps.gate` lives on the agent lane — naming it here would evaluate to
       # empty, skip the checkout, and leave every later step running against an
       # empty workspace. The gate's verdict reaches this lane as a job output.
+      # #1254: no push credential anywhere in this job; the push is
+      # `remediate-push`'s, on a runner that never ran this code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.remediate.outputs.run == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
-          token: ${{ secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          persist-credentials: false
 
       # No round ran, so the PR head was not checked out: take the helper from
       # the default branch, for the reason `remediate` does — this job holds a
@@ -568,7 +573,12 @@ jobs:
         if: needs.remediate.outputs.run == 'true'
         run: uv run pytest tests/unit/
 
-      - name: Commit and push, or report BLOCKED
+      # #1254: as on codex-tests, this job runs the agent's tests and holds no
+      # push credential. It builds the one marker commit and hands it to
+      # `remediate-push`, which verifies it on a fresh runner and only then
+      # mints and pushes.
+      - name: Commit, or report BLOCKED
+        id: commit
         if: needs.remediate.outputs.run == 'true'
         env:
           # Data, never interpolated into the script: it quotes the artifact.
@@ -596,28 +606,19 @@ jobs:
           # The marker names the ACTUAL author — never stamp codex on a
           # Claude-written commit.
           git commit -m "test: kill mutation survivors for PR #${{ needs.remediate.outputs.pr }} [agent:${{ needs.remediate.outputs.author || 'codex' }}-mutation]"
-          # Issue #67: the branch can advance during a long Codex run. A rejected
-          # push for a superseded head is benign — the new head's own pipeline
-          # owns mutation now. Any other push failure is a real error. A GitHub
-          # server error is retried first, bounded, as on codex-tests (#782,
-          # #805); a head that predates the script pushes once (#381).
-          if [ -x scripts/ci/push_with_retry.sh ]; then
-            push=(scripts/ci/push_with_retry.sh origin "HEAD:$HEAD_BRANCH")
-          else
-            push=(git push origin "HEAD:$HEAD_BRANCH")
-          fi
-          if ! "${push[@]}"; then
-            git fetch -q origin "$HEAD_BRANCH"
-            if [ "$(git rev-parse "origin/$HEAD_BRANCH")" != "$HEAD_SHA" ]; then
-              echo "branch advanced past $HEAD_SHA while remediating — abandoning superseded result"
-              exit 0
-            fi
-            exit 1
-          fi
-          # Progress, not an escalation: no label is applied and no human acts on
-          # it, so it belongs in the run summary rather than in a PR comment that
-          # mails the author on every remediation cycle.
-          echo "Mutation gate failed; remediation cycle $(( ${{ needs.remediate.outputs.count }} + 1 ))/2 pushed test-only changes; pipeline rerunning." >> "$GITHUB_STEP_SUMMARY"
+          git branch -f agent-commit HEAD
+          git bundle create "$RUNNER_TEMP/agent-commit.bundle" "$BEFORE_SHA..agent-commit"
+          echo "commit=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the commit to the push job
+        if: steps.commit.outputs.commit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-commit-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/agent-commit.bundle
+          if-no-files-found: error
+          retention-days: 1
 
       # Issue #254: the lane died before it could say which PR it was on. Only
       # when nothing else could have reported — an empty `pr` means neither the
@@ -743,3 +744,131 @@ jobs:
             } > "$RUNNER_TEMP/failure-escalation.md"
           fi
           scripts/ci/pr_sticky_comment.sh mutation "${{ needs.remediate.outputs.pr }}" "$RUNNER_TEMP/failure-escalation.md"
+
+  # #1254: the push lane, as `codex-push` in pr-pipeline.yml. A fresh hosted
+  # runner that never ran the agent's tests or the code under test: helpers
+  # from the default branch (this workflow's own tree, never the PR's), the
+  # round's base checked out, the handed-over commit verified, and only then
+  # the `lovspor-ci-push` token minted, or the PAT taken as the fallback.
+  remediate-push:
+    needs: [remediate, remediate-verify]
+    if: needs.remediate-verify.result == 'success' && needs.remediate-verify.outputs.commit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      STICKY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BEFORE_SHA: ${{ needs.remediate.outputs.before_sha }}
+      COMMIT_SHA: ${{ needs.remediate-verify.outputs.commit_sha }}
+    steps:
+      - name: Check out the push helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check out the round's base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.remediate.outputs.before_sha }}
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: remediation-commit-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/agent-commit
+
+      - name: Verify the commit before any credential exists
+        id: verify
+        env:
+          MESSAGE: "test: kill mutation survivors for PR #${{ needs.remediate.outputs.pr }} [agent:${{ needs.remediate.outputs.author || 'codex' }}-mutation]"
+        run: |
+          if [ -x scripts/ci/verify_agent_commit.sh ]; then
+            verify="$PWD/scripts/ci/verify_agent_commit.sh"
+          else
+            echo "::error::scripts/ci/verify_agent_commit.sh is missing; an unverified commit is never pushed"
+            exit 1
+          fi
+          cd subject
+          "$verify" "$RUNNER_TEMP/agent-commit/agent-commit.bundle" "$BEFORE_SHA" "$COMMIT_SHA" remediation codex-ci "$MESSAGE"
+
+      # As on codex-push: minted after the verification, revoked by the push
+      # step as it ends and again by the action's post step at the job end.
+      - name: Mint the push token
+        id: mint
+        if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the verified commit
+        id: push
+        env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
+        run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked here; the job end revokes it, and it lapses within an hour"' EXIT
+          fi
+          # Issue #67: the branch can advance during a long Codex run. A rejected
+          # push for a superseded head is benign — the new head's own pipeline
+          # owns mutation now. Any other push failure is a real error. A GitHub
+          # server error is retried first, bounded (#782, #805).
+          if [ -x scripts/ci/push_with_retry.sh ]; then
+            push=("$PWD/scripts/ci/push_with_retry.sh" origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")
+          else
+            push=(git push origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")
+          fi
+          cd subject
+          if ! "${push[@]}"; then
+            git fetch -q origin "$HEAD_BRANCH"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then
+              echo "branch advanced past $HEAD_SHA while remediating — abandoning superseded result"
+              exit 0
+            fi
+            exit 1
+          fi
+          # Progress, not an escalation: no label is applied and no human acts on
+          # it, so it belongs in the run summary rather than in a PR comment that
+          # mails the author on every remediation cycle.
+          echo "Mutation gate failed; remediation cycle $(( ${{ needs.remediate.outputs.count }} + 1 ))/2 pushed test-only changes; pipeline rerunning." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Escalate — the verified cycle could not be pushed
+        if: failure() || cancelled()
+        env:
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          MINT_OUTCOME: ${{ steps.mint.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr edit "${{ needs.remediate.outputs.pr }}" --add-label "needs-human:mutation"
+          {
+            if [ "${VERIFY_OUTCOME:-}" = "failure" ]; then
+              echo "Mutation remediation BLOCKED: the handed-over commit failed verification, so no"
+              echo "credential was minted and nothing was pushed. The run log names the check."
+            elif [ "${MINT_OUTCOME:-}" = "failure" ]; then
+              echo "Mutation remediation BLOCKED: the lovspor-ci-push App could not mint a push"
+              echo "token (docs/ci-push-app.md: key rotation, rollback to the PAT)."
+            else
+              echo "Mutation remediation BLOCKED: the push job failed or was cancelled before it pushed."
+            fi
+            echo "Human review required. Commit: artifact \`remediation-commit-$HEAD_SHA\`. Run: $RUN_URL"
+          } > "$RUNNER_TEMP/push-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "${{ needs.remediate.outputs.pr }}" "$RUNNER_TEMP/push-escalation.md"

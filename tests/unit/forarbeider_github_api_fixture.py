@@ -258,12 +258,12 @@ def _handler(api: Api, expectation: ProtectionExpectation) -> type[BaseHTTPReque
             length = int(self.headers.get("Content-Length") or 0)
             request = json.loads(self.rfile.read(length) or b"{}")
             prefix, suffix = "/app/installations/", "/access_tokens"
-            if not (self.path.startswith(prefix) and self.path.endswith(suffix)):
-                return self._send(404, {"message": "Not Found"})
             if api.other is not None:
                 answer = api.other.answer("POST", self.path, self.headers, request)
                 if answer is not None:
                     return self._send(*answer)
+            if not (self.path.startswith(prefix) and self.path.endswith(suffix)):
+                return self._send(404, {"message": "Not Found"})
             if not api.jwt_ok(self.headers.get("Authorization", "")):
                 return self._send(401, {"message": "A JSON web token could not be decoded"})
             installation = int(self.path.removeprefix(prefix).removesuffix(suffix))

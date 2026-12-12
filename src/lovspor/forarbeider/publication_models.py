@@ -57,6 +57,7 @@ A release journal's bytes are exactly what they were before withdrawals.
 """
 
 import re
+from collections.abc import Iterable
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -79,6 +80,10 @@ WITHDRAWAL_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.json")
 #: instruction; like ``releases/*.sig`` they are added at send, never proposed.
 WITHDRAWAL_SIGNATURE_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.sig")
 INSTRUCTION_SIGNATURE_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.instruction\.sig")
+#: FC9 slice 3c: the owner's lift of one tombstone, named by its digest, and the owner's
+#: signature on it. Both are publication files: a lift is only read with its signature.
+LIFT_FILE: Final = re.compile(r"withdrawals/lifts/[0-9a-f]{64}\.json")
+LIFT_SIGNATURE_FILE: Final = re.compile(r"withdrawals/lifts/[0-9a-f]{64}\.sig")
 WITHDRAWAL_TRANSACTION_VERSION: Final = "withdrawal-transaction/1"
 #: Checks a preparation cannot make, and the slice that will; never reported as passed.
 UNAVAILABLE_CHECKS: Final = (
@@ -92,7 +97,14 @@ UNAVAILABLE_CHECKS: Final = (
 
 CommitId = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 FileRole = Literal[
-    "document", "index", "catalogue", "release_manifest", "register", "withdrawal_manifest"
+    "document",
+    "index",
+    "catalogue",
+    "release_manifest",
+    "register",
+    "withdrawal_manifest",
+    "tombstone_lift",
+    "tombstone_lift_signature",
 ]
 PreparationState = Literal[
     "staging",
@@ -125,6 +137,8 @@ _PATTERNED: Final[tuple[tuple[re.Pattern[str], FileRole], ...]] = (
     (DOCUMENT_FILE, "document"),
     (RELEASE_FILE, "release_manifest"),
     (WITHDRAWAL_FILE, "withdrawal_manifest"),
+    (LIFT_FILE, "tombstone_lift"),
+    (LIFT_SIGNATURE_FILE, "tombstone_lift_signature"),
 )
 
 
@@ -382,14 +396,24 @@ class TransactionContent(Frozen):
         return self
 
 
+def _carried_lifts(paths: Iterable[str]) -> set[str]:
+    """FC9 slice 3c: every lift a release carries, with its signature beside it."""
+    lifts = {path for path in paths if LIFT_FILE.fullmatch(path)}
+    return lifts | {path.removesuffix(".json") + ".sig" for path in lifts}
+
+
 def _require_files_cover(content: TransactionContent) -> None:
     by_path = {item.path: item for item in content.files}
-    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path}
+    carried = _carried_lifts(by_path)
+    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path, *carried}
     wanted |= {item.path for item in content.documents}
     if set(by_path) != wanted:
         raise ValueError(
-            "files are exactly the documents, the index, the catalogue and the manifest"
+            "files are exactly the documents, the index, the catalogue, the manifest"
+            " and each carried lift with its signature"
         )
+    if any(by_path[path].previous_sha256 is not None for path in carried):
+        raise ValueError("a carried lift is new")
     for item in content.documents:
         found = by_path[item.path]
         if (found.sha256, found.size_bytes, found.previous_sha256) != (
@@ -547,6 +571,8 @@ _PHASE: Final[dict[FileRole, int]] = {
     "release_manifest": 2,
     "register": 1,
     "withdrawal_manifest": 2,
+    "tombstone_lift": 2,
+    "tombstone_lift_signature": 2,
 }
 
 

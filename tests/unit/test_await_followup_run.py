@@ -226,8 +226,9 @@ def test_the_follow_up_job_waits_only_after_a_push_with_minimum_permissions() ->
     jobs = _pipeline()["jobs"]
     job = jobs["follow-up"]
 
-    assert job["needs"] == "codex-tests"
-    assert job["if"] == "needs.codex-tests.outputs.pushed == 'true'"
+    # #1254: the push is codex-push's, on a runner that never ran the agent's code.
+    assert job["needs"] == "codex-push"
+    assert job["if"] == "needs.codex-push.outputs.pushed == 'true'"
     assert job["permissions"] == {
         "contents": "read",
         "actions": "read",
@@ -238,19 +239,20 @@ def test_the_follow_up_job_waits_only_after_a_push_with_minimum_permissions() ->
     assert int(job["timeout-minutes"]) * 60 > int(wait["env"]["FOLLOWUP_ATTEMPTS"]) * int(
         wait["env"]["FOLLOWUP_INTERVAL_SECONDS"]
     )
-    assert "${{ needs.codex-tests.outputs.pushed_sha }}" in wait["run"]
+    assert "${{ needs.codex-push.outputs.pushed_sha }}" in wait["run"]
     assert "${{ github.event.pull_request.head.sha }}" in wait["run"]
-    assert jobs["codex-tests"]["outputs"]["pushed_sha"] == "${{ steps.push.outputs.sha }}"
+    assert jobs["codex-push"]["outputs"]["pushed_sha"] == "${{ steps.push.outputs.sha }}"
 
 
 def test_the_push_step_records_the_sha_it_pushed() -> None:
     push = next(
-        step for step in _pipeline()["jobs"]["codex-tests"]["steps"] if step.get("id") == "push"
+        step for step in _pipeline()["jobs"]["codex-push"]["steps"] if step.get("id") == "push"
     )
     script = push["run"]
 
-    assert 'echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in script
-    assert script.index("push_with_retry.sh") < script.index("sha=$(git rev-parse HEAD)")
+    # The verified id is what was pushed: recorded only after the push succeeded.
+    assert 'echo "sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"' in script
+    assert script.index('"${push[@]}"') < script.index("sha=$COMMIT_SHA")
 
 
 def test_ready_still_stands_down_for_the_follow_up_run() -> None:
@@ -262,4 +264,5 @@ def test_ready_still_stands_down_for_the_follow_up_run() -> None:
     jobs = _pipeline()["jobs"]
 
     assert jobs["ready"]["needs"] == ["fast-ci", "codex-tests"]
-    assert "needs.codex-tests.outputs.pushed != 'true'" in jobs["ready"]["if"]
+    # #1254: a round that handed codex-push a commit is pushed, or escalated there.
+    assert "needs.codex-tests.outputs.commit != 'true'" in jobs["ready"]["if"]
