@@ -370,3 +370,16 @@ def test_a_disposable_remote_never_starts_background_maintenance(tmp_path: Path)
     }
 
     assert settings == {"receive.autogc": "false", "gc.auto": "0", "maintenance.auto": "false"}
+
+
+@pytest.mark.parametrize(
+    ("section", "setting"),
+    [("receive", "autogc = true"), ("gc", "auto = 1"), ("maintenance", "auto = true")],
+)
+def test_remote_with_maintenance_reenabled_is_refused(
+    rig_b: Rig, section: str, setting: str
+) -> None:
+    with (rig_b.bare / "config").open("a") as stream:
+        stream.write(f"[{section}]\n\t{setting}\n")
+
+    refused_push(rig_b, rig_b.remote, rig_b.bare)
