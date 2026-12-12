@@ -195,3 +195,29 @@ def test_a_carried_lift_must_name_a_tombstone_of_the_nearest_older_register() ->
     assert _unlisted_lifts(held) == ([], [])
     assert _unlisted_lifts(unknown) == ([f"lift_names_no_tombstone:{release}"], [])
     assert _unlisted_lifts(before_release) == ([], [f"lift_register_outside_window:{release}"])
+
+
+def test_each_release_uses_its_nearest_older_register_for_every_carried_lift() -> None:
+    newest_release, nearest, older_release, oldest = (str(i) * 40 for i in range(1, 5))
+    commits = tuple(_audited(oid) for oid in (newest_release, nearest, older_release, oldest))
+    walk = _Walk(
+        commits,
+        True,
+        (),
+        (_withdrawal(nearest, {"t1", "t2"}), _withdrawal(oldest, {"t1"})),
+        ((newest_release, ("t1", "t2")), (older_release, ("t1",))),
+    )
+
+    assert _unlisted_lifts(walk) == ([], [])
+    # The newer register cannot establish that t2 existed at the older release.
+    earlier_unknown = walk._replace(lifts=((older_release, ("t1", "t2")),))
+    assert _unlisted_lifts(earlier_unknown) == (
+        [f"lift_names_no_tombstone:{older_release}"],
+        [],
+    )
+    # One matching lift must not conceal another lift absent from the register.
+    partly_unknown = walk._replace(lifts=((newest_release, ("t1", "t9")),))
+    assert _unlisted_lifts(partly_unknown) == (
+        [f"lift_names_no_tombstone:{newest_release}"],
+        [],
+    )
