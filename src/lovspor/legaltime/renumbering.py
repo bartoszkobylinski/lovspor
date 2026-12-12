@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from lovspor.legaltime.instructions import Address, Operation, Shift
 
 REFUSED = "a later renumbering moves the replaced punktum: not provably an insertion"  # #1098
+REFUSED_LEDD = "a later renumbering moves the replaced ledd: not provably an insertion"  # #1264
 REFUSED_UNREAD = (  # #1279
     "a renumbering the replay cannot read follows: the replaced punktum may move"
 )
@@ -107,7 +108,22 @@ def _read_before(previous: Operation, current: Operation, shift: Shift) -> Opera
     """The operation before a renumbering, as the renumbering shows it to be."""
     if previous.kind == "replace_punktum" and _moves_replaced(previous, shift):
         return _punktum_insertion(previous, current, shift)
-    return _as_insertion(previous, shift) or previous
+    inserted = _as_insertion(previous, shift)
+    if inserted is None and previous.kind == "replace_ledd" and _moves_ledd(previous, shift):
+        return previous.model_copy(update={"refusal": REFUSED_LEDD})  # #1264
+    return inserted or previous
+
+
+def _moves_ledd(previous: Operation, shift: Shift) -> bool:
+    """#1264: a ledd renumbering of the section moves a ledd the replacement rewrites, or
+    one before it (which shifts it)."""
+    address = previous.address
+    if shift.unit != "ledd" or shift.section not in (None, address.section):
+        return False
+    if address.ledd is None:
+        return True
+    end = address.ledd_end or address.ledd
+    return any(min(old, new) <= end for old, new in shift.pairs)
 
 
 def _moves_replaced(previous: Operation, shift: Shift) -> bool:
