@@ -37,7 +37,6 @@ from lovspor.forarbeider.control_plane_anchor import (
 )
 from lovspor.forarbeider.control_plane_anchor_models import WitnessedAnchor
 from lovspor.forarbeider.control_plane_chains import workspace_chain
-from lovspor.forarbeider.control_plane_witness import OfflineAnchorWitness
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
 from lovspor.forarbeider.publication_execute import (
     ExecutionOutcome,
@@ -53,11 +52,10 @@ from lovspor.forarbeider.release_limits import LimitsRequest, verify_limits
 from tests.unit.forarbeider_execution_support import (
     APP,
     NOW,
-    WITNESS,
-    KeySigner,
     Rig,
     make_rig,
     record_cancel,
+    witness_is_pinned,
 )
 
 #: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
@@ -299,17 +297,18 @@ def test_a_malformed_or_unanchored_identity_denies(rig: Rig, damage: Any, why: s
 def test_the_identity_anchor_removed_from_the_witness_denies(rig: Rig) -> None:
     shutil.rmtree(rig.witness.location / "workspace_identity", ignore_errors=True)
     github = endpoint(rig)
+    lost = "anchor_rolled_back" if witness_is_pinned() else "unanchored"
 
     outcome = execute(rig.request(), sim(github))
 
     assert outcome.status == "denied"
-    assert "workspace_identity:unanchored" in anchor_reasons(outcome)
+    assert f"workspace_identity:{lost}" in anchor_reasons(outcome)
     assert github.calls == []
     # added after the red run: an identity the witness lost is never registered again
     again = refused(
         lambda: workspace_identity.establish(rig.workspace, repository(rig), rig.anchoring(), NOW)
     )
-    assert again.detail == "workspace_identity:unanchored"
+    assert again.detail == f"workspace_identity:{lost}"
     assert not (rig.witness.location / "workspace_identity").exists()
 
 
@@ -489,8 +488,7 @@ def test_a_leftover_temporary_identity_is_never_an_identity(rig: Rig, tmp_path: 
 
 
 def _establish_in_process(job: tuple[Any, ...]) -> str:
-    workspace, repository_, root, witness_dir, witness_key, start = job
-    witness = OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
+    workspace, repository_, root, witness, start = job
     authority = AnchorAuthority(witness, root, NOW, None, workspace)
     while time.time() < start:
         time.sleep(0.001)
@@ -507,7 +505,7 @@ def test_processes_establishing_one_workspace_at_once_make_one_identity(
     identity_api()
     workspace = fresh(rig, tmp_path)
     start = time.time() + 1.5
-    job = (workspace, repository(rig), rig.root, rig.witness.location, rig.witness_key, start)
+    job = (workspace, repository(rig), rig.root, rig.witness, start)
     with multiprocessing.get_context("spawn").Pool(4) as pool:
         results = pool.map(_establish_in_process, [job] * 4)
 
@@ -521,8 +519,7 @@ def test_processes_establishing_one_workspace_at_once_make_one_identity(
 
 
 def _halt_in_process(job: tuple[Any, ...]) -> str:
-    workspace, repository_, root, witness_dir, witness_key, event, start = job
-    witness = OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
+    workspace, repository_, root, witness, event, start = job
     authority = AnchorAuthority(witness, root, NOW, None, workspace)
     while time.time() < start:
         time.sleep(0.001)
@@ -539,8 +536,7 @@ def test_processes_in_two_workspaces_on_one_witness_both_anchor(rig: Rig, neighb
             r.workspace,
             repository(r),
             r.root,
-            r.witness.location,
-            r.witness_key,
+            r.witness,
             latch_event(r),
             start,
         )
@@ -614,7 +610,10 @@ def test_legacy_anchors_are_never_trusted_under_an_identity_scope(rig: Rig) -> N
     outcome = execute(rig.request(), sim(github))
 
     assert outcome.status == "denied"
-    assert "stop_latch:anchor_invalid" in anchor_reasons(outcome)
+    if witness_is_pinned():  # a planted record breaks the whole store's correspondence
+        assert any(r.endswith(":anchor_invalid") for r in anchor_reasons(outcome))
+    else:
+        assert "stop_latch:anchor_invalid" in anchor_reasons(outcome)
     assert github.calls == []
 
 
@@ -669,7 +668,16 @@ def test_a_truncated_identity_history_at_the_witness_denies_until_completed(rig:
     outcome = execute(rig.request(), sim(github))
 
     assert outcome.status == "denied"
-    assert "workspace_identity:pending_anchor" in anchor_reasons(outcome)
     assert github.calls == []
+    if witness_is_pinned():  # a pinned anchor lost from the store is a rollback, for good
+        assert "workspace_identity:anchor_rolled_back" in anchor_reasons(outcome)
+        again = refused(
+            lambda: workspace_identity.establish(
+                rig.workspace, repository(rig), rig.anchoring(), NOW
+            )
+        )
+        assert again.detail == "workspace_identity:anchor_rolled_back"
+        return
+    assert "workspace_identity:pending_anchor" in anchor_reasons(outcome)
     completed = workspace_identity.establish(rig.workspace, repository(rig), rig.anchoring(), NOW)
     assert (completed.status, completed.scope) == ("completed", scope)

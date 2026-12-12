@@ -65,6 +65,7 @@ from lovspor.forarbeider.publication_proposal import (
 )
 from lovspor.forarbeider.release_attribution import StageFailure
 from lovspor.forarbeider.release_contract_models import PlanEvidence
+from lovspor.forarbeider.release_lifts import Lifting
 from lovspor.forarbeider.release_lock import recovered_lock, release_lock
 from lovspor.forarbeider.release_plan import Row
 from lovspor.forarbeider.release_plan_models import PlannedBatch, PlannedDocument, ReleasePlan
@@ -87,6 +88,8 @@ class PreparationRequest(NamedTuple):
     artifacts: Mapping[str, bytes]
     path: Literal["A", "B"]
     base_commit: str
+    #: FC9 slice 3c: the trust root, check time and offered lifts; ``None`` lifts nothing.
+    lifting: Lifting | None = None
 
 
 class PreparationOutcome(NamedTuple):
@@ -174,7 +177,9 @@ def _checked(request: PreparationRequest) -> _Checked:
     documents = tuple(
         (by_id[key], _document(by_id[key], rows, quarantined)) for key in batch.document_ids
     )
-    return _Checked(Target(plan, batch, request.path, request.base_commit), documents)
+    return _Checked(
+        Target(plan, batch, request.path, request.base_commit, request.lifting), documents
+    )
 
 
 # --- outcomes ------------------------------------------------------------------------------

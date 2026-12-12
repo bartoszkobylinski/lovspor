@@ -56,6 +56,7 @@ from pydantic import ValidationError
 
 from lovspor.forarbeider import publication_anchors, publication_attempts, publication_receipts
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import (
     PUBLICATION_NAMESPACE,
     RELEASE_NAMESPACE,
@@ -81,6 +82,8 @@ from lovspor.forarbeider.publication_execute import ExecutionRequest, Simulation
 from lovspor.forarbeider.publication_execution_models import PublicationSettings
 from lovspor.forarbeider.publication_manifest_signature import parsed_manifest
 from lovspor.forarbeider.publication_models import (
+    LIFT_FILE,
+    LIFT_SIGNATURE_FILE,
     REGISTER_FILE,
     RELEASE_FILE,
     ReleaseManifestFile,
@@ -91,6 +94,7 @@ from lovspor.forarbeider.publication_path_b import Signer
 from lovspor.forarbeider.publication_recovery_models import RecoveryReceipt
 from lovspor.forarbeider.publication_remote import Reader, RemoteCommit, bare_reader, github_reader
 from lovspor.forarbeider.version_models import canonical_text
+from lovspor.forarbeider.withdrawal_lift import lift_signature_path, published_lift_reason
 
 #: How far back from ``main`` the reader looks for the commit.
 REACH_LIMIT: Final = 1024
@@ -193,13 +197,36 @@ def bot_signer(
     return [], entry.fingerprint
 
 
+def _is_lift_file(path: str) -> bool:
+    return bool(LIFT_FILE.fullmatch(path) or LIFT_SIGNATURE_FILE.fullmatch(path))
+
+
 def touches_withdrawals(commit: RemoteCommit) -> bool:
-    """Whether ``commit`` changes the register or anything under ``withdrawals/``.
+    """Whether ``commit`` changes the register or anything under ``withdrawals/`` but a lift.
 
     A release never does (FC9 slice 3): its files are exactly the documents,
-    the index, the catalogue and its manifest.
+    the index, the catalogue, its manifest and, from slice 3c, the owner's
+    lifts it carries with their signatures (each checked by :func:`_lift_reasons`).
     """
-    return any(path == REGISTER_FILE or path.startswith("withdrawals/") for path in commit.files)
+    return any(
+        path == REGISTER_FILE or (path.startswith("withdrawals/") and not _is_lift_file(path))
+        for path in commit.files
+    )
+
+
+def _lift_reasons(commit: RemoteCommit, root: TrustRoot, at: datetime) -> list[str]:
+    """Every carried lift must be added with its signature, the owner's at ``at`` (live)."""
+    reasons = []
+    for path in sorted(p for p in commit.files if LIFT_FILE.fullmatch(p)):
+        sha = path.removeprefix("withdrawals/lifts/").removesuffix(".json")
+        raw, signature = commit.files[path], commit.files.get(lift_signature_path(sha))
+        if raw is None or not signature or sha256(raw).hexdigest() != sha:
+            reasons.append(f"lift_not_published:{path}")
+            continue
+        reason = published_lift_reason(root, SignedRecord(raw, signature), at)
+        if reason is not None:
+            reasons.append(f"lift_invalid:{path}:{reason}")
+    return reasons
 
 
 def _manifest_of(commit: RemoteCommit) -> tuple[str, bytes] | str:
@@ -260,6 +287,7 @@ def derive_facts(
         return None, (*reasons, found)
     digest, raw, manifest = found
     reasons += _manifest_reasons(commit, manifest, digest, expected.settings)
+    reasons += _lift_reasons(commit, expected.root, at)
     signature = commit.files.get(release_signature_path(digest)) or b""
     if not signature:
         return None, (*reasons, "manifest_signature_not_published")

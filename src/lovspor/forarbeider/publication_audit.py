@@ -80,6 +80,7 @@ from lovspor.forarbeider.publication_execute import Simulation
 from lovspor.forarbeider.publication_models import RELEASE_FILE, RELEASE_SIGNATURE_FILE
 from lovspor.forarbeider.publication_remote import RemoteCommit
 from lovspor.forarbeider.version_models import canonical_text
+from lovspor.forarbeider.withdrawal_lift import carried_tombstones
 from lovspor.forarbeider.withdrawal_verify import (
     WithdrawalFacts,
     folded,
@@ -116,6 +117,8 @@ class _Walk(NamedTuple):
     gaps: tuple[str, ...]
     #: The verified withdrawals of the window, newest first (FC9 slice 3).
     withdrawals: tuple[WithdrawalFacts, ...] = ()
+    #: Each valid release that carries lifts, newest first, with the tombstones it lifts (3c).
+    lifts: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class _Frame(NamedTuple):
@@ -240,23 +243,38 @@ def _rewritten(frame: _Frame, request: AuditRequest, walk: _Walk) -> tuple[str, 
 # --- the walk ---------------------------------------------------------------------------------
 
 
+class _Seen(NamedTuple):
+    commits: list[AuditedCommit]
+    withdrawals: list[WithdrawalFacts]
+    lifts: list[tuple[str, tuple[str, ...]]]
+
+    def walk(self, reached: bool, gaps: tuple[str, ...]) -> _Walk:
+        found = (tuple(self.commits), reached, gaps)
+        return _Walk(*found, tuple(self.withdrawals), tuple(self.lifts))
+
+    def add(
+        self, commit: RemoteCommit, examined: AuditedCommit, facts: WithdrawalFacts | None
+    ) -> None:
+        self.commits.append(examined)
+        self.withdrawals.extend([facts] if facts is not None else [])
+        carried = carried_tombstones(commit.files) if examined.classification == "release" else ()
+        self.lifts.extend([(commit.oid, carried)] if carried else [])
+
+
 def _walk(source: AuditSource, request: AuditRequest, observed: str, at: datetime) -> _Walk:
-    found: list[AuditedCommit] = []
-    withdrawals: list[WithdrawalFacts] = []
+    seen = _Seen([], [], [])
     oid = observed
     while oid != request.boundary:
-        if len(found) == request.limit:
-            return _Walk(tuple(found), False, ("traversal_limit_reached",), tuple(withdrawals))
+        if len(seen.commits) == request.limit:
+            return seen.walk(False, ("traversal_limit_reached",))
         commit = _read(lambda oid=oid: source.commit(oid))  # type: ignore[misc]
         if commit is None:
-            return _Walk(tuple(found), False, (f"commit_unreadable:{oid}",), tuple(withdrawals))
-        examined, facts = _examine(source, commit, request.expected, at)
-        found.append(examined)
-        withdrawals += [facts] if facts is not None else []
+            return seen.walk(False, (f"commit_unreadable:{oid}",))
+        seen.add(commit, *_examine(source, commit, request.expected, at))
         if len(commit.parents) != 1:
-            return _Walk(tuple(found), False, (), tuple(withdrawals))
+            return seen.walk(False, ())
         oid = commit.parents[0]
-    return _Walk(tuple(found), True, (), tuple(withdrawals))
+    return seen.walk(True, ())
 
 
 def _is_release(commit: RemoteCommit) -> bool:
@@ -395,6 +413,24 @@ def _unfolded(withdrawals: tuple[WithdrawalFacts, ...]) -> list[str]:
     return [f"register_not_folded:{new.commit}" for new, old in pairs if not folded(old, new)]
 
 
+def _unlisted_lifts(walk: _Walk) -> tuple[list[str], list[str]]:
+    """Each carried lift must name a tombstone of the register at its release's parent.
+
+    That register is the one the nearest older withdrawal of the window wrote
+    (releases never change it). With none in the window it lies before the
+    boundary: a gap, never a verified fact. Returns the anomalies and the gaps.
+    """
+    order = {item.commit: index for index, item in enumerate(walk.commits)}
+    anomalies, gaps = [], []
+    for commit, lifted in walk.lifts:
+        older = [w for w in walk.withdrawals if order[w.commit] > order[commit]]
+        if not older:
+            gaps.append(f"lift_register_outside_window:{commit}")
+        elif not set(lifted) <= older[0].register_ids:
+            anomalies.append(f"lift_names_no_tombstone:{commit}")
+    return anomalies, gaps
+
+
 def _boundary_gaps(frame: _Frame, walk: _Walk) -> list[str]:
     if frame.source == "none":
         return list(frame.gaps)
@@ -446,8 +482,10 @@ def _report(
     frame: _Frame, heads: tuple[str | None, str | None], walk: _Walk, rewritten: tuple[str, ...]
 ) -> AuditReport:
     anomalies, commit_gaps = _commit_findings(walk.commits)
+    lift_anomalies, lift_gaps = _unlisted_lifts(walk)
     anomalies += [*_duplicates(walk.commits), *_unfolded(walk.withdrawals), *rewritten]
-    gaps = [*commit_gaps, *walk.gaps, *_boundary_gaps(frame, walk)]
+    anomalies += lift_anomalies
+    gaps = [*commit_gaps, *walk.gaps, *_boundary_gaps(frame, walk), *lift_gaps]
     return AuditReport(
         scope=frame.scope,
         boundary=_boundary(frame, walk),

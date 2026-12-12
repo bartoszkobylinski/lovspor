@@ -57,6 +57,7 @@ from lovspor.forarbeider.publication_models import (
 )
 from lovspor.forarbeider.publication_render import catalogue_bytes, render_index, render_version
 from lovspor.forarbeider.release_attribution import StageFailure
+from lovspor.forarbeider.release_lifts import Lifting, Lifts, lifts_for
 from lovspor.forarbeider.release_plan import Row
 from lovspor.forarbeider.release_plan_models import PlannedBatch, PlannedDocument, ReleasePlan
 from lovspor.forarbeider.release_quarantine_models import GlobalCategory, GlobalFailure
@@ -111,6 +112,8 @@ class Target(NamedTuple):
     batch: PlannedBatch
     path: Literal["A", "B"]
     base_commit: str
+    #: FC9 slice 3c: the trust root, the check time and the owner's offered lifts.
+    lifting: Lifting | None = None
 
 
 def _artifact(artifacts: Mapping[str, bytes], key: str | None) -> bytes:
@@ -372,23 +375,37 @@ def base_register(base: Mapping[str, bytes]) -> TombstoneRegister | None:
 
 
 def _require_not_withdrawn(
-    rendered: Sequence[Rendered], register: TombstoneRegister | None
+    rendered: Sequence[Rendered], register: TombstoneRegister | None, lifts: Lifts
 ) -> None:
+    """Halt on material a tombstone holds unless a lift holds for it; a lift never idles."""
+    used: set[str] = set()
     for item in rendered:
-        if withdrawn_in(register, item.extraction, item.manifest):
+        found = {t.tombstone_id for t in withdrawn_in(register, item.extraction, item.manifest)}
+        if found - lifts.lifted:
             raise HaltError("withdrawn_material", "policy", item.planned.document_id)
+        used |= found & lifts.offered
+    if lifts.offered - used:
+        raise HaltError("lift_unused", "policy")
+
+
+def _lifts(target: Target, base: Mapping[str, bytes], register: TombstoneRegister | None) -> Lifts:
+    found = lifts_for(target.lifting, base, register)
+    if isinstance(found, str):
+        raise HaltError(found, "policy" if found.startswith("lift_") else "repository")
+    return found
 
 
 def _payloads(
     target: Target, rendered: Sequence[Rendered], base: Mapping[str, bytes]
 ) -> dict[str, bytes]:
     register = base_register(base)
-    _require_not_withdrawn(rendered, register)
+    lifts = _lifts(target, base, register)
+    _require_not_withdrawn(rendered, register, lifts)
     catalogue = _new_catalogue(base_catalogue(base), rendered, target.batch.batch_id)
     payloads = {document_file(item.planned.document_id): item.payload for item in rendered}
     payloads[CATALOGUE_FILE] = catalogue_bytes(catalogue)
     payloads[INDEX_FILE] = render_index(catalogue, register)
-    return payloads
+    return payloads | lifts.files
 
 
 def _sources(rendered: Sequence[Rendered]) -> tuple[str, ...]:

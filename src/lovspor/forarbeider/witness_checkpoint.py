@@ -115,6 +115,7 @@ from lovspor.forarbeider.policy_trust import (
     check_signature,
 )
 from lovspor.forarbeider.publication_path_b import Signer
+from lovspor.forarbeider.store_modes import LOCK_MODE, PRIVATE, StoreModes, make_directories, seal
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint_models import (
     PIN_FILE,
@@ -187,10 +188,11 @@ def _refused(detail: str) -> ForarbeiderRefusedError:
 class CheckpointStore:
     """The witness's own directory of signed checkpoints, one folder per log id."""
 
-    __slots__ = ("_root",)
+    __slots__ = ("_modes", "_root")
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, modes: StoreModes = PRIVATE) -> None:
         self._root = root
+        self._modes = modes
 
     @property
     def location(self) -> Path:
@@ -217,10 +219,11 @@ class CheckpointStore:
             OSError: the store cannot be written.
         """
         folder = self._root / log_id
-        folder.mkdir(mode=0o700, exist_ok=True)
+        make_directories(self._root, folder, self._modes)
         temporary = folder / f"{_TEMPORARY}{secrets.token_hex(8)}"
-        descriptor = os.open(temporary, _CREATE, 0o600)
+        descriptor = os.open(temporary, _CREATE, self._modes.record)
         with os.fdopen(descriptor, "wb") as stream:
+            seal(stream.fileno(), self._modes)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -236,7 +239,9 @@ class CheckpointStore:
     @contextmanager
     def locked(self) -> Iterator[None]:
         try:
-            descriptor = os.open(self._root / _LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            descriptor = os.open(
+                self._root / _LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, LOCK_MODE
+            )
         except OSError as error:
             raise _refused("store_unavailable") from error
         try:

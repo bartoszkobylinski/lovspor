@@ -37,9 +37,13 @@ REMOTE = "remote.git"
 MARKER = "lovspor-disposable-remote"
 NOT_SANDBOXED = "simulation_transport_not_sandboxed"
 NOT_DISPOSABLE = "simulation_remote_not_disposable"
+#: ``gc``/``maintenance``/``receive.autogc`` off: a push must not start a detached
+#: ``git maintenance`` that writes ``objects/`` after the pushing call returned (#1155).
 CONFIG = (
     b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tlogAllRefUpdates = always\n"
-    b"[receive]\n\tdenyNonFastForwards = true\n\tdenyDeletes = true\n"
+    b"[receive]\n\tdenyNonFastForwards = true\n\tdenyDeletes = true\n\tautogc = false\n"
+    b"[gc]\n\tauto = 0\n"
+    b"[maintenance]\n\tauto = false\n"
 )
 
 

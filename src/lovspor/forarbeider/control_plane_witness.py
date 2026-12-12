@@ -19,9 +19,12 @@ whole anchor or none; leftovers are ignored. Writers are serialized by an
 holding no other.
 
 What the offline witness cannot prove: that its directory was not rolled back
-by someone holding it. A production witness (AR7) must be append-only on its
-own authority; until then a verifier can pin the newest anchor it has seen
-(:class:`~lovspor.forarbeider.control_plane_anchor.AnchorPin`).
+by someone holding it. The pinned witness (M9-3,
+:mod:`lovspor.forarbeider.pinned_anchor_witness`) keeps this store under an
+AR7a pinned log and refuses a store that does not correspond to it; it raises
+:class:`WitnessRefusedError`, whose status the verifier reports as is. The
+store's permission modes are explicit (:mod:`lovspor.forarbeider.store_modes`):
+private by default, group-readable for the production witness.
 """
 
 import fcntl
@@ -38,6 +41,7 @@ from pydantic import ValidationError
 from lovspor.forarbeider.control_plane_anchor_models import (
     ControlPlaneAnchor,
     Family,
+    Status,
     WitnessedAnchor,
     anchor_bytes,
     anchor_digest,
@@ -46,6 +50,7 @@ from lovspor.forarbeider.corpus_leaves import directory
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_trust import ANCHOR_NAMESPACE
 from lovspor.forarbeider.publication_path_b import Signer
+from lovspor.forarbeider.store_modes import LOCK_MODE, PRIVATE, StoreModes, make_directories, seal
 from lovspor.forarbeider.version_models import canonical_text
 
 UNAVAILABLE = "anchor_store_unavailable"
@@ -72,6 +77,15 @@ class AnchorWitness(Protocol):
     def submit(self, anchor: ControlPlaneAnchor) -> WitnessedAnchor: ...
 
 
+class WitnessRefusedError(ForarbeiderRefusedError):
+    """The witness's history cannot be trusted, with the AR5 status the verifier reports."""
+
+    def __init__(self, status: Status, reason: str) -> None:
+        super().__init__(RefusalReason.RELEASE_RECORD_MISSING, f"anchor_{status}: {reason}")
+        self.status: Status = status
+        self.why = reason
+
+
 def unavailable() -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.RELEASE_RECORD_MISSING, UNAVAILABLE)
 
@@ -87,11 +101,12 @@ def key_of(anchor: ControlPlaneAnchor) -> AnchorKey:
 class OfflineAnchorWitness:
     """The offline witness: its own private directory and its own signing key."""
 
-    __slots__ = ("_root", "_signer")
+    __slots__ = ("_modes", "_root", "_signer")
 
-    def __init__(self, root: Path, signer: Signer) -> None:
+    def __init__(self, root: Path, signer: Signer, modes: StoreModes = PRIVATE) -> None:
         self._root = root
         self._signer = signer
+        self._modes = modes
 
     @property
     def location(self) -> Path:
@@ -121,7 +136,9 @@ class OfflineAnchorWitness:
     @contextmanager
     def _locked(self) -> Iterator[None]:
         try:
-            descriptor = os.open(self._root / _LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            descriptor = os.open(
+                self._root / _LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, LOCK_MODE
+            )
         except OSError as error:
             raise unavailable() from error
         try:
@@ -165,10 +182,11 @@ class OfflineAnchorWitness:
     def _publish(self, folder: Path, name: str, text: str) -> None:
         """Write whole, then link to the final name; an existing name is never replaced."""
         try:
-            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            make_directories(self._root, folder, self._modes)
             temporary = folder / f"{_TEMPORARY}{secrets.token_hex(8)}"
-            descriptor = os.open(temporary, _CREATE, 0o600)
+            descriptor = os.open(temporary, _CREATE, self._modes.record)
             with os.fdopen(descriptor, "wb") as stream:
+                seal(stream.fileno(), self._modes)
                 stream.write(text.encode())
                 stream.flush()
                 os.fsync(stream.fileno())
