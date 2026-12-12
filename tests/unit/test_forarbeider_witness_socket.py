@@ -6,16 +6,14 @@ Replies are the stored bytes, refusals keep their AR5 status, and a socket
 that cannot be reached refuses with nothing written and no fallback.
 """
 
-import ast
 import os
-import shutil
 import socket
 import stat
-import tempfile
 import threading
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple
 
 import pytest
@@ -49,7 +47,6 @@ from tests.unit.test_forarbeider_control_plane_anchor import REPOSITORY
 pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
 
 SCOPE = "d" * 64
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
@@ -70,13 +67,13 @@ class Served(NamedTuple):
 
 
 @pytest.fixture
-def short_dir() -> Iterator[Path]:
-    """A directory with a short path: a Unix socket's path is limited to about 100 bytes."""
-    folder = Path(tempfile.mkdtemp(prefix="lw-"))
-    try:
-        yield folder
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+def short_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The test's own directory, named relatively: a Unix socket's path is limited to about
+    100 bytes, more than some temporary roots leave."""
+    folder = tmp_path / "sockets"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return Path()
 
 
 @pytest.fixture
@@ -206,17 +203,14 @@ def test_a_digest_pinned_through_the_socket_is_in_the_log_once(served: Served) -
     assert entries == [anchor_digest(anchor)]
 
 
-def test_the_socket_module_stays_outside_the_trust_package() -> None:
-    source = (REPO_ROOT / "src/lovspor/witness_socket.py").read_text(encoding="utf-8")
-    imported = {
-        alias.name if isinstance(node, ast.Import) else node.module or ""
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in node.names
-    }
+def test_the_socket_module_holds_nothing_from_the_trust_package() -> None:
+    held = [
+        getattr(value, "__module__", None) or getattr(value, "__name__", "")
+        for value in vars(witness_socket).values()
+        if isinstance(value, type | ModuleType) or callable(value)
+    ]
 
-    assert not [name for name in imported if name.startswith("lovspor.forarbeider")]
-    assert witness_socket.__name__ == "lovspor.witness_socket"
+    assert not [name for name in held if name.startswith("lovspor.forarbeider")]
 
 
 def test_the_socket_path_appears_only_once_the_server_listens(short_dir: Path) -> None:
