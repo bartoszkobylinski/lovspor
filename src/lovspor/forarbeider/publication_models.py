@@ -57,6 +57,7 @@ A release journal's bytes are exactly what they were before withdrawals.
 """
 
 import re
+from collections.abc import Iterable
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -395,14 +396,24 @@ class TransactionContent(Frozen):
         return self
 
 
+def _carried_lifts(paths: Iterable[str]) -> set[str]:
+    """FC9 slice 3c: every lift a release carries, with its signature beside it."""
+    lifts = {path for path in paths if LIFT_FILE.fullmatch(path)}
+    return lifts | {path.removesuffix(".json") + ".sig" for path in lifts}
+
+
 def _require_files_cover(content: TransactionContent) -> None:
     by_path = {item.path: item for item in content.files}
-    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path}
+    carried = _carried_lifts(by_path)
+    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path, *carried}
     wanted |= {item.path for item in content.documents}
     if set(by_path) != wanted:
         raise ValueError(
-            "files are exactly the documents, the index, the catalogue and the manifest"
+            "files are exactly the documents, the index, the catalogue, the manifest"
+            " and each carried lift with its signature"
         )
+    if any(by_path[path].previous_sha256 is not None for path in carried):
+        raise ValueError("a carried lift is new")
     for item in content.documents:
         found = by_path[item.path]
         if (found.sha256, found.size_bytes, found.previous_sha256) != (
