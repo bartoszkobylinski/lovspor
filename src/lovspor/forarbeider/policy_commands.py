@@ -282,7 +282,8 @@ def terms_search_impl(scope: ReleaseScope, request: Path, decided: str) -> str:
     workspace = open_release_workspace(scope)
     until = record.expires_at.isoformat()
     typer.echo(f"terms_search {sha[:12]} locus {record.locus_url} until {until}")
-    require_a_person(f"record terms search {sha[:12]} until {until}", "terms_search")
+    # The expiry is printed above; the typed phrase names the act and the record (#1278).
+    require_a_person(f"record terms search {sha[:12]}", "terms_search")
     stored = write_record(workspace, "terms_searches", record)
     return (
         f"terms_search {stored}: no text-reuse terms identified; "

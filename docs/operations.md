@@ -3339,7 +3339,7 @@ regjeringen.no publishes no text-reuse terms. A policy can rest on that document
    - an expiry that is not after the search;
    - an expiry more than **30 days** after the search. Up to **90 days** is allowed only with `"extended_validity_decision": "<the owner's own decision, quoted>"`.
 
-   The owner types `record terms search <sha12> until <expiry in UTC>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
+   The command prints the record's digest, locus and expiry, then the owner types `record terms search <sha12>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
 3. Sign the policy with the search's digest:
    ```bash
    ... policy sign-none-identified --evidence ... --evidence terms_page=<fetch out>/terms-<sha256>.html \
