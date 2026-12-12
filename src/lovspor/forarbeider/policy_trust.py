@@ -90,9 +90,10 @@ OBSERVER_NAMESPACES = frozenset({OBSERVATION_NAMESPACE})
 TRUST_DIRECTORY = Path(__file__).with_name("trust")
 SIGNERS_FILE = "policy-signers"
 REVOKED_FILE = "revoked-keys"
-#: The digest of the shipped trust root (no keys). Changing the shipped files
-#: changes it; only an owner-merged change may update it, with its test.
-ENGINE_TRUST_ROOT_SHA256 = "4c81a13a95cbda76081a8267a2204c6fb88c0e532d5d003272a289be3ab38c1d"
+#: The digest of the shipped trust root: the owner's policy key only (#1311).
+#: Changing the shipped files changes it; only an owner-merged change may update
+#: it, with its test.
+ENGINE_TRUST_ROOT_SHA256 = "80c398adb258814bb8f1a198e47770fc30a322a3778de00940edfbe7ea6a27cc"
 MAX_TRUST_FILE_BYTES = 64 * 1024
 MAX_SIGNATURE_BYTES = 64 * 1024
 _KEY_TYPE = "ssh-ed25519"
