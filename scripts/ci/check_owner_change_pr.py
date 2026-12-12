@@ -2,7 +2,7 @@
 """Refuse a pull request that changes the owner-change pin file with anything else.
 
 `ops/lovverk-owner-changes` decides which reviewed lovverk commits the sync
-may later merge into `lokale-forskrifter/` (docs/owner-changes.md). A
+may later merge into `lokale-forskrifter/` or `forarbeider/` (docs/owner-changes.md). A
 40-hex line in a large diff is easy to miss, so a pull request that changes
 the file must change nothing else, and must carry no commit made by an
 automated agent lane (subject ending in `[agent:<lane>]`, as
