@@ -45,7 +45,7 @@ import re
 from datetime import datetime
 from typing import Literal, NamedTuple, cast
 
-from lovspor.forarbeider import publication_ledger
+from lovspor.forarbeider import ledger_designation, publication_ledger
 from lovspor.forarbeider import release_ledger_succession as succession
 from lovspor.forarbeider.control_plane_anchor import (
     AnchorAuthority,
@@ -99,7 +99,9 @@ def succeed(request: ExecutionRequest, successor_id: str, at: datetime) -> Succe
             ``anchor:budget_ledger:<status>``, ``ledger:<reasons>``,
             ``ledger_sealed_for_another_successor``, ``ledger_sealed_for_other_limits``,
             ``successor_not_fresh:<status>``, ``predecessor_pending``,
-            ``successor_<status>``, ``successor_genesis_mismatch``); ``ledger_store_missing``,
+            ``successor_<status>``, ``successor_genesis_mismatch``; for a designated
+            ledger ``succession_limits_not_next``, ``succession_ledger_not_designated``);
+            ``ledger_store_missing``,
             ``anchor_authority_missing``; the witness's refusals.
     """
     ledger, authority = publication_ledger._held(request)
@@ -108,7 +110,10 @@ def succeed(request: ExecutionRequest, successor_id: str, at: datetime) -> Succe
     limits = publication_ledger._limits(request, at)
     if not verified("publication_limits", limits) or limits.limits_sha256 is None:
         raise _refused(f"limits_unverified:{','.join(limits.reasons)}")
-    successor = BudgetLedger(ledger.root, successor_id, ledger.witness)
+    designated = ledger_designation.succession_reasons(ledger, limits, successor_id)
+    if designated:
+        raise _refused(",".join(designated))
+    successor = ledger._replace(ledger_id=successor_id)
     held = _Held(ledger, successor, authority, request.inputs.settings.repository)
     with publication_ledger.ledger_lock(ledger), publication_ledger.ledger_lock(successor):
         seal, sealed = _sealed(held, limits.limits_sha256, at)

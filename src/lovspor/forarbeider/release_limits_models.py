@@ -45,14 +45,21 @@ class ReleaseConstraints(Frozen):
 
 
 class ReleaseLimits(Frozen):
-    """The owner's signed limits for one exact policy (namespace ``lovspor-forarbeider-limits``)."""
+    """The owner's signed limits for one exact policy (namespace ``lovspor-forarbeider-limits``).
 
-    schema_version: Literal[1] = 1
+    Limits v2 (M9-4, design ``forarbeider-m9-witness.md`` §8) name the budget
+    ledger they govern and their place in the succession: ``sequence`` 1 is the
+    designated root's record, and each succession to new limits is the next one.
+    """
+
+    schema_version: Literal[2] = 2
     record_type: Literal["forarbeider_release_limits"] = "forarbeider_release_limits"
-    domain: Literal["lovspor.forarbeider.release-limits.v1"] = (
-        "lovspor.forarbeider.release-limits.v1"
+    domain: Literal["lovspor.forarbeider.release-limits.v2"] = (
+        "lovspor.forarbeider.release-limits.v2"
     )
     limits_id: str = _Id
+    ledger_id: str = _Id
+    sequence: int = Field(ge=1)
     scope: ApprovalScope
     constraints: ReleaseConstraints
     signer_principal: str = _Principal

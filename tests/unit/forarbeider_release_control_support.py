@@ -97,6 +97,8 @@ def constraints(**changes: Any) -> ReleaseConstraints:
 def limits(chosen: PublicationPolicy | None = None, **changes: Any) -> ReleaseLimits:
     fields: dict[str, Any] = {
         "limits_id": "synthetic-limits-1",
+        "ledger_id": "synthetic-ledger",
+        "sequence": 1,
         "scope": scope(chosen or policy()),
         "constraints": constraints(),
         "signer_principal": OWNER,

@@ -43,12 +43,15 @@ from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank, canonic
 BOOTSTRAP_VERSION: Final = "witness-log-bootstrap/1"
 BOOTSTRAP_V2_VERSION: Final = "witness-log-bootstrap/2"
 BOOTSTRAP_V3_VERSION: Final = "witness-log-bootstrap/3"
+BOOTSTRAP_V4_VERSION: Final = "witness-log-bootstrap/4"
 #: The purpose of a GitHub protection observer's log (AR7c-2's ``ANCHOR_PURPOSE``).
 PROTECTION_PURPOSE: Final = "github_protection"
 #: The longest an expected-protection declaration stays valid after it is signed.
 MAX_DECLARATION_DAYS: Final = 7
 #: The purpose whose logs speak for one quarantine ledger (AR7b-2's source log).
 QUARANTINE_PURPOSE: Final = "publication_quarantine"
+#: The ``anchors`` log: every AR5 anchor of every family (M9 design §4).
+ANCHORS_PURPOSE: Final = "control_plane_anchors"
 CHECKPOINT_VERSION: Final = "witness-checkpoint/1"
 #: The one file of an authority commit: the pinned signed checkpoint.
 PIN_FILE: Final = "checkpoint.json"
@@ -221,8 +224,57 @@ class LogBootstrapV3(Frozen):
         return self
 
 
+class LedgerDesignation(Frozen):
+    """The owner's designation of the root budget ledger and its limits (M9-4, design §8).
+
+    ``root_limits_sha256`` is the digest of the exact root limits record, which
+    names ``root_ledger_id`` and ``root_limits_sequence``. A first ``anchors`` log
+    starts the succession at sequence 1. A replacement log continues the
+    designated lineage of the log it replaces: its root ledger must open with a
+    genesis from ``replaces_ledger_id`` (inheriting usage and halts), and its
+    root limits are the next sequence.
+    """
+
+    root_ledger_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
+    root_limits_sha256: Digest
+    root_limits_sequence: int = Field(ge=1)
+    replaces_ledger_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if (self.replaces_ledger_id is None) != (self.root_limits_sequence == 1):
+            raise ValueError("only a replacement starts after sequence 1, and it names its source")
+        if self.replaces_ledger_id == self.root_ledger_id:
+            raise ValueError("a replacement root is another ledger")
+        return self
+
+
+class LogBootstrapV4(Frozen):
+    """An ``anchors`` log's owner-approved identity, with the root ledger it designates (M9-4).
+
+    Only a :data:`ANCHORS_PURPOSE` log has this version, and every such log of
+    this version designates its root: nothing the runner presents replaces it.
+    """
+
+    schema_version: Literal[4] = 4
+    record_type: Literal["forarbeider_witness_log_bootstrap"] = "forarbeider_witness_log_bootstrap"
+    bootstrap_version: Literal["witness-log-bootstrap/4"] = BOOTSTRAP_V4_VERSION
+    repository: NonBlank
+    purpose: Literal["control_plane_anchors"] = ANCHORS_PURPOSE
+    nonce: Digest
+    witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
+    authority: AnyLocator
+    designation: LedgerDesignation
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if len(set(self.witness_keys)) != len(self.witness_keys):
+            raise ValueError("each witness key is listed once")
+        return self
+
+
 #: Any version of an owner-approved bootstrap.
-Bootstrap = LogBootstrap | LogBootstrapV2 | LogBootstrapV3
+Bootstrap = LogBootstrap | LogBootstrapV2 | LogBootstrapV3 | LogBootstrapV4
 AnyBootstrap = Annotated[Bootstrap, Field(discriminator="bootstrap_version")]
 _BOOTSTRAPS: Final[TypeAdapter[Bootstrap]] = TypeAdapter(AnyBootstrap)
 

@@ -43,8 +43,6 @@ from lovspor.forarbeider.control_plane_anchor_models import (
 from lovspor.forarbeider.control_plane_witness import AnchorKey, key_of
 from lovspor.forarbeider.witness_checkpoint import Witnessing, current
 
-#: The ``anchors`` log's purpose: every AR5 anchor of every family (design §4).
-ANCHORS_PURPOSE = "control_plane_anchors"
 _READ = os.O_RDONLY | os.O_NOFOLLOW
 _SKIPPED = (".tmp-", ".")
 _ATTEMPTS = 8

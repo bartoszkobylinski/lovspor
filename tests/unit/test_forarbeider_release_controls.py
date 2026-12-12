@@ -270,7 +270,7 @@ def test_two_valid_limits_records_conflict(root: TrustRoot, keys: Keys) -> None:
         lambda body: body["constraints"].update(max_documents_per_batch=101),
         lambda body: body["constraints"].update(max_files_per_batch=101),
         lambda body: body["constraints"].update(max_bytes_per_batch=25_000_001),
-        lambda body: body.update(schema_version=2),
+        lambda body: body.update(schema_version=1),
         lambda body: body.update(domain="lovspor.forarbeider.policy-approval.v1"),
         lambda body: body.update(verified=True),
     ],

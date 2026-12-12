@@ -20,8 +20,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from lovspor.forarbeider.anchor_correspondence import Refusal, correspond
-from lovspor.forarbeider.control_plane_anchor_models import ControlPlaneAnchor, WitnessedAnchor
+from lovspor.forarbeider.anchor_correspondence import Correspondence, Refusal, correspond
+from lovspor.forarbeider.control_plane_anchor_models import (
+    ControlPlaneAnchor,
+    Family,
+    WitnessedAnchor,
+)
 from lovspor.forarbeider.control_plane_witness import AnchorKey, WitnessRefusedError
 from lovspor.forarbeider.witness_checkpoint import Witnessing
 
@@ -64,10 +68,22 @@ class PinnedAnchorWitness:
         Raises:
             WitnessRefusedError: the AR5 status of a store that does not correspond.
         """
+        return self._corresponding().history(key)
+
+    def scopes(self, family: Family) -> tuple[str, ...]:
+        """Every scope of ``family`` the pinned log holds (M9-4: unrelated budget ledgers).
+
+        Raises:
+            WitnessRefusedError: the AR5 status of a store that does not correspond.
+        """
+        pinned = self._corresponding().pinned
+        return tuple(sorted({key.scope for key in pinned if key.family == family}))
+
+    def _corresponding(self) -> Correspondence:
         found = correspond(self._witnessing._replace(at=self._clock()), self._root)
         if isinstance(found, Refusal):
             raise WitnessRefusedError(found.status, found.reason)
-        return found.history(key)
+        return found
 
     def submit(self, anchor: ControlPlaneAnchor) -> WitnessedAnchor:
         """Hand ``anchor`` to the witness service; its refusals pass through unchanged."""

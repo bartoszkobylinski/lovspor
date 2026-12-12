@@ -133,6 +133,14 @@ def _verdict(ctx: _Context, checks: list[OwnerCheck], extra: list[str]) -> Limit
     return _sealed(ctx, good[0])
 
 
+def _reference(ctx: _Context) -> PolicyReference:
+    return PolicyReference(
+        policy_id=ctx.policy.policy_id,
+        policy_version=ctx.policy.policy_version,
+        policy_sha256=policy_digest(ctx.policy),
+    )
+
+
 def _sealed(ctx: _Context, check: OwnerCheck) -> LimitsEvidence:
     record, entry = check.record, check.entry
     if not isinstance(record, ReleaseLimits) or entry is None:
@@ -142,13 +150,11 @@ def _sealed(ctx: _Context, check: OwnerCheck) -> LimitsEvidence:
         source="owner_signed_policy_limits",
         reasons=(),
         constraints=record.constraints,
-        policy=PolicyReference(
-            policy_id=ctx.policy.policy_id,
-            policy_version=ctx.policy.policy_version,
-            policy_sha256=policy_digest(ctx.policy),
-        ),
+        policy=_reference(ctx),
         limits_id=record.limits_id,
         limits_sha256=check.record_sha256,
+        ledger_id=record.ledger_id,
+        sequence=record.sequence,
         trust_root_sha256=ctx.root.sha256,
         signer_fingerprint=entry.fingerprint,
         signer_role=entry.role,

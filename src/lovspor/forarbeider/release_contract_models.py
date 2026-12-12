@@ -462,6 +462,8 @@ class LimitsEvidence(_Evidence):
     policy: PolicyReference | None = None
     limits_id: NonBlank | None = None
     limits_sha256: Digest | None = None
+    ledger_id: NonBlank | None = None
+    sequence: int | None = Field(default=None, ge=1)
     trust_root_sha256: Digest | None = None
     signer_fingerprint: NonBlank | None = None
     signer_role: Role | None = None

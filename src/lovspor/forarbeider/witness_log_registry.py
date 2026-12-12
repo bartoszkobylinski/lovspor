@@ -66,7 +66,10 @@ from lovspor.forarbeider.witness_checkpoint import (
 from lovspor.forarbeider.witness_checkpoint_models import (
     Bootstrap,
     Checkpoint,
-    LogBootstrap,
+    LedgerDesignation,
+    LogBootstrapV2,
+    LogBootstrapV3,
+    LogBootstrapV4,
     log_id_of,
 )
 
@@ -195,6 +198,9 @@ class SelectedCheckpoint(NamedTuple):
     #: ledger its owner approved (AR7b-3); ``None`` for every other log.
     bootstrap_version: str
     quarantine_ledger_id: str | None
+    #: For a v4 ``anchors`` log, the root budget ledger its owner designated
+    #: (M9-4); production selects it only through this registry (M9-5).
+    designation: LedgerDesignation | None = None
 
 
 class _Choice(NamedTuple):
@@ -292,7 +298,10 @@ def _selected_of(
 ) -> SelectedCheckpoint:
     """The selected log, with what its bootstrap's own version approves (AR7b-3)."""
     log_id, registry, checkpoint = pinned
-    ledger = None if isinstance(bootstrap, LogBootstrap) else bootstrap.quarantine_ledger_id
+    ledger = None
+    if isinstance(bootstrap, LogBootstrapV2 | LogBootstrapV3):
+        ledger = bootstrap.quarantine_ledger_id
+    designation = bootstrap.designation if isinstance(bootstrap, LogBootstrapV4) else None
     return SelectedCheckpoint(
         log_id,
         registry,
@@ -302,4 +311,5 @@ def _selected_of(
         history,
         bootstrap.bootstrap_version,
         ledger,
+        designation,
     )

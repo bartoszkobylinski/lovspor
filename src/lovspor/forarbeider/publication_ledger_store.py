@@ -17,6 +17,7 @@ from lovspor.forarbeider.control_plane_chains import LocalChain, ledger_chain
 from lovspor.forarbeider.control_plane_witness import AnchorWitness
 from lovspor.forarbeider.corpus_leaves import directory, read_leaf
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.witness_checkpoint_models import LedgerDesignation
 
 
 class BudgetLedger(NamedTuple):
@@ -24,11 +25,15 @@ class BudgetLedger(NamedTuple):
 
     ``witness`` anchors the ledger for every workspace that shares it; ``None``
     is the witness of the request at hand (a ledger only one workspace uses).
+    ``designation`` is the owner's root designation from the selected
+    ``anchors`` log (M9-4, :mod:`lovspor.forarbeider.ledger_designation`);
+    ``None`` judges the ledger by M14 alone.
     """
 
     root: Path
     ledger_id: str
     witness: AnchorWitness | None = None
+    designation: LedgerDesignation | None = None
 
 
 def _tree(detail: str) -> ForarbeiderRefusedError:

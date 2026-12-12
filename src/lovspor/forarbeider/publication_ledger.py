@@ -81,6 +81,7 @@ from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
+from lovspor.forarbeider import ledger_designation as designation
 from lovspor.forarbeider import (
     publication_anchors,
     publication_attempts,
@@ -228,7 +229,7 @@ def checked(
     verdict = verify(found, authority)
     if verdict.status not in ("verified", "pending_anchor"):
         return found, verdict, verdict.status
-    why = publication_lineage.lineage(ledger, authority, repository)
+    why = publication_lineage.lineage(ledger, authority, repository) or designation.status(ledger)
     return found, verdict, why or verdict.status
 
 
@@ -310,7 +311,7 @@ def _record(
         _may_reserve(held, operation.release_id)
     if _settlement_conflict(held, operation):
         raise _refused("ledger:ledger_conflicting_settlement")
-    planned = plan_entry(held, operation, limits)
+    planned = designation.plan(ledger, held, operation, limits)
     if planned.outcome == "refused":
         raise _refused(f"ledger:{','.join(planned.reasons)}")
     if planned.entry is None:

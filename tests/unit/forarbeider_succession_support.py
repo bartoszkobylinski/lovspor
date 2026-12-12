@@ -33,7 +33,12 @@ NEWCOMER = "f" * 64
 
 def new_material(rig: Rig, key: Any = None, **caps: Any) -> LimitsMaterial:
     """The owner's new signed limits (another limits id), with ``caps`` changed."""
-    record = limits(limits_id="synthetic-limits-2", constraints=constraints(**caps))
+    record = limits(
+        limits_id="synthetic-limits-2",
+        ledger_id=SUCCESSOR,
+        sequence=2,
+        constraints=constraints(**caps),
+    )
     return LimitsMaterial(records=(signed_by(record, key or rig.owner, LIMITS_NAMESPACE),))
 
 

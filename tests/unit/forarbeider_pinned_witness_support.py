@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lovspor.forarbeider import witness_checkpoint
-from lovspor.forarbeider.anchor_correspondence import ANCHORS_PURPOSE
 from lovspor.forarbeider.anchor_witness_service import AnchorWitnessService, ServiceConfig
 from lovspor.forarbeider.control_plane_anchor_models import (
     FAMILIES,
@@ -30,9 +29,12 @@ from lovspor.forarbeider.policy_trust import TrustRoot
 from lovspor.forarbeider.store_modes import PRIVATE, StoreModes
 from lovspor.forarbeider.witness_checkpoint import CheckpointStore, Witnessing
 from lovspor.forarbeider.witness_checkpoint_models import (
+    ANCHORS_PURPOSE,
     AuthorityLocator,
     GitHubRefLocator,
+    LedgerDesignation,
     LogBootstrapV2,
+    LogBootstrapV4,
 )
 from tests.unit.forarbeider_authorization_support import CHECKED_AT, Key
 from tests.unit.forarbeider_checkpoint_support import key_fingerprint, make_authority
@@ -146,6 +148,23 @@ def memory_anchors_log(
     )
     placeholder = CheckpointStore(Path("/nonexistent-placeholder"))
     log = trusted(approved, keys.owner, root)
+    return Witnessing(log, placeholder, CHECKED_AT, github=_Fixed(authority))
+
+
+def designated_anchors_log(
+    keys: Keys, root: TrustRoot, repository: str, designation: LedgerDesignation
+) -> Witnessing:
+    """M9-4: a v4 ``anchors`` log designating the root budget ledger, on the in-memory stub."""
+    authority = MemoryAuthority()
+    approved = LogBootstrapV4(
+        repository=repository,
+        nonce=sha256(repr(id(authority)).encode()).hexdigest(),
+        witness_keys=(key_fingerprint(keys.witness),),
+        authority=GitHubRefLocator(repository=PIN_REPO, ref=ANCHORS_REF),
+        designation=designation,
+    )
+    placeholder = CheckpointStore(Path("/nonexistent-placeholder"))
+    log = trusted(approved, keys.owner, root)  # type: ignore[arg-type]
     return Witnessing(log, placeholder, CHECKED_AT, github=_Fixed(authority))
 
 
