@@ -1,10 +1,16 @@
-"""#1268: a refused punktum replacement says why on its provision, whatever its timing.
+"""#1268: a refused operation's reason is always in the audit; its legal effect follows timing.
 
-``Operation.refusal`` (#1098, #1279) used to be read only for dated operations. A refused
-replacement whose timing was pending or unresolved showed only its timing reason, or nothing,
-so the provision never said that its text could not be read (pinned: lov/2017-06-21-97 I:38.0,
-lov/2025-06-20-106 13:26.0). It was never applied either way; this makes the reason visible.
-The operation record carries the refusal too, so a report reader can see it.
+``Operation.refusal`` (#1098, #1279, #1264) used to be read only on the dated apply path, so a
+refused replacement with pending or unresolved timing never said why its text could not be
+read (pinned: lov/2017-06-21-97 I:38.0, lov/2025-06-20-106 13:26.0). Owner decision
+2026-12-12 separates DIAGNOSTICS from LEGAL EFFECT:
+
+- every operation record carries ``refusal`` whatever the timing (the audit trail);
+- pending: the operation is only postponed, so the refusal adds no provision or act-level
+  problem and changes no verdict by itself;
+- unresolved: the operation may be in effect at D (ADR-0020 D7), so the refusal is a problem
+  on the provision it names, or act-level when that provision is not in the state;
+- dated: the refusal is recorded exactly once, by the apply path, with no text change.
 """
 
 from datetime import date
@@ -26,20 +32,22 @@ from tests.unit.test_legaltime_1098_punktum_insertion import (
 )  # fmt: skip
 
 RANGE = "§ 1 første ledd første og annet punktum skal lyde:"  # refused: two punktum rewritten
+ABSENT = "§ 9 første ledd første og annet punktum skal lyde:"  # refused, § 9 not in the state
 PENDING = Timing(status="pending", reason="commencement delegated to the King")
 UNRESOLVED = Timing(status="unresolved", reason="commencement sentence outside the grammar")
+DATED = Timing(status="dated", effective=date(2022, 1, 1))
 
 
-def _refused_pair() -> tuple[Operation, ...]:
-    ops = _ops(_bvl(replace=RANGE))
+def _refused_pair(replace: str = RANGE) -> tuple[Operation, ...]:
+    ops = _ops(_bvl(replace=replace))
     assert ops[0].refusal == REFUSED
     return ops
 
 
-def _state(timing: Timing) -> ReplayState:
+def _state(timing: Timing, replace: str = RANGE) -> ReplayState:
     events = [
         Event(sequence=i, law=LAW, member="m", operation=op, timing=timing, published_at=None)
-        for i, op in enumerate(_refused_pair())
+        for i, op in enumerate(_refused_pair(replace))
     ]
     return replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
 
@@ -48,40 +56,95 @@ def _section_one(state: ReplayState) -> ProvisionState:
     return next(p for p in state.provisions if p.key == "§1")
 
 
-def test_a_refusal_with_pending_timing_is_on_the_provision() -> None:
+def _mentions(problems: tuple[str, ...], op: Operation) -> list[str]:
+    return [p for p in problems if p == f"{op.id}: {REFUSED}"]
+
+
+# pending: diagnostics only ------------------------------------------------------------------
+
+
+def test_a_pending_refusal_adds_no_provision_or_act_level_problem() -> None:
     state = _state(PENDING)
     replaced = _refused_pair()[0]
-    assert f"{replaced.id}: {REFUSED}" in _section_one(state).problems
-    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+    assert _mentions(_section_one(state).problems, replaced) == []
+    assert _mentions(state.act_level_problems, replaced) == []
     assert replaced.id in state.pending and replaced.id not in state.applied
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
 
 
-def test_a_refusal_with_unresolved_timing_is_on_the_provision_beside_the_timing() -> None:
+def test_a_pending_refusal_of_an_absent_section_adds_no_act_level_problem() -> None:
+    state = _state(PENDING, ABSENT)
+    replaced = _refused_pair(ABSENT)[0]
+    assert _mentions(state.act_level_problems, replaced) == []
+
+
+def test_a_pending_refusal_leaves_the_status_a_pending_operation_would_have() -> None:
+    """The refusal alone changes no verdict: same status as an unrefused pending op."""
+    plain = _ops(_bvl(replace=RANGE))[0].model_copy(update={"refusal": None})
+    event = Event(
+        sequence=0, law=LAW, member="m", operation=plain, timing=PENDING, published_at=None
+    )
+    unrefused = replay.replay(_baseline(), ENACTED, [event], date(2023, 1, 1))
+    refused = _state(PENDING)
+    assert _section_one(refused).status == _section_one(unrefused).status
+    assert refused.act_level_problems == unrefused.act_level_problems
+
+
+# unresolved: D7 ----------------------------------------------------------------------------
+
+
+def test_an_unresolved_refusal_is_on_the_provision_beside_the_timing() -> None:
     state = _state(UNRESOLVED)
     replaced = _refused_pair()[0]
     problems = _section_one(state).problems
-    assert f"{replaced.id}: {REFUSED}" in problems
+    assert len(_mentions(problems, replaced)) == 1
     assert f"{replaced.id}: commencement {UNRESOLVED.reason}" in problems
+    assert _mentions(state.act_level_problems, replaced) == []
     assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+
+
+def test_an_unresolved_refusal_of_an_absent_section_is_act_level() -> None:
+    state = _state(UNRESOLVED, ABSENT)
+    replaced = _refused_pair(ABSENT)[0]
+    assert len(_mentions(state.act_level_problems, replaced)) == 1
+
+
+# dated: exactly once, no text change ---------------------------------------------------------
+
+
+def test_a_dated_refusal_is_recorded_once_and_changes_no_text() -> None:
+    state = _state(DATED)
+    replaced = _refused_pair()[0]
+    assert len(_mentions(_section_one(state).problems, replaced)) == 1
+    assert _mentions(state.act_level_problems, replaced) == []
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+
+
+def test_a_dated_refusal_of_an_absent_section_is_act_level_once() -> None:
+    state = _state(DATED, ABSENT)
+    replaced = _refused_pair(ABSENT)[0]
+    assert len(_mentions(state.act_level_problems, replaced)) == 1
+
+
+def test_an_operation_without_a_refusal_gets_no_refusal_problem() -> None:
+    ops = _ops(_bvl())  # the § 14-22 shape: an insertion, nothing refused
+    events = [
+        Event(sequence=i, law=LAW, member="m", operation=op, timing=UNRESOLVED, published_at=None)
+        for i, op in enumerate(ops)
+    ]
+    state = replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
+    commencement = {f"{op.id}: commencement {UNRESOLVED.reason}" for op in ops}
+    assert set(_section_one(state).problems) <= commencement  # nothing else, no "None"
 
 
 def test_the_renumbering_of_a_refused_pair_is_not_absorbed() -> None:
     ops = _refused_pair()
     assert ops[1].kind == "renumber" and ops[1].absorbed_by is None
-    dated = Timing(status="dated", effective=date(2022, 1, 1))
-    events = [
-        Event(sequence=i, law=LAW, member="m", operation=op, timing=dated, published_at=None)
-        for i, op in enumerate(ops)
-    ]
-    state = replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
+    state = _state(DATED)
     assert (ops[1].id, "renumbering not implied by the operation before it") in state.unresolved
 
 
-def test_a_dated_refusal_is_recorded_once() -> None:
-    dated = Timing(status="dated", effective=date(2022, 1, 1))
-    state = _state(dated)
-    replaced = _refused_pair()[0]
-    assert _section_one(state).problems.count(f"{replaced.id}: {REFUSED}") == 1
+# the audit trail, whatever the timing ------------------------------------------------------
 
 
 def test_the_operation_record_carries_the_refusal() -> None:
@@ -90,29 +153,5 @@ def test_the_operation_record_carries_the_refusal() -> None:
     assert run._operation_record(renumber)["refusal"] is None
 
 
-def test_a_refusal_whose_section_is_not_in_the_state_is_an_act_level_problem() -> None:
-    replace = "§ 9 første ledd første og annet punktum skal lyde:"
-    ops = _ops(_bvl(replace=replace))
-    assert ops[0].refusal == REFUSED
-    events = [
-        Event(sequence=i, law=LAW, member="m", operation=op, timing=PENDING, published_at=None)
-        for i, op in enumerate(ops)
-    ]
-    state = replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
-    assert f"{ops[0].id}: {REFUSED}" in state.act_level_problems
-
-
-def test_a_refusal_on_its_provision_is_not_also_act_level() -> None:
-    state = _state(PENDING)
-    assert not any(REFUSED in problem for problem in state.act_level_problems)
-
-
-def test_an_operation_without_a_refusal_gets_no_refusal_problem() -> None:
-    ops = _ops(_bvl())  # the § 14-22 shape: an insertion, nothing refused
-    events = [
-        Event(sequence=i, law=LAW, member="m", operation=op, timing=PENDING, published_at=None)
-        for i, op in enumerate(ops)
-    ]
-    state = replay.replay(_baseline(), ENACTED, events, date(2023, 1, 1))
-    assert _section_one(state).problems == ()
-    assert state.act_level_problems == ()
+def test_the_replay_version_moves() -> None:
+    assert run.REPLAY_VERSION == "legaltime-replay-39"

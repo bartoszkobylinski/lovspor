@@ -628,7 +628,7 @@ class _Run:
 
     def take(self, event: Event, verdict: str) -> None:
         op = event.operation
-        if verdict in ("unresolved", "pending"):  # #1268: refused whatever its timing
+        if verdict == "unresolved":  # #1268: may be in effect at D; pending only postpones
             show_refusal(op, _targets(op, self.working), self.act_problems)
         if verdict == "apply":
             self._apply(event)

@@ -227,10 +227,11 @@ def unnamed(span: tuple[int, int], count: int) -> str:
 
 
 def show_refusal(op: Operation, targets: Sequence[_Holder], act_problems: list[str]) -> None:
-    """#1268: an operation refused before its timing is known says why, on its provision.
+    """#1268: an unresolved operation that is refused says why, on its provision (D7).
 
-    The dated path records the refusal when it declines to apply the operation; a pending or
-    unresolved one never reaches that path, so its refusal is recorded here instead.
+    The dated path records the refusal when it declines to apply the operation; an unresolved
+    one never reaches that path, so its refusal is recorded here. A pending one is only
+    postponed: its refusal stays in the operation record, with no legal effect of its own.
     """
     if op.refusal is None:
         return
