@@ -384,7 +384,7 @@ def withdrawal_receipt(receipt: RecoveryReceipt) -> bool:
     return receipt.published and authorized and names == WITHDRAWAL_CHECKS
 
 
-def _carries_exactly(commit: RemoteCommit, manifest: WithdrawalManifestFile, sha: str) -> bool:
+def carries_exactly(commit: RemoteCommit, manifest: WithdrawalManifestFile, sha: str) -> bool:
     """The commit changes exactly the manifest's files, itself and both signatures, bytewise."""
     wanted: dict[str, str | None] = {item.path: item.sha256 for item in manifest.files}
     wanted[f"withdrawals/{sha}.json"] = sha
@@ -400,7 +400,7 @@ def _carries_exactly(commit: RemoteCommit, manifest: WithdrawalManifestFile, sha
     return True
 
 
-def _owner_signed(
+def owner_signed(
     commit: RemoteCommit,
     manifest: WithdrawalManifestFile,
     sha: str,
@@ -452,9 +452,9 @@ def withdrawal_commit_holds(
     publication = manifest.publication
     if publication.path != "A" or (publication.base_commit,) != commit.parents:
         return False
-    if not _carries_exactly(commit, manifest, sha):
+    if not carries_exactly(commit, manifest, sha):
         return False
-    if not _owner_signed(commit, manifest, sha, (root, at)):
+    if not owner_signed(commit, manifest, sha, (root, at)):
         return False
     check = check_historical_signature(root, SignedBytes(raw, signature), RELEASE_NAMESPACE, at)
     entry = check.entry
