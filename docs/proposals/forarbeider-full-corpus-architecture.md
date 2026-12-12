@@ -2428,10 +2428,11 @@ Remaining gaps, classified:
       - So does a lift that is already published or lifts an already lifted tombstone (`prepare:lift_repeated`), and one that re-admits nothing this release publishes (`prepare:lift_unused`).
       - `TransactionContent` admits exactly the carried lifts with their signatures beside the documents, index, catalogue and manifest.
       - The index still counts and lists a lifted tombstone: the register is append-only.
-    - **Slice 3c-2b, still open:**
-      - 3c-2b-iii: path A/B send, integrity and recovery are exercised with a carried lift;
-      - 3c-2b-iv: `release_touches_withdrawals` admits exactly lift files, and the auditor checks every lift file a release adds.
-      Until 3c-2b-iv, the auditor classes a release that carries a lift as `release_invalid` (fail-closed).
+    - **Slice 3c-2b-iii (send, attestation, audit):**
+      - The path A payload and the path B commit publish every file of the transaction, so a carried lift and its signature are sent with the release. Integrity and recovery compare the commit with the same file list.
+      - `derive_facts`, which both the release attestation and the auditor use, admits exactly the lift files a release lists in its bot-signed manifest. `release_touches_withdrawals` still refuses the register and anything else under `withdrawals/`.
+      - Each carried lift must be added with its signature and be the owner's at the check time, judged live (`lift_invalid:<path>:<reason>`, `lift_not_published:<path>`). A key revoked since makes the release invalid: fail-closed.
+    - **Slice 3c-2b, still open (iv):** the auditor does not yet check that a carried lift names a tombstone of the register in its window. The release gate does check it, at preparation.
   - **Still open in slice 3:** slice 3c-2b above.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.

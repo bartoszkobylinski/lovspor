@@ -124,21 +124,29 @@ def _refused(detail: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.WITHDRAWAL_REFUSED, detail)
 
 
-def _published_reason(
-    root: TrustRoot, offered: SignedRecord, register: TombstoneRegister | None, at: datetime
-) -> str | None:
-    """Why a published lift does not hold at ``at``; ``None`` if it does.
+def published_lift_reason(root: TrustRoot, offered: SignedRecord, at: datetime) -> str | None:
+    """Why a published lift is not the owner's at ``at``; ``None`` if it is.
 
-    Judged live, as every release gate is: a key revoked or expired since stops
-    the lift (fail-closed), never the historical check recovery alone may use.
-    Only ``valid_until`` is not checked again, since the lift was published.
+    Judged live, as every release gate and the release attestation are: a key
+    revoked or expired since stops the lift (fail-closed), never the historical
+    check recovery alone may use. Only ``valid_until`` is not checked again,
+    since the lift was published.
     """
     check = verify_owner_record(root, offered, RecordSpec(TombstoneLift, POLICY_NAMESPACE), at)
     lift = check.record
     if check.status != "verified" or not isinstance(lift, TombstoneLift):
         return "lift_signature"
-    if lift.repository != REPOSITORY:
-        return "lift_foreign"
+    return "lift_foreign" if lift.repository != REPOSITORY else None
+
+
+def _published_reason(
+    root: TrustRoot, offered: SignedRecord, register: TombstoneRegister | None, at: datetime
+) -> str | None:
+    """Why a published lift does not hold at ``at`` over ``register``; ``None`` if it does."""
+    reason = published_lift_reason(root, offered, at)
+    if reason is not None:
+        return reason
+    lift = TombstoneLift.model_validate_json(offered.record)
     return None if _names_a_tombstone(lift, register) else "lift_names_no_tombstone"
 
 

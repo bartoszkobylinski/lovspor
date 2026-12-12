@@ -5,6 +5,7 @@ Owner decision 2026-12-11: a tombstone stops halting a release
 published in the base tree or offered to this preparation and carried by it.
 """
 
+import base64
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -13,14 +14,16 @@ from typing import Any
 import pytest
 
 from lovspor.forarbeider.policy_authorization import SignedRecord
+from lovspor.forarbeider.publication_path_a import payload_of
 from lovspor.forarbeider.release_lifts import Lifting
 from lovspor.forarbeider.withdrawal_lift import lift_path, lift_signature_path
 from tests.unit.forarbeider_authorization_support import Key
 from tests.unit.forarbeider_authorization_support import sign as ssh_sign
+from tests.unit.forarbeider_execution_support import settings_for
 from tests.unit.forarbeider_release_control_support import CHECKED_AT
 from tests.unit.test_forarbeider_fc9_tombstone_lift import Lifted
 from tests.unit.test_forarbeider_fc9_withdrawal_v2 import SIGNED, Desk
-from tests.unit.test_forarbeider_publication_prepare import Bench, halt_codes
+from tests.unit.test_forarbeider_publication_prepare import Bench, files_of, halt_codes
 
 
 @pytest.fixture
@@ -125,3 +128,20 @@ def test_a_lift_the_release_does_not_need_halts(lifted: Lifted) -> None:
     outcome = bench.prepare(bench.request(lifting=lifting))
 
     assert halt_codes(outcome) == {"prepare:lift_unused"}
+
+
+def test_path_a_sends_the_carried_lift_with_the_release(lifted: Lifted) -> None:
+    record = lifted.lift()
+    offered = _offered(lifted, record)
+    outcome = _prepare(lifted, offered)
+    assert outcome.transaction is not None, halt_codes(outcome)
+
+    payload = payload_of(outcome.transaction, files_of(outcome), settings_for("A"), b"sig\n")
+
+    added = {
+        item["path"]: base64.b64decode(item["contents"])
+        for item in payload["variables"]["input"]["fileChanges"]["additions"]
+    }
+    sha = sha256(record).hexdigest()
+    assert added[lift_path(sha)] == record
+    assert added[lift_signature_path(sha)] == offered.signature
