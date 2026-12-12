@@ -14,8 +14,8 @@ The owner signs it offline with the owner key, in the policy namespace:
 stated time: canonical bytes, a listed owner key in the policy namespace,
 window, and every question answered or named as open. It prints the verdict,
 the open questions and that revocations are not checked here (the full schema 2
-verifier checks them), and never an authorization. Until the owner's key is registered (roadmap M7,
-M7b), every signature is refused.
+verifier checks them), and never an authorization. Until the owner's key is
+registered (one PR, #1311), every signature is refused.
 
 Printed: digests, codes, principals and fingerprints. Never the assessment
 text or a path outside the workspace.

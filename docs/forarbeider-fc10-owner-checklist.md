@@ -48,7 +48,7 @@ Generate each key offline as Ed25519, on the host where it will be used. **Regis
 | Observer signing key | the observation namespace, principal `observer-app-<id>` (owner decision 6) | the observer host | not on the runner user |
 
 - [ ] First create the dedicated **standard** macOS account `lovspor-witness` on the Mac mini (no administrator rights, no service yet; runbook R4).
-- [ ] Generate the keys above, each with `ssh-keygen -t ed25519` on its own host. Generation, storage, backup, registration, rotation and compromise steps: [`forarbeider-m7-key-provisioning.md`](forarbeider-m7-key-provisioning.md).
+- [ ] Generate the keys above, each with `ssh-keygen -t ed25519` on its own host.
 
 **Done when:** every private key exists on its own host only. No public line is registered yet.
 

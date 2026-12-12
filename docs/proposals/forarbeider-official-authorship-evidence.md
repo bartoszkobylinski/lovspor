@@ -193,7 +193,7 @@ The pilot is therefore bounded by its assessment, and corpus publication needs a
 **A3 implementation (#1257, roadmap M11).**
 - **Record and verifier:** `legal_assessment_models.py` and `legal_assessment.py` implement this section beside schema 1: `LegalAssessment`, `AutomatedPublicationApprovalV2`, `verify_authorization_v2` and `authorization_gate_v2`. The schema 1 verifier, its records and its constant blocker are unchanged.
 - **Owner commands:** `policy legal-assessment-prepare` and `legal-assessment-verify` ([operations](../operations.md)).
-- **Tests:** throwaway keys only. The shipped trust root is untouched; registering real keys is M7/M7b ([runbook](../forarbeider-m7-key-provisioning.md)).
+- **Tests:** throwaway keys only. The shipped trust root is untouched. Under #1311 the owner registers one key with one small PR ([owner signing key](../forarbeider-owner-signing-key.md)); the M7/M7b ceremony is paused.
 - **One addition:** `legal_assessment_evidence_mismatch`, when a `documents` pair names an FC5 assessment digest other than the decision's.
 
 ### 3.4a Two bindings, kept apart
