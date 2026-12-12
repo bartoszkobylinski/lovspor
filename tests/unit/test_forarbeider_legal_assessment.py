@@ -262,6 +262,22 @@ def test_a_revoked_assessment_is_invalid(keys: dict[str, Key], root: TrustRoot) 
     assert legal_blockers(verdict) == {"legal_assessment_invalid"}
 
 
+@pytest.mark.parametrize(
+    ("at", "status", "reasons"),
+    [
+        (SIGNED_AT, "verified", ("signature_verified",)),
+        (VALID_UNTIL, "invalid", ("assessment_expired",)),
+    ],
+)
+def test_assessment_window_endpoints(
+    keys: dict[str, Key], root: TrustRoot, at: datetime, status: str, reasons: tuple[str, ...]
+) -> None:
+    legal = signed(assessment(valid_from=SIGNED_AT), keys["owner"])
+    check = check_legal_assessment(legal, root, at)
+    assert check.status == status
+    assert check.reasons == reasons
+
+
 def test_bytes_changed_after_signing_are_invalid(keys: dict[str, Key], root: TrustRoot) -> None:
     good = signed(assessment(), keys["owner"])
     changed = raw(assessment(assessment_text_sha256="d" * 64))
@@ -358,6 +374,13 @@ def test_the_scope_names_exactly_what_it_covers(scope_changes: dict[str, Any]) -
         assessment(scope={**base, **scope_changes})
 
 
+@pytest.mark.parametrize("field", ["documents", "covers"])
+def test_scope_rejects_duplicate_entries(field: str) -> None:
+    base = assessment().scope.model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        assessment(scope={**base, field: [*base[field], base[field][0]]})
+
+
 # --- coverage at the gate -----------------------------------------------------------------
 
 
@@ -386,6 +409,15 @@ def test_a_different_fc5_reading_is_an_evidence_mismatch(
     document = {**base["documents"][0], "assessment_sha256": "0" * 64}
     record = assessment(scope={**base, "documents": [document]})
     assert gate(keys, root, record) == ("legal_assessment_evidence_mismatch",)
+
+
+def test_document_scope_can_omit_the_optional_fc5_digest(
+    keys: dict[str, Key], root: TrustRoot
+) -> None:
+    base = assessment().scope.model_dump(mode="json")
+    document = {**base["documents"][0], "assessment_sha256": None}
+    record = assessment(scope={**base, "documents": [document]})
+    assert gate(keys, root, record) == ()
 
 
 def test_an_uncovered_class_blocks_by_name(keys: dict[str, Key], root: TrustRoot) -> None:
