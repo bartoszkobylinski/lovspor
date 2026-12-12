@@ -23,7 +23,7 @@ bytes are exactly those of a release.
 """
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
 from lovspor.forarbeider.corpus_render import NOT_LAW, _inline, _line, _url
 from lovspor.forarbeider.document_models import DocumentExtraction, Part, Span
@@ -56,8 +56,9 @@ def _front_matter(
     extraction: DocumentExtraction,
     version_id: str,
     policy: PolicyReference,
-    withdrawals: int = 0,
+    extra: Mapping[str, object],
 ) -> str:
+    """Sorted JSON scalars; ``extra`` adds keys but never replaces one of the fixed fields."""
     fields: dict[str, object] = {
         "basis": "åndsverkloven § 14",
         "document_id": extraction.document_id,
@@ -74,9 +75,7 @@ def _front_matter(
         "title": _line(extraction.title, "title"),
         "version_id": version_id,
     }
-    if withdrawals:
-        fields["withdrawals"] = withdrawals
-    lines = [f"{key}: {_scalar(value)}" for key, value in sorted(fields.items())]
+    lines = [f"{key}: {_scalar(value)}" for key, value in sorted({**extra, **fields}.items())]
     return "\n".join(["---", *lines, "---"])
 
 
@@ -149,9 +148,33 @@ def render_version(
     Raises:
         ForarbeiderRefusedError: ``render_unsafe`` for text or a URL it cannot render safely.
     """
-    withdrawn = _withdrawn(tombstones)
+    extra = {"withdrawals": len(tombstones)} if tombstones else {}
+    front = _front_matter(extraction, version_id, policy, extra)
+    return _document(extraction, front, _withdrawn(tombstones))
+
+
+def render_published(
+    extraction: DocumentExtraction,
+    version_id: str,
+    policy: PolicyReference,
+    provenance: Mapping[str, object],
+) -> bytes:
+    """#1311: :func:`render_version`'s bytes with ``provenance`` added to the front matter.
+
+    The simple publication path has no tombstone. ``provenance`` keys are added
+    to the front matter; a key equal to a fixed field is ignored, so it can
+    never replace the basis, the licence or the identity of the document.
+
+    Raises:
+        ForarbeiderRefusedError: ``render_unsafe`` for text or a URL it cannot render safely.
+    """
+    front = _front_matter(extraction, version_id, policy, provenance)
+    return _document(extraction, front, {})
+
+
+def _document(extraction: DocumentExtraction, front: str, withdrawn: dict[str, Tombstone]) -> bytes:
     lines = [
-        _front_matter(extraction, version_id, policy, len(tombstones)),
+        front,
         "",
         NOT_LAW,
         ">",
