@@ -190,6 +190,12 @@ A `family` scope needs no per-document record, so policy-driven publication of t
 
 The pilot is therefore bounded by its assessment, and corpus publication needs a family-scope assessment, not per-document approvals. A bounded pilot assessment can never stand in for mass-extraction clearance (§ 24): it simply does not cover other documents.
 
+**A3 implementation (#1257, roadmap M11).**
+- **Record and verifier:** `legal_assessment_models.py` and `legal_assessment.py` implement this section beside schema 1: `LegalAssessment`, `AutomatedPublicationApprovalV2`, `verify_authorization_v2` and `authorization_gate_v2`. The schema 1 verifier, its records and its constant blocker are unchanged.
+- **Owner commands:** `policy legal-assessment-prepare` and `legal-assessment-verify` ([operations](../operations.md)).
+- **Tests:** throwaway keys only. The shipped trust root is untouched. Under #1311 the owner registers one key with one small PR ([owner signing key](../forarbeider-owner-signing-key.md)); the M7/M7b ceremony is paused.
+- **One addition:** `legal_assessment_evidence_mismatch`, when a `documents` pair names an FC5 assessment digest other than the decision's.
+
 ### 3.4a Two bindings, kept apart
 
 - **Assessment evidence binding.** The D10 record points *upstream*, at the evidence it assessed. A `documents` scope names, per `{document_id, version_id}` pair, the FC6 version id and, optionally, the FC5 assessment digest it read. A `family` scope names source, families and `covers` only. The record contains **no** policy digest, no policy-decision digest, no approval digest and no release digest.
