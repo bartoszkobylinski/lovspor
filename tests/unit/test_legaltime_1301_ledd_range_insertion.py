@@ -114,3 +114,31 @@ def test_a_range_moved_by_a_wrong_count_is_refused(renumber: str) -> None:
 
 def test_the_replay_version_moves() -> None:
     assert run.REPLAY_VERSION == "legaltime-replay-38"
+
+
+def test_a_renumbering_naming_a_ledd_the_provision_lacks_refuses_the_insertion() -> None:
+    """§ 1 has two ledd; the renumbering names a third: the insertion is not proven."""
+    parts = _parts(
+        "§ 1 annet ledd skal lyde:",
+        "Nåværende annet og tredje ledd blir tredje og nytt fjerde ledd.",
+        ("Ny.",),
+    )  # fmt: skip
+    op = _ops(parts)[0]
+    assert op.kind == "insert_ledd" and op.renumbered == (2, 3)
+    state = _state(parts)
+    assert [ledd.text for ledd in _section_one(state).ledd] == [OLD_FIRST, OLD_SECOND]
+    assert op.id not in state.applied
+
+
+@pytest.mark.parametrize(
+    "renumber",
+    [
+        "Nåværende tredje ledd blir nytt fjerde ledd.",  # a later ledd only
+        "§ 2 nåværende annet ledd blir nytt tredje ledd.",  # another section
+        "Nåværende annet punktum blir nytt tredje punktum.",  # punktum, not ledd
+    ],
+    ids=["later-ledd", "other-section", "punktum"],
+)
+def test_a_renumbering_that_proves_nothing_about_the_replaced_ledd_leaves_it(renumber: str) -> None:
+    op = _first("§ 1 annet ledd skal lyde:", renumber, ("Ny.",))
+    assert op.kind == "replace_ledd" and op.refusal is None
