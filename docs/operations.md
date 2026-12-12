@@ -3355,6 +3355,63 @@ regjeringen.no publishes no text-reuse terms. A policy can rest on that document
 
    A missing or edited search record refuses (`release_record_missing`, `release_record_corrupt`).
 
+## Forarbeider: the signed D10 legal assessment (#1257 A3, roadmap M11)
+
+The D10 assessment is a signed record, `forarbeider_legal_assessment` (proposal [#1260 §3.4](proposals/forarbeider-official-authorship-evidence.md)). It binds:
+- the SHA-256 of the exact assessment text;
+- its scope: source, families, the `(rights_class, evidence)` pairs it covers, and for a `documents` scope each `(document_id, version_id)` pair with, optionally, the FC5 assessment digest read;
+- one answer per D10 question: `answered`, `not_applicable_to_scope` or `unresolved`.
+
+It names no policy, decision, approval or release digest. Those point at it, so the digest graph stays acyclic.
+
+1. Write a private request, owner-only and outside every Git checkout. It holds every field except the text digest:
+   ```json
+   {"assessment_id": "d10-prop9l-pilot", "decided_on": "2026-12-12",
+    "signed_at": "2026-12-12T12:00:00Z", "valid_from": "2026-12-12T00:00:00Z", "valid_until": "2027-12-12T00:00:00Z",
+    "scope": {"kind": "documents", "document_types": ["prop-l"],
+              "covers": [{"rights_class": "official_text", "evidence": "official_document_authorship"}],
+              "documents": [{"document_id": "regjeringen-3072988", "version_id": "<FC6 version id>",
+                             "assessment_sha256": "<span-assessment/2 sha256>"}]},
+    "answers": [{"question": "attachments", "answer": "answered"}, ...one per question, in order...]}
+   ```
+2. Prepare the unsigned record. The engine never signs:
+   ```bash
+   uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+     legal-assessment-prepare --request /abs/private/d10.json --text /abs/private/D10.md
+   ```
+   It stores `<ws>/legal_assessments/<sha256>.json` and prints the digest and the signing command. It refuses an unreadable or empty text, an extra field, a scope that names nothing, and answers that are not exactly one per question in order.
+3. The owner signs offline with the owner key, in the policy namespace ([owner signing key §4](forarbeider-owner-signing-key.md)):
+   ```bash
+   ssh-keygen -Y sign -f <owner key> -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
+   ```
+4. Verify it against the engine's pinned trust root:
+   ```bash
+   ... policy legal-assessment-verify --record <sha256> --at <UTC instant>
+   ```
+   It takes only a 64-hex digest and reads only `<ws>/legal_assessments/`. It prints:
+   - `verified`, `invalid` or `missing`, with reasons;
+   - the signer's principal and fingerprint;
+   - the open (`unresolved`) questions;
+   - `revocations not checked here` (the schema 2 verifier checks them);
+   - `not an authorization`. Until the owner key is registered with one small PR (#1311), the shipped root lists no key and every signature is `invalid`.
+
+Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
+- `legal_assessment_missing`;
+- `legal_assessment_invalid`;
+- `legal_assessment_unresolved:<question>`;
+- `legal_assessment_policy_mismatch`;
+- `legal_assessment_reference_mismatch`.
+
+`authorization_gate_v2` adds coverage against the FC7 decision:
+- `legal_assessment_source_mismatch`;
+- `legal_assessment_family_not_covered`;
+- `legal_assessment_out_of_scope`;
+- `legal_assessment_evidence_mismatch`;
+- `legal_assessment_class_not_covered:<class>/<evidence>`;
+- `legal_assessment_attachment_not_covered:<kind>`: the scope names no attachment kind, so an allowed attachment is never covered.
+
+D6, D11 and release integration still block: `authorized` and `release_eligible` stay `false`. Schema 1 keeps its constant blocker unchanged.
+
 ## Forarbeider: private batch plan (issue #738, contract Amendment 1, A2b)
 
 [Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) points 2–4 and 7. `batch plan` decides, for at most 25 propositions, which chapters a later batch release could carry and by which path. **It publishes, authorizes, confirms and applies nothing**: the plan states `publication_authorized: false`, `writes_corpus: false`, `applies: false` and `owner_confirmation: required_not_given` by type, and no command reads a plan to write anything. `batch preflight` (B1a, below) re-checks a plan read-only; `batch release-clone apply` (B1b, below) is the one command that confirms and writes it.
