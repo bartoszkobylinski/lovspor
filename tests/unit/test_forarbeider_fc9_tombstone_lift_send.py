@@ -10,15 +10,19 @@ the release invalid.
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from lovspor.forarbeider.policy_trust import POLICY_NAMESPACE, RELEASE_NAMESPACE
 from lovspor.forarbeider.publication_attestation import derive_facts
+from lovspor.forarbeider.publication_audit import _unlisted_lifts, _Walk
+from lovspor.forarbeider.publication_audit_models import AuditedCommit
 from lovspor.forarbeider.publication_models import ProposedFile, ReleaseManifestFile
 from lovspor.forarbeider.publication_remote import RemoteCommit
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.withdrawal_lift import TombstoneLift, lift_path, lift_signature_path
+from lovspor.forarbeider.withdrawal_verify import WithdrawalFacts
 from tests.unit import forarbeider_audit_support as support
 from tests.unit.forarbeider_authorization_support import Key, sign
 from tests.unit.forarbeider_execution_support import NOW, Rig, _root, make_rig
@@ -65,6 +69,10 @@ def _listed(files: dict[str, bytes]) -> tuple[ProposedFile, ...]:
 
 
 def _carrying(rig: Rig, lifts: dict[str, bytes], listed: bool = True) -> RemoteCommit:
+    return _carried(rig, lifts, listed)[0]
+
+
+def _carried(rig: Rig, lifts: dict[str, bytes], listed: bool = True) -> tuple[RemoteCommit, Any]:
     """A genuine next release on ``main`` that also adds ``lifts``, listed in its manifest."""
     history = support.first_release(rig)
     adapters = history.adapters
@@ -80,7 +88,7 @@ def _carrying(rig: Rig, lifts: dict[str, bytes], listed: bool = True) -> RemoteC
     oid = support.commit_files(rig, adapters, support.release_files(release, signature))
     commit = support.writer(rig, adapters).main.commit(oid)
     assert commit is not None
-    return commit
+    return commit, adapters
 
 
 def test_a_release_carrying_the_owners_lift_is_a_valid_release(rig: Rig) -> None:
@@ -121,3 +129,38 @@ def test_a_carried_lift_whose_owner_key_was_revoked_since_is_invalid(
     facts, reasons = derive_facts(commit, expected, NOW)
 
     assert facts is None and any(r.endswith(":lift_signature") for r in reasons), reasons
+
+
+# --- 3c-2b-iv: the auditor checks a carried lift against the window's register --------------
+
+
+def test_the_audit_cannot_verify_a_lift_whose_register_lies_before_the_window(rig: Rig) -> None:
+    commit, adapters = _carried(rig, _lift_files(rig.owner))
+
+    report = support.run(rig, adapters, commit.parents[0])
+
+    assert f"lift_register_outside_window:{commit.oid}" in report.gaps
+    assert report.verdict != "verified_window"
+
+
+def _audited(oid: str) -> AuditedCommit:
+    return AuditedCommit(
+        commit=oid, parents=("0" * 40,), classification="release", attestation="attested"
+    )
+
+
+def _withdrawal(oid: str, register: set[str]) -> WithdrawalFacts:
+    own = tuple(sorted(register))[:1]
+    return WithdrawalFacts(oid, "0" * 40, "c" * 64, "d" * 64, own, frozenset(register), "e" * 64)
+
+
+def test_a_carried_lift_must_name_a_tombstone_of_the_nearest_older_register() -> None:
+    release, older, newer = "1" * 40, "2" * 40, "3" * 40
+    commits = (_audited(newer), _audited(release), _audited(older))
+    held = _Walk(commits, True, (), (_withdrawal(older, {"t1"}),), ((release, ("t1",)),))
+    unknown = held._replace(lifts=((release, ("t9",)),))
+    before_release = held._replace(withdrawals=(_withdrawal(newer, {"t9"}),))
+
+    assert _unlisted_lifts(held) == ([], [])
+    assert _unlisted_lifts(unknown) == ([f"lift_names_no_tombstone:{release}"], [])
+    assert _unlisted_lifts(before_release) == ([], [f"lift_register_outside_window:{release}"])

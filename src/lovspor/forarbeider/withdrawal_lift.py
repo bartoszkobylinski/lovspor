@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Final, Literal, NamedTuple, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_authorization import SignedRecord
@@ -201,3 +201,18 @@ def _require_no_orphan(base: Mapping[str, bytes]) -> None:
     for path in base:
         if LIFT_SIGNATURE_FILE.fullmatch(path) and path.removesuffix(".sig") + ".json" not in base:
             raise _refused("lift_orphan_signature")
+
+
+def carried_tombstones(files: Mapping[str, bytes | None]) -> tuple[str, ...]:
+    """The tombstones the lifts among ``files`` name, sorted; a lift that does not parse names none.
+
+    Only for a release ``derive_facts`` already accepted, whose lifts each verified.
+    """
+    found = set()
+    for path, raw in files.items():
+        if LIFT_FILE.fullmatch(path) and raw is not None:
+            try:
+                found.add(TombstoneLift.model_validate_json(raw).tombstone_id)
+            except ValidationError:
+                continue
+    return tuple(sorted(found))
