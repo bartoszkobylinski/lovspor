@@ -1,19 +1,16 @@
-"""#1311: the simple publication path, from a staged document to one file in lovverk.
+"""#1311: the simple publication path's gate and bytes, behind the D10 seam.
 
 Synthetic pages only (the invented Prop. 901 L). Every D10 binding here is
-made up by the test: no key, signature or real assessment is involved. The
-command writes files and prints git commands; it never runs git.
+made up by a stand-in verifier: no key or signature is involved. The A3
+verifier and the command are tested in ``test_forarbeider_simple_d10.py``.
 """
 
 import hashlib
-from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
 from lovspor import __version__
-from lovspor.cli import app
 from lovspor.forarbeider.document_extract import SourcePage
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_evaluation import decision_text, evaluate_policy_v2
@@ -26,14 +23,7 @@ from lovspor.forarbeider.simple_publish import (
     D10Verifier,
     StagedDocument,
     check_publishable,
-    no_d10_verifier,
     render,
-)
-from lovspor.forarbeider.simple_publish_commands import (
-    SEALED_MAIN,
-    document_path,
-    publish_impl,
-    read_staged,
 )
 from lovspor.forarbeider.version_manifest import Evidence, build_version_manifest, manifest_text
 from lovspor.forarbeider.version_release_models import PolicyReference
@@ -147,12 +137,6 @@ def test_a_missing_source_is_refused() -> None:
 # --- the D10 seam -----------------------------------------------------------------
 
 
-def test_until_a3_lands_every_d10_record_is_refused() -> None:
-    source = clean_evidence()
-    with refused_with(RefusalReason.D10_UNVERIFIED):
-        check_publishable(staged(source), RECORD, no_d10_verifier)
-
-
 def test_a_verifier_answering_for_another_record_is_refused() -> None:
     source = clean_evidence()
     other = fake(binding(source, record_sha256="e" * 64))
@@ -171,7 +155,9 @@ def test_the_verifier_is_asked_about_the_reproduced_version() -> None:
     checked = check_publishable(staged(source), RECORD, verifier)
     (request,) = asked
     assert request.record_sha256 == RECORD
-    assert (request.manifest, request.decision) == (checked.manifest, checked.decision)
+    assert request.decision == checked.decision
+    assert request.policy == staged(source).policy
+    assert build_version_manifest(request.evidence) == checked.manifest
 
 
 # --- the bytes --------------------------------------------------------------------
@@ -197,107 +183,6 @@ def test_rendering_is_deterministic() -> None:
     source = clean_evidence()
     first = render(check_publishable(staged(source), RECORD, fake(binding(source))))
     assert render(check_publishable(staged(source), RECORD, fake(binding(source)))) == first
-
-
-# --- the command ------------------------------------------------------------------
-
-
-def write_staged(directory: Path, given: StagedDocument) -> Path:
-    (directory / "pages").mkdir(parents=True)
-    named = (("manifest.json", given.manifest), ("policy.json", given.policy))
-    for name, raw in (*named, ("decision.json", given.decision)):
-        _private(directory / name, raw)
-    for digest, raw in given.sources.items():
-        _private(directory / "pages" / f"{digest}.html", raw)
-    return directory
-
-
-def _private(path: Path, raw: bytes) -> None:
-    path.write_bytes(raw)
-    path.chmod(0o600)
-
-
-def lovverk(directory: Path) -> Path:
-    (directory / ".git").mkdir(parents=True)
-    (directory / "lover").mkdir()
-    return directory
-
-
-def test_the_command_writes_one_file_and_prints_the_operator_commands(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    corpus = lovverk(tmp_path / "lovverk")
-    report = publish_impl(given, RECORD, corpus, fake(binding(source)))
-    target = corpus / document_path(DOCUMENT)
-    assert target.read_bytes() == render(
-        check_publishable(read_staged(given), RECORD, fake(binding(source)))
-    )
-    assert oct(target.stat().st_mode & 0o777) == "0o644"
-    assert sorted(p.relative_to(corpus).as_posix() for p in corpus.rglob("*.md")) == [
-        f"forarbeider/documents/{DOCUMENT}.md"
-    ]
-    lines = report.splitlines()
-    assert lines[0] == f"wrote forarbeider/documents/{DOCUMENT}.md"
-    assert lines[2] == f"git -C {corpus} add -- forarbeider/documents/{DOCUMENT}.md"
-    version = binding(source).documents[0][1]
-    assert lines[3] == f"git -C {corpus} commit -m 'forarbeider: publish {DOCUMENT} {version[:12]}'"
-    assert lines[-1] == SEALED_MAIN
-
-
-def test_the_same_input_twice_writes_identical_bytes_once(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    corpus = lovverk(tmp_path / "lovverk")
-    other = lovverk(tmp_path / "other")
-    publish_impl(given, RECORD, corpus, fake(binding(source)))
-    publish_impl(given, RECORD, other, fake(binding(source)))
-    again = publish_impl(given, RECORD, corpus, fake(binding(source)))
-    assert again.splitlines()[0].startswith("unchanged ")
-    path = document_path(DOCUMENT)
-    assert (corpus / path).read_bytes() == (other / path).read_bytes()
-
-
-def test_a_refusal_writes_nothing(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    corpus = lovverk(tmp_path / "lovverk")
-    with refused_with(RefusalReason.D10_OUT_OF_SCOPE):
-        publish_impl(given, RECORD, corpus, fake(binding(source, documents=())))
-    assert not (corpus / "forarbeider").exists()
-
-
-def test_a_directory_that_is_not_a_lovverk_checkout_is_refused(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    linked = lovverk(tmp_path / "linked")
-    (tmp_path / "elsewhere").mkdir()
-    (linked / "forarbeider").symlink_to(tmp_path / "elsewhere")
-    for corpus in (plain, linked):
-        with refused_with(RefusalReason.CHECKOUT_UNSAFE):
-            publish_impl(given, RECORD, corpus, fake(binding(source)))
-    assert list((tmp_path / "elsewhere").iterdir()) == []
-
-
-def test_a_shared_staged_file_is_refused(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    (given / "decision.json").chmod(0o644)
-    with pytest.raises(ForarbeiderRefusedError):
-        read_staged(given)
-
-
-def test_the_cli_refuses_every_record_until_the_verifier_lands(tmp_path: Path) -> None:
-    source = clean_evidence()
-    given = write_staged(tmp_path / "staged", staged(source))
-    corpus = lovverk(tmp_path / "lovverk")
-    arguments = ["ops", "forarbeider-publish", "--staged", str(given)]
-    arguments += ["--d10-record-sha256", RECORD, "--lovverk", str(corpus)]
-    result = CliRunner().invoke(app, arguments)
-    assert result.exit_code == 1
-    assert "refused: d10_unverified" in result.output
-    assert not (corpus / "forarbeider").exists()
 
 
 def test_provenance_never_replaces_a_fixed_front_matter_field() -> None:

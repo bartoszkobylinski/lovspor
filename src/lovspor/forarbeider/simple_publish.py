@@ -12,9 +12,8 @@ read off a staged verdict:
   ``publication_complete`` before an authorization exists
   (``version_completeness``), and this path has none;
 - **D10**: the record is verified behind a seam (:data:`D10Verifier`), asked
-  about the version the evidence reproduces, so the A3 verifier (#1257) can
-  apply its own signature and coverage checks there; until it lands,
-  :func:`no_d10_verifier` refuses every record. Whatever the verifier, the
+  about the version the evidence reproduces; the command wires the A3 verifier
+  (:mod:`lovspor.forarbeider.simple_d10`, #1257). Whatever the verifier, the
   FC7 v2 decision must name the assessment digest the record binds, and the
   record's scope must hold this exact document version;
 - **privacy**: every entry's privacy detectors were silent; an entry with a
@@ -72,26 +71,20 @@ class D10Binding(NamedTuple):
 class D10Request(NamedTuple):
     """What the D10 verifier is asked about: the record, and the version it must cover.
 
-    Both are already reproduced from the raw evidence when the verifier is asked,
-    so a verifier can check its own coverage rules (document version, FC5
-    digest, rights classes, attachments) against them.
+    The evidence, the policy and the decision are already reproduced from the
+    raw pages when the verifier is asked, so it checks its own coverage rules
+    (document version, FC5 digest, rights classes, attachments) against them.
     """
 
     record_sha256: str
-    manifest: VersionManifest
+    evidence: Evidence
+    policy: bytes
     decision: PolicyDecisionV2
 
 
-#: The seam to the D10 record verifier (A3, #1257): a request in, the verified binding out,
-#: or a ``ForarbeiderRefusedError``.
+#: The seam to the D10 record verifier (:mod:`lovspor.forarbeider.simple_d10`): a request
+#: in, the verified binding out, or a ``ForarbeiderRefusedError``.
 D10Verifier = Callable[[D10Request], D10Binding]
-
-
-def no_d10_verifier(request: D10Request) -> D10Binding:
-    """The verifier until the A3 legal-assessment record lands (#1257): every record is refused."""
-    raise ForarbeiderRefusedError(
-        RefusalReason.D10_UNVERIFIED, f"no D10 record verifier yet (#1257): {request.record_sha256}"
-    )
 
 
 def verified_binding(verifier: D10Verifier, request: D10Request) -> D10Binding:
@@ -140,7 +133,8 @@ def check_publishable(
     decision = verify_decision_v2(staged.decision, evidence, parse_policy_v2(staged.policy))
     _require_privacy(decision)
     _require_allowed(decision)
-    binding = verified_binding(verifier, D10Request(record_sha256, manifest, decision))
+    request = D10Request(record_sha256, evidence, staged.policy, decision)
+    binding = verified_binding(verifier, request)
     _require_bound(decision, binding)
     return Publishable(extract_document(evidence.pages), manifest, decision, binding)
 

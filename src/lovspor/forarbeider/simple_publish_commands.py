@@ -12,13 +12,17 @@ document directory:
 
 It checks them (:mod:`lovspor.forarbeider.simple_publish`), renders the
 document and writes exactly one file, ``forarbeider/documents/<document_id>.md``,
-into the checkout. It never commits and never pushes: it prints the git
-commands for the operator. A file whose bytes are already there is not
-rewritten.
+into the checkout. The D10 legal assessment is the signed A3 record
+(``--d10-record``, signature beside it as ``<record>.sig``), with any
+revocation records (``--d10-revocation``), verified against the engine's own
+trust root (:mod:`lovspor.forarbeider.simple_d10`). It never commits and
+never pushes: it prints the git commands for the operator. A file whose
+bytes are already there is not rewritten.
 """
 
 import hashlib
 import shlex
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -27,13 +31,10 @@ import typer
 from lovspor.atomic_io import atomic_write_bytes
 from lovspor.forarbeider.commands import MAX_HTML_BYTES
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.simple_publish import (
-    D10Verifier,
-    StagedDocument,
-    check_publishable,
-    no_d10_verifier,
-    render,
-)
+from lovspor.forarbeider.policy_authorization import SignedRecord
+from lovspor.forarbeider.policy_trust import MAX_SIGNATURE_BYTES, load_trust_root
+from lovspor.forarbeider.simple_d10 import D10Offer, a3_verifier, record_digest
+from lovspor.forarbeider.simple_publish import StagedDocument, check_publishable, render
 from lovspor.forarbeider.staging import read_private
 from lovspor.ops.commands import ops_app
 
@@ -107,16 +108,32 @@ def operator_commands(lovverk: Path, relative: Path, subject: str) -> list[str]:
     ]
 
 
-def publish_impl(
-    staged: Path, record_sha256: str, lovverk: Path, verifier: D10Verifier = no_d10_verifier
-) -> str:
+def signed_record(path: Path) -> SignedRecord:
+    """The record at ``path`` and its detached signature at ``<path>.sig``.
+
+    Raises:
+        ForarbeiderRefusedError: either file missing, shared, too large or not regular.
+    """
+    record = read_private(path, MAX_HTML_BYTES)
+    signature = read_private(path.with_name(f"{path.name}.sig"), MAX_SIGNATURE_BYTES)
+    return SignedRecord(record, signature)
+
+
+def d10_offer(record: Path, revocations: list[Path], at: datetime) -> D10Offer:
+    """The offer the command verifies: the engine's own trust root, checked at ``at``."""
+    revoked = tuple(signed_record(path) for path in revocations)
+    return D10Offer(signed_record(record), revoked, load_trust_root(), at)
+
+
+def publish_impl(staged: Path, lovverk: Path, offer: D10Offer) -> str:
     """Check, render and write one document; the report and the operator's commands.
 
     Raises:
         ForarbeiderRefusedError: any check failed; nothing was written.
     """
     _require_checkout(lovverk)
-    publishable = check_publishable(read_staged(staged), record_sha256, verifier)
+    verifier = a3_verifier(offer)
+    publishable = check_publishable(read_staged(staged), record_digest(offer), verifier)
     decision = publishable.decision
     relative = document_path(decision.document_id)
     written = write_document(lovverk / relative, render(publishable))
@@ -126,26 +143,45 @@ def publish_impl(
     return "\n".join([report, "next, by the operator:", *commands, SEALED_MAIN])
 
 
+def publish_command(staged: Path, d10: tuple[Path, list[Path]], lovverk: Path) -> str:
+    """The command's body: the offer read from disk, checked now (UTC)."""
+    record, revocations = d10
+    return publish_impl(staged, lovverk, d10_offer(record, revocations, datetime.now(UTC)))
+
+
 @ops_app.command("forarbeider-publish")
 def forarbeider_publish(
     staged: Annotated[
         Path, typer.Option("--staged", help="The staged document directory.", readable=False)
     ],
     d10_record: Annotated[
-        str, typer.Option("--d10-record-sha256", help="The sha256 of the signed D10 record.")
+        Path,
+        typer.Option(
+            "--d10-record",
+            help="The owner-signed D10 legal assessment; its signature is <record>.sig.",
+            readable=False,
+        ),
     ],
     lovverk: Annotated[
         Path, typer.Option("--lovverk", help="The lovverk checkout to write into.", readable=False)
     ],
+    d10_revocation: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--d10-revocation",
+            help="A signed revocation record (signature <record>.sig); repeatable.",
+            readable=False,
+        ),
+    ] = None,
 ) -> None:
     """Publish one staged forarbeid into lovverk's forarbeider/ folder (#1311).
 
     Writes files only: no commit, no push. Exit 1 is a typed refusal, and
-    nothing is written. Until the D10 record verifier lands (#1257) every
-    record is refused.
+    nothing is written. The D10 record is verified against the engine's own
+    trust root, which lists no key until the owner adds one.
     """
     try:
-        typer.echo(publish_impl(staged, d10_record, lovverk))
+        typer.echo(publish_command(staged, (d10_record, d10_revocation or []), lovverk))
     except ForarbeiderRefusedError as error:
         typer.echo(f"refused: {error}", err=True)
         raise typer.Exit(code=1) from error
