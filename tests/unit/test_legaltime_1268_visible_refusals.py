@@ -153,5 +153,20 @@ def test_the_operation_record_carries_the_refusal() -> None:
     assert run._operation_record(renumber)["refusal"] is None
 
 
+def test_a_future_refusal_stays_in_the_event_record_without_affecting_the_state() -> None:
+    replaced = _refused_pair()[0]
+    timing = Timing(status="dated", effective=date(2024, 1, 1))
+    event = Event(
+        sequence=0, law=LAW, member="m", operation=replaced, timing=timing, published_at=None
+    )
+    state = replay.replay(_baseline(), ENACTED, [event], date(2023, 1, 1))
+
+    assert run._event_record(event)["operation"]["refusal"] == REFUSED
+    assert replaced.id in state.future and replaced.id not in state.applied
+    assert _mentions(_section_one(state).problems, replaced) == []
+    assert _mentions(state.act_level_problems, replaced) == []
+    assert _section_one(state).ledd[0].text == f"{FIRST} {SECOND} {THIRD}"
+
+
 def test_the_replay_version_moves() -> None:
     assert run.REPLAY_VERSION == "legaltime-replay-39"
