@@ -38,6 +38,7 @@ from tests.unit.forarbeider_execution_support import WITNESS, KeySigner
 from tests.unit.forarbeider_pinned_witness_support import (
     Keys,
     Pinned,
+    Setup,
     genesis_anchor,
     memory_anchors_log,
     pinned_witness,
@@ -71,7 +72,7 @@ def _umask(mask: int) -> Iterator[None]:
 def _make(tmp: Path, keys: tuple[Keys, TrustRoot], modes: StoreModes) -> Pinned:
     owned, root = keys
     log = memory_anchors_log(owned, root, REPOSITORY)
-    return pinned_witness(tmp / "store", log, owned.witness, modes)
+    return pinned_witness(tmp / "store", log, owned.witness, Setup(modes=modes))
 
 
 @pytest.fixture

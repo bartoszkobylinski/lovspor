@@ -15,6 +15,8 @@ There is no fallback: a channel or a pin authority that cannot be reached
 refuses, and nothing falls back to the offline witness or to a grace period.
 """
 
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -37,12 +39,20 @@ class WitnessChannel(Protocol):
 class PinnedAnchorWitness:
     """The runner's view of the production witness: pinned history, submissions by channel."""
 
-    __slots__ = ("_channel", "_root", "_witnessing")
+    __slots__ = ("_channel", "_clock", "_root", "_witnessing")
 
-    def __init__(self, root: Path, witnessing: Witnessing, channel: WitnessChannel) -> None:
+    def __init__(
+        self,
+        root: Path,
+        witnessing: Witnessing,
+        channel: WitnessChannel,
+        clock: Callable[[], datetime],
+    ) -> None:
+        """``witnessing.at`` is not used: each read is judged at ``clock()``, taken once."""
         self._root = root
         self._witnessing = witnessing
         self._channel = channel
+        self._clock = clock
 
     @property
     def location(self) -> Path:
@@ -54,7 +64,7 @@ class PinnedAnchorWitness:
         Raises:
             WitnessRefusedError: the AR5 status of a store that does not correspond.
         """
-        found = correspond(self._witnessing, self._root)
+        found = correspond(self._witnessing._replace(at=self._clock()), self._root)
         if isinstance(found, Refusal):
             raise WitnessRefusedError(found.status, found.reason)
         return found.history(key)

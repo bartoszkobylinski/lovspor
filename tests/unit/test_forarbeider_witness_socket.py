@@ -33,9 +33,15 @@ from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.witness_checkpoint import current
 from lovspor.forarbeider.witness_wire import UNREADABLE, RemoteChannel, answer
 from lovspor.witness_socket import MAX_FRAME, SocketModes, WitnessSocketError, request, serve
-from tests.unit.forarbeider_authorization_support import new_key, signer_line, trust_root
+from tests.unit.forarbeider_authorization_support import (
+    CHECKED_AT,
+    new_key,
+    signer_line,
+    trust_root,
+)
 from tests.unit.forarbeider_execution_support import WITNESS
 from tests.unit.forarbeider_pinned_witness_support import (
+    FixedClock,
     Keys,
     Pinned,
     genesis_anchor,
@@ -94,7 +100,8 @@ def served(
     while not path.exists():
         stop.wait(0.01)
     channel = RemoteChannel(partial(request, path))
-    runner = PinnedAnchorWitness(pinned.witness.location, pinned.witnessing, channel)
+    clock = FixedClock(CHECKED_AT)
+    runner = PinnedAnchorWitness(pinned.witness.location, pinned.witnessing, channel, clock)
     try:
         yield Served(pinned, path, runner)
     finally:
@@ -141,7 +148,8 @@ def test_a_correspondence_refusal_keeps_its_ar5_status(served: Served) -> None:
 
 def test_an_unreachable_socket_refuses_without_fallback(served: Served) -> None:
     channel = RemoteChannel(partial(request, served.socket.with_name("absent.sock")))
-    runner = PinnedAnchorWitness(served.pinned.witness.location, served.pinned.witnessing, channel)
+    pinned, clock = served.pinned, FixedClock(CHECKED_AT)
+    runner = PinnedAnchorWitness(pinned.witness.location, pinned.witnessing, channel, clock)
 
     with pytest.raises(ForarbeiderRefusedError, match="anchor_store_unavailable"):
         runner.submit(genesis_anchor("recovery_receipts", SCOPE))

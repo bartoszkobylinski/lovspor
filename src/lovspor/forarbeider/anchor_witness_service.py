@@ -32,8 +32,9 @@ bytes :mod:`lovspor.forarbeider.witness_wire` encodes.
 
 import fcntl
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -63,12 +64,17 @@ _LOCK = ".service.lock"
 
 
 class ServiceConfig(NamedTuple):
-    """Where the service keeps its anchors, its pinned log, its key and the modes it writes with."""
+    """Where the service keeps its anchors, its pinned log, its key, its modes and its clock.
+
+    ``witnessing.at`` is not used: every operation takes its own time from
+    ``clock`` once, so a long-running service never judges at its start-up time.
+    """
 
     anchors: Path
     witnessing: Witnessing
     key: Path
     modes: StoreModes
+    clock: Callable[[], datetime]
 
 
 class AnchorWitnessService:
@@ -99,11 +105,12 @@ class AnchorWitnessService:
     def recover(self) -> int:
         """Pin every stored anchor a crash left unpinned (W1, W2); how many there were."""
         with self._locked():
-            found = self._corresponding()
+            now = self._now()
+            found = self._corresponding(now)
             completed = len(found.pending)
             while found.pending:
-                self._advance(next(iter(found.pending.values())))
-                found = self._corresponding()
+                advance(now, self._signer, next(iter(found.pending.values())))
+                found = self._corresponding(now)
         return completed
 
     def submit(self, anchor: ControlPlaneAnchor) -> WitnessedAnchor:
@@ -117,26 +124,28 @@ class AnchorWitnessService:
         """
         digest = anchor_digest(anchor)
         with self._locked():
-            found = self._corresponding()
+            now = self._now()
+            found = self._corresponding(now)
             stored = found.stored.get(digest)
             if stored is None:
                 if key_of(anchor) in found.pending:
                     raise ForarbeiderRefusedError(RefusalReason.RELEASE_CONFLICT, HEAD_MOVED)
                 witnessed = self._store.submit(anchor)
-                self._advance(digest)
+                advance(now, self._signer, digest)
                 return witnessed
             if digest in found.pending.values():
-                self._advance(digest)
+                advance(now, self._signer, digest)
             return WitnessedAnchor.model_validate_json(stored.raw)
 
-    def _corresponding(self) -> Correspondence:
-        found = correspond(self._config.witnessing, self._config.anchors)
+    def _now(self) -> Witnessing:
+        """The pinned log judged at this operation's time, read once from the clock."""
+        return self._config.witnessing._replace(at=self._config.clock())
+
+    def _corresponding(self, now: Witnessing) -> Correspondence:
+        found = correspond(now, self._config.anchors)
         if isinstance(found, Refusal):
             raise WitnessRefusedError(found.status, found.reason)
         return found
-
-    def _advance(self, digest: str) -> None:
-        advance(self._config.witnessing, self._signer, digest)
 
     @contextmanager
     def _locked(self) -> Iterator[None]:

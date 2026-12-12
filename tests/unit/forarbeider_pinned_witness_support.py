@@ -8,7 +8,7 @@ The service is reached in process: the channel is the service itself.
 
 import fcntl
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -149,8 +149,27 @@ def memory_anchors_log(
     return Witnessing(log, placeholder, CHECKED_AT, github=_Fixed(authority))
 
 
+class FixedClock(NamedTuple):
+    """A clock that always reads one instant (picklable, for spawned processes)."""
+
+    at: datetime
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+class Setup(NamedTuple):
+    """How a test's witness writes and tells time (``clock=None``: the log's own instant)."""
+
+    modes: StoreModes = PRIVATE
+    clock: Callable[[], datetime] | None = None
+
+
 def pinned_witness(
-    store: Path, log: Witnessing, witness: Key, modes: StoreModes = PRIVATE
+    store: Path,
+    log: Witnessing,
+    witness: Key,
+    setup: Setup = Setup(),  # noqa: B008 (immutable)
 ) -> Pinned:
     """A witness whose anchors and checkpoints live under ``store``, on the pin of ``log``.
 
@@ -158,13 +177,15 @@ def pinned_witness(
     """
     for folder in (store / "anchors", store / "checkpoints"):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    modes, clock = setup.modes, setup.clock or FixedClock(log.at)
     witnessing = log._replace(store=CheckpointStore(store / "checkpoints", modes))
     signer = KeySigner(WITNESS, witness)
     if witness_checkpoint.current(witnessing).status == "pin_missing":
         witness_checkpoint.bootstrap(witnessing, signer)
-    config = ServiceConfig(store / "anchors", witnessing, witness.path, modes)
+    config = ServiceConfig(store / "anchors", witnessing, witness.path, modes, clock)
     service = AnchorWitnessService(config, signer)
-    return Pinned(PinnedAnchorWitness(store / "anchors", witnessing, service), service, witnessing)
+    runner = PinnedAnchorWitness(store / "anchors", witnessing, service, clock)
+    return Pinned(runner, service, witnessing)
 
 
 class PinnedWorld(World):
