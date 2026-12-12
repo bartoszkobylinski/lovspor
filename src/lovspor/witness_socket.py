@@ -6,7 +6,8 @@ nothing; the witness's codec (:mod:`lovspor.forarbeider.witness_wire`) does,
 so the trust package itself never opens a socket (its boundary admits none).
 
 The socket file belongs to the witness account and is created ``0660`` with
-the group the runner is in, the design's "Unix socket (group rw)". A frame is
+the group the runner is in, the design's "Unix socket (group rw)", and it
+appears at its path only once the server listens. A frame is
 a 4-byte big-endian length and at most :data:`MAX_FRAME` bytes; anything
 longer, shorter or slower than the timeout closes the connection unanswered.
 The server answers one connection at a time; the service serializes
@@ -95,13 +96,16 @@ def _bind(path: Path, modes: SocketModes) -> socket.socket:
     if path.is_symlink() or (path.exists() and not stat.S_ISSOCK(path.lstat().st_mode)):
         raise WitnessSocketError(f"{path}: not a socket")
     path.unlink(missing_ok=True)
+    pending = path.with_name(f".{path.name}.binding")
+    pending.unlink(missing_ok=True)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(str(path))
-    path.chmod(modes.mode)
+    server.bind(str(pending))
+    pending.chmod(modes.mode)
     if modes.group is not None:
-        os.chown(path, -1, modes.group)
+        os.chown(pending, -1, modes.group)
     server.listen(8)
     server.settimeout(_POLL_SECONDS)
+    pending.rename(path)
     return server
 
 

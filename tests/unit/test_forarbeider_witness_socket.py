@@ -217,3 +217,20 @@ def test_the_socket_module_stays_outside_the_trust_package() -> None:
 
     assert not [name for name in imported if name.startswith("lovspor.forarbeider")]
     assert witness_socket.__name__ == "lovspor.witness_socket"
+
+
+def test_the_socket_path_appears_only_once_the_server_listens(short_dir: Path) -> None:
+    """A client that connects the moment the path exists is answered (regression: the path
+    used to appear at ``bind``, before ``listen``, and such a client was refused)."""
+    for round_ in range(30):
+        path = short_dir / f"s{round_}.sock"
+        stop = threading.Event()
+        server = threading.Thread(target=serve, args=(path, lambda payload: payload, stop))
+        server.start()
+        try:
+            while not path.exists():
+                pass
+            assert request(path, b"ping") == b"ping"
+        finally:
+            stop.set()
+            server.join(timeout=10)
