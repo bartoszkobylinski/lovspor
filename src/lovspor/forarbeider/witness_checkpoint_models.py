@@ -12,9 +12,16 @@
   signature, the one quarantine ledger the log speaks for. It is mandatory
   there and absent for any other purpose. A v2 bootstrap is another record
   with another version, so its bytes, and its log id, are never a v1 log's:
-  nothing is reinterpreted or migrated. :func:`parse_bootstrap` reads either
+  nothing is reinterpreted or migrated. :func:`parse_bootstrap` reads any
   version by its ``bootstrap_version``, and only canonical bytes of that
   version are accepted.
+- :class:`LogBootstrapV3` (M9-2) adds, for the purpose
+  :data:`PROTECTION_PURPOSE` pinned on a GitHub ref, the owner's bounded
+  **expected pin protection** (:class:`PinProtectionDeclaration`): the pin
+  repository, its two rulesets, the integrity ruleset's empty bypass list, the
+  witness App as the writer ruleset's sole bypass actor, and a validity of at
+  most :data:`MAX_DECLARATION_DAYS` days. It breaks the observer's bootstrap
+  circle once (M9 design §4); it never authorizes a publication.
 - :class:`Checkpoint` is one state of the log: its sequence (the number of
   entries, the tree size), the chained root over every entry, the entry it
   added and the digest of its predecessor. The witness signs it in the
@@ -25,15 +32,21 @@ only one. Freshness and uniqueness come from the authority's pin
 (:mod:`~lovspor.forarbeider.witness_checkpoint`).
 """
 
+from datetime import timedelta
 from hashlib import sha256
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import AwareDatetime, Field, StringConstraints, TypeAdapter, model_validator
 
 from lovspor.forarbeider.version_models import Digest, Frozen, NonBlank, canonical_text
 
 BOOTSTRAP_VERSION: Final = "witness-log-bootstrap/1"
 BOOTSTRAP_V2_VERSION: Final = "witness-log-bootstrap/2"
+BOOTSTRAP_V3_VERSION: Final = "witness-log-bootstrap/3"
+#: The purpose of a GitHub protection observer's log (AR7c-2's ``ANCHOR_PURPOSE``).
+PROTECTION_PURPOSE: Final = "github_protection"
+#: The longest an expected-protection declaration stays valid after it is signed.
+MAX_DECLARATION_DAYS: Final = 7
 #: The purpose whose logs speak for one quarantine ledger (AR7b-2's source log).
 QUARANTINE_PURPOSE: Final = "publication_quarantine"
 CHECKPOINT_VERSION: Final = "witness-checkpoint/1"
@@ -46,6 +59,11 @@ AuthorityRef = Annotated[
     str, StringConstraints(pattern=r"^refs/heads/witness/[a-z0-9][a-z0-9-]{0,62}$")
 ]
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+#: ``<owner>/<repository>`` on GitHub: one owner, one repository, never a URL or a path.
+GitHubRepository = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$"),
+]
 
 Status = Literal[
     "verified",
@@ -53,7 +71,10 @@ Status = Literal[
     "bootstrap_invalid",
     "authority_not_independent",
     "authority_unavailable",
+    "authority_unsupported",
     "authority_not_monotonic",
+    "authority_bootstrapping",
+    "bootstrap_expired",
     "pin_missing",
     "pin_invalid",
     "pin_behind_known",
@@ -67,11 +88,28 @@ Standing = Literal["current", "stale", "conflicting", "unpinned", "invalid"]
 
 
 class AuthorityLocator(Frozen):
-    """Where the log's latest-state pin lives: one ref of one Git authority."""
+    """Where the log's latest-state pin lives: one ref of one local bare Git authority."""
 
     kind: Literal["git_ref"] = "git_ref"
     remote: NonBlank
     ref: AuthorityRef
+
+
+class GitHubRefLocator(Frozen):
+    """A log pinned on one ref of a GitHub repository (M9, new logs only).
+
+    The locator is part of the owner-signed bootstrap, so the log id covers it.
+    It is read and moved by the GitHub pin authority (M9-2) when the caller
+    supplies GitHub access; without it the log is ``authority_unsupported``.
+    """
+
+    kind: Literal["github_ref"] = "github_ref"
+    repository: GitHubRepository
+    ref: AuthorityRef
+
+
+#: Either locator, by its ``kind``; a locator without one is refused.
+AnyLocator = Annotated[AuthorityLocator | GitHubRefLocator, Field(discriminator="kind")]
 
 
 class LogBootstrap(Frozen):
@@ -84,7 +122,7 @@ class LogBootstrap(Frozen):
     purpose: Slug
     nonce: Digest
     witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
-    authority: AuthorityLocator
+    authority: AnyLocator
 
     @model_validator(mode="after")
     def _distinct(self) -> Self:
@@ -109,7 +147,7 @@ class LogBootstrapV2(Frozen):
     quarantine_ledger_id: NonBlank | None
     nonce: Digest
     witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
-    authority: AuthorityLocator
+    authority: AnyLocator
 
     @model_validator(mode="after")
     def _shape(self) -> Self:
@@ -120,16 +158,80 @@ class LogBootstrapV2(Frozen):
         return self
 
 
-#: Either version of an owner-approved bootstrap.
-AnyBootstrap = Annotated[LogBootstrap | LogBootstrapV2, Field(discriminator="bootstrap_version")]
-_BOOTSTRAPS: Final[TypeAdapter[LogBootstrap | LogBootstrapV2]] = TypeAdapter(AnyBootstrap)
+class PinProtectionDeclaration(Frozen):
+    """The owner's expected protection of the pin repository, valid for a bounded time.
+
+    The integrity ruleset forbids deletion, non-fast-forward updates and
+    non-linear history, with no bypass actor at all; the writer ruleset
+    restricts creations and updates, with the witness App as its only bypass
+    actor. ``integrity_bypass_actors`` is always empty: it is written out so
+    the owner signs it.
+    """
+
+    repository: GitHubRepository
+    repository_id: int = Field(ge=1)
+    integrity_ruleset: NonBlank
+    writer_ruleset: NonBlank
+    integrity_bypass_actors: tuple[int, ...] = Field(default=(), max_length=0)
+    witness_app_id: int = Field(ge=1)
+    signed_at: AwareDatetime
+    bootstrap_valid_until: AwareDatetime
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Self:
+        if self.integrity_ruleset == self.writer_ruleset:
+            raise ValueError("the integrity and the writer ruleset are two rulesets")
+        limit = self.signed_at + timedelta(days=MAX_DECLARATION_DAYS)
+        if not self.signed_at < self.bootstrap_valid_until <= limit:
+            raise ValueError("a declaration is valid for at most MAX_DECLARATION_DAYS days")
+        return self
 
 
-def parse_bootstrap(raw: bytes) -> LogBootstrap | LogBootstrapV2:
+class LogBootstrapV3(Frozen):
+    """A v2 bootstrap that may also carry the expected pin protection (M9-2).
+
+    ``expected_protection`` is present exactly for a :data:`PROTECTION_PURPOSE`
+    log pinned on a GitHub ref, and names that ref's repository.
+    """
+
+    schema_version: Literal[3] = 3
+    record_type: Literal["forarbeider_witness_log_bootstrap"] = "forarbeider_witness_log_bootstrap"
+    bootstrap_version: Literal["witness-log-bootstrap/3"] = BOOTSTRAP_V3_VERSION
+    repository: NonBlank
+    purpose: Slug
+    quarantine_ledger_id: NonBlank | None
+    expected_protection: PinProtectionDeclaration | None
+    nonce: Digest
+    witness_keys: tuple[Fingerprint, ...] = Field(min_length=1)
+    authority: AnyLocator
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if len(set(self.witness_keys)) != len(self.witness_keys):
+            raise ValueError("each witness key is listed once")
+        if (self.purpose == QUARANTINE_PURPOSE) != (self.quarantine_ledger_id is not None):
+            raise ValueError("a quarantine source log, and only one, names its ledger")
+        declared, authority = self.expected_protection, self.authority
+        on_github = isinstance(authority, GitHubRefLocator)
+        if (self.purpose == PROTECTION_PURPOSE and on_github) != (declared is not None):
+            raise ValueError("a GitHub-pinned protection log, and only one, declares protection")
+        named = authority.repository if isinstance(authority, GitHubRefLocator) else None
+        if declared is not None and declared.repository != named:
+            raise ValueError("the declaration names the repository that pins the log")
+        return self
+
+
+#: Any version of an owner-approved bootstrap.
+Bootstrap = LogBootstrap | LogBootstrapV2 | LogBootstrapV3
+AnyBootstrap = Annotated[Bootstrap, Field(discriminator="bootstrap_version")]
+_BOOTSTRAPS: Final[TypeAdapter[Bootstrap]] = TypeAdapter(AnyBootstrap)
+
+
+def parse_bootstrap(raw: bytes) -> Bootstrap:
     """The bootstrap in ``raw``, of the version it names.
 
     Raises:
-        pydantic.ValidationError: not a bootstrap of either version.
+        pydantic.ValidationError: not a bootstrap of any version.
     """
     return _BOOTSTRAPS.validate_json(raw)
 
@@ -165,11 +267,11 @@ class SignedCheckpoint(Frozen):
     signature: NonBlank
 
 
-def bootstrap_bytes(bootstrap: LogBootstrap | LogBootstrapV2) -> bytes:
+def bootstrap_bytes(bootstrap: Bootstrap) -> bytes:
     return canonical_text(bootstrap).encode()
 
 
-def log_id_of(bootstrap: LogBootstrap | LogBootstrapV2) -> str:
+def log_id_of(bootstrap: Bootstrap) -> str:
     return sha256(bootstrap_bytes(bootstrap)).hexdigest()
 
 

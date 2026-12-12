@@ -75,6 +75,9 @@ class Context:
     message: str
     repo: str
     run_url: str
+    # #1254: `pat` (a token with an expiry date) or `app-key` (the CI push
+    # App's private key, whose date is the owner's 90-day rotation policy).
+    credential: str = "pat"
 
 
 def stage_for(days: float) -> int | None:
@@ -164,15 +167,16 @@ def open_alerts(github: GitHub, secret: str) -> dict[str, tuple[int, Alert]]:
 def title(alert: Alert, ctx: Context) -> str:
     """The issue title, which says what is wrong without opening it."""
     if alert.kind == "expiry":
-        return (
-            f"credential: {ctx.secret} expires within {alert.stage} day(s) ({alert.expires[:10]})"
-        )
+        due = "is due for rotation" if ctx.credential == "app-key" else "expires"
+        return f"credential: {ctx.secret} {due} within {alert.stage} day(s) ({alert.expires[:10]})"
     if alert.kind == "invalid":
         return f"credential: {ctx.secret} is rejected by GitHub; CI runs that use it fail"
     return f"credential: {ctx.secret} could not be checked"
 
 
 def _renewal(ctx: Context) -> list[str]:
+    if ctx.credential == "app-key":
+        return _rotation(ctx)
     return [
         "To renew:",
         "1. At https://github.com/settings/personal-access-tokens, regenerate the token behind "
@@ -180,6 +184,22 @@ def _renewal(ctx: Context) -> list[str]:
         f"2. `gh secret set {ctx.secret} --repo {ctx.repo}` (paste the token at the prompt).",
         f"3. `gh workflow run token-expiry.yml --repo {ctx.repo}`. This issue closes itself "
         "when the check passes.",
+    ]
+
+
+def _rotation(ctx: Context) -> list[str]:
+    return [
+        "To rotate the `lovspor-ci-push` App key (owner only; docs/ci-push-app.md):",
+        "1. At https://github.com/settings/apps/lovspor-ci-push, under Private keys, "
+        "generate a new private key.",
+        f'2. `gh secret set {ctx.secret} --repo {ctx.repo} < "<path to the new .pem>"`',
+        f"3. `gh variable set LOVSPOR_CI_APP_KEY_ROTATED_AT --repo {ctx.repo} "
+        '--body "$(date -u +%Y-%m-%d)"`, then delete the local `.pem`.',
+        "4. On the same settings page, delete the old key, so exactly one is left.",
+        f"5. `gh workflow run token-expiry.yml --repo {ctx.repo}`. This issue closes itself "
+        "when the check passes.",
+        "If the App reaches more than this repository, set its installation to this "
+        "repository only before anything else.",
     ]
 
 
@@ -261,13 +281,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-url", default="(run URL unknown)")
     parser.add_argument("--api-url", default="https://api.github.com")
     parser.add_argument("--token-env", default="GH_TOKEN", help="env var with the run's token")
+    parser.add_argument("--credential", choices=("pat", "app-key"), default="pat")
     args = parser.parse_args(argv)
 
     result = load_result(args.result)
     if result.get("secret") not in (None, args.secret):
         result = {}
     message = str(result.get("message") or "the check wrote no result")
-    ctx = Context(args.secret, message, args.repo, args.run_url)
+    ctx = Context(args.secret, message, args.repo, args.run_url, args.credential)
     want = desired(result, datetime.now(UTC))
     try:
         github = GitHub(args.api_url, args.repo, os.environ.get(args.token_env, ""))

@@ -372,6 +372,76 @@ class TestDelivery:
         assert _GitHub.issues[150]["state"] == "closed"
 
 
+class TestTheAppKeyWording:
+    """#1254: the CI push App's key is rotated by policy, not renewed like a PAT."""
+
+    def _app_key(self, api: str, tmp_path: Path, result: dict[str, Any]) -> int:
+        path = tmp_path / "result.json"
+        path.write_text(json.dumps(result), encoding="utf-8")
+        secret = "LOVSPOR_CI_APP_PRIVATE_KEY"
+        argv = [
+            "--result",
+            str(path),
+            "--secret",
+            secret,
+            "--credential",
+            "app-key",
+            "--repo",
+            "o/r",
+            "--run-url",
+            "https://example.invalid/run/1",
+            "--api-url",
+            api,
+        ]
+        code: int = alert.main(argv)
+        return code
+
+    def test_a_due_rotation_names_the_rotation_steps(
+        self, api: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GH_TOKEN", RUN_TOKEN)
+        expires = (datetime.now(UTC) + timedelta(days=12)).isoformat()
+        result = {
+            "secret": "LOVSPOR_CI_APP_PRIVATE_KEY",
+            "kind": "valid",
+            "expires": expires,
+            "message": "due",
+        }
+        assert self._app_key(api, tmp_path, result) == 0
+        (issue,) = _open()
+        assert issue["title"].startswith(
+            "credential: LOVSPOR_CI_APP_PRIVATE_KEY is due for rotation within 14 day(s) ("
+        )
+        assert "https://github.com/settings/apps/lovspor-ci-push" in issue["body"]
+        assert "gh variable set LOVSPOR_CI_APP_KEY_ROTATED_AT --repo o/r" in issue["body"]
+        assert "delete the old key" in issue["body"]
+        assert "personal-access-tokens" not in issue["body"]
+
+    def test_a_pat_keeps_the_pat_wording(
+        self, api: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert _run(api, tmp_path, monkeypatch, _expiring(12)) == 0
+        (issue,) = _open()
+        assert f"credential: {NAME} expires within 14 day(s)" in issue["title"]
+        assert "personal-access-tokens" in issue["body"]
+        assert "lovspor-ci-push" not in issue["body"]
+
+    def test_refuses_an_unknown_credential_kind(self, tmp_path: Path) -> None:
+        with pytest.raises(SystemExit):
+            alert.main(
+                [
+                    "--result",
+                    str(tmp_path / "r.json"),
+                    "--secret",
+                    "X",
+                    "--repo",
+                    "o/r",
+                    "--credential",
+                    "ssh-key",
+                ]
+            )
+
+
 class TestDeliveryFailure:
     def test_a_refused_write_fails_the_run_with_an_error(
         self,
@@ -423,8 +493,7 @@ class _FrozenDatetime:
 class TestWorkflow:
     def _job(self) -> dict[str, Any]:
         loaded: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        jobs: list[dict[str, Any]] = list(loaded["jobs"].values())
-        (job,) = jobs
+        job: dict[str, Any] = loaded["jobs"]["push-token"]
         return job
 
     def _step(self, needle: str) -> dict[str, Any]:

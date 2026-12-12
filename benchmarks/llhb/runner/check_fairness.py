@@ -44,7 +44,7 @@ SCHEMA_DIR = LLHB_DIR / "schema"
 # additionalProperties: false; unsupported calls refused). Earlier runs
 # recorded earlier hashes — re-verifying one needs ``--surface-path``
 # pointed at its own version, which stays committed untouched.
-SURFACE_PATH = LLHB_DIR / "runner" / "tool-surface-v9.json"
+SURFACE_PATH = LLHB_DIR / "runner" / "tool-surface-v10.json"
 FROZEN_DIR = LLHB_DIR / "dataset" / "frozen"
 FROZEN_CASES_PATH = FROZEN_DIR / "llhb-v1.jsonl"
 FROZEN_LOCK_PATH = FROZEN_DIR / "llhb-v1.lock.json"

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from lovspor.forarbeider.policy_trust import POLICY_NAMESPACE, RELEASE_NAMESPACE
-from lovspor.forarbeider.publication_attestation import derive_facts
+from lovspor.forarbeider.publication_attestation import derive_facts, touches_withdrawals
 from lovspor.forarbeider.publication_audit import _unlisted_lifts, _Walk
 from lovspor.forarbeider.publication_audit_models import AuditedCommit
 from lovspor.forarbeider.publication_models import ProposedFile, ReleaseManifestFile
@@ -129,6 +129,37 @@ def test_a_carried_lift_whose_owner_key_was_revoked_since_is_invalid(
     facts, reasons = derive_facts(commit, expected, NOW)
 
     assert facts is None and any(r.endswith(":lift_signature") for r in reasons), reasons
+
+
+@pytest.mark.parametrize("damage", ["missing_signature", "deleted_signature", "wrong_digest"])
+def test_a_carried_lift_must_publish_matching_bytes_and_signature(rig: Rig, damage: str) -> None:
+    lifts = _lift_files(rig.owner)
+    commit = _carrying(rig, lifts)
+    path = next(path for path in lifts if path.endswith(".json"))
+    signature_path = path.removesuffix(".json") + ".sig"
+    files = dict(commit.files)
+    if damage == "missing_signature":
+        del files[signature_path]
+    elif damage == "deleted_signature":
+        files[signature_path] = None
+    else:
+        files[path] = b"different bytes"
+
+    facts, reasons = derive_facts(commit._replace(files=files), support.expected(rig), NOW)
+
+    assert facts is None
+    assert f"lift_not_published:{path}" in reasons
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["withdrawals/register.json", "withdrawals/lifts/not-a-digest.json", "withdrawals/other"],
+)
+def test_only_canonical_lift_paths_are_exempt_from_withdrawal_guard(rig: Rig, path: str) -> None:
+    commit = _carrying(rig, _lift_files(rig.owner))
+
+    assert not touches_withdrawals(commit)
+    assert touches_withdrawals(commit._replace(files=commit.files | {path: b"data"}))
 
 
 # --- 3c-2b-iv: the auditor checks a carried lift against the window's register --------------

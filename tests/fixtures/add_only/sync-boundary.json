@@ -11,6 +11,7 @@
   "mutation-remediation.yml": [
    "CLAUDE_TESTS_OAUTH_TOKEN",
    "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "nightly-mutation.yml": [
@@ -19,6 +20,7 @@
   "pr-pipeline.yml": [
    "CLAUDE_TESTS_OAUTH_TOKEN",
    "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "sync.yml": [
@@ -28,6 +30,7 @@
   ],
   "token-expiry.yml": [
    "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "verify-lovverk-key.yml": [

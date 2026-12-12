@@ -8,8 +8,8 @@ import pytest
 from lovspor.legaltime import baseline as b
 from lovspor.legaltime import commencement as c
 from lovspor.legaltime import instructions as ins
+from lovspor.legaltime import renumbering, run, scopes, verify
 from lovspor.legaltime import replay as r
-from lovspor.legaltime import run, scopes, verify
 from lovspor.legaltime.document import Ledd, Provision
 from lovspor.legaltime.units import Unit
 from tests.unit.test_legaltime_baseline import ACT, STAGED, _act, _decision, _evidence
@@ -384,7 +384,7 @@ def test_inline_substitution_has_one_document_prefix_and_requires_target_act():
 @pytest.mark.parametrize("pairs", [((1, 3), (2, 4)), ((1, 2), (3, 4))])
 def test_renumbering_is_not_insertion_unless_contiguous_and_up_one(pairs):
     op = _op("replace_ledd", ins.Address(section="§1", ledd=1), ("New.",))
-    assert ins._as_insertion(op, ins.Shift(section="§1", unit="ledd", pairs=pairs)) is None
+    assert renumbering._as_insertion(op, ins.Shift(section="§1", unit="ledd", pairs=pairs)) is None
 
 
 @pytest.mark.parametrize("part", ["del1", None])

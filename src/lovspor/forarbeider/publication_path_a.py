@@ -146,13 +146,27 @@ def _mutation(
     changes: tuple[Mapping[str, bytes], tuple[str, ...]],
 ) -> dict[str, Any]:
     """``createCommitOnBranch`` on ``main`` at ``base``: additions sorted, then deletions."""
+    return commit_on_branch((settings.repository, settings.branch), base, message, changes)
+
+
+def commit_on_branch(
+    branch: tuple[str, str],
+    base: str,
+    message: tuple[str, str],
+    changes: tuple[Mapping[str, bytes], tuple[str, ...]],
+) -> dict[str, Any]:
+    """``createCommitOnBranch`` on ``branch`` (repository, name), only from exactly ``base``.
+
+    Path A's mutation, and the exact-CAS advance of a GitHub witness pin
+    (M9-2): GitHub refuses it unless the branch head is ``base`` itself.
+    """
     published, removed = changes
     additions = [
         {"path": path, "contents": base64.b64encode(data).decode("ascii")}
         for path, data in sorted(published.items())
     ]
     given = {
-        "branch": {"repositoryNameWithOwner": settings.repository, "branchName": settings.branch},
+        "branch": {"repositoryNameWithOwner": branch[0], "branchName": branch[1]},
         "message": {"headline": message[0], "body": message[1]},
         "expectedHeadOid": base,
         "fileChanges": {"additions": additions, "deletions": [{"path": p} for p in removed]},

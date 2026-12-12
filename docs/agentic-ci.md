@@ -647,11 +647,12 @@ variant of the same file-format class, each costing ~30 min of pipeline plus a f
 commit, with no signal separating "implementation broken" from "author still inventing".
 
 `scripts/ci/codex_convergence.py` is the fixed point. After the author's tests run it
-sorts every failure into one of three bins:
+sorts every failure into one of these bins:
 
 | failure | verdict | why |
 |---|---|---|
-| a test the author neither added nor changed | **blocks**, always | a pre-existing test broken by the PR is a regression, never a proposal. "Changed" is the function's AST at `before-sha` vs the head, decorators included, so a rewrite or a new parametrize case is the author's work (#354, #264); a test that carried a `codex proposal` xfail at `before-sha` is a proposal whatever the author did to its marker |
+| a test the author neither added nor changed | **blocks**, always | a pre-existing test broken by the PR is a regression, never a proposal. "Changed" is the function's AST at `before-sha` vs the head, decorators included, so a rewrite or a new parametrize case is the author's work (#354, #264); a test that carried a `codex proposal` xfail at `before-sha` is a proposal whatever the author did to its marker. Each one is first run again, serially and alone (five times), on the author's tree and (three times) on the clean head (`before-sha` in a temporary worktree, without the author's patch) |
+| a test the author neither added nor changed that **fails every rerun on the author's tree and runs and passes every rerun on the clean head** | author-induced: the patch is **discarded**, the round does not block | the author's patch broke it, not the PR (#1273: a new author file whose name matched an always-run family failed `test_quality_always_run`). All reruns select the same tests serially, and every run on a side must agree, so a failure that depends on order or xdist keeps blocking and a flake is induced only with a small probability (at most about 0.6 %), as does one that is skipped or fails on the clean head, or gets no test verdict from either rerun (no checkout, a 240 s timeout, a collection error). The verdict saves the patch as the `codex-tests-<sha>` artifact and the push step is skipped, so nothing of the patch reaches the branch; the round reports into the `pipeline` sticky comment without the counted BLOCKED phrase and is not counted as a blocking round. An author test that fails against the head still blocks beside it. The names the author must not give a new file are in `.github/codex/pr-tests.md`, kept in step with `test_quality_always_run.py` by a test |
 | an author test marked `@pytest.mark.codex_proposal`, on itself or an enclosing class (pytest inherits class marks) | advisory | the author itself said "stricter contract I propose", not "violation of what the PR states" — the prompt requires the distinction |
 | any author test, once the PR has been blocked `CODEX_BLOCKING_CAP` times (repo variable, default 3) | advisory | the implementation side has converged; the cap gives the test side its missing notion of diminishing returns |
 | any other author test | blocks | a contract violation within the cap |
@@ -978,12 +979,25 @@ Two rules follow, and they are pinned by tests:
   Never `OPENAI_API_KEY` on this runner. Auth self-refreshes; if it dies, log in again in
   that home (`CODEX_HOME=... codex login`). Never copy an `auth.json` between machines: two
   copies of one refresh token invalidate each other.
-- Push token: fine-grained PAT (this repo only; Contents RW, Pull requests RW) as secret
-  `LOVSPOR_CI_PUSH_TOKEN`. The push happens on the hosted `codex-tests` lane, so the
-  commits retrigger the pipeline (`GITHUB_TOKEN` pushes would not). The token is **not**
-  checked out on the agent box: `codex-author` and the mutation `remediate` lane run with
-  `persist-credentials: false` and `permissions: contents: read`, so an agent session
-  cannot reach the branch (#1252).
+- Push identity: the GitHub App `lovspor-ci-push` (Contents RW, Metadata R, installed on
+  this repo only, no ruleset bypass; owner decision 2026-12-10, #1254). Its key is the
+  secret `LOVSPOR_CI_APP_PRIVATE_KEY`, its Client ID the variable
+  `LOVSPOR_CI_APP_CLIENT_ID`. The jobs that run the agent's tests (`codex-tests`,
+  `remediate-verify`) hold no write credential: they hand the round's one commit over
+  as a git bundle to a push job on a fresh hosted runner (`codex-push`,
+  `remediate-push`). That job takes its helpers from the workflow's own tree, verifies
+  the commit against the round's base (`scripts/ci/verify_agent_commit.sh`: one commit,
+  pinned identity and message, the lane's scope, no symlink or submodule), and only then
+  mints the write token and pushes the verified id, so the commits retrigger the pipeline
+  (`GITHUB_TOKEN` pushes would not). The token lives in the push step's environment
+  only, is revoked as the step ends and again by the action at the job's end.
+  `follow-up` waits on the push job.
+  No push credential reaches the agent box: `codex-author` and the mutation `remediate`
+  lane run with `persist-credentials: false` and `permissions: contents: read` (#1252).
+  Until the App is configured, or after `LOVSPOR_CI_APP_CLIENT_ID` is deleted for a
+  rollback, the push job falls back to the fine-grained PAT `LOVSPOR_CI_PUSH_TOKEN`, which is
+  retired after two weeks of App pushes. Provisioning, the 90-day key rotation, rollback
+  and the PAT's retirement: `docs/ci-push-app.md`.
 - Mutation and fast-ci run on GitHub-hosted runners — free for this public repo, no LLM
   auth anywhere near them.
 - Stranded worktrees (issue #621): a subagent that fixes a PR in

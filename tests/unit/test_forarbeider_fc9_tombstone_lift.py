@@ -143,3 +143,35 @@ def test_a_lift_holds_at_most_seven_days() -> None:
         TombstoneLift(**fields, valid_until=SIGNED + timedelta(days=7, seconds=1))
     with pytest.raises(ValidationError, match="after it is signed"):
         TombstoneLift(**fields, valid_until=SIGNED)
+
+
+def test_lift_validity_boundaries_and_digest(lifted: Lifted) -> None:
+    from hashlib import sha256  # noqa: PLC0415
+
+    record = lifted.lift(valid_until=SIGNED + timedelta(days=7))
+    at_signing = lifted.check(record, at=SIGNED)
+    before_expiry = lifted.check(record, at=SIGNED + timedelta(days=7, microseconds=-1))
+    at_expiry = lifted.check(record, at=SIGNED + timedelta(days=7))
+
+    assert at_signing.lift is not None
+    assert at_signing.lift_sha256 == sha256(record).hexdigest()
+    assert before_expiry.lift is not None
+    assert at_expiry == LiftCheck(None, None, ("lift_expired",))
+
+
+def test_lift_signed_after_check_time_does_not_hold(lifted: Lifted) -> None:
+    check = lifted.check(lifted.lift(), at=SIGNED - timedelta(microseconds=1))
+
+    assert (check.lift, check.lift_sha256) == (None, None)
+    assert check.reasons[0].startswith("lift_invalid:")
+
+
+def test_lift_signature_does_not_authenticate_changed_bytes(lifted: Lifted) -> None:
+    original = lifted.lift()
+    changed = lifted.lift(reason="basis_resolved")
+    signature = lifted.offered(original).signature
+
+    check = lifted.check(changed, offered=SignedRecord(changed, signature))
+
+    assert (check.lift, check.lift_sha256) == (None, None)
+    assert check.reasons[0].startswith("lift_invalid:")

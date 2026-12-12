@@ -13,6 +13,12 @@ Confidence is never a probability. ``evidence`` names what the class rests on
 context, the default for unmarked government prose), or that the signals
 were insufficient or conflicting, in which case the class is ``unknown``.
 
+Schema 2 (``span-assessment/2``, #1257 A1) adds ``official_document_authorship``:
+government prose of a document whose issuing ministry both page sources
+prove, whose every attribution resolves to that ministry or is neutral. It
+also adds the document-level ``authorship`` block those facts come from.
+Schema 1 records keep their exact bytes and can never carry that evidence.
+
 No matched personal data is stored: a privacy reason names the detector, not
 what it matched.
 """
@@ -25,6 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lovspor.forarbeider.document_classify import PrivacyCandidate, RightsCandidate
 
 ASSESSMENT_VERSION = "span-assessment/1"
+ASSESSMENT_VERSION_V2 = "span-assessment/2"
+AUTHORSHIP_RULE = "regjeringen-proposition-authorship/1"
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(pattern=r"\S")]
@@ -51,6 +59,7 @@ class Evidence(StrEnum):
     STATED_ATTRIBUTION = "stated_attribution"
     TEXTUAL_MARKER = "textual_marker"
     CHAPTER_CONTEXT = "chapter_context"
+    OFFICIAL_DOCUMENT_AUTHORSHIP = "official_document_authorship"
     DEFAULT_RULE = "default_rule"
     INSUFFICIENT = "insufficient"
     CONFLICTING = "conflicting"
@@ -103,12 +112,23 @@ class EntryAssessment(_Frozen):
         return self
 
 
-class SpanAssessment(_Frozen):
-    """Every entry of one version, assessed; linked to the version and its raw pages."""
+class DocumentAuthorship(_Frozen):
+    """What the page bytes prove about who issued the document (schema 2 only)."""
 
-    schema_version: Literal[1] = 1
+    family: Literal["prop-l", "prop-ls"]
+    source_provider: Literal["regjeringen.no"] = "regjeringen.no"
+    ministry: _Text
+    proved_by: tuple[Literal["content_owner"], Literal["dc_creator"]] = (
+        "content_owner",
+        "dc_creator",
+    )
+    rule: Literal["regjeringen-proposition-authorship/1"] = "regjeringen-proposition-authorship/1"
+
+
+class _Assessment(_Frozen):
+    """The fields and checks every schema shares."""
+
     record_type: Literal["forarbeid_span_assessment"] = "forarbeid_span_assessment"
-    assessment_version: Literal["span-assessment/1"] = "span-assessment/1"
     release_state: Literal["private_ingestion"] = "private_ingestion"
     document_id: _Text
     version_id: _Digest
@@ -129,4 +149,32 @@ class SpanAssessment(_Frozen):
         pages = set(self.source_sha256s)
         if any(item.source_sha256 not in pages | {None} for item in self.entries):
             raise ValueError("an entry names a page outside the version")
+        return self
+
+
+class SpanAssessment(_Assessment):
+    """Schema 1: every entry of one version, assessed; linked to the version and its raw pages."""
+
+    schema_version: Literal[1] = 1
+    assessment_version: Literal["span-assessment/1"] = "span-assessment/1"
+
+    @model_validator(mode="after")
+    def _no_authorship_evidence(self) -> Self:
+        if any(i.evidence is Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP for i in self.entries):
+            raise ValueError("official_document_authorship exists only in span-assessment/2")
+        return self
+
+
+class SpanAssessmentV2(_Assessment):
+    """Schema 2: schema 1 plus ``official_document_authorship`` and its authorship facts."""
+
+    schema_version: Literal[2] = 2
+    assessment_version: Literal["span-assessment/2"] = "span-assessment/2"
+    authorship: DocumentAuthorship | None
+
+    @model_validator(mode="after")
+    def _authorship_evidence_needs_its_facts(self) -> Self:
+        uses = any(i.evidence is Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP for i in self.entries)
+        if uses and self.authorship is None:
+            raise ValueError("official_document_authorship without the document's authorship")
         return self

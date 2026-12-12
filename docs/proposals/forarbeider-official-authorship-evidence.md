@@ -1,7 +1,7 @@
 # Forarbeider: positive evidence of official authorship for government prose (#1257)
 
 **Status:** PROPOSED design. It authorizes no code, signature, policy, publication or production GO.
-**State read:** `main` at `6c8faf92` (2026-12-10). **Revision 2** (2026-12-10) applies the owner's review of `8f5a407d`: §3.1 condition 5 and the walkthrough (§3.1a), §3.4 scope binding, and §3.6 compatibility. **Revision 3** (2026-12-10) applies the owner's review of `8c84050f`: the issuing ministry in condition 5, and the acyclic digest graph (§3.7).
+**State read:** `main` at `6c8faf92` (2026-12-10). **Revision 2** (2026-12-10) applies the owner's review of `8f5a407d`: §3.1 condition 5 and the walkthrough (§3.1a), §3.4 scope binding, and §3.6 compatibility. **Revision 3** (2026-12-10) applies the owner's review of `8c84050f`: the issuing ministry in condition 5, and the acyclic digest graph (§3.7). **A1 review** (2026-12-10): §3.1b records how the implementation, after an independent review, makes the span-level evidence positive. Where §3.1b differs from §3.1, §3.1b holds.
 **Tracking:** [#1257](https://github.com/bartoszkobylinski/lovspor/issues/1257), [#738](https://github.com/bartoszkobylinski/lovspor/issues/738); roadmap M2, M2a and M11 ([FC10 roadmap](forarbeider-fc10-roadmap.md)).
 
 **Owner direction (2026-12-10).** Introduce positive, evidence-bound clearance of official government prose under åndsverkloven § 14 first paragraph. `default_rule` is **never** accepted as evidence. The mechanism must be reusable, bound to the verified source, family, document and version identity, the actual span bytes and an applicable signed legal policy. Silence of the classifiers is not enough on its own. Third-party content, ambiguous provenance, privacy and attachment findings keep precedence. Nothing is hard-coded for a document, and no per-document manual approval is added. There is no parallel authorization framework.
@@ -96,6 +96,55 @@ The result is 20 of 20 rule-8 spans pass; 16 spans are decided earlier, by rules
 - ch5/4: "skriver under".
 
 That is why condition 5 states case-insensitive, in-clause and inverted subject detection, and excludes "skriver under". The privacy state of each span is not changed by this rule. ch5/5 names the King in his constitutional function, which is a privacy matter for D10, not a rights matter.
+
+### 3.1b A1 review: section evidence is positive, attribution is a filter
+
+An independent review of the first A1 implementation found that condition 5 as written in §3.1 is a deny-list. A span in which no verb of saying is detected passes, which is clearance from detector silence. The review showed 19 ordinary sentences that pass while attributing a view to someone else:
+- coordination: "X og departementet mener";
+- a self-word that is not the subject: "… til departementet uttalt", "Som departementet mener X";
+- a qualified self-reference: "den svenske regjeringen";
+- attribution without a verb: "Ifølge X", "Xs syn er";
+- verbs missing from the list;
+- quotation marks other than «».
+
+The implementation therefore replaces condition 5 with two layers.
+
+1. **Positive section evidence.** The span's open heading chain must hold a heading that is structurally the ministry's own: "Hovedinnholdet i proposisjonen", "Bakgrunn", "Gjeldende rett", "Departementets vurdering/forslag", "Økonomiske og administrative konsekvenser", "Merknader til …", "Tilråding", "Innledning", "Ikrafttredelse" and similar. It must hold no reported heading: a consultation heading, a reporting body, or a genitive with a reporting noun, such as "Lovutvalgets forslag" or "Datatilsynets syn". A chain of topical headings only gives no evidence.
+2. **Attribution filter.** A span fails on any of these:
+   - a consultation term;
+   - a quotation of 40 characters or more in any quotation marks;
+   - "ifølge";
+   - a genitive with a reporting noun;
+   - a sentence opening with a reporting body;
+   - a verb of reporting (present, past, perfect, phrasal) whose subject phrase is not exactly the verified ministry or a single self-word at a clause edge.
+
+   Coordination with any other party fails. A self-word after a qualifier or a preposition, or inside a fronted adverbial, is not the subject.
+
+A second independent review closed the remaining gaps, which were all third-party views paraphrased under ministry headings:
+- **Own headings** are an exact list in two classes:
+  - *evaluative* headings pass "own" on to topical sub-headings: Departementets vurdering/forslag, Merknader til …, konsekvenser, Hovedinnholdet, Tilråding;
+  - *expository* headings count only as the nearest heading: Bakgrunn, Gjeldende rett, Innledning.
+- **Passives:** a passive with an agent ("støttes av X") is attribution. A span naming the report or a reporting body together with any verb of reporting fails. An agentless passive ("Det foreslås at …") in the ministry's own section remains its own voice.
+- **Vocabulary:** further verbs and reporting nouns, a genitive reaching over up to three modifiers, and a "Name:" label opening a span.
+
+Measured on the private staging, with counts only:
+- **Prop. 9 L (the FC10 candidate):** all 20 rule-8 spans still pass.
+- **Prop. 31 L:** 70 spans are authored, all inside own sections; none is in a working-group or consultation section.
+- **Prop. 112 L (chapters 1, 9 and 10):** 42 spans authored and 3 fail closed.
+
+Recall is lower than precision by design: a span that only *mentions* another party's view fails closed.
+
+**Third review round, closed in #1275.** The owner accepted the round-3 residuals for the A1 merge only, not for production clearance, and required them closed before FC10 and the final D10 signing. An independent review of the first fix probed close variants of each family; those are closed too. Each form now gives the view to its subject, and only the verified ministry or a single self-word is own authority:
+- **Passives:** an s-passive or a participle of a verb of reporting with any agent but the ministry, "ikke" allowed between ("støttes ikke av politiet", "ble varslet av politiet"). An "av" phrase after any other word is not an agent ("er av betydning", "omfattes av loven").
+- **Backing and objection nouns:** støtte, tilslutning, oppslutning, godkjennelse, aksept, motstand, gehør, kritikk, innvending(er) and anslag from ("fra", "hos", "av") any other party. "anslag" and "innvending" are also reporting nouns after a genitive ("Kommunenes anslag").
+- **Verbs and phrases:** "stiller seg bak/kritisk/skeptisk", "gir sin tilslutning/støtte/godkjennelse/oppslutning/aksept", "er imot/mot/skeptisk", "går mot", "tar avstand", "motsetter seg", "protesterer", "deler synet", "slår fast", "har innvendinger", "møtte motstand", "varsler", "tviler på", "savner", "anslår", "vil/ville heller/helst ha".
+- **Agentless passives keep their neutral reading:** "er anslått til", "er varslet", "er savnet", "vil heller ikke".
+- **Heading:** "Departementets/Regjeringens vurdering(er) og forslag" is evaluative.
+- **A second probe round** closed one more step in each family: definite and plural nouns ("støtten fra", "kritikken fra"), up to two words between the passive and "av" ("støttes også av"), every party in a coordinated agent ("av departementet og politiet"), "er for/ikke mot/motstander av/tilhenger av", "har en innvending", "har møtt motstand" and "stemte mot". Only participles of plain verbs of reporting take an agent: a particle verb's participle ("tatt med av pedagogiske hensyn") does not.
+
+Re-measured on the same staging: not one span changes on Prop. 9 L, Prop. 31 L or Prop. 112 L (20, 70 and 42 authored). None of the closed forms occurs in those texts.
+
+**The limit that remains.** The sentence layer is still a list. A sentence with no listed verb, noun or marker reads as neutral, so a reporting paraphrase outside the lists can still pass inside an own section. The section layer bounds this, since reported and consultation sections never get the evidence. Closing the lists removes the named families; it cannot close every paraphrase. A fresh probe set should be run against the lists before FC10, and the D10 assessment should name this limit.
 
 ### 3.2 Precedence (unchanged order)
 

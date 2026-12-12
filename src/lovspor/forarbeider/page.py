@@ -224,6 +224,17 @@ def _require_same_subheader(header: html.HtmlElement, title: str) -> None:
             raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, "subheader")
 
 
+def stated_ministries(payload: bytes) -> tuple[str | None, str | None]:
+    """The ministry the content-owner link and ``DC.Creator`` each state, as found.
+
+    Raises:
+        ForarbeiderRefusedError: an unreadable page, or one source stating two values.
+    """
+    root = page_document(payload)
+    owner = _one((link.text_content() for link in root.xpath(_OWNERS)), "content-owner")
+    return owner or None, _meta(root, "name", "DC.Creator") or None
+
+
 def _ministry(root: html.HtmlElement) -> str | None:
     owner = _one((link.text_content() for link in root.xpath(_OWNERS)), "content-owner")
     creator = _meta(root, "name", "DC.Creator")
