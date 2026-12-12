@@ -12,8 +12,9 @@ The owner signs it offline with the owner key, in the policy namespace:
 
 **Verify** checks that pair against the engine's pinned trust root, at a
 stated time: canonical bytes, a listed owner key in the policy namespace,
-window, and every question answered or named as open. It prints the verdict
-and never an authorization. Until the owner's key is registered (roadmap M7,
+window, and every question answered or named as open. It prints the verdict,
+the open questions and that revocations are not checked here (the full schema 2
+verifier checks them), and never an authorization. Until the owner's key is registered (roadmap M7,
 M7b), every signature is refused.
 
 Printed: digests, codes, principals and fingerprints. Never the assessment
@@ -25,7 +26,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lovspor.forarbeider.commands import aware_moment
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
@@ -36,9 +37,11 @@ from lovspor.forarbeider.legal_assessment_models import (
     LegalAssessment,
 )
 from lovspor.forarbeider.policy_authorization import SignedRecord
+from lovspor.forarbeider.policy_authorization_models import RecordCheck
 from lovspor.forarbeider.policy_trust import POLICY_NAMESPACE, load_trust_root
 from lovspor.forarbeider.release_commands import (
     ReleaseScope,
+    digest_option,
     forbidden_trees,
     open_release_workspace,
     validated,
@@ -95,6 +98,7 @@ def legal_assessment_verify_impl(scope: ReleaseScope, record: str, at: str) -> s
     Raises:
         ForarbeiderRefusedError: an unreadable record, or a time that is not UTC.
     """
+    digest_option(record, "record")
     directory = open_release_workspace(scope) / FOLDER
     raw = read_file(directory / f"{record}.json", forbidden_trees(), MAX_EVIDENCE_BYTES)
     if raw is None:
@@ -103,9 +107,18 @@ def legal_assessment_verify_impl(scope: ReleaseScope, record: str, at: str) -> s
     check = check_legal_assessment(
         SignedRecord(raw, signature), load_trust_root(), aware_moment(at)
     )
+    return f"legal_assessment {record}: {_summary(raw, check)}"
+
+
+def _summary(raw: bytes, check: RecordCheck) -> str:
+    """Status, reasons, signer and open questions; revocations are the full verifier's."""
     signer = check.signature
     who = f"{signer.principal} {signer.key_fingerprint}" if signer and signer.principal else "none"
+    try:
+        open_questions = ",".join(LegalAssessment.model_validate_json(raw).unresolved) or "none"
+    except ValidationError:
+        open_questions = "unreadable"
     return (
-        f"legal_assessment {record}: {check.status} ({','.join(check.reasons)}); "
-        f"signer {who}; not an authorization"
+        f"{check.status} ({','.join(check.reasons)}); signer {who}; "
+        f"unresolved {open_questions}; revocations not checked here; not an authorization"
     )

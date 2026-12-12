@@ -94,7 +94,7 @@ After each generation:
    - Exactly the options `namespaces`, `valid-after` and `valid-before`.
    - UTC instants written `YYYYMMDDhhmmssZ`.
    - No wildcard principal.
-   - The owner key's window is **at most 12 months** (D6 rotation).
+   - The owner key's window is **at most 12 months** (D6 rotation). This is a review rule: the parser does not enforce it, so check it in the PR.
 3. **You review and merge it.** Before merging, compare every key's fingerprint with your private notes:
 
    ```sh
@@ -104,20 +104,28 @@ After each generation:
 4. **Prove each key against the merged root:**
 
    ```sh
-   printf 'm7 check\n' > /tmp/m7-check
-   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner_policy_ed25519 -n lovspor-forarbeider-policy /tmp/m7-check
+   check_dir=$(mktemp -d)
+   printf 'm7 check\n' > "$check_dir/m7-check"
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner_policy_ed25519 -n lovspor-forarbeider-policy "$check_dir/m7-check"
    ssh-keygen -Y verify -f src/lovspor/forarbeider/trust/policy-signers -I owner \
-     -n lovspor-forarbeider-policy -s /tmp/m7-check.sig < /tmp/m7-check
+     -n lovspor-forarbeider-policy -s "$check_dir/m7-check.sig" < "$check_dir/m7-check"
+   rm -r "$check_dir"
    ```
 
-   Expect `Good "lovspor-forarbeider-policy" signature for owner`. Delete `/tmp/m7-check*` afterwards.
+   Expect `Good "lovspor-forarbeider-policy" signature for owner`.
 
 ## 6. Rotation
 
 - **Planned rotation, at least every 12 months for the owner key** (D6):
   1. Generate the new key as in §2.
   2. Register it in a PR whose window starts before the old key's `valid-before`. The overlap lets records be re-signed without a gap.
-  3. Re-sign the records that must outlive the old window: the standing policy approval and the D10 assessment. Use the new key, with a new `signed_at` inside its window. A re-signed assessment is new bytes with a new digest, so the policy's `legal_assessment_sha256` and the automated-publication approval follow it.
+  3. Re-sign the records that must outlive the old window. Use the new key, with a new `signed_at` inside its window. A re-signed D10 assessment is new bytes with a new digest, and that sets off a chain, in this order:
+   1. the assessment;
+   2. a **new policy version** naming the new digest in `legal_assessment_sha256` (proposal §3.7);
+   3. a new `PolicyApproval` for that policy's new digest;
+   4. a new schema 2 `AutomatedPublicationApproval` naming both the new approval's bytes and the new assessment digest.
+
+   Re-signing only some of them fails closed with `legal_assessment_policy_mismatch`, `policy_digest_mismatch` or `policy_approval_binding_mismatch`.
   4. Let the old key's window lapse. **Do not revoke a key that was retired normally.** Verification checks a signature against the key's window at the record's stated `signed_at`, so records signed during the old window stay verifiable.
 - **Machine keys:** rotate on the same 12-month cadence, or whenever a host is rebuilt.
 
@@ -125,7 +133,7 @@ After each generation:
 
 1. Assume every signature the key could make is hostile.
 2. **STOP** publication with the owner-signed control record. If the owner key itself is compromised, a STOP it signs cannot be trusted: use the runner's STOP file once it exists (roadmap M13). Until then nothing publishes, because there is no production GO.
-3. Engineering adds the key's public line to `trust/revoked-keys` in a PR, and you merge it. A revoked key fails **every** verification, past signatures included.
+3. Engineering adds the key's public line to `trust/revoked-keys` in a PR, and you merge it. A revoked key fails every live verification (authorization, gates), past signatures included. Only the historical check that recovery uses for integrity (`check_historical_signature`, #1040) deliberately ignores revocation.
 4. Generate and register a replacement (§2, §5).
 5. Re-sign every record the revoked key had signed and that is still needed.
 6. File an issue recording what happened. It contains fingerprints only, never key material.

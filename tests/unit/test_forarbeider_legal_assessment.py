@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from lovspor.forarbeider.legal_assessment import (
     ALWAYS_BLOCKING_V2,
     AuthorizationRequestV2,
+    _coverage,
     assessment_digest,
     authorization_gate_v2,
     check_legal_assessment,
@@ -28,7 +29,7 @@ from lovspor.forarbeider.legal_assessment_models import (
     PolicyAuthorizationV2,
 )
 from lovspor.forarbeider.policy_authorization import ALWAYS_BLOCKING, SignedRecord
-from lovspor.forarbeider.policy_evaluation import evaluate_policy_v2
+from lovspor.forarbeider.policy_evaluation import AttachmentDecision, evaluate_policy_v2
 from lovspor.forarbeider.policy_trust import TrustRoot, load_trust_root
 from lovspor.forarbeider.publication_policy import (
     PolicyProvenance,
@@ -477,3 +478,46 @@ def test_a_signed_record_verifies_against_a_root_that_lists_the_owner(
 ) -> None:
     legal = signed(assessment(), keys["owner"])
     assert check_legal_assessment(legal, root, CHECKED_AT).status == "verified"
+
+
+def test_verify_takes_only_a_digest(tmp_path: Path) -> None:
+    """An absolute path is no digest: it never reads a record outside the workspace."""
+    desk = PolicyDesk(tmp_path / "desk")
+    outside = private(tmp_path / "outside" / "evil.json", raw(assessment()))
+    record = str(outside.with_suffix(""))
+    args = ["legal-assessment-verify", "--record", record, "--at", "2026-11-14T12:00:00+00:00"]
+    result = desk.invoke(args)
+    assert result.exit_code != 0
+    assert "release_invalid" in result.output
+
+
+def test_verify_names_open_questions_and_unchecked_revocations(
+    keys: dict[str, Key], tmp_path: Path
+) -> None:
+    desk = PolicyDesk(tmp_path / "desk")
+    answers = [
+        {"question": q, "answer": "unresolved" if q == "privacy" else "answered"}
+        for q in LEGAL_QUESTIONS
+    ]
+    prepared = _prepare(desk, _request_file(tmp_path, answers=answers), b"text")
+    digest = said_digest(prepared.output, "legal_assessment")
+    args = ["legal-assessment-verify", "--record", digest, "--at", "2026-11-14T12:00:00+00:00"]
+    output = desk.invoke(args).output
+    assert "unresolved privacy" in output and "revocations not checked here" in output
+
+
+def test_an_allowed_attachment_is_never_covered() -> None:
+    record = assessment()
+    chosen = policy_v2("a" * 64)
+    decision = evaluate_policy_v2(SOURCE, chosen)
+    attached = AttachmentDecision(
+        url="https://www.regjeringen.no/vedlegg.pdf",
+        kind="pdf",
+        raw_sha256=None,
+        decision="allow",
+        rule="attachment:pdf",
+        reasons=("synthetic",),
+    )
+    with_attachment = decision.model_copy(update={"attachments": (attached,)})
+    found = _coverage(SOURCE, chosen, with_attachment, record)
+    assert "legal_assessment_attachment_not_covered:pdf" in found

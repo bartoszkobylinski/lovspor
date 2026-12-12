@@ -134,7 +134,8 @@ def authorization_gate_v2(
     policy = parse_policy_v2(request.policy)
     decision = evaluate_policy_v2(evidence, policy)
     authorization = verify_authorization_v2(request, root)
-    record = _verified_assessment(request.legal_assessment, authorization)
+    assessment = _verified_assessment(request.legal_assessment, authorization)
+    coverage = _coverage(evidence, policy, decision, assessment)
     return AuthorizationGateV2(
         document_id=decision.document_id,
         version_id=decision.version_id,
@@ -146,7 +147,7 @@ def authorization_gate_v2(
         policy_blockers=decision.document.blockers,
         authorization_status=authorization.status,
         authorization_blockers=authorization.blockers,
-        coverage_blockers=_coverage(evidence, policy, decision, record),
+        coverage_blockers=coverage,
     )
 
 
@@ -309,6 +310,9 @@ def _coverage(
         found.append("legal_assessment_family_not_covered")
     found += _version_reasons(record, decision)
     found += _class_reasons(evidence, record, decision)
+    # The scope names no attachment kind, so an allowed attachment is never covered.
+    kinds = sorted({a.kind for a in decision.attachments if a.decision == "allow"})
+    found += [f"legal_assessment_attachment_not_covered:{kind}" for kind in kinds]
     return tuple(found)
 
 

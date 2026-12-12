@@ -3388,7 +3388,12 @@ It names no policy, decision, approval or release digest. Those point at it, so 
    ```bash
    ... policy legal-assessment-verify --record <sha256> --at <UTC instant>
    ```
-   It prints `verified`, `invalid` or `missing` with reasons, the signer's principal and fingerprint, and `not an authorization`. Until the owner key is registered (M7, M7b), the shipped root lists no key and every signature is `invalid`.
+   It takes only a 64-hex digest and reads only `<ws>/legal_assessments/`. It prints:
+   - `verified`, `invalid` or `missing`, with reasons;
+   - the signer's principal and fingerprint;
+   - the open (`unresolved`) questions;
+   - `revocations not checked here` (the schema 2 verifier checks them);
+   - `not an authorization`. Until the owner key is registered (M7, M7b), the shipped root lists no key and every signature is `invalid`.
 
 Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
 - `legal_assessment_missing`;
@@ -3402,7 +3407,8 @@ Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the
 - `legal_assessment_family_not_covered`;
 - `legal_assessment_out_of_scope`;
 - `legal_assessment_evidence_mismatch`;
-- `legal_assessment_class_not_covered:<class>/<evidence>`.
+- `legal_assessment_class_not_covered:<class>/<evidence>`;
+- `legal_assessment_attachment_not_covered:<kind>`: the scope names no attachment kind, so an allowed attachment is never covered.
 
 D6, D11 and release integration still block: `authorized` and `release_eligible` stay `false`. Schema 1 keeps its constant blocker unchanged.
 
