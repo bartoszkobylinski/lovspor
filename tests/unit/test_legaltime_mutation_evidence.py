@@ -383,8 +383,12 @@ def test_inline_substitution_has_one_document_prefix_and_requires_target_act():
 
 @pytest.mark.parametrize("pairs", [((1, 3), (2, 4)), ((1, 2), (3, 4))])
 def test_renumbering_is_not_insertion_unless_contiguous_and_up_one(pairs):
+    """Not an insertion; since #1301 a renumbering from the replaced ledd that proves none
+    refuses the replacement instead of leaving it to overwrite the ledd it moves."""
     op = _op("replace_ledd", ins.Address(section="§1", ledd=1), ("New.",))
-    assert renumbering._as_insertion(op, ins.Shift(section="§1", unit="ledd", pairs=pairs)) is None
+    read = renumbering._as_insertion(op, ins.Shift(section="§1", unit="ledd", pairs=pairs))
+    assert read is not None and read.kind == "replace_ledd"
+    assert read.refusal == renumbering.REFUSED_RANGE
 
 
 @pytest.mark.parametrize("part", ["del1", None])
