@@ -3,8 +3,8 @@
 Owner decision 2026-12-11 (option A, gate change approved): a tombstone stops
 blocking a release (``prepare:withdrawn_material``) only for a lift that holds:
 
-- one already published in the base tree (:func:`~lovspor.forarbeider.withdrawal_lift.read_lifts`,
-  judged as of its own ``signed_at``); or
+- one already published in the base tree (:func:`~lovspor.forarbeider.withdrawal_lift.read_lifts`
+  at the check time, never with the historical check); or
 - one the owner offers to this preparation, verified at the check time
   (:func:`~lovspor.forarbeider.withdrawal_lift.verify_lift`: the owner's,
   not expired, naming a listed tombstone). The release then carries it,
@@ -59,7 +59,7 @@ def lifts_for(
     if lifting is None:
         return NO_LIFTS
     try:
-        published = read_lifts(base, register, lifting.root)
+        published = read_lifts(base, register, lifting.root, lifting.at)
     except ForarbeiderRefusedError:
         return "base_tree_inconsistent"
     return _with_offered(lifting, base, register, frozenset(published))

@@ -26,23 +26,18 @@ changes what any release may publish.
 """
 
 from collections.abc import Mapping
-from datetime import timedelta
-from functools import partial
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Final, Literal, NamedTuple, Self
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, model_validator
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_authorization_models import Instant
-from lovspor.forarbeider.policy_trust import (
-    POLICY_NAMESPACE,
-    TrustRoot,
-    check_historical_signature,
-)
+from lovspor.forarbeider.policy_trust import POLICY_NAMESPACE, TrustRoot
 from lovspor.forarbeider.publication_models import LIFT_FILE, LIFT_SIGNATURE_FILE, REPOSITORY
-from lovspor.forarbeider.release_signed import RecordSpec, owner_record_checked, verify_owner_record
+from lovspor.forarbeider.release_signed import RecordSpec, verify_owner_record
 from lovspor.forarbeider.version_models import Digest, Frozen, canonical_text
 from lovspor.forarbeider.withdrawal_models import TombstoneRegister
 
@@ -130,17 +125,17 @@ def _refused(detail: str) -> ForarbeiderRefusedError:
 
 
 def _published_reason(
-    root: TrustRoot, offered: SignedRecord, register: TombstoneRegister | None
+    root: TrustRoot, offered: SignedRecord, register: TombstoneRegister | None, at: datetime
 ) -> str | None:
-    """Why a published lift does not hold, as of its own ``signed_at``; ``None`` if it does."""
-    try:
-        lift = TombstoneLift.model_validate_json(offered.record)
-    except ValidationError:
-        return "lift_unreadable"
-    spec = RecordSpec(TombstoneLift, POLICY_NAMESPACE)
-    verify = partial(check_historical_signature, root)
-    check = owner_record_checked(offered, spec, lift.signed_at, verify)
-    if check.status != "verified":
+    """Why a published lift does not hold at ``at``; ``None`` if it does.
+
+    Judged live, as every release gate is: a key revoked or expired since stops
+    the lift (fail-closed), never the historical check recovery alone may use.
+    Only ``valid_until`` is not checked again, since the lift was published.
+    """
+    check = verify_owner_record(root, offered, RecordSpec(TombstoneLift, POLICY_NAMESPACE), at)
+    lift = check.record
+    if check.status != "verified" or not isinstance(lift, TombstoneLift):
         return "lift_signature"
     if lift.repository != REPOSITORY:
         return "lift_foreign"
@@ -148,13 +143,13 @@ def _published_reason(
 
 
 def read_lifts(
-    base: Mapping[str, bytes], register: TombstoneRegister | None, root: TrustRoot
+    base: Mapping[str, bytes], register: TombstoneRegister | None, root: TrustRoot, at: datetime
 ) -> dict[str, str]:
     """Every tombstone a published lift in ``base`` lifts, mapped to that lift's digest.
 
-    A lift in the tree was already published, so its owner signature is judged as
-    of its own ``signed_at`` (a key revoked since does not unpublish it) and its
-    ``valid_until`` is not checked again; everything else is, as for :func:`verify_lift`.
+    Each lift is judged at ``at`` as :func:`verify_lift` judges an offered one, except
+    that its ``valid_until`` is not checked again, since it was already published. A
+    key revoked or expired since makes the lift fail, and with it the base: fail-closed.
 
     Raises:
         ForarbeiderRefusedError: ``withdrawal_refused: lift_invalid:<path>:<reason>`` for a
@@ -165,7 +160,7 @@ def read_lifts(
     lifted: dict[str, str] = {}
     for path in sorted(p for p in base if LIFT_FILE.fullmatch(p)):
         sha = path.removeprefix("withdrawals/lifts/").removesuffix(".json")
-        reason = _lift_reason(base, sha, register, root)
+        reason = _lift_reason(base, sha, register, (root, at))
         if reason is not None:
             raise _refused(f"lift_invalid:{path}:{reason}")
         tombstone = TombstoneLift.model_validate_json(base[path]).tombstone_id
@@ -177,7 +172,10 @@ def read_lifts(
 
 
 def _lift_reason(
-    base: Mapping[str, bytes], sha: str, register: TombstoneRegister | None, root: TrustRoot
+    base: Mapping[str, bytes],
+    sha: str,
+    register: TombstoneRegister | None,
+    trust: tuple[TrustRoot, datetime],
 ) -> str | None:
     raw = base[lift_path(sha)]
     signature = base.get(lift_signature_path(sha))
@@ -185,7 +183,7 @@ def _lift_reason(
         return "lift_digest_mismatch"
     if not signature:
         return "lift_signature_missing"
-    reason = _published_reason(root, SignedRecord(raw, signature), register)
+    reason = _published_reason(trust[0], SignedRecord(raw, signature), register, trust[1])
     if reason is None and canonical_text(TombstoneLift.model_validate_json(raw)).encode() != raw:
         return "lift_not_canonical"
     return reason
