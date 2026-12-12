@@ -35,11 +35,10 @@ def _parts(replace: str, renumber: str, payload: tuple[str, ...]) -> str:
     return _part("I", _instruction(replace), *[_text(t) for t in payload], _instruction(renumber))
 
 
-def _refused_and_untouched(replace: str, renumber: str, payload: tuple[str, ...]) -> None:
-    parts = _parts(replace, renumber, payload)
-    op = _ops(parts)[0]
+def _refused_and_untouched(*parts: str) -> None:
+    op = _ops(*parts)[0]
     assert op.kind == "replace_ledd" and op.refusal == REFUSED_LEDD
-    state = _state(parts)
+    state = _state(*parts)
     assert [ledd.text for ledd in _section_one(state).ledd] == [OLD_FIRST, OLD_SECOND]
     assert f"{op.id}: {REFUSED_LEDD}" in _section_one(state).problems
     assert op.id not in state.applied
@@ -63,22 +62,27 @@ def _refused_and_untouched(replace: str, renumber: str, payload: tuple[str, ...]
         # the renumbering names the section explicitly
         ("§ 1 første og annet ledd skal lyde:", "§ 1 nåværende første ledd blir annet ledd.",
          ("Ny en.", "Ny to.")),
+        # no address: two ledd that are not a range leave the ledd unresolved
+        ("§ 1 første og tredje ledd skal lyde:", "Nåværende første ledd blir annet ledd.",
+         ("Ny en.", "Ny to.")),
     ],
-    ids=["probe-range-by-one", "range-by-k", "section-4-2-shape", "payload-mismatch", "named"],
+    ids=[
+        "probe-range-by-one", "range-by-k", "section-4-2-shape", "payload-mismatch", "named",
+        "no-address",
+    ],
 )  # fmt: skip
 def test_a_replaced_ledd_range_moved_by_a_renumbering_is_refused_untouched(
     replace: str, renumber: str, payload: tuple[str, ...]
 ) -> None:
-    _refused_and_untouched(replace, renumber, payload)
+    _refused_and_untouched(_parts(replace, renumber, payload))
 
 
 def test_a_range_renumbering_in_another_part_is_not_an_insertion() -> None:
-    parts = (
+    _refused_and_untouched(
         _part("I", _instruction("§ 1 første og annet ledd skal lyde:"), _text("Ny en."),
               _text("Ny to.")),
         _part("II", _instruction("Nåværende første ledd blir annet ledd.")),
     )  # fmt: skip
-    assert _ops(*parts)[0].kind == "replace_ledd"
 
 
 def test_a_range_in_a_section_the_state_lacks_is_refused_and_files_at_act_level() -> None:
