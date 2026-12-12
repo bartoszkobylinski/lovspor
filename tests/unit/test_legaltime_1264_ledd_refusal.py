@@ -59,10 +59,12 @@ def _replacement(
         ("§ 1 annet ledd skal lyde:", "Nåværende første ledd blir annet ledd.", ("Ny to.",)),
         # a later ledd moved onto the replaced one
         ("§ 1 annet ledd skal lyde:", "Nåværende tredje ledd blir annet ledd.", ("Ny to.",)),
+        # a move wholly before the replacement can shift its position
+        ("§ 1 tredje ledd skal lyde:", "Nåværende første ledd blir annet ledd.", ("Ny tre.",)),
     ],
     ids=[
         "range-last-moved", "range-two-moved", "moved-by-two", "single-by-two", "earlier-onto",
-        "later-onto",
+        "later-onto", "earlier-move",
     ],
 )  # fmt: skip
 def test_a_renumbering_that_moves_a_replaced_ledd_refuses_the_replacement(
