@@ -353,3 +353,20 @@ def test_a_remote_tampered_after_the_attempt_is_recorded_is_never_pushed(
     assert git(rig_b.bare, "rev-parse", "main") == rig_b.base
     again = execute(rig_b.request(), simulation_b(rig_b, rig_b.remote))
     assert again.status == "recovery_required"
+
+
+def test_a_disposable_remote_never_starts_background_maintenance(tmp_path: Path) -> None:
+    """A push into the sandbox must not leave a detached ``git maintenance`` behind (#1155).
+
+    Such a process writes ``objects/`` (``maintenance.lock``, packs) after the
+    push returned, so a check that the audit wrote nothing saw a change it never
+    made (``test_the_audit_writes_nothing[B]`` on CI).
+    """
+    rig = make_rig(tmp_path / "rig", "B")
+
+    settings = {
+        key: git(rig.bare, "config", "--get", key).strip()
+        for key in ("receive.autogc", "gc.auto", "maintenance.auto")
+    }
+
+    assert settings == {"receive.autogc": "false", "gc.auto": "0", "maintenance.auto": "false"}
