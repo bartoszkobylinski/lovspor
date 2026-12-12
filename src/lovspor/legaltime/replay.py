@@ -236,6 +236,8 @@ class _Working:
         end = op.address.ledd_end or start
         if len(op.ledd) != end - start + 1:
             return f"{len(op.ledd)} ledd supplied for {end - start + 1} addressed"
+        if op.renumbered is not None and op.renumbered[1] != len(target.ledd):  # #1301
+            return unnamed(op.renumbered, len(target.ledd), "ledd")
         target.ledd[start - 1 : start - 1] = list(op.ledd)
         return None
 

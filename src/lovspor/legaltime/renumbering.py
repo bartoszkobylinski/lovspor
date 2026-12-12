@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from lovspor.legaltime.instructions import Address, Operation, Shift
 
 REFUSED = "a later renumbering moves the replaced punktum: not provably an insertion"  # #1098
+REFUSED_RANGE = (  # #1301
+    "a later renumbering moves the replaced ledd range otherwise: not provably an insertion"
+)
 REFUSED_UNREAD = (  # #1279
     "a renumbering the replay cannot read follows: the replaced punktum may move"
 )
@@ -147,20 +150,24 @@ def _up_one_from(shift: Shift, first: int) -> bool:
 
 
 def _as_insertion(previous: Operation, shift: Shift) -> Operation | None:
-    """``§ N X ledd skal lyde`` + ``Nåværende X [til Y] ledd blir X+1 [til Y+1] ledd`` inserts.
+    """``§ N X [til E] ledd skal lyde`` + ``Nåværende X … ledd blir X+k …`` inserts k ledd.
 
-    Every renumbered ledd moves up by one from the ledd the previous sentence addressed, so
-    that sentence states a new ledd, not a replacement of the one it numbers.
+    k = E - X + 1, the ledd the sentence writes. Every renumbered ledd runs on from X and
+    moves by k, so the sentence states k new ledd. A renumbering from X that moves otherwise
+    proves no insertion and refuses the replacement (#1301); any other leaves it as read.
     """
-    same_section = shift.section is None or shift.section == previous.address.section
-    first = shift.pairs[0][0]
-    fits = previous.kind == "replace_ledd" and previous.address.ledd == first
-    shifted = all(new == old + 1 for old, new in shift.pairs) and all(
-        shift.pairs[k][0] == first + k for k in range(len(shift.pairs))
-    )
-    if fits and same_section and shift.unit == "ledd" and shifted:
-        return previous.model_copy(update={"kind": "insert_ledd"})
-    return None
+    address, start = previous.address, previous.address.ledd
+    same_section = shift.section in (None, address.section)
+    if previous.kind != "replace_ledd" or shift.unit != "ledd" or not same_section:
+        return None
+    if start is None or shift.pairs[0][0] != start:
+        return None
+    count = (address.ledd_end or start) - start + 1
+    runs_on = all(old == start + k for k, (old, _) in enumerate(shift.pairs))
+    if runs_on and all(new == old + count for old, new in shift.pairs):
+        span = (start, shift.pairs[-1][0])  # the replay checks it against the provision
+        return previous.model_copy(update={"kind": "insert_ledd", "renumbered": span})
+    return previous.model_copy(update={"refusal": REFUSED_RANGE})
 
 
 def _implied(previous: Operation, unit: str) -> tuple[int, int] | None:
@@ -196,9 +203,10 @@ def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
     return current.model_copy(update={"address": address, "absorbed_by": previous.id})
 
 
-def unnamed(span: tuple[int, int], count: int) -> str:
-    """#1098: an insertion read from a renumbering moves every later punktum, and the
+def unnamed(span: tuple[int, int], count: int, unit: str = "punktum") -> str:
+    """#1098, #1301: an insertion read from a renumbering moves every later unit, and the
     renumbering must name each of them; otherwise the source does not prove it."""
     first, last = span
-    named = f"the renumbering names punktum {first} to {last}, the ledd has {count}"
+    holder = "ledd" if unit == "punktum" else "provision"
+    named = f"the renumbering names {unit} {first} to {last}, the {holder} has {count}"
     return f"{named}: not provably an insertion"
