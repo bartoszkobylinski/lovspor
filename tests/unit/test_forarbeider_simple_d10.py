@@ -260,6 +260,49 @@ def test_the_same_input_twice_writes_identical_bytes_once(
     assert (corpus / path).read_bytes() == (other / path).read_bytes()
 
 
+def test_unchanged_publication_does_not_replace_the_existing_file(
+    keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
+) -> None:
+    record = signed(assessment(), keys["owner"])
+    chosen = offer(record, owner_root)
+    _, corpus = publish(tmp_path, record, chosen)
+    target = corpus / document_path(DOCUMENT)
+    target.chmod(0o600)
+    before = target.stat()
+
+    report, _ = publish(tmp_path, record, chosen)
+
+    after = target.stat()
+    assert report.splitlines()[0].startswith("unchanged ")
+    assert after.st_ino == before.st_ino
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert after.st_mode & 0o777 == 0o600
+
+
+def test_modified_staged_source_is_refused_without_writing(
+    keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
+) -> None:
+    record = signed(assessment(), keys["owner"])
+    given = write_staged(tmp_path / "staged", bound(record))
+    source = next((given / "pages").iterdir())
+    source.write_bytes(source.read_bytes() + b" tampered")
+    corpus = lovverk(tmp_path / "lovverk")
+
+    with refused_with(RefusalReason.INPUT_UNREADABLE):
+        publish_impl(given, corpus, offer(record, owner_root))
+    assert not (corpus / "forarbeider").exists()
+
+
+def test_staging_rejects_more_than_512_source_files(tmp_path: Path) -> None:
+    given = write_staged(tmp_path / "staged", staged(SOURCE))
+    pages_dir = given / "pages"
+    for index in range(513 - len(list(pages_dir.iterdir()))):
+        _private(pages_dir / f"extra-{index}", b"extra")
+
+    with refused_with(RefusalReason.INPUT_TOO_LARGE):
+        read_staged(given)
+
+
 def test_a_directory_that_is_not_a_lovverk_checkout_is_refused(
     keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
 ) -> None:
