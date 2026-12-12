@@ -37,6 +37,10 @@ from pydantic import ValidationError
 from lovspor.forarbeider.corpus_models import _loaded
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.legal_assessment_models import (
+    AutomatedPublicationApprovalV2,
+    LegalAssessment,
+)
 from lovspor.forarbeider.policy_authorization_models import (
     ApprovalRevocation,
     ApprovalScope,
@@ -58,7 +62,12 @@ from lovspor.forarbeider.policy_trust import (
     TrustRoot,
     check_signature,
 )
-from lovspor.forarbeider.publication_policy import PublicationPolicy, parse_policy, policy_digest
+from lovspor.forarbeider.publication_policy import (
+    PublicationPolicy,
+    PublicationPolicyV2,
+    parse_policy,
+    policy_digest,
+)
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_models import canonical_text
 
@@ -92,11 +101,18 @@ class AuthorizationRequest:
 
 class _Context(NamedTuple):
     root: TrustRoot
-    policy: PublicationPolicy
+    policy: PublicationPolicy | PublicationPolicyV2
     at: datetime
 
 
-_Signed = PolicyApproval | AutomatedPublicationApproval | ApprovalRevocation
+# The schema 2 kinds (#1257 A3) are verified by the same signature path.
+_Signed = (
+    PolicyApproval
+    | AutomatedPublicationApproval
+    | ApprovalRevocation
+    | LegalAssessment
+    | AutomatedPublicationApprovalV2
+)
 
 
 class _Checked(NamedTuple):
@@ -194,6 +210,13 @@ def _signed(
     ctx: _Context, kind: RecordKind, offered: SignedRecord | None, model: type[_Signed]
 ) -> _Checked:
     """Parse and verify one record's signature; scope is checked by the caller."""
+    return _signed_by(ctx.root, kind, offered, model)
+
+
+def _signed_by(
+    root: TrustRoot, kind: RecordKind, offered: SignedRecord | None, model: type[_Signed]
+) -> _Checked:
+    """:func:`_signed` against ``root`` alone, for a record that names no policy."""
     if offered is None:
         return _Checked(_check(kind, "missing", ("record_missing",)), None)
     record, refusal = _parsed(model, offered.record)
@@ -202,7 +225,7 @@ def _signed(
     if offered.signature is None:
         return _Checked(_check(kind, "missing", ("signature_missing",), _Found(_id(record))), None)
     signed = SignedBytes(offered.record, offered.signature)
-    found = check_signature(ctx.root, signed, POLICY_NAMESPACE, record.signed_at)
+    found = check_signature(root, signed, POLICY_NAMESPACE, record.signed_at)
     proof = _Found(_id(record), _evidence(signed, found))
     if not found.verified:
         return _Checked(_check(kind, "invalid", (found.reason,), proof), None)
@@ -220,7 +243,11 @@ def _parsed(model: type[_Signed], raw: bytes) -> tuple[_Signed | None, str]:
 
 
 def _id(record: _Signed) -> str:
-    return record.revocation_id if isinstance(record, ApprovalRevocation) else record.approval_id
+    if isinstance(record, ApprovalRevocation):
+        return record.revocation_id
+    if isinstance(record, LegalAssessment):
+        return record.assessment_id
+    return record.approval_id
 
 
 def _check(
@@ -285,7 +312,9 @@ def _automated(
 
 
 def _approval_reasons(
-    ctx: _Context, record: PolicyApproval | AutomatedPublicationApproval, revoked: frozenset[str]
+    ctx: _Context,
+    record: PolicyApproval | AutomatedPublicationApproval | AutomatedPublicationApprovalV2,
+    revoked: frozenset[str],
 ) -> list[str]:
     reasons = _scope_reasons(record.scope, ctx.policy)
     if record.signed_at > ctx.at:
@@ -299,7 +328,9 @@ def _approval_reasons(
     return reasons
 
 
-def _scope_reasons(scope: ApprovalScope, policy: PublicationPolicy) -> list[str]:
+def _scope_reasons(
+    scope: ApprovalScope, policy: PublicationPolicy | PublicationPolicyV2
+) -> list[str]:
     reasons = []
     if scope.policy_id != policy.policy_id:
         reasons.append("policy_id_mismatch")
@@ -316,7 +347,9 @@ def _scope_reasons(scope: ApprovalScope, policy: PublicationPolicy) -> list[str]
 
 
 def _binding_reasons(
-    record: AutomatedPublicationApproval, bound: SignedRecord | None, check: RecordCheck
+    record: AutomatedPublicationApproval | AutomatedPublicationApprovalV2,
+    bound: SignedRecord | None,
+    check: RecordCheck,
 ) -> list[str]:
     if bound is None:
         return ["bound_policy_approval_missing"]

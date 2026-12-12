@@ -54,6 +54,7 @@ Folder = Literal[
     "release_withdrawal_intents",
     "release_withdrawals",
     "publications",
+    "legal_assessments",
 ]
 
 

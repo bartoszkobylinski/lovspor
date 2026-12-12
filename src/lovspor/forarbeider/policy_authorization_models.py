@@ -44,7 +44,9 @@ _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Id = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")]
 _Text = Annotated[str, Field(pattern=r"\S", max_length=500)]
 CheckStatus = Literal["missing", "invalid", "verified"]
-RecordKind = Literal["policy_approval", "automated_publication_approval", "revocation"]
+RecordKind = Literal[
+    "policy_approval", "automated_publication_approval", "revocation", "legal_assessment"
+]
 AuthorizationStatus = Literal["missing_evidence", "invalid", "signatures_verified"]
 
 
