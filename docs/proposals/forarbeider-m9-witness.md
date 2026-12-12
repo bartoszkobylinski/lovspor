@@ -1,5 +1,7 @@
 # Forarbeider M9: production witness and independent pin (design)
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](../decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 **Status:** design, accepted in principle by the owner on 2026-12-09 (M9-0). Nothing here is implemented; M9-1 to M9-7 implement it (§10). Revision 2 resolved an independent review (CHANGES REQUIRED: 2 × P1, 5 × P2, 5 × P3; §13) under the owner decisions in §0. Simulation only: production stays denied, and nothing here grants a GO.
 **Owner runbook:** [`../forarbeider-m9-witness-provisioning.md`](../forarbeider-m9-witness-provisioning.md). **Tracking:** [#738](https://github.com/bartoszkobylinski/lovspor/issues/738), roadmap [M9](forarbeider-fc10-roadmap.md).
 **State read:** lovspor `main` at `ed1b79cb` (after #1224, M6 slice 1; M14 complete at `fcbc52cf`, #1226). ADR-0025 Accepted 2026-12-08 (lovspor-notebook `origin/main`, `docs/adr/ADR-0025-forarbeider-full-corpus-policy-driven-publication.md:71`). Owner decisions 5, 6 (`docs/proposals/forarbeider-owner-decisions.md:337-338`). Roadmap M9 row and acceptance (`docs/proposals/forarbeider-fc10-roadmap.md:41`, `:74-77`). Ledger v2 §5–§6 (`docs/proposals/forarbeider-ledger-v2.md:125-139`).

@@ -1157,6 +1157,27 @@ follows is unattributed. Fully numbered canonical citations bind as before. Of t
 unattributed (none was ever a coverage-act event). Unattributed 175 → 326 (96 → 147 distinct),
 act-level 570 → 720; events, applied operations and every verdict are unchanged; proven stays 0.
 
+## 22. Forarbeider: the simple publication path (decided 2026-12-12, #1311)
+
+**Status:** decided by the owner on 2026-12-12 ([#1311](https://github.com/bartoszkobylinski/lovspor/issues/1311)). Supersedes, for the publication path only, the integrity ceremony that ADR-0025 (lovspor-notebook) and the owner decisions of 2026-12-07 ([forarbeider owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding)) required before any forarbeid could be published. ADR-0025's content decisions stay. The ADR register lives in lovspor-notebook; this entry is the record in this repository until the owner files the notebook ADR.
+
+**Context.** The FC10 plan made the first publication depend on a ceremony: owner-signed policies and trust root (D6), automatic publication under signed limits (D11), the budget ledger, witness and pins (AR5, AR7, M9, M14), path A/B execution, the bot's attestation and the independent auditor (AR6), GitHub App and runner identity (AR7c), and a 1/day limit. None of it changes what is published; it guards how. A year of work produced no published file.
+
+**Decision.**
+
+1. Forarbeider are published into a `forarbeider/` folder of the lovverk corpus repository, next to `lokale-forskrifter/`, on the same pattern as local regulations (ADR-0016): published on the basis of åndsverkloven § 14, never under NLOD; the engine writes the files and **the operator commits** them; the engine never commits or pushes.
+2. The content depth stays, and every publication must pass it: the D10 legal assessment, signed by the owner and bound by digest to the FC7 v2 decision and, by scope, to the exact document version; per-span rights and authorship decisions (FC5 A1, FC7 v2 / A2); privacy minimisation (only spans are rendered, and every one with silent privacy detectors); provenance (source page digests, manifest, decision and D10 digests in the front matter); source completeness (FC6 source axis `source_complete`).
+3. Paused, kept in code and tests, not deleted: D6 multi-key policy signing and the policy trust root; D11 automatic publication; the AR1–AR3 release contracts, inventory, plan, quarantine and limits; the AR4 publication proposal, preparation and path A/B execution; AR5 anchors and the budget ledger (incl. M14 ledger v2); AR6 manifest signatures, attestation and the auditor; AR7 pins, GitHub protection checks, GitHub App and runner identity; the M9 witness; FC9 withdrawal v2 authorization and execution; the 1/day limit.
+4. **Re-enable trigger:** a new written owner decision. Nothing re-enables the ceremony automatically, and files published on this path are not retro-attested by it.
+
+**Consequences.**
+
+- `lovspor ops forarbeider-publish` (`src/lovspor/forarbeider/simple_publish*.py`) takes one staged document directory, the D10 record digest and a lovverk checkout; it rebuilds the manifest and the FC7 v2 decision from the raw evidence, refuses anything incomplete, out of the D10 scope, bound to another assessment, with a privacy hit or not allowed by FC7 v2, and writes `forarbeider/documents/<document_id>.md`. The D10 record verifier is a seam; until the A3 legal-assessment record lands (#1257) every record is refused.
+- lovverk `main` is sealed (`LOVVERK_SEAL_REQUIRED`), so the operator's commit reaches it through a pinned owner change ([owner-changes.md](owner-changes.md)); pins accept only `lokale-forskrifter/` until [#1312](https://github.com/bartoszkobylinski/lovspor/issues/1312) is decided.
+- The sync never writes, stages or deletes `forarbeider/` (`tests/integration/test_sync_keeps_forarbeider.py`).
+- Integrity rests on Git history and the owner's account, as for `lokale-forskrifter/`; no witness or auditor detects a rewritten file.
+- Open owner items: the wording of the label for preparatory works to a repealed act; the owner's D10 signing key line; #1312.
+
 ## How to use this document
 
 - **Before starting a session**: read this + `CLAUDE.md`. Those two together are the full context.

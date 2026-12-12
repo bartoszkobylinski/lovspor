@@ -1,5 +1,7 @@
 # Forarbeider AR7: owner provisioning of the GitHub reader and the runner identity
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 This is the owner's checklist for the trust that AR7c-3 to AR7c-7 need before
 `ar7_repository_settings` can ever pass outside a test. It covers:
 

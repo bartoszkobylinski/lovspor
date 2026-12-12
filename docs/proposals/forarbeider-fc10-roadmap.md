@@ -1,5 +1,7 @@
 # Forarbeider: roadmap to FC10 (first automatic production publication)
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](../decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 **Status:** PROPOSED plan. It is derived from the owner decisions of 2026-12-07 ([owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding), ADR-0025). It authorizes no code, credential, repository, ruleset or production GO.
 **State read:** `main` at `5e5692e9` (2026-12-07).
 **Tracking:** [#738](https://github.com/bartoszkobylinski/lovspor/issues/738).
