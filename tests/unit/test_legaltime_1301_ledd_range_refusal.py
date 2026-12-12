@@ -59,6 +59,9 @@ def _refused_and_untouched(*parts: str) -> None:
         # a payload that does not match the range
         ("§ 1 første og annet ledd skal lyde:", "Nåværende første ledd blir annet ledd.",
          ("Bare en.",)),
+        # moving the other member of the range also refuses the replacement
+        ("§ 1 første og annet ledd skal lyde:", "Nåværende annet ledd blir tredje ledd.",
+         ("Ny en.", "Ny to.")),
         # the renumbering names the section explicitly
         ("§ 1 første og annet ledd skal lyde:", "§ 1 nåværende første ledd blir annet ledd.",
          ("Ny en.", "Ny to.")),
@@ -67,8 +70,8 @@ def _refused_and_untouched(*parts: str) -> None:
          ("Ny en.", "Ny to.")),
     ],
     ids=[
-        "probe-range-by-one", "range-by-k", "section-4-2-shape", "payload-mismatch", "named",
-        "no-address",
+        "probe-range-by-one", "range-by-k", "section-4-2-shape", "payload-mismatch",
+        "second-member", "named", "no-address",
     ],
 )  # fmt: skip
 def test_a_replaced_ledd_range_moved_by_a_renumbering_is_refused_untouched(
@@ -136,3 +139,6 @@ def test_a_span_of_one_ledd_is_a_single_ledd() -> None:
     op = _ops(parts)[0]
     assert (op.address.ledd, op.address.ledd_end) == (1, 1)
     assert op.kind == "insert_ledd" and op.refusal is None
+    state = _state(parts)
+    assert [ledd.text for ledd in _section_one(state).ledd] == ["Ny.", OLD_FIRST, OLD_SECOND]
+    assert op.id in state.applied
