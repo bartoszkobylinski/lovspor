@@ -2432,8 +2432,11 @@ Remaining gaps, classified:
       - The path A payload and the path B commit publish every file of the transaction, so a carried lift and its signature are sent with the release. Integrity and recovery compare the commit with the same file list.
       - `derive_facts`, which both the release attestation and the auditor use, admits exactly the lift files a release lists in its bot-signed manifest. `release_touches_withdrawals` still refuses the register and anything else under `withdrawals/`.
       - Each carried lift must be added with its signature and be the owner's at the check time, judged live (`lift_invalid:<path>:<reason>`, `lift_not_published:<path>`). A key revoked since makes the release invalid: fail-closed.
-    - **Slice 3c-2b, still open (iv):** the auditor does not yet check that a carried lift names a tombstone of the register in its window. The release gate does check it, at preparation.
-  - **Still open in slice 3:** slice 3c-2b above.
+    - **Slice 3c-2b-iv (audit):** each carried lift must name a tombstone of the register at its release's parent. That register is the one written by the nearest older withdrawal in the window, since releases never change it.
+      - A lift naming none is an anomaly (`lift_names_no_tombstone:<commit>`).
+      - With no older withdrawal in the window, the register lies before the boundary. That is a gap (`lift_register_outside_window:<commit>`), never a verified fact.
+      - The report schema is unchanged (`publication-history-audit/2`): only new anomaly and gap strings are added.
+  - **Slice 3 is complete** except 3c-1, which the owner deferred.
 
 **M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
 
