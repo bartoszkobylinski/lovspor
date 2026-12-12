@@ -41,12 +41,14 @@ from lovspor.forarbeider.control_plane_chains import (
     quarantine_chain,
     workspace_chain,
 )
-from lovspor.forarbeider.control_plane_witness import AnchorKey, OfflineAnchorWitness
+from lovspor.forarbeider.control_plane_witness import AnchorKey, AnchorWitness, OfflineAnchorWitness
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
+    CHECKPOINT_NAMESPACE,
     CONTROL_NAMESPACE,
+    LOG_NAMESPACE,
     POLICY_NAMESPACE,
 )
 from lovspor.forarbeider.publication_execute import Simulation, attempt_id_of, execute
@@ -89,18 +91,25 @@ class World:
         self.bot = new_key(keys, "bot")
         self.owner = new_key(keys, "owner")
         self.lines = [
-            signer_line(WITNESS, self.witness_key, ANCHOR_NAMESPACE),
+            signer_line(WITNESS, self.witness_key, f"{ANCHOR_NAMESPACE},{CHECKPOINT_NAMESPACE}"),
             signer_line("test-bot", self.bot, BOT_NAMESPACES),
-            signer_line("test-owner", self.owner, f"{POLICY_NAMESPACE},{CONTROL_NAMESPACE}"),
+            signer_line(
+                "test-owner", self.owner, f"{POLICY_NAMESPACE},{CONTROL_NAMESPACE},{LOG_NAMESPACE}"
+            ),
         ]
         self.root = trust_root(tmp / "root", self.lines)
         self.store = tmp / "witness"
         self.store.mkdir(mode=0o700)
         self.workspace = tmp / "workspace"
         self.workspace.mkdir(mode=0o700)
-        self.witness = OfflineAnchorWitness(self.store, KeySigner(WITNESS, self.witness_key))
+        self.witness = self.witness_at(self.store)
+        self.anchors = self.store
         self.scope = establish(self.workspace, REPOSITORY, self.authority(), CHECKED_AT).scope
         self.genesis = frozenset(self.store.rglob("*.json"))
+
+    def witness_at(self, store: Path) -> AnchorWitness:
+        """This world's kind of witness, over the stores at ``store``."""
+        return OfflineAnchorWitness(store, KeySigner(WITNESS, self.witness_key))
 
     def authority(self, **changes: Any) -> AnchorAuthority:
         fields: dict[str, Any] = {
@@ -122,10 +131,10 @@ class World:
     def anchor_files(self) -> list[Path]:
         """The anchors of the families under test: what ``establish`` anchored (the identity
         and its scope's empty families, AR5d-1/AR5d-2) and the writer's anchors are apart."""
-        apart = (self.store / "workspace_identity", self.store / "workspace_writer")
+        apart = (self.anchors / "workspace_identity", self.anchors / "workspace_writer")
         return sorted(
             p
-            for p in self.store.rglob("*.json")
+            for p in self.anchors.rglob("*.json")
             if p.is_file()
             and p not in self.genesis
             and not any(folder in p.parents for folder in apart)
