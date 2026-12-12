@@ -36,6 +36,7 @@ from lovspor.legaltime.items import (
     edit_item_punktum,
 )
 from lovspor.legaltime.nested_target import nested_target
+from lovspor.legaltime.renumbering import unnamed
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -294,6 +295,8 @@ class _Working:
         if isinstance(supplied, str):  # the target exists; its text stays as it is
             return supplied
         target, index, sentences = found
+        if op.renumbered is not None and op.renumbered[1] != len(sentences):
+            return unnamed(op.renumbered, len(sentences))
         start, end = _sentence_slice(op.address, len(sentences) + 1)  # may follow the last
         if not 1 <= start <= len(sentences) + 1 or len(supplied) != end - start + 1:
             return f"punktum {start} insertion: {len(sentences)} existing, {len(supplied)} supplied"
@@ -536,7 +539,7 @@ def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "
 def _apply(working: _Working, event: Event, act_problems: list[str]) -> str | None:
     op = event.operation
     handler: Callable[[Operation], str | None] = getattr(working, f"apply_{op.kind}")
-    problem = handler(op)
+    problem = op.refusal or handler(op)
     targets = _targets(op, working)
     if problem is None:
         working.done.add(op.id)
