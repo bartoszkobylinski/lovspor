@@ -275,3 +275,30 @@ def test_executable_forarbeider_file_is_refused(corpus: Path) -> None:
     tip = _commit(corpus, "add executable")
     git(corpus, "checkout", "-q", "main")
     assert _refusal(corpus, _pin(tip)) == "out-of-scope"
+
+
+def test_forarbeider_symlink_is_refused_even_if_removed_in_a_later_commit(corpus: Path) -> None:
+    git(corpus, "checkout", "-q", "-b", "owner")
+    link = corpus / FORARBEID
+    link.parent.mkdir(parents=True)
+    link.symlink_to("target.md")
+    _commit(corpus, "add symlink")
+    link.unlink()
+    _write(corpus, {FORARBEID: "regular file\n"})
+    tip = _commit(corpus, "replace with regular file")
+    git(corpus, "checkout", "-q", "main")
+    assert _refusal(corpus, _pin(tip)) == "out-of-scope"
+
+
+def test_forarbeider_overlap_on_main_is_refused(corpus: Path) -> None:
+    _commit_on_main(corpus, {FORARBEID: "original\n"})
+    tip = _branch(corpus, {FORARBEID: "owner\n"})
+    _commit_on_main(corpus, {FORARBEID: "main\n"})
+    assert _refusal(corpus, _pin(tip)) == "overlap"
+
+
+def test_forarbeider_changed_after_merge_is_reported(corpus: Path) -> None:
+    tip = _branch(corpus, {FORARBEID: "owner\n"})
+    applied = _apply(corpus, _pin(tip))
+    _commit_on_main(corpus, {FORARBEID: "rewritten\n"})
+    assert changed_since_pin(corpus, [applied]) == [f"lovverk#42: {FORARBEID}"]
