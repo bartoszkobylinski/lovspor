@@ -13,11 +13,13 @@ from pathlib import Path
 import pytest
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
+from lovspor.forarbeider.policy_trust import POLICY_NAMESPACE
 from lovspor.forarbeider.publication_models import role_of
 from lovspor.forarbeider.publication_stage import base_files
 from lovspor.forarbeider.withdrawal_lift import lift_path, lift_signature_path, read_lifts
-from tests.unit.forarbeider_authorization_support import Key
+from tests.unit.forarbeider_authorization_support import Key, signer_line, trust_root
 from tests.unit.forarbeider_authorization_support import sign as ssh_sign
+from tests.unit.forarbeider_release_control_support import CHECKED_AT
 from tests.unit.test_forarbeider_fc9_tombstone_lift import Lifted
 from tests.unit.test_forarbeider_fc9_withdrawal_v2 import SIGNED, Desk
 from tests.unit.test_forarbeider_publication_prepare import Bench
@@ -60,8 +62,21 @@ def test_a_published_lift_is_read_from_the_base_tree(lifted: Lifted) -> None:
     base = _published(lifted, files)
 
     assert {path: base[path] for path in files} == files
-    found = read_lifts(base, lifted.register, lifted.desk.root)
+    found = read_lifts(base, lifted.register, lifted.desk.root, CHECKED_AT)
     assert found == {lifted.tombstone.tombstone_id: sha256(record).hexdigest()}
+
+
+def test_a_published_lift_whose_key_was_revoked_since_refuses_the_base(
+    lifted: Lifted, tmp_path: Path
+) -> None:
+    owner = lifted.desk.owner
+    revoked = trust_root(
+        tmp_path / "revoked", [signer_line("owner", owner, POLICY_NAMESPACE)], (owner,)
+    )
+    base = _published(lifted, _files(lifted, lifted.lift()))
+
+    with _refusal("lift_invalid:.*:lift_signature"):
+        read_lifts(base, lifted.register, revoked, CHECKED_AT)
 
 
 def test_a_published_lift_holds_after_its_validity_ended(lifted: Lifted) -> None:
@@ -69,25 +84,27 @@ def test_a_published_lift_holds_after_its_validity_ended(lifted: Lifted) -> None
 
     base = _published(lifted, _files(lifted, record))
 
-    assert lifted.tombstone.tombstone_id in read_lifts(base, lifted.register, lifted.desk.root)
+    assert lifted.tombstone.tombstone_id in read_lifts(
+        base, lifted.register, lifted.desk.root, CHECKED_AT
+    )
 
 
 def test_a_base_without_lifts_lifts_nothing(lifted: Lifted) -> None:
-    assert read_lifts(lifted.desk.base, lifted.register, lifted.desk.root) == {}
+    assert read_lifts(lifted.desk.base, lifted.register, lifted.desk.root, CHECKED_AT) == {}
 
 
 def test_a_lift_another_key_signed_refuses_the_base(lifted: Lifted) -> None:
     files = _files(lifted, lifted.lift(), lifted.desk.bot)
 
     with _refusal("lift_invalid:.*:lift_signature"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_a_lift_naming_no_tombstone_refuses_the_base(lifted: Lifted) -> None:
     files = _files(lifted, lifted.lift(tombstone_id="0" * 64))
 
     with _refusal("lift_invalid:.*:lift_names_no_tombstone"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_a_lift_without_its_signature_refuses_the_base(lifted: Lifted) -> None:
@@ -95,7 +112,7 @@ def test_a_lift_without_its_signature_refuses_the_base(lifted: Lifted) -> None:
     files = {lift_path(sha256(record).hexdigest()): record}
 
     with _refusal("lift_invalid:.*:lift_signature_missing"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_a_lift_under_another_name_refuses_the_base(lifted: Lifted) -> None:
@@ -104,14 +121,14 @@ def test_a_lift_under_another_name_refuses_the_base(lifted: Lifted) -> None:
     files = {lift_path(sha): record, lift_signature_path(sha): ssh_sign(lifted.desk.owner, record)}
 
     with _refusal("lift_invalid:.*:lift_digest_mismatch"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_a_signature_without_its_lift_refuses_the_base(lifted: Lifted) -> None:
     files = {lift_signature_path("c" * 64): b"signature\n"}
 
     with _refusal("lift_orphan_signature"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_two_lifts_of_one_tombstone_refuse_the_base(lifted: Lifted) -> None:
@@ -120,7 +137,7 @@ def test_two_lifts_of_one_tombstone_refuse_the_base(lifted: Lifted) -> None:
     files = _files(lifted, first) | _files(lifted, second)
 
     with _refusal("lift_repeated"):
-        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root)
+        read_lifts(_published(lifted, files), lifted.register, lifted.desk.root, CHECKED_AT)
 
 
 def test_a_symlinked_lift_folder_is_refused(lifted: Lifted, tmp_path: Path) -> None:
