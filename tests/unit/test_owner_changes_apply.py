@@ -17,6 +17,7 @@ from tests.unit.publication_seal_support import git, hermetic_git
 
 DOC = "lokale-forskrifter/5025/doc.md"
 OTHER = "lokale-forskrifter/manifest.json"
+FORARBEID = "forarbeider/documents/prop-1-l-2025-2026.md"
 
 
 @pytest.fixture
@@ -122,6 +123,10 @@ def test_merge_commit_inside_the_pin_is_refused(corpus: Path) -> None:
         "lokale-forskrifter/.gitattributes",
         "lokale-forskrifter/5025/.hidden.md",
         "lokale-forskrifter-x/a.md",
+        "forarbeider/.gitattributes",
+        "forarbeider/documents/.hidden.md",
+        "forarbeider-x/a.md",
+        "forarbeiderx/a.md",
     ],
 )
 def test_path_outside_the_scope_is_refused(corpus: Path, path: str) -> None:
@@ -239,6 +244,34 @@ def test_scope_violations_lists_each_problem_once(corpus: Path) -> None:
     tip = _branch(corpus, {"README.md": "a\n", "lover/x.md": "b\n"})
     base = git(corpus, "merge-base", "HEAD", tip)
     assert scope_violations(corpus, base, tip) == [
-        "README.md: outside lokale-forskrifter/",
-        "lover/x.md: outside lokale-forskrifter/",
+        "README.md: outside lokale-forskrifter/ and forarbeider/",
+        "lover/x.md: outside lokale-forskrifter/ and forarbeider/",
     ]
+
+
+def test_forarbeider_pin_is_merged_and_the_merge_equals_the_pin(corpus: Path) -> None:
+    tip = _branch(corpus, {FORARBEID: "---\ntitle: Prop. 1 L\n---\n"})
+    applied = _apply(corpus, _pin(tip))
+    assert git(corpus, "rev-parse", "HEAD^2") == tip
+    assert (corpus / FORARBEID).read_text(encoding="utf-8") == "---\ntitle: Prop. 1 L\n---\n"
+    assert changed_since_pin(corpus, [applied]) == []
+
+
+def test_pin_touching_both_allowed_folders_is_in_scope(corpus: Path) -> None:
+    tip = _branch(corpus, {DOC: "changed\n", FORARBEID: "new\n"})
+    base = git(corpus, "merge-base", "HEAD", tip)
+    assert scope_violations(corpus, base, tip) == []
+
+
+def test_forarbeider_pin_with_a_path_outside_both_folders_is_refused(corpus: Path) -> None:
+    tip = _branch(corpus, {FORARBEID: "new\n", "lover/x.md": "b\n"})
+    assert _refusal(corpus, _pin(tip)) == "out-of-scope"
+
+
+def test_executable_forarbeider_file_is_refused(corpus: Path) -> None:
+    git(corpus, "checkout", "-q", "-b", "owner")
+    _write(corpus, {FORARBEID: "new\n"})
+    (corpus / FORARBEID).chmod(0o755)
+    tip = _commit(corpus, "add executable")
+    git(corpus, "checkout", "-q", "main")
+    assert _refusal(corpus, _pin(tip)) == "out-of-scope"
