@@ -216,17 +216,17 @@ def test_the_published_bytes_are_the_simple_path_s_own(tmp_path: Path) -> None:
     assert published_with({}) == published(document_id=FIRST)
 
 
-def test_the_renamed_assessment_digest_is_served_as_published(tmp_path: Path) -> None:
-    renamed = {"d10_assessment_sha256": None, "d10_assessment_text_sha256": "c" * 64}
-    write(tmp_path, FIRST, published_with(renamed))
+def test_the_earlier_assessment_digest_name_is_served_as_published(tmp_path: Path) -> None:
+    earlier = {"d10_assessment_text_sha256": None, "d10_assessment_sha256": "c" * 64}
+    write(tmp_path, FIRST, published_with(earlier))
     served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
-    assert served["front_matter"]["d10_assessment_text_sha256"] == "c" * 64
-    assert "d10_assessment_sha256" not in served["front_matter"]
+    assert served["front_matter"]["d10_assessment_sha256"] == "c" * 64
+    assert "d10_assessment_text_sha256" not in served["front_matter"]
     assert served["labels"] == {}
 
 
 def test_a_file_without_any_assessment_digest_is_unreadable(tmp_path: Path) -> None:
-    write(tmp_path, FIRST, published_with({"d10_assessment_sha256": None}))
+    write(tmp_path, FIRST, published_with({"d10_assessment_text_sha256": None}))
     listing = ForarbeiderDataset(tmp_path).list_forarbeider()
     assert listing["documents"] == []
     assert "no D10 assessment digest" in listing["unreadable"][0]["reason"]

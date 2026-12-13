@@ -24,6 +24,7 @@ from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import TrustRoot, load_trust_root
 from lovspor.forarbeider.release_contract_models import LEGAL_QUESTIONS
 from lovspor.forarbeider.simple_d10 import D10Offer, record_digest
+from lovspor.forarbeider.simple_historical import marking_text
 from lovspor.forarbeider.simple_publish import StagedDocument
 from lovspor.forarbeider.simple_publish_commands import (
     SEALED_MAIN,
@@ -46,6 +47,7 @@ from tests.unit.forarbeider_authorization_support import (
     trust_root,
 )
 from tests.unit.test_forarbeider_policy_v2 import policy_v2
+from tests.unit.test_forarbeider_simple_historical import LABEL, SUPPORT, marking
 from tests.unit.test_forarbeider_simple_publish import DOCUMENT, clean_evidence, staged
 
 SOURCE = clean_evidence()
@@ -156,7 +158,8 @@ def test_a_signed_covering_assessment_publishes_with_its_digest(
     digest = hashlib.sha256(record.record).hexdigest()
     assert record_digest(offer(record, owner_root)) == digest
     assert f'd10_record_sha256: "{digest}"' in text
-    assert f'd10_assessment_sha256: "{digest}"' in text
+    assert f'd10_assessment_text_sha256: "{"e" * 64}"' in text
+    assert "d10_assessment_sha256" not in text
     assert report.splitlines()[0] == f"wrote forarbeider/documents/{DOCUMENT}.md"
 
 
@@ -246,6 +249,7 @@ def test_the_command_writes_one_file_and_prints_the_operator_commands(
     assert lines[2] == f"git -C {corpus} add -- forarbeider/documents/{DOCUMENT}.md"
     assert lines[3].startswith(f"git -C {corpus} commit -m 'forarbeider: publish {DOCUMENT} ")
     assert lines[-1] == SEALED_MAIN
+    assert "forarbeider/" in SEALED_MAIN and "lokale-forskrifter/" not in SEALED_MAIN
 
 
 def test_the_same_input_twice_writes_identical_bytes_once(
@@ -351,3 +355,46 @@ def test_the_cli_refuses_a_record_without_its_signature(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, [*arguments, "--d10-record", str(tmp_path / "d10.json")])
     assert result.exit_code == 1
     assert "refused: input_unreadable" in result.output
+
+
+# --- the historical marking -------------------------------------------------------
+
+
+def test_staging_reads_the_historical_marking_and_its_source_together(tmp_path: Path) -> None:
+    given = write_staged(tmp_path / "staged", staged(SOURCE))
+    assert read_staged(given).historical is None
+    _private(given / "historical.json", b"marking")
+    with refused_with(RefusalReason.INPUT_UNREADABLE):
+        read_staged(given)
+    _private(given / "historical-source", b"source")
+    assert read_staged(given).historical == (b"marking", b"source")
+
+
+def test_staging_refuses_a_historical_source_without_a_marking(tmp_path: Path) -> None:
+    given = write_staged(tmp_path / "staged", staged(SOURCE))
+    _private(given / "historical-source", SUPPORT)
+    with refused_with(RefusalReason.INPUT_UNREADABLE):
+        read_staged(given)
+
+
+def test_a_marking_citing_the_signed_d10_text_is_labelled(
+    keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
+) -> None:
+    record = signed(assessment(), keys["owner"])
+    given = write_staged(tmp_path / "staged", bound(record))
+    _private(given / "historical.json", marking_text(marking()).encode())
+    _private(given / "historical-source", SUPPORT)
+    _, corpus = publish(tmp_path, record, offer(record, owner_root))
+    assert f"\n{LABEL}\n" in (corpus / document_path(DOCUMENT)).read_text(encoding="utf-8")
+
+
+def test_a_marking_citing_another_d10_text_is_refused_by_the_signed_record(
+    keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
+) -> None:
+    other = assessment().model_copy(update={"assessment_text_sha256": "d" * 64})
+    record = signed(other, keys["owner"])
+    given = write_staged(tmp_path / "staged", bound(record))
+    _private(given / "historical.json", marking_text(marking()).encode())
+    _private(given / "historical-source", SUPPORT)
+    with refused_with(RefusalReason.D10_MISMATCH):
+        publish(tmp_path, record, offer(record, owner_root))

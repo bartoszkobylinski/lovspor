@@ -8,7 +8,10 @@ document directory:
 - ``decision.json``: the FC7 v2 decision, canonical bytes;
 - ``pages/``: every raw source the manifest names (chapter pages, landing
   page, captures), each a private regular file; names do not matter, each is
-  keyed by the sha256 of its bytes.
+  keyed by the sha256 of its bytes;
+- optionally ``historical.json`` (the historical marking, canonical bytes)
+  with ``historical-source``, the source it rests on; one without the other
+  is refused (:mod:`lovspor.forarbeider.simple_historical`).
 
 It checks them (:mod:`lovspor.forarbeider.simple_publish`), renders the
 document and writes exactly one file, ``forarbeider/documents/<document_id>.md``,
@@ -41,12 +44,13 @@ from lovspor.ops.commands import ops_app
 DATASET = "forarbeider"
 DOCUMENTS = "documents"
 PAGES = "pages"
+HISTORICAL = ("historical.json", "historical-source")
 _PUBLISHED_MODE = 0o644
 _MAX_PAGES = 512
-#: Why the commands stop at a local commit (#1312).
+#: Why the commands stop at a local commit; forarbeider/ is admitted to the route (#1315).
 SEALED_MAIN = (
     "lovverk main carries a publication seal: land this commit through a pinned owner"
-    " change (docs/owner-changes.md); pins accept only lokale-forskrifter/ until #1312"
+    " change (docs/owner-changes.md), which admits forarbeider/"
 )
 
 
@@ -62,7 +66,15 @@ def read_staged(directory: Path) -> StagedDocument:
     )
     sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
     by_digest = {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
-    return StagedDocument(manifest, policy, decision, by_digest)
+    return StagedDocument(manifest, policy, decision, by_digest, _historical(directory))
+
+
+def _historical(directory: Path) -> tuple[bytes, bytes] | None:
+    paths = [directory / name for name in HISTORICAL]
+    if not any(path.exists() or path.is_symlink() for path in paths):
+        return None
+    marking, source = (read_private(path, MAX_HTML_BYTES) for path in paths)
+    return marking, source
 
 
 def _pages(directory: Path) -> list[Path]:
@@ -178,7 +190,7 @@ def forarbeider_publish(
 
     Writes files only: no commit, no push. Exit 1 is a typed refusal, and
     nothing is written. The D10 record is verified against the engine's own
-    trust root, which lists no key until the owner adds one.
+    trust root.
     """
     try:
         typer.echo(publish_command(staged, (d10_record, d10_revocation or []), lovverk))

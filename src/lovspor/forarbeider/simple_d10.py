@@ -14,9 +14,8 @@ The owner-signed ``LegalAssessment`` is checked in two steps, both A3's own:
    rights classes, attachments). Its ``authorized`` flag is never read: D6 and
    D11 stay paused and keep it ``False`` by type.
 
-The trust root must be the engine-pinned one. The shipped root lists no key,
-so every real record is refused until the owner's key is added in an
-owner-merged change.
+The trust root must be the engine-pinned one; the owner's key was added to
+the shipped root in an owner-merged change (#1318).
 """
 
 from datetime import datetime
@@ -29,7 +28,7 @@ from lovspor.forarbeider.legal_assessment import (
     authorization_gate_v2,
     check_legal_assessment,
 )
-from lovspor.forarbeider.legal_assessment_models import AuthorizationGateV2
+from lovspor.forarbeider.legal_assessment_models import AuthorizationGateV2, LegalAssessment
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import TrustRoot
 from lovspor.forarbeider.simple_publish import D10Binding, D10Request, D10Verifier
@@ -60,7 +59,7 @@ def a3_verifier(offer: D10Offer) -> D10Verifier:
         gate = authorization_gate_v2(request.evidence, _authorization(offer, request), offer.root)
         _require_d10(gate)
         documents = ((gate.document_id, gate.version_id),)
-        return D10Binding(record_digest(offer), gate.legal_assessment_sha256 or "", documents)
+        return D10Binding(record_digest(offer), _text_digest(offer), documents)
 
     return verify
 
@@ -72,6 +71,11 @@ def _authorization(offer: D10Offer, request: D10Request) -> AuthorizationRequest
         legal_assessment=offer.record,
         revocations=offer.revocations,
     )
+
+
+def _text_digest(offer: D10Offer) -> str:
+    """The digest of the D10 text the verified record binds (``assessment_text_sha256``)."""
+    return LegalAssessment.model_validate_json(offer.record.record).assessment_text_sha256
 
 
 def _require_signed(offer: D10Offer) -> None:

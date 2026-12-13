@@ -26,7 +26,7 @@ DOCUMENTS = Path("forarbeider") / "documents"
 FIRST = "regjeringen-9000001"
 POLICY = ("policy_id", "policy_version", "policy_sha256")
 PROVENANCE = (
-    "d10_assessment_sha256",
+    "d10_assessment_text_sha256",
     "d10_record_sha256",
     "decision_sha256",
     "engine_version",
