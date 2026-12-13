@@ -47,6 +47,7 @@ from lovspor.mcp import (
     _strip_frontmatter_and_h1,
     _with_section_notice,
 )
+from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.observation_history import observation_history
 from lovspor.temporal import append_notice, evaluation_date_today
 
@@ -64,21 +65,25 @@ class _Central(NamedTuple):
 
 
 class ServedCorpus:
-    """The central reader and the local dataset of one corpus, routed per call."""
+    """The central reader and the local dataset of one corpus, routed per call, and its
+    published forarbeider (#1311), which have tools of their own."""
 
     def __init__(self, reader: CorpusReader, *, warm: bool) -> None:
         """``warm`` pre-builds the central indices (hosted mode, see ``CorpusReader.warm``)."""
         self._reader = reader
         self._local = LocalDataset(reader.corpus_path)
+        self._forarbeider = ForarbeiderDataset(reader.corpus_path)
         if warm:
             reader.warm()
 
     def register(self, tool: ToolDecorator) -> None:
         """Add, through ``build_server``'s decorator, the tools whose surface the local
-        dataset shapes: the one only it has, and two with a parameter only it takes."""
+        dataset shapes: the one only it has, and two with a parameter only it takes; then
+        the forarbeider tools."""
         tool()(self.search_laws)
         tool()(self.corpus_status)
         tool()(self.get_observation_history)
+        self._forarbeider.register(tool)
 
     def get_law(self, slug: str) -> str:
         if is_local_address(slug):

@@ -809,11 +809,11 @@ def mcp(
     ``fetch-corpus`` cache (``~/.cache/lovverk``). Does not pull from GitHub
     or trigger an engine sync.
 
-    Eighteen read-only tools are served — see ``docs/mcp.md`` for the
+    Twenty-one read-only tools are served — see ``docs/mcp.md`` for the
     full list, sample inputs/outputs, and the Sprint 9 anti-
     hallucination flow (semantic_search → get_section + cross_references
     → verify_quote → validate_citation). ``OPENAI_API_KEY`` is optional;
-    missing key disables only ``semantic_search``, the other seventeen
+    missing key disables only ``semantic_search``, the other twenty
     tools work normally.
     """
     target = (corpus_path or default_corpus_path()).expanduser()
@@ -872,7 +872,7 @@ def mcp_http(
 ) -> None:
     """Serve the lovverk corpus over the MCP Streamable HTTP transport.
 
-    Exposes the same eighteen read-only tools as ``mcp`` (stdio) to remote
+    Exposes the same twenty-one read-only tools as ``mcp`` (stdio) to remote
     clients, authenticated with bearer credentials from the store (see
     ``lovspor tokens issue``). Tool bodies run on worker threads so one slow
     call cannot block other clients.
