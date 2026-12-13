@@ -116,6 +116,18 @@ def test_an_insertion_whose_section_is_present_keeps_the_problem_on_it() -> None
     assert target.problems == (f"{OP}: commencement {REASON}",)
 
 
+def test_an_earlier_dated_insertion_makes_the_unresolved_target_present() -> None:
+    dated = _event(_insert("§99", "dated"), Timing(status="dated", effective=date(2022, 1, 1)))
+    unresolved = _event(_insert("§99"), UNRESOLVED, sequence=1)
+    state = _state(dated, unresolved)
+
+    assert state.applied == ("dated",)
+    assert state.unresolved == ((OP, REASON),)
+    assert state.act_level_problems == ()
+    (target,) = [p for p in state.provisions if p.key == "§99"]
+    assert target.problems == (f"{OP}: commencement {REASON}",)
+
+
 def test_an_insertion_naming_no_section_keeps_its_message() -> None:
     state = _state(_event(_insert(None), UNRESOLVED))
     assert state.act_level_problems == (f"{OP}: target unknown, commencement {REASON}",)
