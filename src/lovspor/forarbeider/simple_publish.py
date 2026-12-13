@@ -14,13 +14,16 @@ read off a staged verdict:
 - **D10**: the record is verified behind a seam (:data:`D10Verifier`), asked
   about the version the evidence reproduces; the command wires the A3 verifier
   (:mod:`lovspor.forarbeider.simple_d10`, #1257). Whatever the verifier, the
-  FC7 v2 decision must name the assessment digest the record binds, and the
+  FC7 v2 decision must name the digest of that signed record, and the
   record's scope must hold this exact document version;
 - **privacy**: every entry's privacy detectors were silent; an entry with a
   hit or an unresolved privacy state is refused by name of the check. Only
   spans are rendered: gaps, annexes, figures, tables and footnotes never are;
 - **rights**: the FC7 v2 decision, reproduced from the evidence and the
-  policy, allows every entry and attachment and has no blocker.
+  policy, allows every entry and attachment and has no blocker;
+- **historical marking** (optional): staged structured facts for the
+  historical label, checked against their source, this version and the D10
+  text the record binds (:mod:`lovspor.forarbeider.simple_historical`).
 
 Nothing here writes, commits or reads a clock: the same inputs give the same
 bytes.
@@ -40,6 +43,12 @@ from lovspor.forarbeider.policy_evaluation import (
 )
 from lovspor.forarbeider.publication_policy import parse_policy_v2
 from lovspor.forarbeider.publication_render import render_published
+from lovspor.forarbeider.simple_historical import (
+    HistoricalMarking,
+    MarkingSubject,
+    checked_marking,
+    historical_fields,
+)
 from lovspor.forarbeider.version_manifest import (
     Evidence,
     manifest_text,
@@ -61,10 +70,10 @@ PRIVACY_SILENT = "privacy_residual_risk_unaccepted"
 
 
 class D10Binding(NamedTuple):
-    """What a verified D10 record binds: the assessment digest and the versions in scope."""
+    """What a verified D10 record binds: its digest, its text's digest, the versions in scope."""
 
     record_sha256: str
-    assessment_sha256: str
+    assessment_text_sha256: str
     documents: tuple[tuple[str, str], ...]
 
 
@@ -101,12 +110,14 @@ def verified_binding(verifier: D10Verifier, request: D10Request) -> D10Binding:
 
 
 class StagedDocument(NamedTuple):
-    """One staged document: the canonical records and every raw source, by its sha256."""
+    """One staged document: the canonical records, every raw source by its sha256, and
+    the optional historical marking with its supporting source."""
 
     manifest: bytes
     policy: bytes
     decision: bytes
     sources: Mapping[str, bytes]
+    historical: tuple[bytes, bytes] | None = None
 
 
 class Publishable(NamedTuple):
@@ -114,6 +125,7 @@ class Publishable(NamedTuple):
     manifest: VersionManifest
     decision: PolicyDecisionV2
     binding: D10Binding
+    historical: HistoricalMarking | None = None
 
 
 def check_publishable(
@@ -136,7 +148,8 @@ def check_publishable(
     request = D10Request(record_sha256, evidence, staged.policy, decision)
     binding = verified_binding(verifier, request)
     _require_bound(decision, binding)
-    return Publishable(extract_document(evidence.pages), manifest, decision, binding)
+    marking = _marking(staged, decision, binding)
+    return Publishable(extract_document(evidence.pages), manifest, decision, binding, marking)
 
 
 def render(publishable: Publishable) -> bytes:
@@ -148,7 +161,7 @@ def render(publishable: Publishable) -> bytes:
         policy_sha256=decision.policy_sha256,
     )
     provenance: dict[str, object] = {
-        "d10_assessment_sha256": binding.assessment_sha256,
+        "d10_assessment_text_sha256": binding.assessment_text_sha256,
         "d10_record_sha256": binding.record_sha256,
         "decision_sha256": text_digest(decision_text(decision)),
         "engine_version": __version__,
@@ -156,6 +169,8 @@ def render(publishable: Publishable) -> bytes:
         "publication_path": PUBLICATION_PATH,
         "source_sha256s": list(decision.source_sha256s),
     }
+    if publishable.historical is not None:
+        provenance.update(historical_fields(publishable.historical))
     version_id = publishable.manifest.version_id
     return render_published(publishable.extraction, version_id, policy, provenance)
 
@@ -187,8 +202,19 @@ def _require_source_complete(manifest: VersionManifest) -> None:
         raise _refused(f"source_state:{state.value}")
 
 
+def _marking(
+    staged: StagedDocument, decision: PolicyDecisionV2, binding: D10Binding
+) -> HistoricalMarking | None:
+    if staged.historical is None:
+        return None
+    subject = MarkingSubject(
+        decision.document_id, decision.version_id, binding.assessment_text_sha256
+    )
+    return checked_marking(staged.historical, subject)
+
+
 def _require_bound(decision: PolicyDecisionV2, binding: D10Binding) -> None:
-    if decision.legal_assessment_sha256 != binding.assessment_sha256:
+    if decision.legal_assessment_sha256 != binding.record_sha256:
         raise ForarbeiderRefusedError(RefusalReason.D10_MISMATCH, "legal_assessment_sha256")
     if (decision.document_id, decision.version_id) not in binding.documents:
         raise ForarbeiderRefusedError(RefusalReason.D10_OUT_OF_SCOPE, decision.document_id)

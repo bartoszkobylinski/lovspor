@@ -31,7 +31,8 @@ from tests.unit.forarbeider_version_support import evidence, landing, pages, wit
 from tests.unit.test_forarbeider_policy_evaluation import renamed
 from tests.unit.test_forarbeider_policy_v2 import ASSESSMENT, policy_v2
 
-RECORD = "b" * 64
+RECORD = ASSESSMENT
+TEXT = "e" * 64
 DOCUMENT = "regjeringen-9000001"
 
 
@@ -58,7 +59,7 @@ def binding(source: Evidence, **changes: Any) -> D10Binding:
     version = build_version_manifest(source).version_id
     fields = {
         "record_sha256": RECORD,
-        "assessment_sha256": ASSESSMENT,
+        "assessment_text_sha256": TEXT,
         "documents": ((DOCUMENT, version),),
     }
     return D10Binding(**{**fields, **changes})
@@ -92,8 +93,9 @@ def test_an_incomplete_source_is_refused() -> None:
 
 def test_a_decision_bound_to_another_assessment_is_refused() -> None:
     source = clean_evidence()
+    other = fake(binding(source, record_sha256="c" * 64))
     with refused_with(RefusalReason.D10_MISMATCH):
-        check_publishable(staged(source), RECORD, fake(binding(source, assessment_sha256="c" * 64)))
+        check_publishable(staged(source), "c" * 64, other)
 
 
 def test_a_version_outside_the_d10_scope_is_refused() -> None:
@@ -169,7 +171,9 @@ def test_front_matter_carries_what_a_later_attestation_rechecks() -> None:
     text = render(checked).decode()
     front = text.split("---")[1]
     assert f'd10_record_sha256: "{RECORD}"' in front
-    assert f'd10_assessment_sha256: "{ASSESSMENT}"' in front
+    assert f'd10_assessment_text_sha256: "{TEXT}"' in front
+    assert "d10_assessment_sha256" not in front
+    assert "historical" not in front
     assert f'engine_version: "{__version__}"' in front
     assert f'publication_path: "{PUBLICATION_PATH}"' in front
     assert 'basis: "åndsverkloven § 14"' in front
