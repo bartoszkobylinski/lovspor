@@ -1,5 +1,7 @@
 # Forarbeider FC10: the owner's operational checklist
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 **For:** the project owner. **Status:** a checklist. It grants nothing, and doing a step is not production GO (owner decision 9, 2026-12-07).
 **Plan:** [`proposals/forarbeider-fc10-roadmap.md`](proposals/forarbeider-fc10-roadmap.md) (M-numbers below). **Decisions:** [owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding). **Detailed App steps:** [`forarbeider-ar7-provisioning.md`](forarbeider-ar7-provisioning.md). **Witness (M9) steps R1–R11:** [`forarbeider-m9-witness-provisioning.md`](forarbeider-m9-witness-provisioning.md).
 

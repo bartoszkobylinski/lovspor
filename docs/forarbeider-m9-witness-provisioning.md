@@ -1,5 +1,7 @@
 # Forarbeider M9: owner runbook for the production witness
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 **For:** the project owner. **Status:** a runbook. Doing a step grants nothing and is not production GO (owner decision 9). **Design:** [`proposals/forarbeider-m9-witness.md`](proposals/forarbeider-m9-witness.md). **Order within FC10:** [`forarbeider-fc10-owner-checklist.md`](forarbeider-fc10-owner-checklist.md).
 
 **Who does what.** Every step is marked:
