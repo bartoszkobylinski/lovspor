@@ -191,6 +191,16 @@ def test_a_key_outside_the_trust_root_is_invalid(keys: dict[str, Key], root: Tru
     assert (signature.signature_verified, signature.principal) == (False, None)
 
 
+def test_an_empty_trust_root_refuses_every_signature(keys: dict[str, Key], tmp_path: Path) -> None:
+    """Since #1311 the shipped root always lists the owner key; only a root a
+    test builds itself can still be empty of entries."""
+    empty = trust_root(tmp_path, [])
+    verdict = verify(full_request(policy(), keys["owner"]), empty)
+
+    assert reasons(verdict.policy_approval) == {"trust_root_has_no_signer"}
+    assert verdict.status == "invalid"
+
+
 def test_another_trust_root_does_not_trust_the_owner_key(
     keys: dict[str, Key], tmp_path: Path
 ) -> None:
