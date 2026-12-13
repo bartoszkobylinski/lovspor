@@ -25,9 +25,9 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
 
@@ -70,7 +70,28 @@ class _Front(BaseModel):
     manifest_sha256: str
     decision_sha256: str
     d10_record_sha256: str
-    d10_assessment_sha256: str
+    d10_assessment_sha256: str | None = None
+    d10_assessment_text_sha256: str | None = None
+
+    @model_validator(mode="after")
+    def _one_assessment_digest(self) -> Self:
+        """The D10 assessment is bound by one digest, under either name the renderer used."""
+        if self.d10_assessment_sha256 is None and self.d10_assessment_text_sha256 is None:
+            raise ValueError("no D10 assessment digest")
+        return self
+
+
+#: Front matter keys a row already states or that are provenance; every other key is a label.
+_PROVENANCE = frozenset(
+    {
+        "policy_id",
+        "policy_sha256",
+        "policy_version",
+        "engine_version",
+        "renderer",
+        "publication_path",
+    }
+)
 
 
 class _Part(NamedTuple):
@@ -104,16 +125,18 @@ class ForarbeiderDataset:
         ``document_id`` (feed it to ``get_forarbeider``), ``title``,
         ``document_type`` (e.g. ``prop-l``), ``session`` (e.g.
         ``2025-2026``), ``proposition_number``, ``version_id`` and
-        ``source_url`` (the regjeringen.no page it was taken from).
-        ``unreadable`` names any file the server refused to serve, with the
-        reason; it never hides the other documents.
+        ``source_url`` (the regjeringen.no page it was taken from), and
+        ``labels``: any further front matter field as published, such as a
+        label marking preparatory works to a repealed act. ``unreadable``
+        names any file the server refused to serve, with the reason; it
+        never hides the other documents.
 
         An empty list means nothing has been published yet, never that no
         forarbeid exists. The default corpus tools (``search_laws``,
         ``search_body``) do not cover forarbeider.
         """
         documents, unreadable = self._read_all()
-        rows = [_row(item.front) for item in documents]
+        rows = [_row(item) for item in documents]
         return {**_label(), "documents": rows, "unreadable": unreadable}
 
     def get_forarbeider(self, document_id: str, part: int | None = None) -> dict[str, Any]:
@@ -128,8 +151,8 @@ class ForarbeiderDataset:
         NLOD), ``notice``, the listing fields, ``front_matter`` (the file's
         front matter as published: ``source_url``, ``source_sha256s``,
         ``manifest_sha256``, ``decision_sha256``, ``d10_record_sha256``,
-        ``d10_assessment_sha256``, the policy, ``engine_version``,
-        ``publication_path``), ``parts`` (``part``, ``source_url``,
+        the D10 assessment digest, the policy, ``engine_version``,
+        ``publication_path`` and any label), ``parts`` (``part``, ``source_url``,
         ``heading``), ``part`` and ``body`` (Markdown).
 
         The text is preparatory material, NOT enacted law: never present it
@@ -143,7 +166,7 @@ class ForarbeiderDataset:
         body = published.body if part is None else "\n".join(_chosen(parts, part).lines)
         return {
             **_label(),
-            **_row(published.front),
+            **_row(published),
             "front_matter": published.fields,
             "parts": outline,
             "part": part,
@@ -214,9 +237,14 @@ def _label() -> dict[str, str]:
     return {"dataset": DATASET, "basis": BASIS, "notice": NOTICE}
 
 
-def _row(front: _Front) -> dict[str, Any]:
+def _row(published: _Published) -> dict[str, Any]:
+    """The listing fields, and ``labels``: every front matter key that is neither one of them
+    nor provenance, passed through as published (e.g. a historical-document label)."""
+    front = published.front
     keys = ("document_id", "title", "document_type", "session", "proposition_number")
-    return {**{key: getattr(front, key) for key in keys}, **_source(front)}
+    known = _PROVENANCE | set(_Front.model_fields)
+    labels = {key: value for key, value in published.fields.items() if key not in known}
+    return {**{key: getattr(front, key) for key in keys}, **_source(front), "labels": labels}
 
 
 def _source(front: _Front) -> dict[str, str]:
@@ -297,7 +325,7 @@ def _hit(published: _Published, needle: str) -> dict[str, Any] | None:
     first = next(index for index, line in enumerate(lines) if needle in line.lower())
     part = next((p for p in reversed(_parts(published.body)) if p.start <= first), None)
     return {
-        **_row(published.front),
+        **_row(published),
         "match_count": count,
         "part": None if part is None else part.number,
         "source_url": published.front.source_url if part is None else part.source_url,

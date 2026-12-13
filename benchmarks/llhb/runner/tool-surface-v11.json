@@ -3,7 +3,7 @@
   "generated_by": "lovspor.llhb.mcp_surface.tool_surface()/allowed_tools() on branch feat/1311-forarbeider-mcp-tools (issue #1311)",
   "python": "3.12",
   "server": "lovverk",
-  "tool_schema_sha256": "90238ead016b8abf058de60ca079e63be15961f907b660f7e6dd0525851b31b6",
+  "tool_schema_sha256": "02a6846625426612d1b25a221f8803c29effa3e4deb18b3058513d352168a59e",
   "tools": [
     "mcp__lovverk__corpus_status",
     "mcp__lovverk__diff_law_versions",

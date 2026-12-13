@@ -12,7 +12,7 @@ import pytest
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
 from lovspor.forarbeider.publication_render import RIGHTS
 from lovspor.mcp_forarbeider import BASIS, DATASET, ForarbeiderDataset
-from tests.unit.forarbeider_mcp_fixtures import FIRST, publish, published, write
+from tests.unit.forarbeider_mcp_fixtures import FIRST, publish, published, published_with, write
 
 SECOND = "regjeringen-9000002"
 
@@ -210,3 +210,35 @@ def test_a_folder_that_cannot_be_listed_is_a_corpus_error(tmp_path: Path) -> Non
             ForarbeiderDataset(tmp_path).list_forarbeider()
     finally:
         folder.chmod(0o755)
+
+
+def test_the_published_bytes_are_the_simple_path_s_own(tmp_path: Path) -> None:
+    assert published_with({}) == published(document_id=FIRST)
+
+
+def test_the_renamed_assessment_digest_is_served_as_published(tmp_path: Path) -> None:
+    renamed = {"d10_assessment_sha256": None, "d10_assessment_text_sha256": "c" * 64}
+    write(tmp_path, FIRST, published_with(renamed))
+    served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
+    assert served["front_matter"]["d10_assessment_text_sha256"] == "c" * 64
+    assert "d10_assessment_sha256" not in served["front_matter"]
+    assert served["labels"] == {}
+
+
+def test_a_file_without_any_assessment_digest_is_unreadable(tmp_path: Path) -> None:
+    write(tmp_path, FIRST, published_with({"d10_assessment_sha256": None}))
+    listing = ForarbeiderDataset(tmp_path).list_forarbeider()
+    assert listing["documents"] == []
+    assert "no D10 assessment digest" in listing["unreadable"][0]["reason"]
+
+
+def test_a_field_this_reader_does_not_know_is_passed_through_as_a_label(tmp_path: Path) -> None:
+    label = {"historical": True, "repealed_act": "lov-2000-01-01-1", "repealed_on": "2020-01-01"}
+    write(tmp_path, FIRST, published_with(label))
+    row = ForarbeiderDataset(tmp_path).list_forarbeider()["documents"][0]
+    assert row["labels"] == label
+    served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
+    assert served["labels"] == label
+    assert served["front_matter"]["repealed_on"] == "2020-01-01"
+    hit = ForarbeiderDataset(tmp_path).search_forarbeider("kapittel 1", 20)["results"][0]
+    assert hit["labels"] == label

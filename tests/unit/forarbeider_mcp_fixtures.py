@@ -6,11 +6,14 @@ path's gate passed. A variant changes the extraction before rendering, never
 the rendered text, so the front matter is always the renderer's own.
 """
 
+import json
 from functools import cache
 from pathlib import Path
 from typing import Any
 
+from lovspor.forarbeider.publication_render import render_published
 from lovspor.forarbeider.simple_publish import Publishable, check_publishable, render
+from lovspor.forarbeider.version_release_models import PolicyReference
 from tests.unit.test_forarbeider_simple_publish import (
     RECORD,
     binding,
@@ -21,6 +24,16 @@ from tests.unit.test_forarbeider_simple_publish import (
 
 DOCUMENTS = Path("forarbeider") / "documents"
 FIRST = "regjeringen-9000001"
+POLICY = ("policy_id", "policy_version", "policy_sha256")
+PROVENANCE = (
+    "d10_assessment_sha256",
+    "d10_record_sha256",
+    "decision_sha256",
+    "engine_version",
+    "manifest_sha256",
+    "publication_path",
+    "source_sha256s",
+)
 
 
 @cache
@@ -45,3 +58,18 @@ def write(corpus: Path, document_id: str, payload: bytes) -> Path:
 def publish(corpus: Path, document_id: str = FIRST, **changes: Any) -> Path:
     """Write one published document, under its own id, into ``corpus``."""
     return write(corpus, document_id, published(document_id=document_id, **changes))
+
+
+def published_with(provenance: dict[str, object], document_id: str = FIRST) -> bytes:
+    """``render_published``'s bytes with the simple path's provenance changed by ``provenance``:
+    a key mapped to ``None`` is dropped, any other is set (another schema of the same contract)."""
+    checked = _checked()
+    text = render(checked).decode()
+    front = dict(line.split(": ", 1) for line in text.split("---\n")[1].strip().split("\n"))
+    policy = PolicyReference.model_validate_json(
+        "{" + ",".join(f'"{key}": {front[key]}' for key in POLICY) + "}"
+    )
+    current = {key: json.loads(front[key]) for key in PROVENANCE}
+    merged = {key: value for key, value in {**current, **provenance}.items() if value is not None}
+    extraction = checked.extraction.model_copy(update={"document_id": document_id})
+    return render_published(extraction, checked.manifest.version_id, policy, merged)
