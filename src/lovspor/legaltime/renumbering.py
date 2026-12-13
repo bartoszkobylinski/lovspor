@@ -166,11 +166,13 @@ def _as_insertion(previous: Operation, shift: Shift) -> Operation | None:
     """``§ N X ledd skal lyde`` + ``Nåværende X [til Y] ledd blir X+1 [til Y+1] ledd`` inserts.
 
     Every renumbered ledd moves up by one from the ledd the previous sentence addressed, so
-    that sentence states a new ledd, not a replacement of the one it numbers.
+    that sentence states a new ledd, not a replacement of the one it numbers. Only one ledd:
+    a replaced range is never read as an insertion (#1301); it falls to #1264's refusal.
     """
     same_section = shift.section is None or shift.section == previous.address.section
     first = shift.pairs[0][0]
-    fits = previous.kind == "replace_ledd" and previous.address.ledd == first
+    single = previous.address.ledd_end in (None, previous.address.ledd)  # #1301: never a range
+    fits = previous.kind == "replace_ledd" and single and previous.address.ledd == first
     shifted = all(new == old + 1 for old, new in shift.pairs) and all(
         shift.pairs[k][0] == first + k for k in range(len(shift.pairs))
     )
