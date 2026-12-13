@@ -1176,6 +1176,7 @@ act-level 570 → 720; events, applied operations and every verdict are unchange
 - lovverk `main` is sealed (`LOVVERK_SEAL_REQUIRED`), so the operator's commit reaches it through a pinned owner change ([owner-changes.md](owner-changes.md)); pins accept only `lokale-forskrifter/` until [#1312](https://github.com/bartoszkobylinski/lovspor/issues/1312) is decided.
 - The sync never writes, stages or deletes `forarbeider/` (`tests/integration/test_sync_keeps_forarbeider.py`).
 - Integrity rests on Git history and the owner's account, as for `lokale-forskrifter/`; no witness or auditor detects a rewritten file.
+- MCP read tools (owner decision 2026-12-13, [#1320](https://github.com/bartoszkobylinski/lovspor/pull/1320)): the owner approves `list_forarbeider`, `get_forarbeider` and `search_forarbeider` (`src/lovspor/mcp_forarbeider.py`) and the ADD-ONLY changes they need: the G2 tool-list golden gains the three tools, G5 admits exactly `FORARBEIDER_TOOLS` instead of banning every tool name with "forarbeid", and G4 still holds (the module imports nothing from `lovspor.forarbeider`). The LLHB apparatus surface moves from v10 to v11 (18 to 21 tools); every existing tool and every earlier surface file (`benchmarks/llhb/runner/tool-surface-v1.json` to `-v10.json`) is kept, and no benchmark run may span the change.
 - Open owner items: the wording of the label for preparatory works to a repealed act; the owner's D10 signing key line; #1312.
 
 ## How to use this document
