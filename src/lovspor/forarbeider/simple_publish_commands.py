@@ -47,10 +47,10 @@ PAGES = "pages"
 HISTORICAL = ("historical.json", "historical-source")
 _PUBLISHED_MODE = 0o644
 _MAX_PAGES = 512
-#: Why the commands stop at a local commit (#1312).
+#: Why the commands stop at a local commit; forarbeider/ is admitted to the route (#1315).
 SEALED_MAIN = (
     "lovverk main carries a publication seal: land this commit through a pinned owner"
-    " change (docs/owner-changes.md); pins accept only lokale-forskrifter/ until #1312"
+    " change (docs/owner-changes.md), which admits forarbeider/"
 )
 
 

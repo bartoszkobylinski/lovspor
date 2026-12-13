@@ -249,6 +249,7 @@ def test_the_command_writes_one_file_and_prints_the_operator_commands(
     assert lines[2] == f"git -C {corpus} add -- forarbeider/documents/{DOCUMENT}.md"
     assert lines[3].startswith(f"git -C {corpus} commit -m 'forarbeider: publish {DOCUMENT} ")
     assert lines[-1] == SEALED_MAIN
+    assert "forarbeider/" in SEALED_MAIN and "lokale-forskrifter/" not in SEALED_MAIN
 
 
 def test_the_same_input_twice_writes_identical_bytes_once(
