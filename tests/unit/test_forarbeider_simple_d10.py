@@ -160,11 +160,13 @@ def test_a_signed_covering_assessment_publishes_with_its_digest(
     assert report.splitlines()[0] == f"wrote forarbeider/documents/{DOCUMENT}.md"
 
 
-def test_the_shipped_trust_root_refuses_every_record(keys: dict[str, Key], tmp_path: Path) -> None:
+def test_the_shipped_trust_root_refuses_a_key_it_does_not_hold(
+    keys: dict[str, Key], tmp_path: Path
+) -> None:
     record = signed(assessment(), keys["owner"])
     with refused_with(RefusalReason.D10_UNVERIFIED) as raised:
         publish(tmp_path, record, offer(record, load_trust_root()))
-    assert raised.value.detail == "invalid: trust_root_has_no_signer"
+    assert raised.value.detail == "invalid: signer_not_in_trust_root"
     assert not (tmp_path / "lovverk" / "forarbeider").exists()
 
 
