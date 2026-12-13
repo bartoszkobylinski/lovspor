@@ -10,6 +10,10 @@
  "get_eu_basis": [
   "slug"
  ],
+ "get_forarbeider": [
+  "document_id",
+  "part"
+ ],
  "get_law": [
   "slug"
  ],
@@ -37,6 +41,7 @@
   "slug",
   "valid_at"
  ],
+ "list_forarbeider": [],
  "list_law_versions": [
   "slug"
  ],
@@ -56,6 +61,10 @@
  ],
  "search_eu_implementations": [
   "eu_doc_id"
+ ],
+ "search_forarbeider": [
+  "limit",
+  "query"
  ],
  "search_laws": [
   "authority",
