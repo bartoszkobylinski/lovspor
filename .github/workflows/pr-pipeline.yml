@@ -102,7 +102,7 @@ jobs:
 
       - name: Owner-change pin file follows the grammar
         # ops/lovverk-owner-changes names lovverk commits the sync may later
-        # merge into lokale-forskrifter/ (docs/owner-changes.md). A malformed
+        # merge into lokale-forskrifter/ or forarbeider/ (docs/owner-changes.md). A malformed
         # file is refused here, on every pull request and on main. A step in
         # fast-ci, not a job, because the ruleset requires fast-ci by name.
         run: uv run lovspor ops owner-changes check --file ops/lovverk-owner-changes
