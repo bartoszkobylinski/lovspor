@@ -242,3 +242,33 @@ def test_a_field_this_reader_does_not_know_is_passed_through_as_a_label(tmp_path
     assert served["front_matter"]["repealed_on"] == "2020-01-01"
     hit = ForarbeiderDataset(tmp_path).search_forarbeider("kapittel 1", 20)["results"][0]
     assert hit["labels"] == label
+
+
+def test_search_ranks_by_match_count_before_document_id(tmp_path: Path) -> None:
+    publish(tmp_path)
+    payload = published(document_id=SECOND)
+    assert b"Tekst i kapittel 2." in payload
+    write(
+        tmp_path,
+        SECOND,
+        payload.replace(b"Tekst i kapittel 2.", b"Tekst i kapittel 2. kapittel 2."),
+    )
+    results = ForarbeiderDataset(tmp_path).search_forarbeider("kapittel 2")["results"]
+    assert [(hit["document_id"], hit["match_count"]) for hit in results] == [
+        (SECOND, 2),
+        (FIRST, 1),
+    ]
+
+
+def test_search_zero_limit_still_reports_unreadable_files(tmp_path: Path) -> None:
+    publish(tmp_path)
+    write(tmp_path, "regjeringen-1", b"\xff")
+    result = ForarbeiderDataset(tmp_path).search_forarbeider("kapittel", 0)
+    assert result["results"] == []
+    assert [item["file"] for item in result["unreadable"]] == [
+        "forarbeider/documents/regjeringen-1.md"
+    ]
+    listing = ForarbeiderDataset(tmp_path).list_forarbeider()
+    assert [row["document_id"] for row in listing["documents"]] == [FIRST]
+    with pytest.raises(ForarbeiderCorpusError, match="regjeringen-1"):
+        ForarbeiderDataset(tmp_path).get_forarbeider("regjeringen-1")
