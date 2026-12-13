@@ -642,11 +642,12 @@ def test_an_unpinned_signer_registry_blocks_authorization_and_publisher() -> Non
     assert "publisher_registry_unpinned" in codes(verdict, "publisher")
 
 
-def test_the_shipped_signer_registry_lists_no_key() -> None:
+def test_the_shipped_signer_registry_lists_only_the_owner_key() -> None:
     registry = registry_of(load_trust_root())
-    assert (registry.origin, registry.owner_keys, registry.bot_keys) == ("engine_pinned", 0, 0)
+    assert (registry.origin, registry.owner_keys, registry.bot_keys) == ("engine_pinned", 1, 0)
     verdict = evaluated(registry=registry)
-    assert "trust_root_has_no_owner_key" in codes(verdict, "authorization")
+    assert "trust_root_has_no_owner_key" not in codes(verdict, "authorization")
+    assert verdict.status in {"blocked", "refused"}
 
 
 @pytest.mark.parametrize(

@@ -60,7 +60,7 @@ reported once.
    - `refs/pull/<N>/head` is not the pinned commit: refuse `stale-pin`;
    - a merge commit inside the pinned range: refuse `merge-commit`;
    - any change, in any single commit or in the range as a whole, outside
-     `lokale-forskrifter/`, on a path with a component starting with `.`, or
+     `lokale-forskrifter/` and `forarbeider/` (#1312), on a path with a component starting with `.`, or
      with a mode other than `100644` (or `000000` for an added or deleted
      side): refuse `out-of-scope`;
    - any path changed by the pin also changed on `main` since the merge base,

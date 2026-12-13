@@ -232,7 +232,7 @@ def test_only_a_trust_root_owner_key_can_sign_it(
     assert legal_blockers(verdict) == {"legal_assessment_invalid"}
 
 
-def test_the_shipped_empty_trust_root_refuses_it(keys: dict[str, Key]) -> None:
+def test_the_shipped_trust_root_refuses_a_key_it_does_not_list(keys: dict[str, Key]) -> None:
     legal = signed(assessment(), keys["owner"])
     verdict = verify(request(keys["owner"], legal), load_trust_root())
     assert "legal_assessment_invalid" in verdict.blockers

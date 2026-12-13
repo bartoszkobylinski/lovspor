@@ -3380,9 +3380,9 @@ It names no policy, decision, approval or release digest. Those point at it, so 
      legal-assessment-prepare --request /abs/private/d10.json --text /abs/private/D10.md
    ```
    It stores `<ws>/legal_assessments/<sha256>.json` and prints the digest and the signing command. It refuses an unreadable or empty text, an extra field, a scope that names nothing, and answers that are not exactly one per question in order.
-3. The owner signs offline with the owner key, in the policy namespace ([owner signing key §4](forarbeider-owner-signing-key.md)):
+3. The owner signs offline with the owner key, in the policy namespace ([owner signing key](forarbeider-owner-signing-key.md#sign-the-d10-assessment)):
    ```bash
-   ssh-keygen -Y sign -f <owner key> -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
    ```
 4. Verify it against the engine's pinned trust root:
    ```bash
@@ -3393,7 +3393,7 @@ It names no policy, decision, approval or release digest. Those point at it, so 
    - the signer's principal and fingerprint;
    - the open (`unresolved`) questions;
    - `revocations not checked here` (the schema 2 verifier checks them);
-   - `not an authorization`. Until the owner key is registered with one small PR (#1311), the shipped root lists no key and every signature is `invalid`.
+   - `not an authorization`. The shipped root lists one key, the owner's policy key (#1311); a signature by any other key is `invalid`.
 
 Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
 - `legal_assessment_missing`;

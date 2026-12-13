@@ -1,5 +1,7 @@
 # Forarbeider full corpus: owner decision gate (DECIDED 2026-12-07, see §9)
 
+**Paused (2026-12-12, #1311):** the publication ceremony this document plans or provisions is paused by owner decision; forarbeider are published on the simple path ([decisions §22](../decisions.md#22-forarbeider-the-simple-publication-path-decided-2026-12-12-1311)). Kept for a later re-enable.
+
 **Status:** the owner decided on 2026-12-07 (§9). D1, D2, D3, D4, D6, D8, D9, D11 and Q8 are confirmed as recommended in §7. D10 is decided with changes. D5 stays deferred to FC11, and D7 stays superseded by D11. Sections 1–8 are kept unchanged as the record of what was proposed on 2026-11-12; §9 is the binding text, and where the two differ §9 wins. This document still authorizes no fetch, signature, repository, release, code or production GO.
 **Date:** 2026-11-12
 **Tracking:** [#738](https://github.com/bartoszkobylinski/lovspor/issues/738)

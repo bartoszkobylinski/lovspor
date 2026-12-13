@@ -256,7 +256,7 @@ jobs:
           uv run --no-dev lovspor temporal-epoch --corpus-path "$LOVVERK_PATH"
           record-sync-run --sync-run "$GITHUB_RUN_ID"
 
-      # Owner changes to lokale-forskrifter/ pinned in ops/lovverk-owner-changes
+      # Owner changes to lokale-forskrifter/ and forarbeider/ pinned in ops/lovverk-owner-changes
       # (docs/owner-changes.md; design: docs/proposals/owner-changes-sync-step.md).
       # After the epoch step, whose note is anchored at the starting head and
       # already pushed, and before any corpus work, so the merged head is the

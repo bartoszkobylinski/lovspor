@@ -21,7 +21,7 @@ from lovspor.owner_changes_run import RunContext, apply_pins, check_applied, wri
 
 owner_changes_app = typer.Typer(
     name="owner-changes",
-    help="Check the pin file of owner changes to lokale-forskrifter/.",
+    help="Check the pin file of owner changes to lokale-forskrifter/ and forarbeider/.",
     no_args_is_help=True,
 )
 ops_app.add_typer(owner_changes_app)

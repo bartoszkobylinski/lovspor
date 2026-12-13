@@ -96,6 +96,10 @@ class RefusalReason(StrEnum):
     RELEASE_NOT_PUBLISHED = "release_not_published"
     RECEIPT_MISMATCH = "receipt_mismatch"
     LINEAGE_CONFLICT = "lineage_conflict"
+    D10_UNVERIFIED = "d10_unverified"
+    D10_MISMATCH = "d10_mismatch"
+    D10_OUT_OF_SCOPE = "d10_out_of_scope"
+    NOT_PUBLISHABLE = "not_publishable"
 
 
 class ForarbeiderRefusedError(LovsporError):

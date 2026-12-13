@@ -1,10 +1,12 @@
-# Owner changes to `lokale-forskrifter/`
+# Owner changes to `lokale-forskrifter/` and `forarbeider/`
 
-The local-regulation dataset in lovverk, `lokale-forskrifter/`, is written by
-the maintainer's promotion tools, not by the sync. Once publication seals are
-required (see [publication-seal.md](publication-seal.md)), a commit that the
-sync workflow did not push stops publication. Maintainer changes to this
-dataset will therefore reach lovverk `main` through the sync, pinned by commit
+Two lovverk folders are written by the maintainer, not by the sync: the
+local-regulation dataset, `lokale-forskrifter/`, written by the promotion
+tools, and `forarbeider/`, written by `lovspor ops forarbeider-publish`
+(#1311; admitted to this route by the owner decision of 2026-12-12, #1312).
+Once publication seals are required (see [publication-seal.md](publication-seal.md)), a commit that the
+sync workflow did not push stops publication. Maintainer changes to these
+folders will therefore reach lovverk `main` through the sync, pinned by commit
 in this repository.
 
 ## Status
@@ -57,13 +59,16 @@ The file is listed in `.github/CODEOWNERS`.
 ## Procedure
 
 1. Prepare the change on a lovverk branch based on current `main`, committing
-   only files under `lokale-forskrifter/`. Open the lovverk pull request, let
-   its `Corpus integrity` check pass, review it, and do not merge it.
+   only files under `lokale-forskrifter/` or `forarbeider/`. Open the lovverk
+   pull request, let its `Corpus integrity` check pass, review it, and do not
+   merge it. That check reads `lover/`, `forskrifter/` and
+   `lokale-forskrifter/` only: a `forarbeider/` file passes it unread, so the
+   review is the only check on its content.
 2. Open a pull request here that adds or replaces one pin line for the
    reviewed commit (`git rev-parse HEAD` in the reviewed checkout).
 3. After that pull request merges, a later sync run merges the pinned commit
-   only if it changes nothing but regular files under `lokale-forskrifter/`,
-   none of those paths changed on `main` since the commit branched, and the
+   only if it changes nothing but regular files under `lokale-forskrifter/`
+   or `forarbeider/`, none of those paths changed on `main` since the commit branched, and the
    merged change is identical to the pinned one. Otherwise it skips the pin
    and files an issue; publication continues. Each attempt is tried in one run
    only.
