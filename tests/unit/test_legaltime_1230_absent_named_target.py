@@ -103,10 +103,12 @@ def test_a_present_target_keeps_the_problem_on_its_provision() -> None:
     assert _proven(state)
 
 
-def test_an_unresolved_insertion_of_a_new_section_is_not_an_act_level_problem() -> None:
-    # the section does not exist until the insertion applies; the dated path creates it
+def test_an_unresolved_insertion_of_a_new_section_is_an_act_level_problem() -> None:
+    # #1243: unresolved, it creates nothing, so the section may be missing at D
     state = _state(_event("insert_section", Address(section="§99"), UNRESOLVED))
-    assert state.act_level_problems == ()
+    assert state.act_level_problems == (
+        f"x#I:0.0: target §99 not in the state, commencement {REASON}",
+    )
 
 
 def test_an_unnamed_target_keeps_its_message() -> None:
@@ -115,4 +117,4 @@ def test_an_unnamed_target_keeps_its_message() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-39"
+    assert run.REPLAY_VERSION == "legaltime-replay-40"

@@ -515,12 +515,12 @@ def _untargeted(op: Operation, working: _Working) -> str | None:
     """Why an unresolved operation no provision of the state can carry is the act's problem.
 
     An operation naming no target (#858), or naming a provision the state does not hold
-    (#1230), as the dated path already files when its handler fails. An insertion of a new
-    section has no target until it applies, as on the dated path, so it is not one.
+    (#1230), as the dated path already files when its handler fails. An unresolved insertion
+    creates nothing, so the section it names is missing at D and is one too (#1243).
     """
     if not _named(op):
         return "target unknown"
-    if op.kind == "insert_section" or _targets(op, working):
+    if _targets(op, working):
         return None
     named = op.address.section or op.destination or op.locations
     return f"target {named} not in the state"
