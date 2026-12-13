@@ -17,7 +17,7 @@ from datetime import date
 
 from lovspor.legaltime import replay, run
 from lovspor.legaltime.commencement import Timing
-from lovspor.legaltime.instructions import Operation
+from lovspor.legaltime.instructions import Address, Operation
 from lovspor.legaltime.replay import Event, ProvisionState, ReplayState
 from tests.unit.test_legaltime_1098_punktum_insertion import (
     ENACTED,
@@ -107,6 +107,31 @@ def test_an_unresolved_refusal_of_an_absent_section_is_act_level() -> None:
     state = _state(UNRESOLVED, ABSENT)
     replaced = _refused_pair(ABSENT)[0]
     assert len(_mentions(state.act_level_problems, replaced)) == 1
+
+
+def test_an_unresolved_refusal_without_a_named_target_is_act_level() -> None:
+    op = _refused_pair()[0].model_copy(update={"address": Address()})
+    event = Event(
+        sequence=0, law=LAW, member="m", operation=op, timing=UNRESOLVED, published_at=None
+    )
+    state = replay.replay(_baseline(), ENACTED, [event], date(2023, 1, 1))
+
+    assert _mentions(state.act_level_problems, op) == [f"{op.id}: {REFUSED}"]
+    assert f"{op.id}: target unknown, commencement {UNRESOLVED.reason}" in state.act_level_problems
+    assert all(not _mentions(provision.problems, op) for provision in state.provisions)
+
+
+def test_an_unresolved_refusal_is_recorded_on_each_present_target() -> None:
+    op = _refused_pair()[0].model_copy(update={"destination": "§2"})
+    event = Event(
+        sequence=0, law=LAW, member="m", operation=op, timing=UNRESOLVED, published_at=None
+    )
+    state = replay.replay(_baseline(), ENACTED, [event], date(2023, 1, 1))
+
+    for provision in state.provisions:
+        expected = [f"{op.id}: {REFUSED}"] if provision.key in {"§1", "§2"} else []
+        assert _mentions(provision.problems, op) == expected
+    assert _mentions(state.act_level_problems, op) == []
 
 
 # dated: exactly once, no text change ---------------------------------------------------------
