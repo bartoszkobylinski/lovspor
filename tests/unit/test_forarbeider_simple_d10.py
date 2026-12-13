@@ -369,6 +369,13 @@ def test_staging_reads_the_historical_marking_and_its_source_together(tmp_path: 
     assert read_staged(given).historical == (b"marking", b"source")
 
 
+def test_staging_refuses_a_historical_source_without_a_marking(tmp_path: Path) -> None:
+    given = write_staged(tmp_path / "staged", staged(SOURCE))
+    _private(given / "historical-source", SUPPORT)
+    with refused_with(RefusalReason.INPUT_UNREADABLE):
+        read_staged(given)
+
+
 def test_a_marking_citing_the_signed_d10_text_is_labelled(
     keys: dict[str, Key], owner_root: TrustRoot, tmp_path: Path
 ) -> None:

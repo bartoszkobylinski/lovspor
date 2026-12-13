@@ -85,6 +85,14 @@ def test_a_consistent_marking_renders_its_label_and_fields() -> None:
     assert f"\n{LABEL}\n\n# " in body
 
 
+def test_marked_publication_is_byte_deterministic() -> None:
+    given = with_marking(marking())
+    first = render(check_publishable(given, RECORD, fake(binding(SOURCE))))
+    second = render(check_publishable(given, RECORD, fake(binding(SOURCE))))
+    assert first == second
+    assert LABEL.encode() in first
+
+
 def test_the_label_follows_the_rights_notice_and_leaves_the_banner_as_it_was() -> None:
     plain = render(check_publishable(staged(SOURCE), RECORD, fake(binding(SOURCE)))).decode()
     marked = render(check_publishable(with_marking(marking()), RECORD, fake(binding(SOURCE))))
