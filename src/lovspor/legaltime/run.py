@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-38"  # #1301 ledd range never an insertion (37: #1264)
+REPLAY_VERSION = "legaltime-replay-39"  # #1268 refusal in record (38: #1301, 37: #1264)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -124,6 +124,7 @@ def _operation_record(op: Operation) -> dict[str, Any]:
         "change_part": list(op.change_part),
         "host_section": op.host_section,
         "absorbed_by": op.absorbed_by,
+        "refusal": op.refusal,  # #1268: the audit trail, whatever the timing
         "payload": payload,
     }
 

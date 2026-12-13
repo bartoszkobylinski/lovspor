@@ -20,8 +20,8 @@ passes it in, as for ``moved``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 from lovspor.legaltime.text import section_key
 
@@ -41,6 +41,12 @@ _MOVE = re.compile(  # a sentence that moves something; not "blir oppheva/endret
 )
 _NOW = r"(?:nåværende|noverande|gjeldende|någjeldende|tidligere|tidlegare)"
 _HEAD = re.compile(rf"^\s*(?:{_NOW}\s+)?§", re.I)  # the sentence opens with a section
+
+
+class _Holder(Protocol):
+    """A provision being replayed: all ``show_refusal`` needs of it."""
+
+    problems: list[str]
 
 
 def with_insertions(
@@ -220,3 +226,18 @@ def unnamed(span: tuple[int, int], count: int) -> str:
     first, last = span
     named = f"the renumbering names punktum {first} to {last}, the ledd has {count}"
     return f"{named}: not provably an insertion"
+
+
+def show_refusal(op: Operation, targets: Sequence[_Holder], act_problems: list[str]) -> None:
+    """#1268: an unresolved operation that is refused says why, on its provision (D7).
+
+    The dated path records the refusal when it declines to apply the operation; an unresolved
+    one never reaches that path, so its refusal is recorded here. A pending one is only
+    postponed: its refusal stays in the operation record, with no legal effect of its own.
+    """
+    if op.refusal is None:
+        return
+    for target in targets:
+        target.problems.append(f"{op.id}: {op.refusal}")
+    if not targets:
+        act_problems.append(f"{op.id}: {op.refusal}")
