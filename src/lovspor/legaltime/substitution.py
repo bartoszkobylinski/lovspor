@@ -19,6 +19,10 @@ OUTSIDE = re.compile(
     + r":(?:\s+(?P<inline>\S.*))?$"
 )
 
+_CITES_ACT = re.compile(  # ``lov 23. mai 1980 nr. 11``, ``forskrift 13. oktober 1989 nr. 1044``
+    r"\b(?:lov|forskrift)\s+\d{1,2}\.\s+\w+\s+\d{4}", re.I
+)
+
 Terms = tuple[str | None, str | None]
 NO_PAIR: tuple[Terms, ...] = ((None, None),)  # terms ``pairs`` cannot read: named none
 
@@ -37,11 +41,14 @@ def outside(sentence: str, payload: tuple[str, ...]) -> tuple[Terms, str] | None
     """#1331: a substitution sentence outside a block, as (terms, scope), or None for prose.
 
     The terms are named only when the sentence states exactly one pair; the scope is the list
-    after the colon, or else the payload the sentence opened, as the member prints it.
+    after the colon, or else the payload the sentence opened, as the member prints it. A scope
+    citing an act is a list of acts (#1213 F-b): read as before, not here.
     """
     match = OUTSIDE.match(sentence)
     if match is None:
         return None
+    scope = match.group("inline") or " ".join(payload)
+    if _CITES_ACT.search(scope):
+        return None
     read = pairs(match)
-    terms = read[0] if len(read) == 1 else NO_PAIR[0]
-    return terms, match.group("inline") or " ".join(payload)
+    return (read[0] if len(read) == 1 else NO_PAIR[0]), scope

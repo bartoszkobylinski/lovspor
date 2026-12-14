@@ -271,6 +271,24 @@ def test_a_list_of_acts_outside_a_block_is_read_as_on_main() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "scope",
+    [  # quoted from lti/2003/nl-20030905-091.xml II:2 and lti/2009/sf-20090515-0516.xml I:0
+        "lov 23. mai 1980 nr. 11 om stiftelser m.m. § 27 nr. 2 lov 21. juni 1985 nr. 80 om prokura",
+        "forskrift 13. oktober 1989 nr. 1044 om forbud mot nye tobakks- og nikotinprodukter § 5.",
+    ],
+)
+def test_an_inline_or_payload_list_of_acts_is_read_as_on_main(scope: str) -> None:
+    """A scope citing an act is a list of acts (#1213 F-b): nothing is added here."""
+    intro = "I følgende bestemmelser skal «firmaloven» endres til «foretaksnavneloven»:"
+    assert _ops(_law(_p(f"{intro} {scope}"))) == []  # as on main
+    singular = intro.replace("bestemmelser", "bestemmelse")
+    ops = _ops(_law(_p(singular) + _l(scope)))
+    assert [(o.id, o.kind, o.act, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", "unsupported", None, ""),
+    ]  # as on main: the citation leaves the block unbound, its sentence one operation
+
+
 def test_an_item_naming_no_section_gives_nothing() -> None:
     assert _new(_law(_p(LISTS[0][1]) + _l("overskriften til kapittel II."))) == []
 
