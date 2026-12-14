@@ -328,6 +328,7 @@ class _Reader:
         self.clauses: list[str] = []
         self.substitution: tuple[tuple[str, str], ...] | None = None
         self.pending_item_act: str | None = None
+        self.list_run: tuple[int, bool] | None = None  # #1213: next item's index, an act named
         self.bound_host: str | None = None  # the article whose intro bound ``act``
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
@@ -406,7 +407,8 @@ class _Reader:
         if actwide.HEAD.match(node.text):  # #1196: refused in every listed act, never a clause
             self.operations.extend(actwide.read(self.document, node, (part, index), Operation))
         elif self.substitution is not None and node.kind == "ledd":
-            self._substitution_item(part, index, node)
+            if not self._substitution_item(part, index, node):
+                self._unread_item(part, index, node)
         elif not seen and node.kind == "ledd" and not self.document.provisions:
             self.clauses.append(node.text)
 
@@ -417,7 +419,7 @@ class _Reader:
         text = node.text
         substitute = _SUBSTITUTE.match(text)
         if substitute is not None:
-            self.substitution = _pairs(substitute)
+            self.substitution, self.list_run = _pairs(substitute), (index + 1, False)
             return False
         if self.substitution is not None and self._substitution_item(part, index, node):
             return False
@@ -453,6 +455,7 @@ class _Reader:
     def _substitution_item(self, part: tuple[str, str], index: int, node: Node) -> bool:
         act = attribution.item_act(node.text, self.document.header.changes_to_documents)
         has_locations = "§" in node.text
+        self._step_list(index, act)
         if act is not None and not has_locations:
             self.pending_item_act = act
             return True
@@ -466,6 +469,35 @@ class _Reader:
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             self.operations.append(self._substitute(where, act or None, node.text, terms))
         return True
+
+    def _step_list(self, index: int, act: str | None) -> None:
+        """#1213: a list runs while each item follows the one before; once broken, never again."""
+        run = self.list_run
+        follows = run is not None and run[0] == index
+        self.list_run = (index + 1, act is not None or bool(run and run[1])) if follows else None
+
+    def _unread_item(self, part: tuple[str, str], index: int, node: Node) -> None:
+        """#1213 F-a: an item naming sections and no act, in a list that names none, is refused.
+
+        One ``unsupported`` operation per pair: never applied, so no text is replaced, and an
+        act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
+        block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
+        """
+        run = self.list_run
+        if run is None or run[0] != index + 1 or run[1] or "§" not in node.text:
+            return
+        if self.act is None and not self.unbound:
+            return
+        act = self._block_act(node.change_part)
+        for offset, terms in enumerate(self.substitution or ()):
+            where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
+            op = self._substitute(where, act, node.text, terms)
+            self.operations.append(op.model_copy(update={"kind": "unsupported"}))
+
+    def _block_act(self, change_part: tuple[str, ...]) -> str | None:
+        """The block's act, only when its intro, the header and the item's markup all name it."""
+        listed = self.act in self.document.header.changes_to_documents
+        return self.act if listed and _addressed_act(change_part) == self.act else None
 
     def _substitute(
         self, where: tuple[str, str, str | None], act: str | None, text: str, terms: tuple[str, str]
