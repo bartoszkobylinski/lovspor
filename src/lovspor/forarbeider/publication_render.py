@@ -33,6 +33,7 @@ from pydantic import TypeAdapter, ValidationError
 from lovspor.forarbeider.attachment_references import AttachmentReference
 from lovspor.forarbeider.corpus_render import NOT_LAW, _inline, _line, _unsafe, _url
 from lovspor.forarbeider.document_models import DocumentExtraction, Part, Span
+from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.publication_models import Catalogue, CatalogueEntry
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
@@ -56,8 +57,6 @@ HISTORICAL_LABEL = (
 )
 _ACT = re.compile(r"LOV-\d{4}-\d{2}-\d{2}-\d{1,4}")
 _DEEPEST = 6
-_TYPE_LABELS = {"prop-l": "L", "prop-ls": "LS"}
-_EN_DASH = chr(0x2013)
 _ATTACHMENTS = TypeAdapter(tuple[AttachmentReference, ...])
 #: An attachment is linked only on regjeringen.no, by a path that cannot end the autolink.
 _ATTACHMENT_URL = re.compile(r"https://www\.regjeringen\.no/[A-Za-z0-9._~%/-]+")
@@ -250,9 +249,7 @@ def _document(
 
 
 def _reference(entry: CatalogueEntry) -> str:
-    label = _TYPE_LABELS.get(entry.document_type, entry.document_type)
-    first, second = entry.session.split("-")
-    return f"Prop. {entry.proposition_number} {label} ({first}{_EN_DASH}{second})"
+    return citation(entry.document_type, entry.session, entry.proposition_number)
 
 
 def _index_lines(entries: Sequence[CatalogueEntry], counts: dict[str, int]) -> Iterator[str]:

@@ -117,7 +117,7 @@ def test_a_path_other_than_the_scoped_one_is_refused(desk: Desk, path: str) -> N
     _refused(_raw(manifest(member(desk, path=path))), RefusalReason.MANIFEST_INVALID)
 
 
-@pytest.mark.parametrize("document_type", ["nou", "prop-s", "otprp", "rundskriv"])
+@pytest.mark.parametrize("document_type", ["nou", "prop-s", "stprp", "rundskriv"])
 def test_an_unsupported_document_type_is_refused(desk: Desk, document_type: str) -> None:
     built = member(desk)
     built["document"] = {**built["document"], "document_type": document_type}

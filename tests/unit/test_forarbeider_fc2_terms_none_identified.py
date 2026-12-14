@@ -350,3 +350,48 @@ def test_a_missing_search_record_refuses(httpx_mock: HTTPXMock, tmp_path: Path) 
 
     assert result.exit_code != 0
     assert said("release_record_missing", result.output)
+
+
+def test_the_owner_types_a_short_phrase_that_names_the_record(tmp_path: Path) -> None:
+    """#1278: the expiry is printed, not retyped; the phrase is the act and the record."""
+    desk = PolicyDesk(tmp_path / "desk")
+    args = ["terms-search", "--request", str(_request(desk, None))]
+    args += ["--decided", f"{OWNER}@{SEARCHED}"]
+    shown = desk.invoke(args, "\n").output
+    phrase = shown_phrase(shown)
+
+    assert phrase.startswith("record terms search ") and len(phrase) <= 32
+    assert "until" in shown  # the expiry is still on the screen before the prompt
+    assert not list((desk.workspace / "terms_searches").glob("*.json"))
+
+
+def test_short_confirmation_matches_the_displayed_and_stored_record(tmp_path: Path) -> None:
+    desk = PolicyDesk(tmp_path / "desk")
+    args = ["terms-search", "--request", str(_request(desk, None))]
+    args += ["--decided", f"{OWNER}@{SEARCHED}"]
+    preview = desk.invoke(args, "\n")
+    phrase = shown_phrase(preview.output)
+
+    result = desk.invoke(args, phrase + "\n")
+
+    assert preview.exit_code != 0
+    assert result.exit_code == 0, result.output
+    sha = said_digest(result.output, "terms_search")
+    assert phrase == f"record terms search {sha[:12]}"
+    assert (
+        f"terms_search {sha[:12]} locus {LOCUS} until 2100-05-03T12:00:00+00:00"
+        in (preview.output.split("Type to confirm:")[0])
+    )
+    assert (desk.workspace / "terms_searches" / f"{sha}.json").is_file()
+
+
+def test_old_long_confirmation_does_not_record_the_search(tmp_path: Path) -> None:
+    desk = PolicyDesk(tmp_path / "desk")
+    args = ["terms-search", "--request", str(_request(desk, None))]
+    args += ["--decided", f"{OWNER}@{SEARCHED}"]
+    phrase = shown_phrase(desk.invoke(args, "\n").output)
+
+    result = desk.invoke(args, phrase + " until 2100-05-03T12:00:00+00:00\n")
+
+    assert result.exit_code != 0
+    assert not list((desk.workspace / "terms_searches").glob("*.json"))

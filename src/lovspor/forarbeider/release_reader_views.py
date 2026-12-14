@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from lovspor.forarbeider.corpus_models import ChapterReceiptV2, ManifestDocumentV2
+from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.reader_views import NOTICE, Labels, Times
 from lovspor.forarbeider.release_models import DocumentIdentity
 from lovspor.forarbeider.release_reader import ReleaseShelf, VerifiedRelease
@@ -26,8 +27,6 @@ TRUST_NOTICE = (
     " integrity, not identity. A digest proves bytes, not who made them."
 )
 PARTIAL_NOTICE = "Partial curated excerpt: not every chapter the source lists is included."
-_TYPE_LABELS = {"prop-l": "L", "prop-ls": "LS"}
-_EN_DASH = "\u2013"
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 
@@ -121,9 +120,7 @@ class ReleaseProvenanceRecord(_Record):
 
 def reference_of(member: ManifestDocumentV2) -> str:
     document = member.document
-    session = document.session.replace("-", _EN_DASH)
-    label = _TYPE_LABELS[document.document_type]
-    return f"Prop. {document.proposition_number} {label} ({session})"
+    return citation(document.document_type, document.session, document.proposition_number)
 
 
 def _partial(member: ManifestDocumentV2) -> bool:

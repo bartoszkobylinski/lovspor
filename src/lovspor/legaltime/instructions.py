@@ -14,6 +14,7 @@ from lovspor.legaltime import (
     actwide,
     attribution,
     default_payload,
+    list_items,
     nested_target,
     payload_list,
     renumbering,
@@ -328,6 +329,7 @@ class _Reader:
         self.clauses: list[str] = []
         self.substitution: tuple[tuple[str, str], ...] | None = None
         self.pending_item_act: str | None = None
+        self.items = list_items.Items()  # #1213: the open list's run and the refused items
         self.bound_host: str | None = None  # the article whose intro bound ``act``
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
@@ -406,7 +408,8 @@ class _Reader:
         if actwide.HEAD.match(node.text):  # #1196: refused in every listed act, never a clause
             self.operations.extend(actwide.read(self.document, node, (part, index), Operation))
         elif self.substitution is not None and node.kind == "ledd":
-            self._substitution_item(part, index, node)
+            if not self._substitution_item(part, index, node):
+                self._unread_item(part, index, node)
         elif not seen and node.kind == "ledd" and not self.document.provisions:
             self.clauses.append(node.text)
 
@@ -418,6 +421,7 @@ class _Reader:
         substitute = _SUBSTITUTE.match(text)
         if substitute is not None:
             self.substitution = _pairs(substitute)
+            self.items.open(index + 1, node.change)
             return False
         if self.substitution is not None and self._substitution_item(part, index, node):
             return False
@@ -453,6 +457,8 @@ class _Reader:
     def _substitution_item(self, part: tuple[str, str], index: int, node: Node) -> bool:
         act = attribution.item_act(node.text, self.document.header.changes_to_documents)
         has_locations = "§" in node.text
+        if withdrawn := self.items.step(index, node.change, act):  # a list of acts: F-b's
+            self.operations = [op for op in self.operations if op.id not in withdrawn]
         if act is not None and not has_locations:
             self.pending_item_act = act
             return True
@@ -466,6 +472,29 @@ class _Reader:
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             self.operations.append(self._substitute(where, act or None, node.text, terms))
         return True
+
+    def _unread_item(self, part: tuple[str, str], index: int, node: Node) -> None:
+        """#1213 F-a: an item naming sections and no act, in a list that names none, is refused.
+
+        One ``unsupported`` operation per pair: never applied, so no text is replaced, and an
+        act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
+        block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
+        """
+        if not self.items.readable() or "§" not in node.text:
+            return
+        if self.act is None and not self.unbound:
+            return
+        act = self._block_act(node.change_part)
+        for offset, terms in enumerate(self.substitution or ()):
+            where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
+            op = self._substitute(where, act, node.text, terms)
+            self.operations.append(op.model_copy(update={"kind": "unsupported"}))
+            self.items.refuse(op.id)
+
+    def _block_act(self, change_part: tuple[str, ...]) -> str | None:
+        """The block's act, only when its intro, the header and the item's markup all name it."""
+        listed = self.act in self.document.header.changes_to_documents
+        return self.act if listed and _addressed_act(change_part) == self.act else None
 
     def _substitute(
         self, where: tuple[str, str, str | None], act: str | None, text: str, terms: tuple[str, str]
@@ -641,6 +670,11 @@ def _shift(sentence: str) -> Shift | None:
 
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
-    reading = _Reader(document).run()
-    operations = renumbering.with_insertions(list(reading.operations), _shift)
-    return reading.model_copy(update={"operations": moved_addressed(document, operations, _shift)})
+    reader = _Reader(document)
+    reading = reader.run()
+    refused = reader.items.refused
+    read = [op for op in reading.operations if op.id not in refused]
+    operations = renumbering.with_insertions(read, _shift)
+    operations = moved_addressed(document, operations, _shift)
+    restored = list_items.restored(reading.operations, operations, refused)
+    return reading.model_copy(update={"operations": restored})
