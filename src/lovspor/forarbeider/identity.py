@@ -14,19 +14,27 @@ from pydantic import BaseModel, ConfigDict
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 
 ALLOWED_HOST = "www.regjeringen.no"
-DocumentType = Literal["prop-l", "prop-ls"]
+DocumentType = Literal["prop-l", "prop-ls", "otprp"]
 
 # Bounded here, before ``int()``: past 4,300 digits that raises an untyped ValueError.
 _DOCUMENT_PATH = re.compile(r"/no/dokumenter/(?P<slug>[^/]+)/id(?P<id>[1-9]\d{0,11})/")
 _SLUG = re.compile(
     r"prop\.-(?P<number>[1-9]\d{0,4})-(?P<letter>ls|l)-(?P<first>\d{4})(?P<second>\d{4})"
 )
+#: Ot.prp., the pre-2009 Prop. L (#1311): ``otprp-nr-28-2002-2003-``, read on id171771.
+_OTPRP_SLUG = re.compile(r"otprp-nr-(?P<number>[1-9]\d{0,4})-(?P<first>\d{4})-(?P<second>\d{4})-")
 _REFERENCE = re.compile(
     r"Prop\. (?P<number>[1-9]\d{0,4}) (?P<letter>[A-Z]+) "
     r"\((?P<first>\d{4})\u2013(?P<second>\d{4})\)"
 )
+#: The source states an Ot.prp. session with a hyphen, not Prop.'s en dash (id171771).
+_OTPRP_REFERENCE = re.compile(
+    r"Ot\.prp\. nr\. (?P<number>[1-9]\d{0,4}) \((?P<first>\d{4})-(?P<second>\d{4})\)"
+)
 _CHAPTER_QUERY = re.compile(r"ch=(?P<chapter>[1-9]\d{0,4})")
 _DOCUMENT_TYPES: dict[str, DocumentType] = {"l": "prop-l", "ls": "prop-ls"}
+_PROP_LABELS = {"prop-l": "L", "prop-ls": "LS"}
+_EN_DASH = "\u2013"
 
 
 class OfficialReference(BaseModel):
@@ -87,18 +95,39 @@ def parse_reference(text: str) -> OfficialReference:
     """The reference a heading or a metadata tag states, whole or not at all.
 
     Raises:
-        ForarbeiderRefusedError: not a reference, or not a Prop. L / LS.
+        ForarbeiderRefusedError: not a reference, or not a Prop. L / LS or an Ot.prp.
     """
+    old = _OTPRP_REFERENCE.fullmatch(text)
+    if old is not None:
+        return _reference("otprp", old["first"], old["second"], old["number"])
     match = _REFERENCE.fullmatch(text)
     if match is None:
         raise ForarbeiderRefusedError(RefusalReason.REFERENCE_MISSING, "official reference")
     document_type = _DOCUMENT_TYPES.get(match["letter"].lower())
     if document_type is None:
         raise ForarbeiderRefusedError(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, match["letter"])
+    return _reference(document_type, match["first"], match["second"], match["number"])
+
+
+def citation(document_type: str, session: str, number: int) -> str:
+    """The reference as the source writes it, e.g. ``Ot.prp. nr. 28 (2002-2003)`` (#1311).
+
+    A Prop. session takes an en dash instead, as in ``Prop. 9 L``; any other
+    type is named as it is stored after ``Prop.``.
+    """
+    if document_type == "otprp":
+        return f"Ot.prp. nr. {number} ({session})"
+    label = _PROP_LABELS.get(document_type, document_type)
+    return f"Prop. {number} {label} ({session.replace('-', _EN_DASH)})"
+
+
+def _reference(
+    document_type: DocumentType, first: str, second: str, number: str
+) -> OfficialReference:
     return OfficialReference(
         document_type=document_type,
-        session=_session(match["first"], match["second"]),
-        proposition_number=int(match["number"]),
+        session=_session(first, second),
+        proposition_number=int(number),
     )
 
 
@@ -148,17 +177,17 @@ def _allowlisted_parts(url: str) -> tuple[str, str]:
 
 def _reference_from_slug(slug: str, url: str) -> OfficialReference:
     match = _SLUG.fullmatch(slug)
-    if match is None:
+    old = _OTPRP_SLUG.fullmatch(slug)
+    if match is not None:
+        document_type = _DOCUMENT_TYPES[match["letter"]]
+    elif old is not None:
+        match, document_type = old, "otprp"
+    else:
         raise ForarbeiderRefusedError(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, slug)
     try:
-        session = _session(match["first"], match["second"])
+        return _reference(document_type, match["first"], match["second"], match["number"])
     except ForarbeiderRefusedError as error:
         raise ForarbeiderRefusedError(RefusalReason.INVALID_SOURCE_URL, url) from error
-    return OfficialReference(
-        document_type=_DOCUMENT_TYPES[match["letter"]],
-        session=session,
-        proposition_number=int(match["number"]),
-    )
 
 
 def _chapter_from_query(query: str) -> int | None:

@@ -38,7 +38,7 @@ _Document = Annotated[
     str, typer.Option("--document", help="The government id, e.g. regjeringen-9000001.")
 ]
 _Session = Annotated[str, typer.Option("--session", help="The session, e.g. 2099-2100.")]
-_Type = Annotated[str, typer.Option("--type", help="prop-l or prop-ls.")]
+_Type = Annotated[str, typer.Option("--type", help="prop-l, prop-ls or otprp.")]
 
 
 def _shelf(sandbox: Path) -> Shelf:
