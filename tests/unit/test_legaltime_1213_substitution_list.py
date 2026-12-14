@@ -20,7 +20,7 @@ from datetime import date
 
 import pytest
 
-from lovspor.legaltime import run
+from lovspor.legaltime import instructions, run
 from lovspor.legaltime.commencement import Timing
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import Operation, interpret
@@ -276,10 +276,37 @@ def test_an_empty_list_gives_nothing() -> None:
     assert _listed(_law(_change(CP_1, _list(LIST_1, ())))) == []
 
 
+def test_a_section_in_the_next_change_article_is_not_an_item() -> None:
+    """The list ends with its change article, even where the next node follows at once."""
+    after = _change(f"{ACT}/§30", _l("§ 30 første ledd"))
+    document = _law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])) + after)
+    nodes = document.parts[1].nodes
+    assert nodes[3].text == "§ 30 første ledd" and nodes[3].change != nodes[2].change
+    assert [op.instruction for op in _listed(document)] == [ITEMS_1[0]]
+
+
 def test_a_section_after_the_list_has_ended_is_not_an_item() -> None:
     after = _change(f"{ACT}/§20", _p("§ 20 skal lyde:"), _l("Ny tekst.")) + _l("§ 30 første ledd")
     ops = _listed(_law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])) + after))
     assert [op.instruction for op in ops] == [ITEMS_1[0]]
+
+
+@pytest.mark.parametrize("gap", [1, 2])
+def test_a_list_broken_by_a_node_it_did_not_read_stays_broken(gap: int) -> None:
+    """A node the list never reads (a consumed payload, an intro) ends it; nothing resumes it.
+
+    The reader's loop is driven directly here: within one part, the grammar consumes the node
+    after such a gap before it can reach the list, so only the guard itself can be shown.
+    """
+    document = _law(_list(LIST_1, ITEMS_1[:3]))
+    reader, part, nodes = instructions._Reader(document), ("I", "1:I"), document.parts[1].nodes
+    reader.act = ACT
+    reader._paragraph(part, 1, nodes[1], ())
+    reader._loose(nodes[2], True, part, 2)
+    reader._loose(nodes[2 + gap], True, part, 2 + gap)
+    if gap == 1:
+        reader._loose(nodes[4], True, part, 4)
+    assert [op.instruction for op in reader.operations] == list(ITEMS_1[: 3 if gap == 1 else 1])
 
 
 def test_a_new_part_ends_the_list() -> None:

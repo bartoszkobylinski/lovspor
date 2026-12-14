@@ -318,6 +318,9 @@ def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> 
     return len(nodes)
 
 
+_Run = tuple[int, bool, str | None]  # next item's index, an item named an act, change article
+
+
 class _Reader:
     """Walks one document's parts; state is the act under amendment."""
 
@@ -328,7 +331,7 @@ class _Reader:
         self.clauses: list[str] = []
         self.substitution: tuple[tuple[str, str], ...] | None = None
         self.pending_item_act: str | None = None
-        self.list_run: tuple[int, bool] | None = None  # #1213: next item's index, an act named
+        self.list_run: _Run | None = None  # #1213: where the open list's next item must be
         self.bound_host: str | None = None  # the article whose intro bound ``act``
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
@@ -419,7 +422,7 @@ class _Reader:
         text = node.text
         substitute = _SUBSTITUTE.match(text)
         if substitute is not None:
-            self.substitution, self.list_run = _pairs(substitute), (index + 1, False)
+            self.substitution, self.list_run = _pairs(substitute), (index + 1, False, node.change)
             return False
         if self.substitution is not None and self._substitution_item(part, index, node):
             return False
@@ -455,7 +458,7 @@ class _Reader:
     def _substitution_item(self, part: tuple[str, str], index: int, node: Node) -> bool:
         act = attribution.item_act(node.text, self.document.header.changes_to_documents)
         has_locations = "§" in node.text
-        self._step_list(index, act)
+        self._step_list(index, node.change, act)
         if act is not None and not has_locations:
             self.pending_item_act = act
             return True
@@ -470,11 +473,14 @@ class _Reader:
             self.operations.append(self._substitute(where, act or None, node.text, terms))
         return True
 
-    def _step_list(self, index: int, act: str | None) -> None:
-        """#1213: a list runs while each item follows the one before; once broken, never again."""
+    def _step_list(self, index: int, change: str | None, act: str | None) -> None:
+        """#1213: a list runs while each item follows the one before in the intro's change
+        article; once broken, never again. Whether any item named an act is kept (F-b)."""
         run = self.list_run
-        follows = run is not None and run[0] == index
-        self.list_run = (index + 1, act is not None or bool(run and run[1])) if follows else None
+        if run is None or run[0] != index or run[2] != change:
+            self.list_run = None
+        else:
+            self.list_run = (index + 1, act is not None or run[1], change)
 
     def _unread_item(self, part: tuple[str, str], index: int, node: Node) -> None:
         """#1213 F-a: an item naming sections and no act, in a list that names none, is refused.
@@ -484,7 +490,7 @@ class _Reader:
         block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
         """
         run = self.list_run
-        if run is None or run[0] != index + 1 or run[1] or "§" not in node.text:
+        if run is None or run[1] or "§" not in node.text:  # None: broken (``_step_list``)
             return
         if self.act is None and not self.unbound:
             return
