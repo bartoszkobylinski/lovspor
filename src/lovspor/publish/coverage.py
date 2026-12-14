@@ -16,12 +16,21 @@ boundary is ``null`` with the reason, never the clone's own edge
 
 Removed counts are tombstones: records that left the source dataset and
 stay in the manifest. A tombstone is not evidence of repeal.
+
+Published forarbeider (#1311) are counted from the files under
+``forarbeider/documents/`` at the pinned commit, by the predicate
+``list_forarbeider`` serves with (``mcp_forarbeider.count_served``): a
+document the MCP tools serve is ``published``, a file they name under
+``unreadable`` is counted apart, and a commit without the folder is a measured
+zero. They are a dataset of their own, outside the central and local counts.
 """
 
+import os
 import subprocess
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from lovspor.corpus_readme import (
     LOCAL_MANIFEST,
@@ -30,6 +39,7 @@ from lovspor.corpus_readme import (
     DatasetStatus,
     status_from_manifests,
 )
+from lovspor.mcp_forarbeider import DOCUMENTS, count_served, is_listed
 from lovspor.publish.inventory import PublishError
 from lovspor.snapshot import CorpusSnapshot
 
@@ -38,6 +48,8 @@ CENTRAL_MANIFEST = "manifest.json"
 _DATASET_NAMES = {"lover/": "lover", "forskrifter/": "forskrifter"}
 #: Authority types counted even at zero, so a zero is a measured one (KLASS, ADR-0016).
 AUTHORITY_TYPES = ("fylkeskommune", "kommune")
+#: Git tree modes of a regular file; a symlink (120000), a tree or a submodule is not one.
+_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
 def coverage_block(corpus: Path, sha: str, snapshot: CorpusSnapshot) -> dict[str, object]:
@@ -56,6 +68,7 @@ def coverage_block(corpus: Path, sha: str, snapshot: CorpusSnapshot) -> dict[str
         if status.local is None
         else _local(status.local, status.authorities),
         "history": history_boundary(corpus, sha),
+        "forarbeider": forarbeider_coverage(corpus, sha),
     }
 
 
@@ -101,6 +114,35 @@ def history_boundary(corpus: Path, sha: str) -> dict[str, object]:
         "first_recorded_at": utc_instant(datetime.fromisoformat(authored)),
         "reason": None,
     }
+
+
+def forarbeider_coverage(corpus: Path, sha: str) -> dict[str, int]:
+    """The forarbeider ``list_forarbeider`` would serve from the tree at ``sha``."""
+    count = count_served(_forarbeider_files(corpus, sha))
+    return {"published": count.served, "unreadable": count.unreadable}
+
+
+def _forarbeider_files(corpus: Path, sha: str) -> Iterator[tuple[str, bytes | None]]:
+    """``(name, content)`` of each listed entry of the folder; ``None`` for a non-regular one."""
+    listing = _git_bytes(corpus, "ls-tree", "-z", sha, "--", f"{DOCUMENTS.as_posix()}/")
+    for entry in filter(None, listing.split(b"\0")):
+        meta, _, path = entry.partition(b"\t")
+        mode, kind, oid = meta.decode("ascii").split(" ")
+        name = PurePosixPath(os.fsdecode(path)).name
+        if not is_listed(name):
+            continue
+        regular = kind == "blob" and mode in _REGULAR_MODES
+        yield name, _git_bytes(corpus, "cat-file", "blob", oid) if regular else None
+
+
+def _git_bytes(corpus: Path, *args: str) -> bytes:
+    result = subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=corpus,
+        capture_output=True,
+        check=True,
+    )
+    return result.stdout
 
 
 def _git(corpus: Path, *args: str) -> str:

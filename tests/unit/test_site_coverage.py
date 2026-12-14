@@ -46,6 +46,7 @@ _ANCHORS = (
     "coverage-history",
     "coverage-removed",
     "coverage-local",
+    "coverage-forarbeider",
     "coverage-links",
 )
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Self
 
@@ -41,7 +41,7 @@ NOTICE = (
     "of åndsverkloven § 14; no licence is asserted. Annexes, figures, images, tables and "
     "footnotes are never included. Coverage is what has been published, not every forarbeid."
 )
-_DOCUMENTS = Path(DATASET) / "documents"
+DOCUMENTS = Path(DATASET) / "documents"
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 _OPEN, _CLOSE = "---\n", "\n---\n"
 _PART = re.compile(r"Source: <(https://[^>\s]+)>")
@@ -102,6 +102,13 @@ class _Part(NamedTuple):
     lines: tuple[str, ...]
 
 
+class ServedCount(NamedTuple):
+    """Documents ``list_forarbeider`` serves, and files it names under ``unreadable``."""
+
+    served: int
+    unreadable: int
+
+
 class _Published(NamedTuple):
     front: _Front
     fields: dict[str, Any]
@@ -112,7 +119,7 @@ class ForarbeiderDataset:
     """The published forarbeider of one corpus checkout, read per call from its files."""
 
     def __init__(self, corpus_path: Path) -> None:
-        self._folder = corpus_path / _DOCUMENTS
+        self._folder = corpus_path / DOCUMENTS
 
     def list_forarbeider(self) -> dict[str, Any]:
         """List the published forarbeider (Norwegian preparatory works, e.g. a Prop. L).
@@ -215,16 +222,16 @@ class ForarbeiderDataset:
             try:
                 documents.append(_read(path))
             except ForarbeiderCorpusError as error:
-                unreadable.append({"file": str(_DOCUMENTS / path.name), "reason": str(error)})
+                unreadable.append({"file": str(DOCUMENTS / path.name), "reason": str(error)})
         return documents, unreadable
 
     def _files(self) -> list[Path]:
         if not self._folder.is_dir():
             return []
         try:
-            return sorted(path for path in self._folder.iterdir() if path.suffix == ".md")
+            return sorted(path for path in self._folder.iterdir() if is_listed(path.name))
         except OSError as error:
-            raise ForarbeiderCorpusError(f"{_DOCUMENTS}/ cannot be listed: {error}") from error
+            raise ForarbeiderCorpusError(f"{DOCUMENTS}/ cannot be listed: {error}") from error
 
     def _read_one(self, document_id: str) -> _Published:
         path = self._folder / f"{document_id}.md"
@@ -264,16 +271,51 @@ def _checked_id(document_id: str) -> str:
     return document_id
 
 
+def is_listed(name: str) -> bool:
+    """Whether a file named ``name`` in ``forarbeider/documents/`` is one the tools read."""
+    return Path(name).suffix == ".md"
+
+
+def count_served(files: Iterable[tuple[str, bytes | None]]) -> ServedCount:
+    """What ``list_forarbeider`` would make of ``files``: the documents it serves and the
+    files it names under ``unreadable``, by the same predicate it reads with (#1311).
+
+    ``files`` are ``(name, content)`` pairs of one ``forarbeider/documents/`` folder, with
+    ``None`` as the content of an entry that is not a regular file. A name the tools do not
+    list is not counted at all.
+    """
+    served = unreadable = 0
+    for name, data in files:
+        if not is_listed(name):
+            continue
+        try:
+            _parse(Path(name).stem, data)
+            served += 1
+        except ForarbeiderCorpusError:
+            unreadable += 1
+    return ServedCount(served=served, unreadable=unreadable)
+
+
 def _read(path: Path) -> _Published:
     if path.is_symlink() or not path.is_file():
+        return _parse(path.stem, None)
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise ForarbeiderCorpusError(f"no servable front matter: {error}") from error
+    return _parse(path.stem, data)
+
+
+def _parse(stem: str, data: bytes | None) -> _Published:
+    """The one validity rule: a regular file whose front matter is the contract, under its id."""
+    if data is None:
         raise ForarbeiderCorpusError("not a regular file")
     try:
-        text = path.read_bytes().decode()
-        fields, body = _split(text)
+        fields, body = _split(data.decode())
         front = _Front.model_validate(fields)
-    except (OSError, ValueError, ValidationError) as error:
+    except (ValueError, ValidationError) as error:
         raise ForarbeiderCorpusError(f"no servable front matter: {error}") from error
-    if front.document_id != path.stem:
+    if front.document_id != stem:
         raise ForarbeiderCorpusError(f"document_id {front.document_id!r} is not the file name")
     return _Published(front, fields, body)
 
