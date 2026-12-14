@@ -233,6 +233,14 @@ def test_a_block_act_the_header_does_not_list_is_of_no_act() -> None:
     assert [op.act for op in _listed(document)] == [None]
 
 
+def test_an_unproven_block_intro_does_not_borrow_the_markup_act() -> None:
+    intro = "I lov 1. januar 1999 om noe gjøres følgende endringer:"
+    document = _law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])), intro=intro)
+    assert [(op.kind, op.act, op.instruction) for op in _listed(document)] == [
+        ("unsupported", None, ITEMS_1[0]),
+    ]
+
+
 def test_markup_naming_two_acts_is_of_no_act() -> None:
     parts = f"{ACT}/§11 {OTHER}/§2"
     document = _law(_change(parts, _list(LIST_1, ITEMS_1[:1])), changes=(ACT, OTHER))
