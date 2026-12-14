@@ -231,6 +231,33 @@ def test_a_section_closed_by_a_sibling_heading_no_longer_fences_a_legal_source()
     assert verdict(quote) == (RightsClass.STATUTE_TEXT, Evidence.STRUCTURE_AND_ATTRIBUTION)
 
 
+@pytest.mark.parametrize(
+    ("heading", "reason"),
+    [
+        ("2.2 Høringsinstansenes syn", "legal_source_in_consultation_section"),
+        ("2.2 EØS-rett", "legal_source_in_eu_law_section"),
+    ],
+)
+def test_section_context_is_inherited_by_a_subsection(heading: str, reason: str) -> None:
+    intro = "Lovens § 3 lyder:"
+    spans = chapter_two(
+        f"<h2>{heading}</h2><h3>2.2.1 Bakgrunn</h3><p>{intro}</p>"
+        "<blockquote><p>Sitert ordlyd.</p></blockquote>"
+    )
+    quote = spans["Sitert ordlyd."]
+    assert verdict(quote) == (RightsClass.UNKNOWN, Evidence.CONFLICTING)
+    assert quote.rights_reasons == ("quotation", reason)
+    assert quote.evidence_entries == (spans[intro].entry_id, spans[heading].entry_id)
+
+
+def test_named_party_in_eu_section_keeps_its_attribution() -> None:
+    intro = "Advokatforeningen skriver:"
+    quote, spans = introduced(intro, "2.2 EØS-rett")
+    assert verdict(quote) == (RightsClass.THIRD_PARTY_QUOTE, Evidence.STRUCTURE_AND_ATTRIBUTION)
+    assert quote.rights_reasons == ("quotation", "attributed_to_named_party")
+    assert quote.evidence_entries == (spans[intro].entry_id,)
+
+
 def test_a_quotation_without_attribution_or_context_stays_unknown() -> None:
     spans = chapter_two("<p>Det vises til følgende.</p><blockquote><p>Løst sitat.</p></blockquote>")
     assert verdict(spans["Løst sitat."]) == (RightsClass.UNKNOWN, Evidence.INSUFFICIENT)
