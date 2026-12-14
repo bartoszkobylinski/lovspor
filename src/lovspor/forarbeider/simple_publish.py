@@ -21,6 +21,10 @@ read off a staged verdict:
   spans are rendered: gaps, annexes, figures, tables and footnotes never are;
 - **rights**: the FC7 v2 decision, reproduced from the evidence and the
   policy, allows every entry and attachment and has no blocker;
+- **attachments** (#1311 decision B, 2026-12-14): each attachment the decision
+  allows as a reference only is listed after the main text and in the front
+  matter (``attachments``) with its number, title and URL; no attachment
+  content is ever rendered (:mod:`lovspor.forarbeider.attachment_references`);
 - **historical marking** (optional): staged structured facts for the
   historical label, checked against their source, this version and the D10
   text the record binds (:mod:`lovspor.forarbeider.simple_historical`).
@@ -33,6 +37,7 @@ from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 from lovspor import __version__
+from lovspor.forarbeider.attachment_references import AttachmentReference, attachment_references
 from lovspor.forarbeider.document_extract import SourcePage, extract_document
 from lovspor.forarbeider.document_models import DocumentExtraction, text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
@@ -126,6 +131,7 @@ class Publishable(NamedTuple):
     decision: PolicyDecisionV2
     binding: D10Binding
     historical: HistoricalMarking | None = None
+    references: tuple[AttachmentReference, ...] = ()
 
 
 def check_publishable(
@@ -149,7 +155,9 @@ def check_publishable(
     binding = verified_binding(verifier, request)
     _require_bound(decision, binding)
     marking = _marking(staged, decision, binding)
-    return Publishable(extract_document(evidence.pages), manifest, decision, binding, marking)
+    extraction = extract_document(evidence.pages)
+    references = attachment_references(evidence, extraction, decision)
+    return Publishable(extraction, manifest, decision, binding, marking, references)
 
 
 def render(publishable: Publishable) -> bytes:
@@ -169,10 +177,19 @@ def render(publishable: Publishable) -> bytes:
         "publication_path": PUBLICATION_PATH,
         "source_sha256s": list(decision.source_sha256s),
     }
-    if publishable.historical is not None:
-        provenance.update(historical_fields(publishable.historical))
+    provenance.update(_labels(publishable))
     version_id = publishable.manifest.version_id
     return render_published(publishable.extraction, version_id, policy, provenance)
+
+
+def _labels(publishable: Publishable) -> dict[str, object]:
+    """The optional front matter: the historical marking and the attachment references."""
+    labels: dict[str, object] = {}
+    if publishable.historical is not None:
+        labels.update(historical_fields(publishable.historical))
+    if publishable.references:
+        labels["attachments"] = [item.model_dump() for item in publishable.references]
+    return labels
 
 
 def _evidence(provenance: Provenance, sources: Mapping[str, bytes]) -> Evidence:

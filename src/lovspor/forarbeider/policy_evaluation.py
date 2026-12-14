@@ -17,7 +17,9 @@ with every reason that applies (the strongest decides):
   policy's rule does not accept; a document type outside the policy;
 - **allow**: the policy covers the class with the evidence it rests on and
   the detectors were silent. Silence is still residual risk, and is recorded
-  as such.
+  as such. Under schema 2 a captured attachment (``attachment`` kind) is
+  allowed as a reference only (``attachment:reference``, #1311 decision B):
+  its number, title and link are published, its content never is.
 
 The document is evaluated from all of them, the FC6 source state and the
 attachment discovery. ``rules_satisfied`` says whether the proposed rules
@@ -367,6 +369,11 @@ def _privacy_findings(item: EntryAssessment) -> Iterator[_Finding]:
 # --- attachments -------------------------------------------------------------------
 
 
+#: #1311 decision B (2026-12-14): under schema 2 a captured attachment is published as a
+#: reference only (number, title, link), never its content, so no policy rule clears it.
+REFERENCE_RULE = "attachment:reference"
+REFERENCE_ONLY = "reference_only"
+
 _NOT_CAPTURED = {
     AttachmentState.NOT_CAPTURED: "attachment_not_captured",
     AttachmentState.UNSUPPORTED: "attachment_unsupported",
@@ -393,6 +400,8 @@ def _attachment_findings(item: VersionAttachment, policy: _Policy) -> Iterator[_
         yield _Finding("deny", rule, _NOT_CAPTURED[item.state])
     if item.kind == "embedded":
         yield _Finding("deny", rule, "third_party_work_never_cleared")
+    elif isinstance(policy, PublicationPolicyV2) and item.kind == "attachment":
+        yield _Finding("allow", REFERENCE_RULE, REFERENCE_ONLY)
     elif not any(entry.kind == item.kind for entry in policy.attachment_rules):
         yield _Finding("unresolved", rule, "attachment_kind_not_covered")
     else:
