@@ -1003,6 +1003,14 @@ approval at the running extractor wins over an older one: nothing is carried.
   approval stamps `approval_carried` from that carry (PR #601 fix: backfill first wrote such a
   version as if reviewed at the running extractor).
 
+**Extractor 16 (2026-12-14): pypdf 6.21.4 -> 7.3.1, fontTools 4.67.0 -> 4.69.1.**
+Measured before the bump with `promote migrate --dry-run` against the lovverk checkout:
+28 of the 29 published local documents read byte-identically under 16; the dry run
+refuses none of them. One reads another text: `lk-5059-4d485d1816b3` (Orkland, feie-
+og tilsynsgebyr, an observed PDF), where pypdf 7 joins words pypdf 6 split
+(`sannsyn ligheten`, `op pstå`, `el ler`) and drops the space before commas. That is a
+new version, not a migration: it waits for the owner's approval and `promote backfill`.
+
 ## 20. A received Lovdata print is split by its own structure (decided 2026-10-28)
 
 **Context.** Checking PR #635 against Røros's answer (43 documents at the time, 45
