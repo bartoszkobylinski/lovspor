@@ -395,6 +395,21 @@ def test_a_withdrawn_list_keeps_the_items_of_an_earlier_list() -> None:
     ]  # fmt: skip
 
 
+def test_first_named_act_withdraws_every_pair_from_each_preceding_item() -> None:
+    intro = "I følgende bestemmelser skal «a» og «b» endres til henholdsvis «c» og «d»:"
+    items = (
+        "§ 9 første ledd",
+        "§ 10 første ledd",
+        "lov 17. juni 2005 nr. 62 om arbeidsmiljø",
+        "§ 2 første ledd",
+    )
+    ops = _listed(_law(_change(CP_1, _list(intro, items)), changes=(ACT, OTHER)))
+    assert [(op.kind, op.act, op.instruction, op.term_old, op.term_new) for op in ops] == [
+        ("substitute_term", OTHER, "§ 2 første ledd", "a", "c"),
+        ("substitute_term", OTHER, "§ 2 første ledd", "b", "d"),
+    ]
+
+
 # 5. The replay: always refused, never applied, never lifting another problem -----------------
 
 BLANKET = "lov/2019-06-14-99"  # the blanket fixtures' act; the item's kind decides, not its act
