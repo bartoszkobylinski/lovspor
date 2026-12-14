@@ -12,6 +12,8 @@ F-b, read as before): the items refused before that item are withdrawn.
 
 from typing import TYPE_CHECKING
 
+from lovspor.legaltime.errors import LegalTimeReadingError
+
 if TYPE_CHECKING:
     from lovspor.legaltime.instructions import Operation
 
@@ -57,7 +59,34 @@ def restored(
     """The refused items back in document order among the operations the passes read.
 
     The renumbering passes and the move addresses never see them, so no item breaks the
-    adjacency or the run a punktum replacement is read by (#1098, #1279, #1197).
+    adjacency or the run a punktum replacement is read by (#1098, #1279, #1197). The passes
+    must hand back the ids they were given, in order (#1335): anything else would shift every
+    operation after it, so it refuses the member instead.
     """
+    given = _given(stated, refused)
+    returned = [op.id for op in read]
+    if returned != given:
+        raise LegalTimeReadingError(
+            f"the renumbering passes returned {len(returned)} operations for {len(given)}, "
+            f"first difference at {_first_difference(given, returned)}"
+        )
     rest = iter(read)
     return tuple(op if op.id in refused else next(rest) for op in stated)
+
+
+def _given(stated: tuple["Operation", ...], refused: set[str]) -> list[str]:
+    """The ids handed to the passes; the reading holds each id once and every refused one."""
+    ids = [op.id for op in stated]
+    if len(set(ids)) != len(ids):
+        twice = sorted({i for i in ids if ids.count(i) > 1})
+        raise LegalTimeReadingError(f"operation ids read twice: {twice[:3]}")
+    if missing := sorted(refused - set(ids)):
+        raise LegalTimeReadingError(f"refused list items not in the reading: {missing[:3]}")
+    return [i for i in ids if i not in refused]
+
+
+def _first_difference(given: list[str], returned: list[str]) -> str:
+    for index, (expected, got) in enumerate(zip(given, returned, strict=False)):
+        if expected != got:
+            return f"position {index}: {expected} expected, {got} returned"
+    return f"position {min(len(given), len(returned))}: one side ends"
