@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from mcp.types import Tool
 
+import lovspor.mcp_annotations as annotations_module
 from lovspor.errors import LovsporError
 from lovspor.mcp import HttpConfig, build_server
 from lovspor.mcp_annotations import OPEN_WORLD_TOOLS, TOOL_TITLES, tool_annotations
@@ -71,3 +72,16 @@ def test_the_listed_title_is_the_registered_one(listed: list[Tool]) -> None:
 def test_a_tool_without_a_title_is_refused_at_registration() -> None:
     with pytest.raises(LovsporError, match="no_such_tool"):
         tool_annotations("no_such_tool")
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+def test_build_server_refuses_a_registered_tool_without_a_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hosted: bool
+) -> None:
+    build_central(tmp_path)
+    titles = dict(TOOL_TITLES)
+    del titles["get_law"]
+    monkeypatch.setattr(annotations_module, "TOOL_TITLES", titles)
+
+    with pytest.raises(LovsporError, match="get_law.*no title"):
+        build_server(tmp_path, http=HttpConfig() if hosted else None)
