@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
-from lovspor.forarbeider.publication_render import RIGHTS
+from lovspor.forarbeider.publication_render import HISTORICAL_LABEL, RIGHTS
 from lovspor.mcp_forarbeider import BASIS, DATASET, ForarbeiderDataset
 from tests.unit.forarbeider_mcp_fixtures import FIRST, publish, published, published_with, write
 
@@ -272,3 +272,43 @@ def test_search_zero_limit_still_reports_unreadable_files(tmp_path: Path) -> Non
     assert [row["document_id"] for row in listing["documents"]] == [FIRST]
     with pytest.raises(ForarbeiderCorpusError, match="regjeringen-1"):
         ForarbeiderDataset(tmp_path).get_forarbeider("regjeringen-1")
+
+
+MARKED = {"historical_repealed_act": "LOV-1999-01-01-9", "historical_repealed_on": "2025-09-15"}
+LABEL = HISTORICAL_LABEL.format(act="LOV-1999-01-01-9", on="15.09.2025")
+
+
+@pytest.mark.parametrize("part", [None, 1, 3])
+def test_a_marked_document_names_its_published_historical_label(
+    tmp_path: Path, part: int | None
+) -> None:
+    payload = published_with(MARKED)
+    assert f"\n> {LABEL}\n" in payload.decode()
+    write(tmp_path, FIRST, payload)
+    served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, part)
+    assert served["historical_label"] == LABEL
+    assert served["labels"] == MARKED
+
+
+def test_a_part_keeps_its_published_slice_beside_the_label(tmp_path: Path) -> None:
+    write(tmp_path, FIRST, published_with(MARKED))
+    served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, 2)
+    assert served["body"].startswith("Source: <https://")
+    assert "Historisk dokument" not in served["body"]
+    whole = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
+    assert f"> {LABEL}" in whole["body"]
+
+
+@pytest.mark.parametrize("part", [None, 2])
+def test_an_unmarked_document_has_no_historical_label(tmp_path: Path, part: int | None) -> None:
+    publish(tmp_path)
+    served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, part)
+    assert served["historical_label"] is None
+
+
+def test_body_text_quoting_the_label_is_not_the_document_label(tmp_path: Path) -> None:
+    payload = published(document_id=FIRST)
+    assert b"Tekst i kapittel 2." in payload
+    quoted = payload.replace(b"Tekst i kapittel 2.", f"> {LABEL}".encode())
+    write(tmp_path, FIRST, quoted)
+    assert ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)["historical_label"] is None

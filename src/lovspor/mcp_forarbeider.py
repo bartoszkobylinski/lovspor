@@ -46,6 +46,7 @@ _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 _OPEN, _CLOSE = "---\n", "\n---\n"
 _PART = re.compile(r"Source: <(https://[^>\s]+)>")
 _HEADING = re.compile(r"#{2,6} (.+)")
+_HISTORICAL = re.compile(r"> (Historisk dokument: .+)")
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _MAX_LIMIT = 100
 _SNIPPET = 100
@@ -152,8 +153,12 @@ class ForarbeiderDataset:
         front matter as published: ``source_url``, ``source_sha256s``,
         ``manifest_sha256``, ``decision_sha256``, ``d10_record_sha256``,
         the D10 assessment digest, the policy, ``engine_version``,
-        ``publication_path`` and any label), ``parts`` (``part``, ``source_url``,
-        ``heading``), ``part`` and ``body`` (Markdown).
+        ``publication_path`` and any label), ``historical_label`` (the
+        document's published "Historisk dokument: ..." label line, without
+        its quote marker, or null when it has none; given with a ``part``
+        too, whose body starts after the document-level notices), ``parts``
+        (``part``, ``source_url``, ``heading``), ``part`` and ``body``
+        (Markdown).
 
         The text is preparatory material, NOT enacted law: never present it
         as the law in force. Annexes, figures, tables and footnotes are
@@ -168,6 +173,7 @@ class ForarbeiderDataset:
             **_label(),
             **_row(published),
             "front_matter": published.fields,
+            "historical_label": _historical_label(published.body),
             "parts": outline,
             "part": part,
             "body": body,
@@ -299,6 +305,17 @@ def _parts(body: str) -> list[_Part]:
             last = parts[-1]
             parts[-1] = last._replace(lines=(*last.lines, line))
     return parts
+
+
+def _historical_label(body: str) -> str | None:
+    """The label line among the notices before the first part; part text never counts."""
+    for line in body.split("\n"):
+        if _PART.fullmatch(line) is not None:
+            return None
+        found = _HISTORICAL.fullmatch(line)
+        if found is not None:
+            return found.group(1)
+    return None
 
 
 def _outline(part: _Part) -> dict[str, Any]:

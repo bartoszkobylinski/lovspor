@@ -257,7 +257,7 @@ class TestToolConfig:
         assert names and all(re.match(pattern, name) for name in names)
 
     def test_the_frozen_surface_document_is_what_the_code_serves(self, tmp_path: Path) -> None:
-        """tool-surface-v11.json is the expectation check_fairness compares a
+        """tool-surface-v12.json is the expectation check_fairness compares a
         run's declaration against, so it must be the code's own account,
         re-derived here on every run. Two corpora with disjoint content are
         the witness that the surface comes from build_server, not from the
@@ -354,16 +354,22 @@ class TestToolConfig:
         description changes; existing calls answer byte-identically. Taken
         with the implementation, between runs.
 
-        v1 through v10 stay committed untouched so the runs that recorded
+        v11 -> v12 (2026-12-14): issue #1311 — get_forarbeider returns
+        ``historical_label``, the published historical label line, also with
+        a ``part``, whose slice starts after the document-level notices; its
+        description names the field. No tool name or input schema changes;
+        taken between runs.
+
+        v1 through v11 stay committed untouched so the runs that recorded
         their hashes remain verifiable (check_fairness --surface-path);
-        this test guards the CURRENT apparatus, which v11 describes."""
+        this test guards the CURRENT apparatus, which v12 describes."""
         committed = json.loads(
             (
                 Path(__file__).resolve().parents[2]
                 / "benchmarks"
                 / "llhb"
                 / "runner"
-                / "tool-surface-v11.json"
+                / "tool-surface-v12.json"
             ).read_text(encoding="utf-8")
         )
         corpora = (
