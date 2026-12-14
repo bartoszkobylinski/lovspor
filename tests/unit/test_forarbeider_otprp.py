@@ -25,8 +25,10 @@ from lovspor.forarbeider.identity import (
     parse_source_url,
 )
 from lovspor.forarbeider.page import read_proposition
-from lovspor.forarbeider.publication_render import render_published
+from lovspor.forarbeider.publication_models import Catalogue, CatalogueEntry
+from lovspor.forarbeider.publication_render import render_index, render_published
 from lovspor.forarbeider.span_assessment_models import DocumentAuthorship
+from lovspor.forarbeider.span_authorship import document_authorship
 from lovspor.forarbeider.version_release_models import PolicyReference
 from lovspor.mcp_forarbeider import ForarbeiderDataset, ServedCount, count_served
 from lovspor.publish.coverage import forarbeider_coverage
@@ -250,6 +252,46 @@ def test_the_front_matter_states_the_otprp_identity() -> None:
 
 def test_an_otprp_can_carry_document_authorship() -> None:
     assert DocumentAuthorship(family="otprp", ministry="Testdepartementet").family == "otprp"
+
+
+@pytest.mark.parametrize("agree", [True, False])
+def test_otprp_authorship_requires_both_ministry_sources_to_agree(agree: bool) -> None:
+    payload = _page("chapter-otprp.html")
+    if agree:
+        payload = payload.replace("Etterfølgerdepartementet".encode(), b"Testdepartementet")
+    page = SourcePage(payload, f"{BASE}?ch=1", RETRIEVED)
+    extraction = extract_document([page])
+
+    authorship = document_authorship(extraction, [page])
+
+    assert authorship == (
+        DocumentAuthorship(family="otprp", ministry="Testdepartementet") if agree else None
+    )
+
+
+def test_publication_index_renders_the_otprp_reference_deterministically() -> None:
+    entry = CatalogueEntry(
+        document_id="regjeringen-171771",
+        version_id="a" * 64,
+        document_type="otprp",
+        session="2002-2003",
+        proposition_number=28,
+        title="En oppdiktet lov",
+        source_url=REAL,
+        path="documents/regjeringen-171771.md",
+        sha256="b" * 64,
+        size_bytes=1,
+        batch_id="batch-" + "c" * 56,
+    )
+    catalogue = Catalogue(documents=(entry,))
+
+    rendered = render_index(catalogue)
+
+    assert rendered == render_index(catalogue)
+    assert (
+        b"[Ot.prp. nr. 28 (2002-2003) En oppdiktet lov](documents/regjeringen-171771.md)"
+        in rendered
+    )
 
 
 def test_the_corpus_path_of_an_otprp_is_in_scope() -> None:
