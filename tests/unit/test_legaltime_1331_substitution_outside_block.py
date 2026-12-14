@@ -297,6 +297,49 @@ def test_an_inline_intro_with_nothing_after_the_colon_is_a_list_intro() -> None:
     assert _new(_law(_p(LISTS[0][1]))) == []
 
 
+# 3b. Review of 873751a4: whole instructions, no stolen terms, no act lists, sections only ---
+
+
+def test_an_unreadable_pair_in_a_proven_block_is_read_as_on_main() -> None:
+    intro = "I følgende bestemmelser skal «a» og «b» endres til «c»:"
+    assert _new(_law(_l(INTRO) + _p(intro) + _l("§ 3 første ledd."))) == []
+
+
+def test_an_inline_list_of_several_sentences_is_one_instruction() -> None:
+    text = "I følgende bestemmelse skal «a» endres til «b»: § 1. § 2 tredje ledd."
+    ops = _new(_law(_p(text)))
+    assert [(o.id, o.instruction, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", text, "§ 1. § 2 tredje ledd."),
+    ]
+
+
+def test_an_intro_set_as_a_ledd_after_a_list_takes_none_of_its_terms() -> None:
+    intro = "I følgende bestemmelse skal «x» endres til «y»: § 5."
+    part = _p(LISTS[0][1]) + _l(LISTS[0][2]) + _l(intro) + _l("§ 6.")
+    ops = _new(_law(part))
+    assert [(o.instruction, o.term_old) for o in ops] == [(LISTS[0][2], LISTS[0][3])]
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "arbeidsmiljøloven § 2.", "loven § 3.", "forskrift om arbeidsmarkedstiltak § 2.",
+        "lov 2000-01-01-1 § 2.", "lov 1.januar 2000 § 2.", "Forskrift av 1. mai 2000 § 2.",
+        "folketrygdlova § 4.",
+    ],
+)  # fmt: skip
+def test_any_scope_naming_an_act_is_left_to_f_b(scope: str) -> None:
+    intro = "I følgende bestemmelse skal «a» endres til «b»:"
+    assert _new(_law(_p(f"{intro} {scope}"))) == []
+    assert _new(_law(_p(intro) + _l(scope))) == []
+
+
+def test_a_scope_naming_no_section_is_left_to_1335() -> None:
+    intro = "I følgende bestemmelse skal «a» endres til «b»:"
+    assert _new(_law(_p(f"{intro} overskriften til kapittel II."))) == []
+    assert _ops(_law(_p(intro))) == []
+
+
 # 4. A refused substitution is nobody's neighbour ------------------------------------------
 
 REPLACED = _p("§ 19 andre punktum skal lyde:") + _l("Ny tekst.")

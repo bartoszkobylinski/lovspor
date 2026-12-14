@@ -19,8 +19,11 @@ OUTSIDE = re.compile(
     + r":(?:\s+(?P<inline>\S.*))?$"
 )
 
-_CITES_ACT = re.compile(  # ``lov 23. mai 1980 nr. 11``, ``forskrift 13. oktober 1989 nr. 1044``
-    r"\b(?:lov|forskrift)\s+\d{1,2}\.\s+\w+\s+\d{4}", re.I
+_CITES_ACT = re.compile(  # any way a scope names an act: then it is a list of acts (F-b)
+    r"\b(?:lov|forskrift)(?:\s+av)?\s+(?:\d|om\b)"  # lov 23. mai …, lov av …, forskrift om …
+    r"|\b\w+(?:loven|lova|lovens|lovas|forskriften|forskrifta)\b"  # arbeidsmiljøloven
+    r"|\b(?:loven|lova|forskriften|forskrifta)\b",
+    re.I,
 )
 
 Terms = tuple[str | None, str | None]
@@ -42,13 +45,14 @@ def outside(sentence: str, payload: tuple[str, ...]) -> tuple[Terms, str] | None
 
     The terms are named only when the sentence states exactly one pair; the scope is the list
     after the colon, or else the payload the sentence opened, as the member prints it. A scope
-    citing an act is a list of acts (#1213 F-b): read as before, not here.
+    citing an act is a list of acts (#1213 F-b), one naming no section is #1335's: read as
+    before, not here.
     """
     match = OUTSIDE.match(sentence)
     if match is None:
         return None
     scope = match.group("inline") or " ".join(payload)
-    if _CITES_ACT.search(scope):
+    if "§" not in scope or _CITES_ACT.search(scope):  # no section: #1335's, not read here
         return None
     read = pairs(match)
     return (read[0] if len(read) == 1 else NO_PAIR[0]), scope

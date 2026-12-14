@@ -467,13 +467,16 @@ class _Reader:
 
         One ``unsupported`` operation per pair: never applied, so no text is replaced, and an
         act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
-        block it is of no act (#1331); a list naming acts is #1213 F-b's. Terms ``_pairs``
-        cannot read give one operation naming none (#1331).
+        block it is of no act (#1331); a list naming acts is #1213 F-b's. There, terms
+        ``_pairs`` cannot read give one operation naming none (#1331).
         """
+        if substitution.OUTSIDE.match(node.text):  # an intro, not an item: it ends the list
+            self.items.run = None
         if not self.items.readable() or "§" not in node.text:
             return
         act = self._block_act(node.change_part)  # outside a block: of no act (#1331)
-        for offset, terms in enumerate(self.substitution or _NO_PAIR):
+        outside = self.act is None  # no proven act: in a proven block unread pairs as before
+        for offset, terms in enumerate(self.substitution or (_NO_PAIR if outside else ())):
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             op = self._substitute(where, act, node.text, terms)
             self.operations.append(op.model_copy(update={"kind": "unsupported"}))
@@ -508,6 +511,9 @@ class _Reader:
         context = (act, label, change_part, host)
         text, quote = (text, None) if isinstance(text, str) else text
         text, payload = _inline_payload(text, payload)
+        op_id = f"{self.document.header.refid}#{tag}.0"  # #1331: read whole, before sentences
+        if self._outside(op_id, (text, quote or text), context, payload):
+            return
         sentences = _pieces(text)
         for offset, (tag_offset, sentence, announced) in enumerate(sentences):
             last = offset == len(sentences) - 1
@@ -534,7 +540,7 @@ class _Reader:
         elif kind == "unsupported" and _clause_like(read):
             self.clauses.append(read)  # a commencement sentence among instructions
         elif kind == "unsupported" and context[0] is None and not self.unbound:
-            self._outside(op_id, (read, quote), context, payload)  # else prose: no operation
+            return  # prose outside any act's amendment block: not an operation
         else:
             self.operations.append(_operation(op_id, (kind, groups, quote), context, payload))
 
@@ -544,13 +550,14 @@ class _Reader:
         sentence: tuple[str, str],
         context: tuple[str | None, str, tuple[str, ...], str | None],
         payload: tuple[Node, ...],
-    ) -> None:
-        """#1331: outside a block a substitution sentence is no prose. It is one refused
+    ) -> bool:
+        """#1331: outside a block a substitution instruction is no prose. It is one refused
         operation of no act for the whole instruction, its list inline or its payload: never
-        applied, never a neighbour of the renumbering passes. Any other sentence stays prose."""
-        read = substitution.outside(sentence[0], tuple(node.text for node in payload))
-        if read is None:
-            return
+        applied, never a neighbour of the renumbering passes. Any other text stays prose."""
+        outside = context[0] is None and not self.unbound
+        read = outside and substitution.outside(sentence[0], tuple(node.text for node in payload))
+        if not read:
+            return False
         terms, scope = read
         self.operations.append(Operation(
             id=op_id, kind="unsupported", act=None, address=Address(), instruction=sentence[1],
@@ -558,6 +565,7 @@ class _Reader:
             host_section=context[3],
         ))  # fmt: skip
         self.items.refuse(op_id)
+        return True
 
 
 _OPENS_PAYLOAD = re.compile(r"lyde(?:\s+slik)?:$")
