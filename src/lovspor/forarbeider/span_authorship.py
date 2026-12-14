@@ -3,7 +3,7 @@
 The evidence is positive and layered; detector silence alone never grants it.
 
 1. **Who issued the document** (:func:`document_authorship`): the family is a
-   government proposition (``prop-l``, ``prop-ls``) and every chapter page
+   government proposition (``prop-l``, ``prop-ls``, ``otprp``) and every chapter page
    states the same ministry in **both** its content-owner link and
    ``DC.Creator``. One source alone, or pages naming different ministries,
    gives ``None``.

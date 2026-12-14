@@ -480,6 +480,21 @@ def test_prepare_stores_the_unsigned_record_bound_to_the_text(tmp_path: Path) ->
     assert not stored.with_name(f"{digest}.json.sig").exists()
 
 
+def test_prepare_takes_a_family_scope_of_the_three_law_proposal_types(tmp_path: Path) -> None:
+    """#1311, owner decision 2026-12-14: Prop. L, Prop. LS and Ot.prp. in one family D10."""
+    desk = PolicyDesk(tmp_path / "desk")
+    types = ["prop-l", "prop-ls", "otprp"]
+    base = assessment().scope.model_dump(mode="json")
+    scope = {**base, "kind": "family", "documents": [], "document_types": types}
+    result = _prepare(desk, _request_file(tmp_path, scope=scope), b"# D10\n")
+    assert result.exit_code == 0, result.output
+    digest = said_digest(result.output, "legal_assessment")
+    stored = desk.workspace / "legal_assessments" / f"{digest}.json"
+    assert LegalAssessment.model_validate_json(stored.read_bytes()).scope.document_types == tuple(
+        types
+    )
+
+
 @pytest.mark.parametrize(("changes", "text"), [({"policy_sha256": "a" * 64}, b"x"), ({}, b"")])
 def test_prepare_refuses_extra_fields_and_an_empty_text(
     tmp_path: Path, changes: dict[str, Any], text: bytes
