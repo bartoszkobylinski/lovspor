@@ -103,6 +103,7 @@ from lovspor.headings import (
 )
 from lovspor.hosted_calls import offload_to_thread as _offload_to_thread
 from lovspor.hosted_calls import record_usage
+from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
 from lovspor.section_inventory import available_ids_message
@@ -4060,10 +4061,9 @@ def build_server(
         """
 
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            if http is None:
-                mcp.add_tool(fn)
-                return fn
-            mcp.add_tool(_hosted(fn, enforcer, usage))
+            hints = tool_annotations(fn.__name__)
+            target = fn if http is None else _hosted(fn, enforcer, usage)
+            mcp.add_tool(target, title=hints.title, annotations=hints)
             return fn
 
         return decorator

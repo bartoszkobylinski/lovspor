@@ -269,6 +269,8 @@ claude mcp add lovverk -- uvx lovspor mcp
 
 All twenty-one are read-only. None mutate the corpus or trigger a sync. Twenty are pure local (manifest + filesystem + git on the local clone); `semantic_search` additionally calls the OpenAI embeddings API at query time to embed the user's query — see its section for details.
 
+**Every tool is listed with a title and MCP tool annotations** (`tools/list`, `lovspor.mcp_annotations`), as the Connectors Directory requires: a human-readable `title` (also as `annotations.title`), `readOnlyHint: true`, `destructiveHint: false` and `idempotentHint: true` on all twenty-one, and `openWorldHint: false` on all but `semantic_search`, which carries `openWorldHint: true` because the query text goes to the OpenAI embeddings API. Annotations are hints a client reads; they change no argument and no answer. A tool registered without a title stops the server from being built.
+
 **Unsupported calls are refused, never answered (issue #570).** Every listed input schema carries `"additionalProperties": false`, and the server validates each call against exactly that schema before the tool runs, whatever the client checked. A refusal is an `isError: true` result, `Error executing tool <name>: …` (an `UnsupportedToolCallError`), listing every problem at once:
 
 - an unknown tool — names the tools served;

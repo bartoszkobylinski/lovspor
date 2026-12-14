@@ -257,7 +257,7 @@ class TestToolConfig:
         assert names and all(re.match(pattern, name) for name in names)
 
     def test_the_frozen_surface_document_is_what_the_code_serves(self, tmp_path: Path) -> None:
-        """tool-surface-v12.json is the expectation check_fairness compares a
+        """tool-surface-v13.json is the expectation check_fairness compares a
         run's declaration against, so it must be the code's own account,
         re-derived here on every run. Two corpora with disjoint content are
         the witness that the surface comes from build_server, not from the
@@ -360,16 +360,22 @@ class TestToolConfig:
         description names the field. No tool name or input schema changes;
         taken between runs.
 
-        v1 through v11 stay committed untouched so the runs that recorded
+        v12 -> v13 (2026-12-14): Connectors Directory submission — every
+        tool gains a ``title`` and ToolAnnotations (read-only, non-destructive,
+        idempotent; openWorldHint true for semantic_search alone, which calls
+        the embeddings API). No tool name, description or schema changes;
+        taken between runs.
+
+        v1 through v12 stay committed untouched so the runs that recorded
         their hashes remain verifiable (check_fairness --surface-path);
-        this test guards the CURRENT apparatus, which v12 describes."""
+        this test guards the CURRENT apparatus, which v13 describes."""
         committed = json.loads(
             (
                 Path(__file__).resolve().parents[2]
                 / "benchmarks"
                 / "llhb"
                 / "runner"
-                / "tool-surface-v12.json"
+                / "tool-surface-v13.json"
             ).read_text(encoding="utf-8")
         )
         corpora = (
