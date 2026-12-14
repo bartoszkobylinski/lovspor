@@ -186,6 +186,21 @@ def test_an_intro_the_pairs_cannot_read_still_refuses_its_item() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "intro",
+    [
+        "I følgende bestemmelse skal «a» og «b» endres til henholdsvis «c» og «d»: § 1.",
+        "I følgende bestemmelse skal «a» og «b» endres til «c»: § 1.",
+    ],
+)
+def test_a_sentence_naming_no_single_pair_is_one_operation_naming_no_terms(intro: str) -> None:
+    """Two pairs, or pairs the grammar cannot match, are never split or half named."""
+    ops = _new(_law(_p(intro)))
+    assert [(o.id, o.term_old, o.term_new, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", None, None, "§ 1."),
+    ]
+
+
 def test_ids_are_unique_and_each_substitution_is_read_once() -> None:
     ids = [op.id for op in _ops(_law())]
     assert len(ids) == len(set(ids)) == 4 + 1 + len(LISTS)
