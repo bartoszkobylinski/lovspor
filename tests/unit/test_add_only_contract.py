@@ -25,7 +25,7 @@ Gates, with what each pins and what it does not:
   a tool or a parameter fails here too, so an addition is reviewed as one.
   The three forarbeider tools (#1311) were added that way.
   Names only: parameter types, required fields, defaults and descriptions are
-  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v11.json``
+  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v12.json``
   (``test_llhb_mcp_surface.py``, compared on the apparatus interpreter only)
   and by the wire output of existing calls (``test_mcp_existing_calls.py``),
   not here.

@@ -8214,7 +8214,9 @@ def test_corpus_scope_note_is_pinned_verbatim() -> None:
         'be in force (asserted: false), is only in the opt-in dataset "lokale-forskrifter", '
         "which search_body and semantic_search do not cover. Neither contains agency "
         "circulars (NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, or "
-        "forarbeider. A rule can be binding and absent here — an empty result is not "
+        "forarbeider: published forarbeider (preparatory works, not enacted law) are served "
+        "only by list_forarbeider, get_forarbeider and search_forarbeider, and cover only what "
+        "has been published. A rule can be binding and absent here — an empty result is not "
         "evidence that no such rule exists."
     )
 
