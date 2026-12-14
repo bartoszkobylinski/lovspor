@@ -23,7 +23,7 @@ from lovspor.site.build import SiteInputs, build_site
 from lovspor.site.coverage import COVERAGE_JSON_NAME, ManifestCoverage, corpus_coverage_facts
 from lovspor.snapshot import CorpusSnapshot
 from lovspor.tool_surface import describe_tool_surface
-from tests.unit.forarbeider_mcp_fixtures import DOCUMENTS, published, write
+from tests.unit.forarbeider_mcp_fixtures import DOCUMENTS, published, published_with, write
 from tests.unit.site_fixtures import (
     add_publication,
     available_observation,
@@ -112,6 +112,31 @@ class TestManifestBlock:
         (corpus / DOCUMENTS / "regjeringen-2.md").symlink_to("regjeringen-1.md")
 
         assert _block_at(corpus)["forarbeider"] == {"published": 1, "unreadable": 1}
+
+    def test_git_count_matches_listing_for_invalid_files_and_document_named_directory(
+        self, corpus: Path
+    ) -> None:
+        _publish(corpus, "regjeringen-1")
+        write(corpus, "regjeringen-2", b"\xff")
+        write(
+            corpus,
+            "regjeringen-3",
+            published_with({"manifest_sha256": None}, document_id="regjeringen-3"),
+        )
+        directory = corpus / DOCUMENTS / "regjeringen-4.md"
+        directory.mkdir()
+        (directory / "nested.md").write_bytes(published(document_id="regjeringen-5"))
+        (corpus / DOCUMENTS / "ignored.txt").write_bytes(b"\xff")
+        sha = commit_all(corpus, "invalid forarbeider entries")
+
+        listing = ForarbeiderDataset(corpus).list_forarbeider()
+
+        assert len(listing["documents"]) == 1
+        assert len(listing["unreadable"]) == 3
+        assert forarbeider_coverage(corpus, sha) == {
+            "published": len(listing["documents"]),
+            "unreadable": len(listing["unreadable"]),
+        }
 
     def test_the_pinned_commit_is_read_not_the_working_tree(self, corpus: Path) -> None:
         _publish(corpus, "regjeringen-1")
