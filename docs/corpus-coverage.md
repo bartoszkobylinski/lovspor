@@ -2,7 +2,7 @@
 
 Issue #1237. The status page's *Corpus coverage & freshness* section (nb, en and pl
 twins, anchors `coverage`, `coverage-scope`, `coverage-freshness`, `coverage-history`,
-`coverage-removed`, `coverage-local`, `coverage-links`) and the JSON resource
+`coverage-removed`, `coverage-local`, `coverage-forarbeider`, `coverage-links`) and the JSON resource
 `https://lovspor.no/corpus-coverage.json` publish one set of facts. Both are rendered
 by `lovspor build-site` from the build's one fact registry (ADR-0014 Decision 4), so for
 the same inputs they cannot disagree; every reading is also ledgered in
@@ -62,6 +62,8 @@ The corpus facts come from the `coverage` block of the release's `site-manifest.
 which `lovspor publish` (`publish/coverage.py`) computes from the pinned lovverk commit —
 never from the working tree or the clock. Counting reuses the lovverk README block's rule
 (`corpus_readme.status_from_manifests`).
+Forarbeider are counted by the MCP tools' own rule (`mcp_forarbeider.count_served`, the
+predicate `list_forarbeider` reads with), from the files at the same commit.
 
 | id | unit | calculation | changes when | unknown when (`reason`) |
 | --- | --- | --- | --- | --- |
@@ -77,6 +79,8 @@ never from the working tree or the clock. Counting reuses the lovverk README blo
 | `corpus.coverage.local.kommune` | distinct KLASS codes | distinct `authority_id` with `authority_type=kommune` and at least one current record | as above | as above |
 | `corpus.coverage.local.fylkeskommune` | distinct KLASS codes | same for `fylkeskommune` | as above | as above |
 | `corpus.coverage.local.manifest_generated_at` | UTC instant | local manifest `generated_at` | as above | as above, `not_recorded` |
+| `corpus.coverage.forarbeider.published` | published documents | files under `forarbeider/documents/` at the pinned commit that `list_forarbeider` serves under `documents`: one per document, never a part, a version, a staged candidate or a source page. A commit without the folder is a measured `0` | an operator publishes a forarbeid into lovverk and a release is published | `not_in_manifest` (manifest emitted before #1311) |
+| `corpus.coverage.forarbeider.unreadable` | files not served | `.md` files in the same folder that `list_forarbeider` names under `unreadable` (malformed front matter, a missing provenance digest, a name that is not the `document_id`, a symlink); none is in `published` | as above | `not_in_manifest` |
 | `code.schedule.sync_cron` | cron expression, UTC | the one `cron:` line of `.github/workflows/sync.yml` at `lovspor_commit` | a lovspor change to the workflow | `absent_from_checkout`, `ambiguous`, `not_configured` |
 | `code.schedule.fetch_on_calendar` | systemd `OnCalendar` expression | the one `OnCalendar=` line of `deploy/digitalocean/lovspor-fetch-corpus.timer` | a lovspor change to the timer | as above |
 
@@ -125,6 +129,13 @@ equals the live one is not published again ("already live").
 - A tombstone means the document left Lovdata's dataset of legislation in force. It is not
   proof of repeal and the corpus draws no repeal/removal distinction. A tombstoned slug is
   not found in the current corpus; its earlier text is readable with `recorded_at`.
+- Forarbeider: the count is of documents *published* in the corpus at the release's corpus
+  commit (`release.corpus_commit`), not of every forarbeid: coverage is incomplete, and a
+  forarbeid absent here may exist. A forarbeid is preparatory material, not enacted law,
+  published on the basis of åndsverkloven § 14 with no licence asserted — never NLOD. The
+  count is in none of the central or local totals, nor in `site-manifest.json`'s
+  `documents`. The hosted MCP server can serve a newer corpus commit, and so forarbeider
+  published after the release; its `list_forarbeider` lists what it serves.
 - Local regulations: counts are of records *published* in the corpus (observed, classified
   as enacted, reviewed, `asserted: false`, åndsverkloven § 14). The observatory monitors
   more authorities and holds unpublished artifacts; neither is counted. A count of

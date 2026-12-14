@@ -62,6 +62,16 @@
   <li>Ta liczba nie mierzy kompletności: przepis lokalny, którego tu brak, może istnieć.</li>
 </ul>
 
+<h3 id="coverage-forarbeider">Forarbeider (prace przygotowawcze)</h3>
+<p>W commicie korpusu tego wydania — commicie lovverk podanym wyżej w części <em>Korpus</em> — korpus zawiera {{ fact("corpus.coverage.forarbeider.published", kind="corpus") }} opublikowanych dokumentów forarbeider, udostępnianych przez <code>list_forarbeider</code>, <code>get_forarbeider</code> i <code>search_forarbeider</code>; {{ fact("corpus.coverage.forarbeider.unreadable", kind="corpus") }} plików w ich folderze nie jest udostępnianych, bo nie spełniają formatu publikacji.</p>
+<ul>
+  <li>Jednostka liczenia: jeden opublikowany dokument, cały forarbeid, np. <span data-literal>Prop. L</span> — nie jego części, wersje ani strony źródłowe. Kandydaci, których nie opublikowano, nie są liczeni, podobnie jak plik, którego narzędzia odmawiają udostępnienia.</li>
+  <li>Zakres jest niepełny: to forarbeider opublikowane do tej pory, a nie wszystkie istniejące. Forarbeid, którego tu brak, może istnieć.</li>
+  <li>Forarbeid to materiał przygotowawczy, a nie uchwalone prawo. Forarbeider są publikowane na podstawie <span data-literal>åndsverkloven § 14</span>; nie deklaruje się żadnej licencji, a licencja <span data-literal>NLOD 2.0</span> zbiorów Lovdata ich nie obejmuje.</li>
+  <li>Ta liczba jest oddzielna od ustaw, rozporządzeń centralnych i przepisów lokalnych powyżej: nie wchodzi do żadnej z ich sum ani do liczby dokumentów korpusu.</li>
+  <li>Liczba dotyczy commitu korpusu tego wydania. Usługa hostowana odświeża swój korpus niezależnie i może udostępniać forarbeider opublikowane później; jej narzędzie <code>list_forarbeider</code> pokazuje, co udostępnia.</li>
+</ul>
+
 <h3 id="coverage-links">Dokumentacja i kontakt</h3>
 <p><a href="/pl/docs/">Dokumentacja</a> · <a href="/observatory/">obserwatorium</a> (po norwesku) · korpus <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a> i silnik <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a> na GitHubie · <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>. Pytania i zgłoszenia — na adres e-mail albo do <a href="https://github.com/bartoszkobylinski/lovspor/issues">systemu zgłoszeń</a>.</p>
 

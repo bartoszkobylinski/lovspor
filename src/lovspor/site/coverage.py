@@ -6,7 +6,8 @@ nothing else:
 
 * the corpus release's ``site-manifest.json`` ``coverage`` block
   (``publish/coverage.py``) — counts, tombstones, the local dataset, the
-  recorded-history boundary, each manifest's ``generated_at``;
+  published forarbeider, the recorded-history boundary, each manifest's
+  ``generated_at``;
 * the checkout at ``lovspor_commit`` — the configured schedules of the
   upstream sync workflow and of the droplet's corpus refresh.
 
@@ -80,8 +81,19 @@ class HistoryCoverage(BaseModel):
     reason: str | None
 
 
+class ForarbeiderCoverage(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    published: _Count
+    unreadable: _Count
+
+
 class ManifestCoverage(BaseModel):
-    """``site-manifest.json``'s ``coverage`` block, schema ``1``."""
+    """``site-manifest.json``'s ``coverage`` block, schema ``1``.
+
+    ``forarbeider`` was added within schema ``1`` (#1311): a block written
+    before it has none, and its facts read ``unknown``, never ``0``.
+    """
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -89,6 +101,7 @@ class ManifestCoverage(BaseModel):
     central: CentralCoverage
     lokale_forskrifter: LocalCoverage | None
     history: HistoryCoverage
+    forarbeider: ForarbeiderCoverage | None = None
 
 
 class CoverageField(BaseModel):
@@ -116,6 +129,8 @@ COVERAGE_FIELDS: tuple[CoverageField, ...] = tuple(
         ("corpus.coverage.local.kommune", "distinct KLASS codes"),
         ("corpus.coverage.local.fylkeskommune", "distinct KLASS codes"),
         ("corpus.coverage.local.manifest_generated_at", "UTC instant"),
+        ("corpus.coverage.forarbeider.published", "published documents"),
+        ("corpus.coverage.forarbeider.unreadable", "files not served"),
         ("code.schedule.sync_cron", "cron expression, UTC"),
         ("code.schedule.fetch_on_calendar", "systemd OnCalendar expression"),
     )
@@ -208,9 +223,28 @@ def _local_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, ...]:
     )
 
 
+def _forarbeider_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, ...]:
+    """Published forarbeider, apart from every central and local total."""
+    forarbeider = None if coverage is None else coverage.forarbeider
+    return tuple(
+        _corpus(
+            f"corpus.coverage.forarbeider.{name}",
+            f"coverage.forarbeider.{name}",
+            None if forarbeider is None else getattr(forarbeider, name),
+            "not_in_manifest",
+        )
+        for name in ("published", "unreadable")
+    )
+
+
 def corpus_coverage_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, ...]:
     """Every coverage fact the manifest holds, or ``unknown`` with the reason it does not."""
-    return (*_central_facts(coverage), *_history_facts(coverage), *_local_facts(coverage))
+    return (
+        *_central_facts(coverage),
+        *_history_facts(coverage),
+        *_local_facts(coverage),
+        *_forarbeider_facts(coverage),
+    )
 
 
 def _single(pattern: re.Pattern[str], text: str | None) -> tuple[str | None, str]:
