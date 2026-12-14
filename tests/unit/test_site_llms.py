@@ -139,6 +139,9 @@ class TestWhatItNames:
 
         assert "case law" in text
         assert "preparatory works" in text
+        assert "no case law, preparatory works" not in text
+        assert "only as far as they are published" in text
+        assert "list_forarbeider, get_forarbeider and search_forarbeider" in text
         assert "municipal regulations" not in text
         assert "local regulations are a separate" in text
         assert "not asserted to be in force" in text
