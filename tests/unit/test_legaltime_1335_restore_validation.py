@@ -48,6 +48,16 @@ def test_nothing_refused_returns_the_read_operations() -> None:
     assert list_items.restored(READ, READ, set()) == READ
 
 
+def test_every_operation_refused_restores_the_original_operations() -> None:
+    assert list_items.restored(STATED, (), set(_ids(STATED))) == STATED
+
+
+def test_duplicate_ids_among_refused_operations_are_rejected() -> None:
+    stated = (STATED[1], STATED[1])
+    with pytest.raises(LegalTimeReadingError, match="twice"):
+        list_items.restored(stated, (), {REFUSED})
+
+
 @pytest.mark.parametrize(
     ("name", "read"),
     [
