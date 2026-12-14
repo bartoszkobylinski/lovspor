@@ -39,6 +39,11 @@ from tests.unit.site_fixtures import (
 PUBLISHED = "corpus.coverage.forarbeider.published"
 UNREADABLE = "corpus.coverage.forarbeider.unreadable"
 _STATUS_PAGES = ("/status/", "/en/status/", "/pl/status/")
+_COUNT_LABEL_ENDINGS = {
+    "/status/": ("search_forarbeider</code>", "publiseringsformatet"),
+    "/en/status/": ("search_forarbeider</code>", "publication format"),
+    "/pl/status/": ("search_forarbeider</code>", "formatu publikacji"),
+}
 
 
 def _publish(corpus: Path, *document_ids: str) -> None:
@@ -237,6 +242,17 @@ def _rendered(out: Path, path: str, fact_id: str) -> list[str]:
     )
 
 
+def _assert_labelled_counts(out: Path, path: str) -> None:
+    markup = (out / path.lstrip("/") / "index.html").read_text(encoding="utf-8")
+    section = markup.split('id="coverage-forarbeider"', 1)[1].split("</p>", 1)[0]
+    for fact_id, label_end in zip((PUBLISHED, UNREADABLE), _COUNT_LABEL_ENDINGS[path], strict=True):
+        assert re.search(
+            rf'{re.escape(label_end)}: <span data-fact="{re.escape(fact_id)}" '
+            r'data-kind="corpus">[^<]+</span>\.',
+            section,
+        )
+
+
 def _json(out: Path, name: str) -> dict[str, Any]:
     return json.loads((out / name).read_text(encoding="utf-8"))
 
@@ -286,6 +302,10 @@ class TestBuild:
         assert "NLOD" in section
         assert _rendered(site, path, "corpus.commit")
 
+    @pytest.mark.parametrize("path", _STATUS_PAGES)
+    def test_counts_follow_labels_on_each_twin(self, site: Path, path: str) -> None:
+        _assert_labelled_counts(site, path)
+
 
 def test_an_older_manifest_without_the_field_reads_unknown_everywhere(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -313,6 +333,7 @@ def test_an_older_manifest_without_the_field_reads_unknown_everywhere(
     for path, word in zip(_STATUS_PAGES, ("ukjent", "unknown", "nieznane"), strict=True):
         (text,) = set(_rendered(out, path, PUBLISHED))
         assert word in text and "not_in_manifest" in text
+        _assert_labelled_counts(out, path)
 
 
 def test_an_empty_corpus_reads_a_measured_zero_everywhere(tmp_path: Path) -> None:
@@ -321,3 +342,5 @@ def test_an_empty_corpus_reads_a_measured_zero_everywhere(tmp_path: Path) -> Non
     fact = {f["id"]: f for f in _json(out, COVERAGE_JSON_NAME)["facts"]}[PUBLISHED]
     assert (fact["status"], fact["value"]) == ("measured", 0)
     assert {text for path in _STATUS_PAGES for text in _rendered(out, path, PUBLISHED)} == {"0"}
+    for path in _STATUS_PAGES:
+        _assert_labelled_counts(out, path)
