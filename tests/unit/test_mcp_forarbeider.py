@@ -312,3 +312,31 @@ def test_body_text_quoting_the_label_is_not_the_document_label(tmp_path: Path) -
     quoted = payload.replace(b"Tekst i kapittel 2.", f"> {LABEL}".encode())
     write(tmp_path, FIRST, quoted)
     assert ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)["historical_label"] is None
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_quoted_part_label_does_not_change_metadata_or_published_slices(
+    tmp_path: Path, marked: bool
+) -> None:
+    payload = published_with(MARKED if marked else {}, document_id=FIRST)
+    quoted_label = "Historisk dokument: Et sitat i teksten."
+    assert b"Tekst i kapittel 2." in payload
+    payload = payload.replace(b"Tekst i kapittel 2.", f"> {quoted_label}".encode())
+    path = write(tmp_path, FIRST, payload)
+    dataset = ForarbeiderDataset(tmp_path)
+
+    whole = dataset.get_forarbeider(FIRST)
+    expected_label = LABEL if marked else None
+    assert whole["historical_label"] == expected_label
+    assert whole["body"] == payload.decode().split("\n---\n", 1)[1].lstrip("\n")
+    slices = whole["body"].split("Source: <https://")
+    assert len(slices) == 4
+    for part in (1, 2, 3):
+        served = dataset.get_forarbeider(FIRST, part)
+        assert served["historical_label"] == expected_label
+        expected_slice = "Source: <https://" + slices[part]
+        if part < 3:
+            expected_slice = expected_slice.removesuffix("\n")
+        assert served["body"] == expected_slice
+    assert f"> {quoted_label}" in dataset.get_forarbeider(FIRST, 2)["body"]
+    assert path.read_bytes() == payload
