@@ -96,6 +96,16 @@ class TestLauncherHandsOver:
         assert done.returncode == 3
         assert done.stderr == ""
 
+    def test_argument_boundaries_are_preserved(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        binary = engine / ".venv" / "bin" / "lovspor"
+        binary.write_text('#!/bin/bash\nprintf "<%s>\\n" "$@"\n', encoding="utf-8")
+
+        done = _launch({"LOVSPOR_OBSERVATORY_ENGINE": str(engine)}, "two words", "", "*")
+
+        assert done.returncode == 0
+        assert done.stdout.splitlines() == ["<two words>", "<>", "<*>"]
+
 
 class TestLauncherRefusesLoudly:
     def test_an_unset_engine_is_a_config_failure(self) -> None:
@@ -326,6 +336,22 @@ class TestInstallerProvisions:
 
 
 class TestInstallerRefuses:
+    def test_a_failed_smoke_check_does_not_install_the_launcher(
+        self, repo: Path, fake_uv: Path
+    ) -> None:
+        uv = fake_uv / "uv"
+        uv.write_text(
+            '#!/bin/bash\nmkdir -p .venv/bin\nprintf "#!/bin/bash\\nexit 7\\n" '
+            "> .venv/bin/lovspor\nchmod 755 .venv/bin/lovspor\n",
+            encoding="utf-8",
+        )
+
+        done, engine, launcher = _install(repo, fake_uv)
+
+        assert done.returncode == 1
+        assert f"{engine}/.venv/bin/lovspor does not start" in done.stderr
+        assert not launcher.exists()
+
     def test_a_commit_not_on_origin_main(self, repo: Path, fake_uv: Path) -> None:
         unpushed = _commit(repo, "local-only")
 
