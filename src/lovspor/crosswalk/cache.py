@@ -21,8 +21,11 @@ from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.errors import LovsporError
 from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
+    INNST_O_PARSER_VERSION,
+    LOVTIDEND_MEMBER_SELECTION_VERSION,
     ODELSTING_PARSER_VERSION,
     LovtidendMember,
+    cited_innst_o,
     cited_odelsting_decisions,
     parse_law_publication,
     read_lovtidend_members,
@@ -44,6 +47,11 @@ LAW_PARSER_VERSIONS = {
     "lovtidend_identity": CHAIN_PARSER_VERSION,
     "lovtidend_besl_o": ODELSTING_PARSER_VERSION,
 }
+# A capture records the member selection it ran under (#1093); one written before
+# the field existed reads as unknown, never as the current version.
+MEMBER_SELECTION = "lovtidend_member_selection"
+SELECTION_UNKNOWN = "unknown"
+CURRENT_MEMBER_SELECTION = LOVTIDEND_MEMBER_SELECTION_VERSION
 Manifest = dict[str, Any]
 Entry = dict[str, Any]
 _LISTING_PARSERS: dict[str, Callable[[ListingSnapshot], Any]] = {
@@ -58,6 +66,12 @@ def load_manifest(cache: Path) -> Manifest:
     except (OSError, json.JSONDecodeError) as exc:
         raise CrosswalkError(f"capture manifest unreadable in {cache}") from exc
     return loaded
+
+
+def member_selection(manifest: Manifest) -> str:
+    """The selection version the capture recorded, or `unknown` for an older capture."""
+    recorded = manifest.get(MEMBER_SELECTION)
+    return recorded if isinstance(recorded, str) and recorded else SELECTION_UNKNOWN
 
 
 def write_manifest(cache: Path, manifest: Manifest) -> None:
@@ -211,13 +225,26 @@ def _match(archive: Entry, member: LovtidendMember) -> Entry:
     }
 
 
-def law_header(member: LovtidendMember) -> Entry:
+def law_header(member: LovtidendMember, *, innst_o: bool = False) -> Entry:
+    """The header's decisions; its Innst. O. hints only on the Besl. O. research opt-in.
+
+    When the opt-in reads the Innst. O., `innst_o` is present even if empty, so a
+    header that cites none is told apart from one whose Innst. O. was never read.
+    """
     try:
         lovvedtak = parse_law_publication(member).lovvedtak
         besl_o = cited_odelsting_decisions(member)
+        read = innst_o and bool(besl_o) and not lovvedtak
+        innst = cited_innst_o(member) if read else ()
     except LovsporError as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
-    return {"lovvedtak": [asdict(d) for d in lovvedtak], "besl_o": [asdict(d) for d in besl_o]}
+    header: Entry = {
+        "lovvedtak": [asdict(d) for d in lovvedtak],
+        "besl_o": [asdict(d) for d in besl_o],
+    }
+    if read:
+        header["innst_o"] = [asdict(d) for d in innst]
+    return header
 
 
 def law_edge(header: Entry) -> Entry:
@@ -235,8 +262,14 @@ def law_edge(header: Entry) -> Entry:
     return {"status": "unresolved", "kind": "none", "reason": "header cites no decision"}
 
 
-def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Entry:
-    """One act's identity and law -> decision edge, from exactly one archive member."""
+def law_record(
+    law_id: str, matches: list[tuple[Entry, LovtidendMember]], *, innst_o: bool = False
+) -> Entry:
+    """One act's identity and law -> decision edge, from exactly one archive member.
+
+    `innst_o` is the Besl. O. research opt-in: only then is the header's Innst. O.
+    read, and a serialized `innst_o` always comes with the parser that read it.
+    """
     record: Entry = {"amending_lov_id": law_id, "law_year": int(law_id[4:8])}
     record["lovdata_matches"] = [_match(archive, member) for archive, member in matches]
     record["parser_versions"] = dict(LAW_PARSER_VERSIONS)
@@ -246,7 +279,9 @@ def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Ent
         record["law_identity"] = {"status": status, "reason": reason}
         record["law_decision"] = {"status": status, "kind": "not_read", "reason": reason}
         return record
-    header = law_header(matches[0][1])
+    header = law_header(matches[0][1], innst_o=innst_o)
+    if "innst_o" in header:
+        record["parser_versions"]["lovtidend_innst_o"] = INNST_O_PARSER_VERSION
     identity = "unresolved" if "error" in header else "attested"
     record["law_identity"] = {"status": identity, "reason": header.get("error")}
     record["header"] = header
@@ -254,10 +289,12 @@ def law_record(law_id: str, matches: list[tuple[Entry, LovtidendMember]]) -> Ent
     return record
 
 
-def law_records(cache: Path, archives: list[Entry], law_ids: Iterable[str]) -> list[Entry]:
+def law_records(
+    cache: Path, archives: list[Entry], law_ids: Iterable[str], *, innst_o: bool = False
+) -> list[Entry]:
     ordered = sorted(set(law_ids))
     found = read_archives(cache, archives, ordered)
-    return [law_record(law_id, found[law_id]) for law_id in ordered]
+    return [law_record(law_id, found[law_id], innst_o=innst_o) for law_id in ordered]
 
 
 def cited_decisions(laws: Iterable[Entry]) -> list[LawDecision]:

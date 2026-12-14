@@ -25,6 +25,16 @@ _NOTE_CLASSES = frozenset({"changesToParent", "footnotereference", "footnoteLabe
 _TRANSPARENT = frozenset({"document-change", "listArticle"})
 _LIST_TAGS = frozenset({"ul", "ol", "li"})
 _LEDD_CLASSES = frozenset({"legalP", "numberedLegalP"})
+# Not text of the law: the heading block (compared on its own), change notes, footnotes.
+_METADATA = frozenset(
+    {
+        "legalArticleHeader",
+        "futureLegalArticleHeader",
+        "changesToParent",
+        "footnotes",
+        "footnotereference",
+    }
+)
 # The renderer's rule: whitespace between inline elements is text, so it is kept.
 _PARSER = safe_parser(remove_blank_text=False)
 _BLOCK_TAGS = frozenset({"article", "p", "ul", "ol", "li", "div", "section", "h2", "h3", "h4"})
@@ -50,14 +60,53 @@ class Ledd(Frozen):
     text: str
 
 
+class Enclosure(Frozen):
+    """One ``section`` or ``article`` element around a provision, exactly as the member prints it.
+
+    Kept raw beside ``_enclosing``'s reading so a caller can tell a stamp the structure
+    states from one it does not: a roman or unnamed section, a nested article, or the
+    amending member's own chapter around an inserted provision (ADR-0023 Phase B4a).
+    """
+
+    tag: str
+    css_class: str
+    name: str | None  # the element's ``data-name``, case kept
+
+
+class StatedPlacement(Frozen):
+    """Where an inserted provision's stamps came from, when ``instructions._placed`` set them.
+
+    ``chapter_from`` names the text the chapter stamp was read from; ``title`` is the last
+    chapter title printed before the provision, read or not. A plain insertion has none:
+    its stamps are ``_enclosing``'s reading of the member that carries it (ADR-0023 B4a).
+    """
+
+    sentence: str
+    title: str | None = None
+    chapter_from: Literal["sentence", "title"] | None = None
+    rewrites_part: bool = False  # ``<ordinal> del skal lyde:``: the whole part is rewritten
+
+    @classmethod
+    def read(cls, sentence: str, chapter: str | None, rewrites: bool) -> "StatedPlacement":
+        origin: Literal["sentence"] | None = "sentence" if chapter is not None else None
+        return cls(sentence=sentence, chapter_from=origin, rewrites_part=rewrites)
+
+    def titled(self, title: str, read: str | None) -> "StatedPlacement":
+        """A title is recorded whether or not it is read; only a read title states the chapter."""
+        origin = "title" if read is not None else self.chapter_from
+        return self.model_copy(update={"title": title, "chapter_from": origin})
+
+
 class Provision(Frozen):
     key: str
     label: str
     heading: str
     ledd: tuple[Ledd, ...]
     notes: tuple[str, ...] = ()
+    unread: int = 0  # the article's material characters, whitespace aside, no ledd holds (#1207)
     chapter: str | None = None  # the enclosing chapter section's data-name (``kap16``)
     part: str | None = None  # the enclosing top-level part's data-name (``del1``)
+    enclosures: tuple[Enclosure, ...] = ()  # every section/article ancestor, nearest first
 
 
 class Node(Frozen):
@@ -68,6 +117,9 @@ class Node(Frozen):
     ledd: Ledd | None = None
     change_part: tuple[str, ...] = ()
     host_section: str | None = None  # the act's own § this node sits in, for embedded amendments
+    change: str | None = None  # the change article it sits in, by tree path (#1197)
+    move_part: tuple[str, ...] = ()  # that article's ``data-move-part`` entries, as printed
+    as_ledd: Ledd | None = None  # a defaultP read whole as a ledd; None if text would be lost
 
 
 class Part(Frozen):
@@ -179,6 +231,27 @@ def _ledd_of(article: etree._Element) -> tuple[Ledd, ...]:
     return tuple(ledd)
 
 
+def _material(element: etree._Element) -> str:
+    """Every text node under the element, metadata subtrees left out, whitespace dropped.
+
+    A plain walk over the raw subtree that takes everything, so it does not share the ledd
+    reader's choice of classes and can tell when that choice lost text (#1207).
+    """
+    pieces = [element.text or ""]
+    for child in element:
+        if _css(child) not in _METADATA:
+            pieces.append(_material(child))
+        pieces.append(child.tail or "")
+    return "".join("".join(pieces).split())
+
+
+def _unread(article: etree._Element, ledd: tuple[Ledd, ...]) -> int:
+    """Material characters the ledd do not hold; any mismatch is at least one (fail-closed)."""
+    material = _material(article)
+    read = "".join("".join(item.text.split()) for item in ledd)
+    return 0 if read == material else max(1, len(material) - len(read))
+
+
 _CHAPTER_NAME = re.compile(r"kap\d+[a-z]?")
 _PART_NAME = re.compile(r"del\d+")
 
@@ -198,29 +271,63 @@ def _enclosing(article: etree._Element) -> tuple[str | None, str | None]:
     return chapter, part
 
 
+def _enclosures(article: etree._Element) -> tuple[Enclosure, ...]:
+    return tuple(
+        Enclosure(tag=str(a.tag), css_class=_css(a), name=a.get("data-name"))
+        for a in article.iterancestors("section", "article")
+    )
+
+
+def _notes(article: etree._Element) -> tuple[str, ...]:
+    return tuple(
+        collapse("".join(str(t) for t in c.itertext()))
+        for c in article
+        if _css(c) == "changesToParent"
+    )
+
+
 def _provision(article: etree._Element) -> Provision:
     key = article.get("data-name") or ""
     chapter, part = _enclosing(article)
     values = [e for e in article.iter("span") if _css(e) == "legalArticleValue"]
     titles = [e for e in article.iter("span") if _css(e) == "legalArticleTitle"]
-    notes = tuple(
-        collapse("".join(str(t) for t in c.itertext()))
-        for c in article
-        if _css(c) == "changesToParent"
-    )
+    ledd = _ledd_of(article)
     return Provision(
         key=key,
         label=element_text(values[0]) if values else key,
         heading=element_text(titles[0]) if titles else "",
-        ledd=_ledd_of(article),
-        notes=notes,
+        ledd=ledd,
+        notes=_notes(article),
+        unread=_unread(article, ledd),
         chapter=chapter,
         part=part,
+        enclosures=_enclosures(article),
     )
 
 
 def _provisions(main: etree._Element) -> tuple[Provision, ...]:
     return tuple(_provision(a) for a in main.iter("article") if _css(a) == "legalArticle")
+
+
+def _as_ledd(element: etree._Element) -> Ledd | None:
+    """The paragraph as the ledd reader would read it, only when that holds all of it (#1197).
+
+    A paragraph with block markup, or with material text the ledd would not hold (#1207), is
+    never read as one.
+    """
+    ledd = _ledd(element)
+    if any(child.tag in _BLOCK_TAGS for child in element) or _unread(element, (ledd,)):
+        return None
+    return ledd
+
+
+def _in_change(nodes: list[Node], change: etree._Element) -> list[Node]:
+    """Stamp each node with the change article it sits in; a nested one keeps its own."""
+    stamp = {
+        "change": change.getroottree().getpath(change),
+        "move_part": tuple((change.get("data-move-part") or "").split()),
+    }
+    return [n if n.change else n.model_copy(update=stamp) for n in nodes]
 
 
 def _node(element: etree._Element) -> Node:
@@ -232,7 +339,8 @@ def _node(element: etree._Element) -> Node:
     if css == "futuretitle":
         return Node(kind="title", css_class=css, text=element_text(element))
     if css == "defaultP":
-        return Node(kind="paragraph", css_class=css, text=element_text(element))
+        read = _as_ledd(element)
+        return Node(kind="paragraph", css_class=css, text=element_text(element), as_ledd=read)
     return Node(kind="other", css_class=css or element.tag, text=element_text(element))
 
 
@@ -243,7 +351,7 @@ def _nodes(
     for element in elements:
         if _css(element) == "change":
             parts = tuple((element.get("data-change-part") or "").split())
-            nodes.extend(_nodes(list(element), parts, host))
+            nodes.extend(_in_change(_nodes(list(element), parts, host), element))
         elif _css(element) == "legalArticle":
             nodes.extend(_nodes(list(element), change_part, element.get("data-name") or host))
         elif _css(element) in _TRANSPARENT or element.tag in _LIST_TAGS:

@@ -475,11 +475,11 @@ def test_build_embedder_reads_supported_env_names_and_warns_when_absent(
     monkeypatch.setattr("lovspor.embeddings.model.OpenAIEmbedder", FakeOpenAIEmbedder)
 
     assert _build_embedder() is None
-    # Whole string: this is the operator's only signal that one of the eighteen
+    # Whole string: this is the operator's only signal that one of the twenty-one
     # tools is silently unavailable, and the remediation is the point of it.
     assert capsys.readouterr().err == (
         "lovspor mcp: OPENAI_API_KEY not set; semantic_search will be disabled "
-        "but the other seventeen tools work normally. Set OPENAI_API_KEY "
+        "but the other twenty tools work normally. Set OPENAI_API_KEY "
         "and restart to enable semantic search.\n"
     )
 
@@ -522,7 +522,7 @@ def test_build_embedder_reports_and_flushes_invalid_configuration(
     assert _build_embedder() is None
     assert stderr.getvalue() == (
         "lovspor mcp: embedding provider not configured: bad provider "
-        "semantic_search will be disabled; the other seventeen tools work normally.\n"
+        "semantic_search will be disabled; the other twenty tools work normally.\n"
     )
     assert stderr.flush_calls == 1
 
@@ -5303,7 +5303,7 @@ def test_serve_loads_dotenv_before_building_server(
     assert calls == ["load_env", "run"]
 
 
-def test_build_server_registers_eighteen_tools(tmp_path: Path) -> None:
+def test_build_server_registers_twenty_one_tools(tmp_path: Path) -> None:
     _seed_corpus(tmp_path, {"nl-1": _record(slug="x", title="X")})
     server = build_server(tmp_path)
     # FastMCP exposes registered tools via list_tools(); the wrapper is
@@ -5330,6 +5330,9 @@ def test_build_server_registers_eighteen_tools(tmp_path: Path) -> None:
             "get_eu_basis",
             "search_eu_implementations",
             "corpus_status",
+            "list_forarbeider",
+            "get_forarbeider",
+            "search_forarbeider",
         ],
     )
 
@@ -5588,7 +5591,7 @@ def test_http_mode_registers_offloaded_async_tools_with_intact_schemas(
     server = build_server(tmp_path, http=HttpConfig(host="127.0.0.1", port=9999))
 
     tools = server._tool_manager._tools
-    assert len(tools) == 18
+    assert len(tools) == 21
     assert all(tool.is_async for tool in tools.values())
     get_law = tools["get_law"]
     assert get_law.parameters["required"] == ["slug"]
@@ -5606,7 +5609,7 @@ def test_stdio_mode_registers_inline_sync_tools(tmp_path: Path) -> None:
     server = build_server(tmp_path)
 
     tools = server._tool_manager._tools
-    assert len(tools) == 18
+    assert len(tools) == 21
     assert not any(tool.is_async for tool in tools.values())
 
 
@@ -8204,11 +8207,17 @@ def test_corpus_scope_note_is_pinned_verbatim() -> None:
     # mutation of the constant (both sides move together, so mutants 14-18
     # survive); pin it against an independent literal.
     assert CORPUS_SCOPE_NOTE == (
-        "Corpus scope: acts (lover) and central regulations (forskrifter) from "
-        "Lovdata's public data. It does NOT contain agency circulars "
-        "(NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, "
-        "forarbeider, or municipal regulations. A rule can be binding and absent "
-        "here — an empty result is not evidence that no such rule exists."
+        "Corpus scope: by default, acts (lover) and central regulations "
+        "(forskrifter) from Lovdata's public data. Municipal and county "
+        "regulations are not in the default scope: an incomplete set of local "
+        "regulations, observed on the authorities' websites and not asserted to "
+        'be in force (asserted: false), is only in the opt-in dataset "lokale-forskrifter", '
+        "which search_body and semantic_search do not cover. Neither contains agency "
+        "circulars (NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, or "
+        "forarbeider: published forarbeider (preparatory works, not enacted law) are served "
+        "only by list_forarbeider, get_forarbeider and search_forarbeider, and cover only what "
+        "has been published. A rule can be binding and absent here — an empty result is not "
+        "evidence that no such rule exists."
     )
 
 

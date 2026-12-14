@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from typing import Literal
 
 from lovspor.legaltime.document import Frozen
-from lovspor.legaltime.instructions import Operation
+from lovspor.legaltime.instructions import Address, Operation
 from lovspor.legaltime.text import ORDINAL_ALT, chapter_key, ordinal, section_key_of
 
 Relation = Literal["covers", "spans", "disjoint", "unknown"]
@@ -167,12 +167,32 @@ def relation(unit: Unit, operation: Operation, chapter_of: ChapterOf | None = No
     if operation.kind == "replace_heading":
         body = (unit.ledd, unit.punktum, unit.bokstav)
         return "covers" if body == (None, None, None) else "disjoint"  # a heading has no body
-    levels = (
-        _level(unit.ledd, address.ledd, address.ledd_end),
-        _level(unit.punktum, address.punktum, address.punktum_end),
-        _item_level(unit.bokstav, address.bokstav),
-    )
+    levels = _levels(unit, address)
     skips_ledd = unit.ledd is None and (unit.punktum is not None or unit.bokstav is not None)
     if skips_ledd and address.ledd is not None:
         return "unknown"  # the unit skips the ledd the operation names
     return next((found for found in levels if found is not None), "covers")
+
+
+_Levels = tuple[Relation | None, Relation | None, Relation | None]
+
+
+def _levels(unit: Unit, address: Address) -> _Levels:
+    """Ledd, punktum and item compared in turn; a punktum of an item compares the item first."""
+    if address.item is not None:
+        return _item_punktum_levels(unit, address)
+    return (
+        _level(unit.ledd, address.ledd, address.ledd_end),
+        _level(unit.punktum, address.punktum, address.punktum_end),
+        _item_level(unit.bokstav, address.bokstav),
+    )
+
+
+def _item_punktum_levels(unit: Unit, address: Address) -> _Levels:
+    """A punktum of item ``nr. N`` in a ledd (#1128): the item comes before its punktum.
+
+    A unit's own punktum counts the ledd's sentences, never the item's: not comparable.
+    """
+    ledd_punktum: Relation | None = "unknown" if unit.punktum is not None else None
+    item = _item_level(unit.bokstav, address.item)
+    return (_level(unit.ledd, address.ledd, address.ledd_end), ledd_punktum, item)

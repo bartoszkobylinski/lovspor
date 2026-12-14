@@ -10,9 +10,18 @@ instead of guessing. Nothing here applies an operation.
 import re
 from typing import Literal
 
-from lovspor.legaltime import attribution, payload_list
+from lovspor.legaltime import (
+    actwide,
+    attribution,
+    default_payload,
+    list_items,
+    nested_target,
+    payload_list,
+    renumbering,
+)
 from lovspor.legaltime.attribution import Binding, is_intro
-from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision
+from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
+from lovspor.legaltime.moved import addressed as moved_addressed
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
     ORDINALS,
@@ -28,7 +37,8 @@ OpKind = Literal[
     "replace_section", "insert_section", "replace_ledd", "insert_ledd", "replace_punktum",
     "insert_punktum", "replace_bokstav", "insert_bokstav", "repeal_bokstav", "repeal_section",
     "repeal_ledd", "repeal_punktum", "move_ledd", "renumber", "replace_heading", "substitute_term",
-    "unsupported",
+    "substitute_term_act", "replace_item_punktum", "repeal_item_punktum",
+    "replace_nested_amendment", "unsupported",
 ]  # fmt: skip
 
 _SEC = (  # "i" is the preposition, not a letter; ``§ 9 A-1`` carries a spaced chapter letter
@@ -44,6 +54,7 @@ _LEDD = (
 _PUNKT = rf"(?:(?P<p1>{_ORD})(?:\s+(?P<pj>og|til)\s+(?P<p2>{_ORD}))?|(?P<plast>siste))\s+punktum"
 _NEW = r"ny(?:tt|e)?"
 _ITEM = r"(?:bokstav\s+(?P<b>[a-zæøå])|nr\.\s+(?P<bn>\d+))"  # one list item, by letter or number
+_IN_ITEM = rf"^(?P<sec>{_SEC})\s+(?P<l1>{_ORD})\s+ledd\s+nr\.\s+(?P<nr>\d+)\s+{_PUNKT}\s+"  # #1128
 _STRUCTURE = re.compile(
     rf"^(?:{_NEW}\s+kapit(?:te)?l(?:er)?\s+(?:\d+(?:\s?[A-Za-z])?|\S+)(?:\s+til\s+\S+)?"
     r"(?:\s+plasseres\s+i\s+(?P<in>\w+)\s+del)?"
@@ -86,6 +97,7 @@ _SUBSTITUTE = re.compile(
     r"(?:\s+og\s+«(?P<old2>[^»]+)»)?\s+(?:endra|endres|endrast)\s+til\s+(?:henholdsvis\s+)?"
     r"«(?P<new>[^»]+)»(?:\s+og\s+«(?P<new2>[^»]+)»)?:$"
 )
+_LIST_HEAD = re.compile(f"{_SUBSTITUTE.pattern}|{actwide.HEAD.pattern}")  # a list's intro
 _SUBSTITUTE_IN = re.compile(
     r"^(?:Ordet|Ordene|Orda|Uttrykket|Uttrykka)\s+«(?P<old>[^»]+)»\s+(?:skal\s+)?(?:endres|endrast|vert\s+endra|blir\s+endra)\s+til\s+"
     r"«(?P<new>[^»]+)»\s+i\s+(?P<locations>§.+?)\.?$"
@@ -108,6 +120,9 @@ _RULES: list[tuple[OpKind, re.Pattern[str]]] = [
     ("repeal_punktum", re.compile(rf"^(?P<sec>{_SEC})\s+(?:{_LEDD}\s+)?{_PUNKT}\s+{_REPEAL}$")),
     ("repeal_ledd", re.compile(rf"^(?P<sec>{_SEC})\s+{_LEDD}\s+{_REPEAL}$")),
     ("repeal_section", re.compile(rf"^(?P<sec>{_SEC})\s+{_REPEAL}$")),
+    ("replace_item_punktum", re.compile(rf"{_IN_ITEM}{_LYDE}$")),
+    ("repeal_item_punktum", re.compile(rf"{_IN_ITEM}oppheves\.$")),
+    ("replace_nested_amendment", nested_target.AMENDMENT),  # #1192: I § X nr. N skal endringen i
     (
         "move_ledd",
         re.compile(
@@ -130,6 +145,7 @@ class Address(Frozen):
     punktum: int | None = None
     punktum_end: int | None = None
     bokstav: str | None = None
+    item: str | None = None  # ``nr. 2`` holding the punktum: ledd, item, punktum (#1128)
     destination_ledd: int | None = None
     last_punktum: bool = False  # ``siste punktum``: the ledd's last sentence, whatever its number
 
@@ -151,6 +167,9 @@ class Operation(Frozen):
     change_part: tuple[str, ...] = ()
     host_section: str | None = None
     absorbed_by: str | None = None  # renumber only: the operation whose effect this sentence states
+    refusal: str | None = None  # #1098: why a later sentence forbids applying it as read
+    renumbered: tuple[int, int] | None = None  # #1098: the old punktum span proving an insertion
+    stated: StatedPlacement | None = None  # insert_section from a structure sentence only
 
 
 class Interpretation(Frozen):
@@ -188,7 +207,7 @@ def _address(groups: dict[str, str | None]) -> Address:
         section=section_key_of(section) if section is not None else None,
         ledd=ledd, ledd_end=ledd_end, punktum=punktum, punktum_end=punktum_end,
         bokstav=groups.get("b") or groups.get("bn"), destination_ledd=_ord(groups, "to"),
-        last_punktum=bool(groups.get("plast")),
+        last_punktum=bool(groups.get("plast")), item=groups.get("nr"),
     )  # fmt: skip
 
 
@@ -252,8 +271,7 @@ def _addressed_act(change_part: tuple[str, ...]) -> str | None:
 
 def _pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
     """``«a» og «b» … henholdsvis «c» og «d»`` is two substitutions, in order."""
-    old, new = match.group("old"), match.group("new")
-    old2, new2 = match.group("old2"), match.group("new2")
+    old, new, old2, new2 = match.group("old", "new", "old2", "new2")
     if old2 is None and new2 is None:
         return ((old, new),)
     if old2 is None or new2 is None:
@@ -264,7 +282,7 @@ def _pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
 def _instruction_like(node: Node) -> bool:
     """Older members carry instructions as ``legalP``; recognise them by grammar."""
     if node.kind == "paragraph":
-        return True
+        return _SUBSTITUTE.match(node.text) is not None or not actwide.HEAD.match(node.text)
     if node.kind != "ledd":
         return False
     text = node.text
@@ -276,10 +294,10 @@ def _unbound_intro(text: str) -> bool:
 
     Any word order counts: a sentence ending in a colon that amends and names an act
     (``I lov … skal følgende endringer gjøres:``) opens a block as surely as the shapes
-    ``_UNBOUND_INTRO`` spells out.
+    ``_UNBOUND_INTRO`` spells out. So does #1196's list of acts, which ends any payload before it.
     """
-    if is_intro(text) or _SUBSTITUTE.match(text):
-        return False
+    if is_intro(text) or _SUBSTITUTE.match(text) or actwide.HEAD.match(text):
+        return not (is_intro(text) or _SUBSTITUTE.match(text))
     names_act = act_refid(text) is not None or _ACT_WORD.search(text) is not None
     instructs = _OPENS_PAYLOAD.search(text) is not None  # ``… slik § 52 a lyder etter endringer
     # ved lov …, skal … lyde:`` cites an earlier amendment, it does not open a block
@@ -290,14 +308,14 @@ def _unbound_intro(text: str) -> bool:
     return _UNIT_LED.match(text) is None or names_act
 
 
-def _next_instruction(nodes: list[Node], start: int) -> int:
-    """Where an instruction's payload ends: the next instruction, intro or article (#856)."""
+def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> int:
+    """Where a payload ends: the next instruction, intro or article (#856), or #1197's paragraph."""
     host = nodes[start - 1].host_section
     for index in range(start, len(nodes)):
         node = nodes[index]
         closes = _unbound_intro(node.text) or attribution.opens_block(node.text)
         if _instruction_like(node) or closes or node.host_section != host:
-            return index
+            return default_payload.extend(nodes, (start, index), act, (classify, _clause_like))
     return len(nodes)
 
 
@@ -311,6 +329,7 @@ class _Reader:
         self.clauses: list[str] = []
         self.substitution: tuple[tuple[str, str], ...] | None = None
         self.pending_item_act: str | None = None
+        self.items = list_items.Items()  # #1213: the open list's run and the refused items
         self.bound_host: str | None = None  # the article whose intro bound ``act``
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
@@ -339,7 +358,7 @@ class _Reader:
             if read is None:
                 seen_instruction = True
             elif _instruction_like(read):
-                end = _next_instruction(nodes, index + 1)
+                end = _next_instruction(nodes, index + 1, self.act)
                 consumed = self._paragraph(part, index, read, tuple(nodes[index + 1 : end]))
                 seen_instruction = True
                 if consumed:
@@ -381,13 +400,16 @@ class _Reader:
         return node.model_copy(update={"text": binding.head}) if binding.head else None
 
     def _binding(self, text: str, unbound: bool) -> Binding:
-        if _SUBSTITUTE.match(text) or (self.substitution and not unbound):
+        if _LIST_HEAD.match(text) or (self.substitution and not unbound):
             return Binding()  # a substitution intro, or an item of its list
         return attribution.bind(text, self.document.header.changes_to_documents, self.in_list)
 
     def _loose(self, node: Node, seen: bool, part: tuple[str, str], index: int) -> None:
-        if self.substitution is not None and node.kind == "ledd":
-            self._substitution_item(part, index, node)
+        if actwide.HEAD.match(node.text):  # #1196: refused in every listed act, never a clause
+            self.operations.extend(actwide.read(self.document, node, (part, index), Operation))
+        elif self.substitution is not None and node.kind == "ledd":
+            if not self._substitution_item(part, index, node):
+                self._unread_item(part, index, node)
         elif not seen and node.kind == "ledd" and not self.document.provisions:
             self.clauses.append(node.text)
 
@@ -399,6 +421,7 @@ class _Reader:
         substitute = _SUBSTITUTE.match(text)
         if substitute is not None:
             self.substitution = _pairs(substitute)
+            self.items.open(index + 1, node.change)
             return False
         if self.substitution is not None and self._substitution_item(part, index, node):
             return False
@@ -434,6 +457,8 @@ class _Reader:
     def _substitution_item(self, part: tuple[str, str], index: int, node: Node) -> bool:
         act = attribution.item_act(node.text, self.document.header.changes_to_documents)
         has_locations = "§" in node.text
+        if withdrawn := self.items.step(index, node.change, act):  # a list of acts: F-b's
+            self.operations = [op for op in self.operations if op.id not in withdrawn]
         if act is not None and not has_locations:
             self.pending_item_act = act
             return True
@@ -447,6 +472,29 @@ class _Reader:
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             self.operations.append(self._substitute(where, act or None, node.text, terms))
         return True
+
+    def _unread_item(self, part: tuple[str, str], index: int, node: Node) -> None:
+        """#1213 F-a: an item naming sections and no act, in a list that names none, is refused.
+
+        One ``unsupported`` operation per pair: never applied, so no text is replaced, and an
+        act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
+        block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
+        """
+        if not self.items.readable() or "§" not in node.text:
+            return
+        if self.act is None and not self.unbound:
+            return
+        act = self._block_act(node.change_part)
+        for offset, terms in enumerate(self.substitution or ()):
+            where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
+            op = self._substitute(where, act, node.text, terms)
+            self.operations.append(op.model_copy(update={"kind": "unsupported"}))
+            self.items.refuse(op.id)
+
+    def _block_act(self, change_part: tuple[str, ...]) -> str | None:
+        """The block's act, only when its intro, the header and the item's markup all name it."""
+        listed = self.act in self.document.header.changes_to_documents
+        return self.act if listed and _addressed_act(change_part) == self.act else None
 
     def _substitute(
         self, where: tuple[str, str, str | None], act: str | None, text: str, terms: tuple[str, str]
@@ -519,9 +567,7 @@ def _structure_part(sentence: str) -> str | None:
     """``Annen del skal lyde:`` / ``… plasseres i annen del`` → ``del2``; None when unnamed."""
     match = _STRUCTURE.match(sentence)
     word = (match.group("part") or match.group("in")) if match else None
-    if word is None:
-        return None
-    number = ordinal(word) or _PART_WORDS.get(word.lower())
+    number = (ordinal(word) or _PART_WORDS.get(word.lower())) if word is not None else None
     return f"del{number}" if number is not None else None
 
 
@@ -546,16 +592,20 @@ def _structure(
     if not labelled or any(n.kind == "ledd" for n in payload):
         return [_operation(base, ("unsupported", {}, sentence), context, ())]
     chapter, part = chapter_key(sentence), _structure_part(sentence)
+    rewrites = bool((match := _STRUCTURE.match(sentence)) and match.group("part"))
+    stated = StatedPlacement.read(sentence, chapter, rewrites)
     operations: list[Operation] = []
     for node in payload:
         if node.kind == "title":
-            chapter = chapter_key(node.text) or chapter
+            stated = stated.titled(node.text, read := chapter_key(node.text))
+            chapter = read or chapter
         elif node.provision is not None:
             placed = _placed(node, node.provision, chapter, part)
             parsed: tuple[OpKind, dict[str, str | None], str] = (
                 "insert_section", {"sec": node.provision.label}, sentence,
             )  # fmt: skip
-            operations.append(_operation(f"{base}-{len(operations)}", parsed, context, (placed,)))
+            op = _operation(f"{base}-{len(operations)}", parsed, context, (placed,))
+            operations.append(op.model_copy(update={"stated": stated}))
     return operations
 
 
@@ -572,7 +622,7 @@ def _operation(
         id=op_id, kind=kind, act=act, address=_address(groups), instruction=sentence, part=label,
         destination=section_key_of(dest) if (dest := groups.get("dest")) is not None else None,
         new_provision=provisions[0] if provisions else None,
-        ledd=tuple(n.ledd for n in payload if n.ledd is not None),
+        ledd=default_payload.ledd_of(payload),
         title=next((n.text for n in payload if n.kind == "title"), None),
         change_part=change_part, host_section=host,
     )  # fmt: skip
@@ -618,73 +668,13 @@ def _shift(sentence: str) -> Shift | None:
     )
 
 
-def _as_insertion(previous: Operation, shift: Shift) -> Operation | None:
-    """``§ N X ledd skal lyde`` + ``Nåværende X [til Y] ledd blir X+1 [til Y+1] ledd`` inserts.
-
-    Every renumbered ledd moves up by one from the ledd the previous sentence addressed, so
-    that sentence states a new ledd, not a replacement of the one it numbers.
-    """
-    same_section = shift.section is None or shift.section == previous.address.section
-    first = shift.pairs[0][0]
-    fits = previous.kind == "replace_ledd" and previous.address.ledd == first
-    shifted = all(new == old + 1 for old, new in shift.pairs) and all(
-        shift.pairs[k][0] == first + k for k in range(len(shift.pairs))
-    )
-    if fits and same_section and shift.unit == "ledd" and shifted:
-        return previous.model_copy(update={"kind": "insert_ledd"})
-    return None
-
-
-def _implied(previous: Operation, unit: str) -> tuple[int, int] | None:
-    """(first number affected, delta) the previous operation imposes on ``unit`` numbers."""
-    address = previous.address
-    start = address.ledd if unit == "ledd" else address.punktum
-    if start is None or previous.kind not in (f"insert_{unit}", f"repeal_{unit}"):
-        return None
-    end = (address.ledd_end if unit == "ledd" else address.punktum_end) or start
-    count = end - start + 1
-    if previous.kind == f"insert_{unit}":
-        return (start, count)
-    return (end + 1, -count)  # the repealed numbers themselves are gone, not shifted
-
-
-def _absorbed(previous: Operation, shift: Shift) -> bool:
-    """True when every old→new pair is exactly what the previous operation did to the numbers."""
-    if shift.section is not None and shift.section != previous.address.section:
-        return False
-    implied = _implied(previous, shift.unit)
-    if implied is None:
-        return False
-    first, delta = implied
-    return all(old >= first and new == old + delta for old, new in shift.pairs)
-
-
-def _absorb(current: Operation, previous: Operation, shift: Shift) -> Operation:
-    """Once absorbed, address the renumbering to its predecessor's section (and ledd)."""
-    if not _absorbed(previous, shift):
-        return current  # its own address already names the section the sentence gave, if any
-    ledd = previous.address.ledd if shift.unit == "punktum" else None
-    address = Address(section=previous.address.section, ledd=ledd)
-    return current.model_copy(update={"address": address, "absorbed_by": previous.id})
-
-
-def _with_renumber_insertions(operations: list[Operation]) -> tuple[Operation, ...]:
-    result = list(operations)
-    for index in range(1, len(result)):
-        current, previous = result[index], result[index - 1]
-        shift = _shift(current.instruction)  # only a renumbering sentence matches
-        if shift is None or current.act != previous.act:
-            continue
-        converted = _as_insertion(previous, shift)
-        if converted is not None:
-            result[index - 1] = previous = converted
-        result[index] = _absorb(current, previous, shift)
-    return tuple(result)
-
-
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
-    reading = _Reader(document).run()
-    return reading.model_copy(
-        update={"operations": _with_renumber_insertions(list(reading.operations))}
-    )
+    reader = _Reader(document)
+    reading = reader.run()
+    refused = reader.items.refused
+    read = [op for op in reading.operations if op.id not in refused]
+    operations = renumbering.with_insertions(read, _shift)
+    operations = moved_addressed(document, operations, _shift)
+    restored = list_items.restored(reading.operations, operations, refused)
+    return reading.model_copy(update={"operations": restored})

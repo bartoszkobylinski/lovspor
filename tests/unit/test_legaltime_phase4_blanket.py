@@ -1,11 +1,11 @@
 """Phase 4A (#858, #859, #861): ADR-0020 Decision 7's blanket sees every unknown-target operation.
 
 Two legs were missing. An operation with no target whose timing is ``unresolved`` may be
-in effect at D (its date is unknown, not future), so from its ``known_from`` on (from the
-start, when that is unknown) it is an act-level problem (#858). An operation the amending
-law states without a recognisable act may belong to the replayed act, so wherever it would
-be in effect it keeps the state unproven (#859). Neither is ever applied, and neither
-names, narrows or guesses a target.
+in effect at D (its date is unknown, not future), so at every D it is an act-level problem
+(#858). Its ``known_from`` is provenance only and never bounds that (#1198, ADR-0020 D9).
+An operation the amending law states without a recognisable act may belong to the replayed
+act, so wherever it would be in effect it keeps the state unproven (#859). Neither is ever
+applied, and neither names, narrows or guesses a target.
 """
 
 from datetime import date, datetime
@@ -76,12 +76,11 @@ def test_an_unknown_target_with_unknown_timing_and_knowledge_blankets_every_stat
         assert _proven(state) == set()
 
 
-def test_an_unknown_target_with_unknown_timing_blankets_from_its_known_from_on() -> None:
+def test_an_unknown_target_with_unknown_timing_blankets_even_before_its_known_from() -> None:
+    """#1198: known_from records when the uncertainty became knowable, not when it began."""
     timing = UNRESOLVED.model_copy(update={"known_from": date(2022, 6, 1)})
     event = _event(_op("unsupported", Address()), timing)
-    assert _state(event, at=date(2022, 5, 31)).act_level_problems == ()
-    assert _proven(_state(event, at=date(2022, 5, 31)))
-    for at in (date(2022, 6, 1), AT):
+    for at in (date(2022, 5, 31), date(2022, 6, 1), AT):
         assert len(_state(event, at=at).act_level_problems) == 1
         assert _proven(_state(event, at=at)) == set()
 
@@ -125,7 +124,7 @@ def test_an_unattributed_insertion_in_effect_keeps_the_state_unproven_and_is_nev
     assert verification.act_level_problems == state.act_level_problems
 
 
-def test_an_unattributed_operation_with_unknown_timing_follows_the_known_from_rule() -> None:
+def test_an_unattributed_operation_with_unknown_timing_counts_whatever_its_known_from() -> None:
     op = _op("unsupported", Address(), act=None)
     unknown = _state(_event(op, UNRESOLVED))
     assert unknown.act_level_problems == (
@@ -133,7 +132,7 @@ def test_an_unattributed_operation_with_unknown_timing_follows_the_known_from_ru
         "commencement commencement sentence outside the grammar",
     )
     later = UNRESOLVED.model_copy(update={"known_from": date(2024, 1, 1)})
-    assert _state(_event(op, later)).act_level_problems == ()
+    assert _state(_event(op, later)).act_level_problems == unknown.act_level_problems  # #1198
 
 
 @pytest.mark.parametrize(
@@ -227,8 +226,16 @@ REASON = "commencement sentence outside the grammar"
             (),
             {"§1": (f"x#I:0.0: commencement {REASON}",)},
         ),
-        (_op("substitute_term", Address()).model_copy(update={"locations": "§ 9"}), (), {}),
-        (_op("move_ledd", Address()).model_copy(update={"destination": "§9"}), (), {}),
+        (  # #1230: a named provision the state does not hold cannot carry it
+            _op("substitute_term", Address()).model_copy(update={"locations": "§ 9"}),
+            (f"x#I:0.0: target § 9 not in the state, commencement {REASON}",),
+            {},
+        ),
+        (
+            _op("move_ledd", Address()).model_copy(update={"destination": "§9"}),
+            (f"x#I:0.0: target §9 not in the state, commencement {REASON}",),
+            {},
+        ),
         (
             _op("move_ledd", Address()).model_copy(update={"destination": "§2"}),
             (),
@@ -244,7 +251,7 @@ REASON = "commencement sentence outside the grammar"
 def test_only_an_operation_that_names_no_provision_is_a_target_unknown(
     op: Operation, act_level: tuple[str, ...], on_section: dict[str, tuple[str, ...]]
 ) -> None:
-    """A named provision, present or absent, carries the problem itself; none is act-level."""
+    """A named provision present in the state carries the problem; an absent one is act-level."""
     state = _state(_event(op, UNRESOLVED))
     assert state.act_level_problems == act_level
     assert state.unresolved == (("x#I:0.0", REASON),)

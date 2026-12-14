@@ -47,6 +47,7 @@ from lovspor.mcp import (
     _strip_frontmatter_and_h1,
     _with_section_notice,
 )
+from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.observation_history import observation_history
 from lovspor.temporal import append_notice, evaluation_date_today
 
@@ -64,21 +65,25 @@ class _Central(NamedTuple):
 
 
 class ServedCorpus:
-    """The central reader and the local dataset of one corpus, routed per call."""
+    """The central reader and the local dataset of one corpus, routed per call, and its
+    published forarbeider (#1311), which have tools of their own."""
 
     def __init__(self, reader: CorpusReader, *, warm: bool) -> None:
         """``warm`` pre-builds the central indices (hosted mode, see ``CorpusReader.warm``)."""
         self._reader = reader
         self._local = LocalDataset(reader.corpus_path)
+        self._forarbeider = ForarbeiderDataset(reader.corpus_path)
         if warm:
             reader.warm()
 
     def register(self, tool: ToolDecorator) -> None:
         """Add, through ``build_server``'s decorator, the tools whose surface the local
-        dataset shapes: the one only it has, and two with a parameter only it takes."""
+        dataset shapes: the one only it has, and two with a parameter only it takes; then
+        the forarbeider tools."""
         tool()(self.search_laws)
         tool()(self.corpus_status)
         tool()(self.get_observation_history)
+        self._forarbeider.register(tool)
 
     def get_law(self, slug: str) -> str:
         if is_local_address(slug):
@@ -146,16 +151,21 @@ class ServedCorpus:
         ``refresh_command`` (a copy-pasteable git command the user can
         run to refresh), and a human-readable ``notice`` summarizing
         the status (covers four cases: clock-skew, schema-stale,
-        age-stale, fresh).
+        age-stale, fresh), and ``scope``: what the corpus holds — the
+        default central corpus, the opt-in local dataset, and what
+        neither contains. An empty result is not evidence that no
+        binding rule exists.
 
         ``dataset`` (optional): ``lokale-forskrifter`` adds ``local``, the
         observed local regulations: ``current_documents``,
         ``removed_documents`` (withdrawn), ``authorities`` (per KLASS code:
         ``authority_id``, ``authority_type``, ``current``, ``removed``),
         ``manifest_generated_at``, ``asserted: false`` and a ``notice``.
-        Omitted, the answer is the central status alone. Coverage is not
-        completeness: a regulation absent here may exist, and artifacts
-        held before promotion are counted on the archive, not in the corpus.
+        Omitted, the answer is the central status alone. Local regulations
+        are observed on the authorities' websites and not asserted to be in
+        force; coverage is not completeness: a regulation absent here may
+        exist, and artifacts held before promotion are counted on the
+        archive, not in the corpus.
 
         The server itself never mutates the corpus or fetches anything —
         the user runs the suggested ``refresh_command`` manually.

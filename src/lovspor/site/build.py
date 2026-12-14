@@ -49,8 +49,9 @@ import lovspor
 from lovspor.publish.companion import companion_json_bytes
 from lovspor.site.benchmark import load_publication
 from lovspor.site.capabilities import CapabilityDocument, HostedState, load_capabilities
+from lovspor.site.coverage import COVERAGE_JSON_NAME, SCHEDULE_ARTIFACTS, coverage_document
 from lovspor.site.errors import SiteBuildError
-from lovspor.site.facts import FactLedger, Lang
+from lovspor.site.facts import FactLedger, FactRegistry, Lang, LedgerEntry
 from lovspor.site.fingerprint import ReleaseKey, Toolchain, release_key, toolchain_fingerprint
 from lovspor.site.llms import LLMS_NAME, llms_txt
 from lovspor.site.not_found import render_not_found, write_not_found
@@ -196,8 +197,32 @@ def _benchmark_context(artifacts: BuildArtifacts, lang: Lang) -> dict[str, objec
     }
 
 
-def _render_pages(artifacts: BuildArtifacts) -> tuple[dict[str, str], bytes, FactLedger]:
-    """Every page, then ``llms.txt``, through the one fact mechanism.
+class Rendered(BaseModel):
+    """Every rendered output of one build, and the ledger that attests them."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    pages: dict[str, str]
+    llms: bytes
+    coverage: bytes
+    ledger: FactLedger
+
+
+def _coverage_json(artifacts: BuildArtifacts, registry: FactRegistry, ledger: FactLedger) -> bytes:
+    """``corpus-coverage.json`` from the registry the pages rendered from (#1237)."""
+    manifest = artifacts.manifest
+    release: dict[str, object] = {
+        "corpus_commit": manifest.corpus_commit,
+        "corpus_commit_time": manifest.corpus_commit_time,
+        "engine_version": manifest.engine_version,
+        "lovspor_commit": artifacts.lovspor_commit,
+        "site_manifest_sha256": artifacts.manifest_sha256,
+    }
+    return companion_json_bytes(coverage_document(release, registry, ledger))
+
+
+def _render_pages(artifacts: BuildArtifacts) -> Rendered:
+    """Every page, then ``llms.txt`` and ``corpus-coverage.json``, through one fact mechanism.
 
     ``llms.txt`` is rendered here rather than at write time so its readings
     reach the ledger before ``site-facts.json`` is composed from it: a
@@ -214,7 +239,9 @@ def _render_pages(artifacts: BuildArtifacts) -> tuple[dict[str, str], bytes, Fac
         scan_page(page.path, markup)
         pages[page.path] = markup
     check_links(pages)
-    return pages, llms_txt(registry, ledger), ledger
+    llms = llms_txt(registry, ledger)
+    coverage = _coverage_json(artifacts, registry, ledger)
+    return Rendered(pages=pages, llms=llms, coverage=coverage, ledger=ledger)
 
 
 def _capability_block(document: CapabilityDocument) -> dict[str, object]:
@@ -249,6 +276,18 @@ def _capability_block(document: CapabilityDocument) -> dict[str, object]:
     }
 
 
+def _ledger_json(entry: LedgerEntry) -> dict[str, object]:
+    """One ledger entry; ``unknown`` only where a value is unknown (#1237).
+
+    Every entry written before the coverage section keeps its exact keys, so
+    a ``site-facts.json`` reader of schema ``1`` sees nothing new on them.
+    """
+    data = entry.model_dump()
+    if data["unknown"] is None:
+        del data["unknown"]
+    return data
+
+
 def _site_facts(
     artifacts: BuildArtifacts, toolchain: Toolchain, key: ReleaseKey, ledger: FactLedger
 ) -> dict[str, object]:
@@ -268,7 +307,7 @@ def _site_facts(
         "artifacts": [
             {"id": name, "sha256": digest} for name, digest in artifacts.artifact_hashes()
         ],
-        "facts": [entry.model_dump() for entry in ledger.entries],
+        "facts": [_ledger_json(entry) for entry in ledger.entries],
     }
 
 
@@ -277,17 +316,16 @@ def _refuse_non_empty(out: Path) -> None:
         raise SiteBuildError(f"output directory is not empty: {out}")
 
 
-def _write_tree(
-    inputs: SiteInputs, pages: dict[str, str], llms: bytes, facts: dict[str, object]
-) -> None:
+def _write_tree(inputs: SiteInputs, rendered: Rendered, facts: dict[str, object]) -> None:
     out = inputs.out
     out.mkdir(parents=True, exist_ok=True)
-    for path, markup in pages.items():
+    for path, markup in rendered.pages.items():
         target = out / path.lstrip("/") / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(markup.encode("utf-8"))
     (out / SITEMAP_NAME).write_bytes(sitemap_site_xml(emitted_pages()))
-    (out / LLMS_NAME).write_bytes(llms)
+    (out / LLMS_NAME).write_bytes(rendered.llms)
+    (out / COVERAGE_JSON_NAME).write_bytes(rendered.coverage)
     shutil.copyfile(inputs.capabilities, out / CAPABILITIES_NAME)
     (out / FACTS_NAME).write_bytes(companion_json_bytes(facts))
 
@@ -300,6 +338,16 @@ def _registry_bytes(checkout: Path) -> bytes:
         raise SiteBuildError(f"the checkout has no client registry {REGISTRY_ARTIFACT}") from exc
 
 
+def _schedules(checkout: Path) -> dict[str, bytes]:
+    """The schedule files the checkout holds; an absent one is an unknown fact (#1237)."""
+    found = {}
+    for relative in SCHEDULE_ARTIFACTS:
+        path = checkout / relative
+        if path.is_file():
+            found[relative] = path.read_bytes()
+    return found
+
+
 def _artifacts(
     document: CapabilityDocument, lovspor_commit: str, inputs: SiteInputs
 ) -> BuildArtifacts:
@@ -308,6 +356,7 @@ def _artifacts(
         update={
             "publication": load_publication(inputs.checkout),
             "registry_bytes": _registry_bytes(inputs.checkout),
+            "schedules": _schedules(inputs.checkout),
         }
     )
 
@@ -320,14 +369,14 @@ def build_site(inputs: SiteInputs) -> SiteBuildReport:
     artifacts = _artifacts(document, lovspor_commit, inputs)
     toolchain = toolchain_fingerprint(inputs.checkout)
     key = release_key(artifacts.manifest.corpus_commit, lovspor_commit, document.state, toolchain)
-    pages, llms, ledger = _render_pages(artifacts)
-    not_found = render_not_found(pages)
-    _write_tree(inputs, pages, llms, _site_facts(artifacts, toolchain, key, ledger))
+    rendered = _render_pages(artifacts)
+    not_found = render_not_found(rendered.pages)
+    _write_tree(inputs, rendered, _site_facts(artifacts, toolchain, key, rendered.ledger))
     write_not_found(inputs.out, not_found)
     return SiteBuildReport(
         lovspor_commit=lovspor_commit,
         corpus_commit=artifacts.manifest.corpus_commit,
-        pages=tuple(pages),
+        pages=tuple(rendered.pages),
         release_key=key,
         hosted_state=document.state.hosted_state,
     )

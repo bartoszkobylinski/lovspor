@@ -48,6 +48,68 @@ override does not make a corpus-wide re-embed fit the sync job: one ran past the
 120-minute `timeout-minutes` twice, and the paid vectors were lost with the
 workspace.
 
+The change path pays only for changed fragments (#919). A vector depends on its
+input text alone, so an input whose text the document's committed sidecar already
+embeds is carried, not sent, and the guard counts only the inputs that are sent.
+Reuse needs proof that the committed rows belong to those texts: the prior record's
+`embedding_hash` equals its `xml_hash`, its `embedding_space_id` is the configured
+space, the committed Markdown re-derives the inputs named by its
+`embedding_input_hash`, the sidecar is LSPE v2 with the same space, dimension and
+section ids in input order, and its quantization provenance is known: its bytes match
+the record's `embedding_sidecar_sha256`, or, for a record without one, they are in the
+audited legacy set (`attested_sidecars.txt`: 3,930 non-empty sidecars at lovverk
+`c310127e`, each paired with its record's `embedding_input_hash`, writer audit
+2026-11-15; 8 sidecars whose bytes predate the 2026-08-04 regeneration are left out).
+`lovspor annotate` clears the stamp of a record it re-annotates. A document that fails any check is paid and counted in
+full, as before. Removed inputs drop out of the rewritten sidecar; the manifest
+records the new full `embedding_input_hash`. The rows are snapshotted from the
+clean committed tree before the first write. The token ceiling is unchanged and
+still fails closed. On 2026-11-14 a one-note amendment to 48 laws counted
+2,797,261 tokens in full; replayed offline against the same corpus head, the paid
+delta is 141,015 tokens (260 of 8,214 inputs), before the #936 re-pays below.
+
+Every sidecar the change path writes is byte-identical to a full re-embed of the
+same inputs (#936). LSPE stores one int8 scale per file and no float vectors, so
+a carried row is reused only while the document's scale provably stays the
+stored one; it is never rounded twice. That holds when (1) every committed row
+reaching ±127 is carried, so the old maximum is still in the document, and (2) no
+paid row needs a larger scale. A document failing (1) is known before any spend
+and is paid and counted in full. A document failing (2) is only known once its
+paid rows are back: it re-pays its carried inputs and is quantized from the
+floats of all its inputs, as a rebuild is. That re-pay is spent from what the
+guard's token ceiling leaves after the counted workload, and refused before it is
+sent if it does not fit (`MassReembedError`, nothing committed); the operator
+override lifts that limit too. So the guard's pre-spend count is a lower bound of
+the run's spend, and the ceiling is still never exceeded. With
+`LOVSPOR_EMBEDDING_CACHE_DIR` set, a cached document entry (only a full re-embed
+writes one) still costs nothing. The change path reads only the runner's local
+copy, even with the R2 remote on (a remote lookup reconciles: it uploads,
+adopts or refuses a conflict), and never stores an entry, so a rerun after a
+crash pays its delta again and a cached rebuild is never served rows a delta
+assembled. The fraction dimension still counts a fully carried document (a
+rename), which is conservative.
+
+Two assumptions carry the byte-equivalence. First, provenance: int8 rows cannot
+prove that their header scale was derived from the original floats, so reuse
+trusts that every committed sidecar was written by the rebuild quantizer, by
+the change path (byte-identical to it) or by the LSPE cutover (which copies
+vectors and scale). A test pins that writer set. At lovverk `c310127e` (the
+last commit before #933 opened), the sidecar history is 1,821 `lovspor-sync[bot]`
+commits plus 22 owner-run migrations (embedding backfills, a regeneration, the
+LSPE v2 cutover, renames and removals), all made by engine paths. The quantizer
+formula has not changed since it was introduced. All 3,938 non-empty sidecars
+have a finite positive scale, a ±127 row and `127 * scale <= 1`, which is
+consistent with that provenance but does not prove it. Second, a vector depends on its text alone, not on the
+request it was batched in.
+
+A run that fails mid-embed commits nothing: each sidecar is staged and renamed,
+so none is ever half-written, and HEAD is unchanged. Files it already wrote stay
+in the corpus worktree, and the next run refuses with `CorpusStateError` until
+the operator inspects `git -C <corpus> status` and, if it is that residue, runs
+`git -C <corpus> reset --hard && git -C <corpus> clean -fd`. The retry then
+writes the same bytes as an uninterrupted run. The scheduled workflow clones the
+corpus fresh, so it never meets residue.
+
 `lovspor annotate-input-identity` is the one-time metadata migration for an
 existing fully-embedded corpus: manifest-only, keyless, idempotent, and
 drift-guarded (corpus HEAD re-verified and every digest recomputed immediately
@@ -197,7 +259,7 @@ It is **self-limiting**. A document whose re-render is byte-identical is skipped
 
 Two things to know before running it:
 
-- **Cost.** Embeddings are computed inside `_write_one`, so every document that *does* change is re-embedded. Budget accordingly, or run without `OPENAI_API_KEY` and let the Sprint 9 backfill re-embed on the next keyed sync.
+- **Cost.** Embeddings are computed inside `_write_one`, so every document that *does* change is re-embedded; inputs whose text the committed sidecar already embeds are carried, not paid (#919). Budget accordingly, or run without `OPENAI_API_KEY` and let the Sprint 9 backfill re-embed on the next keyed sync.
 - **Commit volume.** The re-rendered documents land in one bulk `migration: re-render …` commit followed by the manifest/index/history commit; use `LOVSPOR_GIT_COMMIT_MODE=single` to keep any accompanying real changes to one commit too.
 
 It is a CLI flag and a `run_sync` parameter, never a `Settings`/env field — a stray environment variable must not be able to rewrite the whole corpus from the scheduled workflow.
@@ -332,7 +394,7 @@ uv run lovspor release build --corpus <clone> --live <id|none>   # probe + seven
 uv run lovspor release commit <id>               # URL continuity vs the live release (#820), then stage, validate, commit, reload, mark
 uv run lovspor release reconcile [--complete|--abandon]          # name and resolve a crash state
 uv run lovspor release rollback                  # the marker's previous, same transaction; not judged by URL continuity
-uv run lovspor release prune                     # only when reconciled; never R, D, M or previous
+uv run lovspor release prune                     # only when reconciled; never R, D, M, previous or LAST_OBSERVED (#1262)
 uv run lovspor release rehearse <id> --unit <unit> …  # walk that migration on a SECOND instance first
 uv run lovspor release rehearse-urls <id>        # …and dry-run what the two configurations ANSWER
 uv run lovspor release migrate <id>              # the FIRST envelope: install the Caddyfile and cut over
@@ -2621,6 +2683,8 @@ The workflow:
    the next keyed run triggers the backfill migration.)
 6. Pushes corpus changes only if HEAD is ahead of `origin/main`.
 
+A separate `seal` job then signs the published head as an SSH-signed tag, and a run can be required to start from a sealed head: see [`publication-seal.md`](publication-seal.md).
+
 Concurrency is set to a single `sync` group: a second invocation queues until the active one finishes, never races.
 
 ### Keepalive — preventing 60-day auto-disable
@@ -3242,6 +3306,111 @@ uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy
 `show` re-reads every evidence file and every stored policy, and prints `state usable` or `state faults <codes>`: `evaluated_before_policy`, `policy_not_yet_valid`, `policy_expired`, `policy_revoked`, `policy_evidence_changed`, `policy_evidence_unavailable`, `policy_ambiguous` (two unrevoked overlapping policies for the source are stored, which only a hand-placed file can cause; every evaluation for that source denies), `policy_overlaps_revoked` (an overlapping policy was revoked after this one was decided). Any fault and the policy clears nothing. Revocation is final and revokes exactly one record; a revocation cannot be dated before the policy's decision. A revoked or expired policy is never reinstated, and revoking one never brings another into effect: sign a new one, decided at or after the revocation. `state` judges the record alone: its local evidence, window and the register.
 
 Then `show` judges the **current source proof** (Amendment 1 point 8). `--source-proof` names a `forarbeider-fetch` run record; show reads it (absolute, owner-only, outside every Git checkout), re-hashes the robots.txt and terms bytes stored beside it and refuses (`release_record_corrupt: source_proof <reason>`, or `release_invalid: source_proof` for a malformed record) if they changed. It also refuses a record no fetch run writes (`release_record_corrupt: source_proof source_proof_inconsistent: <fault>`, see `forarbeider-fetch`). These checks are integrity, not authentication: a consistent record whose bytes re-hash proves the record is intact and could have come from a fetch run, never that regjeringen.no served it. Anyone who can write the owner-only staging directory can write such a record, so that directory is the trust boundary. It makes no network request. It prints `source proof missing` or `source proof run <start> <kind> <state> <sha256> ...`, then `source matches` or `source faults <codes>`: `source_proof_missing`, `source_proof_stale` (the oldest page is more than 24 hours older than `--at`, or a page was read after `--at`), `robots_not_published` / `terms_not_published` (absent, refused, unreadable, or no terms page read), `robots_changed` / `terms_changed` (the digest differs from the signed evidence), `terms_url_changed` (the proof read the terms from another URL than the policy names, whatever their bytes). The last line is `automatic clearance allowed` only when the record has no fault and the source matches; otherwise `automatic clearance denied`. Intact local files never stand in for the current proof: a changed terms page denies until the owner fetches it and signs again.
+
+**FC1b: nonce-normalized comparison (D4, architecture §3.3).** regjeringen.no puts a fresh CSP nonce in every page. `show`, and the batch plan below, therefore accept the terms page, or a chapter page, whose raw digest differs from the signed or staged one, but only when the two pages differ in nothing except those nonce values. Both pages must then carry the same `normalized_sha256` under the current rule (`regjeringen-csp-nonce/1`, recorded by `forarbeider-fetch`):
+- the normalized digest of a signed copy is taken only while its bytes still hash to the policy's raw digest;
+- the normalized digest of a chapter page is taken only from saved bytes that hash to its staged `source_sha256`.
+- the run's normalized digests are recomputed from its verified stored files, never taken from the record. A record whose normalized digest is not its stored bytes' refuses (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`), and a fetched page whose stored file is missing or changed cannot match by its normalized digest.
+
+Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.txt is always compared raw. A run record from before schema 3 is compared raw.
+
+### Documented absence of terms (FC2, D4, architecture §3.2)
+
+regjeringen.no publishes no text-reuse terms. A policy can rest on that documented absence, `terms_basis: none_identified`, only with an owner-confirmed terms search. **The absence of terms is never a licence or a legal clearance:** the record says so (`grants_licence: false`, `rights_basis: åndsverkloven § 14`), and the D10 legal assessment is still required before public release.
+
+1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/id450429/`. Its stored `terms-<sha256>.html` is the locus copy. This is the owner-approved locus (#1258). The bare `https://www.regjeringen.no/no/om-nettstedet/` answered 301 to it on 2026-12-10, and the fetcher follows no redirect for terms, so the bare URL records `unreadable` and yields no copy. If the approved locus itself starts to redirect or fail, the run records it as `unreadable` the same way: the owner names a new locus and searches again. Nothing follows the redirect automatically.
+2. Write a private JSON request, owner-only and outside every Git checkout:
+   ```json
+   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/id450429/",
+    "locus_copy": "<fetch out>/terms-<sha256>.html",
+    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/id450429/", "read_at": "2026-12-08T10:00:00+01:00"},
+              {"url": "https://www.regjeringen.no/no/om-nettstedet/bruk-av-bilder-og-videomateriale/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
+    "method": "read the locus and every page it links to on reuse; site search for vilkår",
+    "expires_at": "2027-01-07T10:30:00+01:00"}
+   ```
+   Then record it at a terminal:
+   ```bash
+   ... policy terms-search --request /abs/terms-search.json --decided <handle>@2026-12-08T10:30:00+01:00
+   ```
+   It refuses:
+   - a locus that is not among the pages;
+   - a page outside `www.regjeringen.no`, or read after `--decided`;
+   - an empty method;
+   - an expiry that is not after the search;
+   - an expiry more than **30 days** after the search. Up to **90 days** is allowed only with `"extended_validity_decision": "<the owner's own decision, quoted>"`.
+
+   The command prints the record's digest, locus and expiry, then the owner types `record terms search <sha12>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
+3. Sign the policy with the search's digest:
+   ```bash
+   ... policy sign-none-identified --evidence ... --evidence terms_page=<fetch out>/terms-<sha256>.html \
+     --terms-search <terms search sha256> --decided <handle>@<ISO-8601> --valid <FROM/UNTIL>
+   ```
+   - The policy's `terms_url` is the search's locus, and `terms_page` must be the very locus copy the search hashed (`terms_search_copy_mismatch`).
+   - The search must not outlive the policy (`terms_search_outlives_policy`), nor be decided after it (`terms_search_after_policy`).
+   - The record is a schema 2 policy with `terms_basis: none_identified` and `terms_search_sha256`. `policy sign` (the page basis) is unchanged, and its records are schema 1, byte for byte as before.
+4. `show` prints `terms_basis <basis>` and adds three faults:
+   - `terms_search_expired` from the search's expiry;
+   - `terms_search_invalid` for a search that contradicts the policy;
+   - `terms_locus_changed` in place of `terms_changed` or `terms_url_changed` when a current proof's locus differs beyond its nonces.
+
+   A missing or edited search record refuses (`release_record_missing`, `release_record_corrupt`).
+
+## Forarbeider: the signed D10 legal assessment (#1257 A3, roadmap M11)
+
+The D10 assessment is a signed record, `forarbeider_legal_assessment` (proposal [#1260 §3.4](proposals/forarbeider-official-authorship-evidence.md)). It binds:
+- the SHA-256 of the exact assessment text;
+- its scope: source, families, the `(rights_class, evidence)` pairs it covers, and for a `documents` scope each `(document_id, version_id)` pair with, optionally, the FC5 assessment digest read;
+- one answer per D10 question: `answered`, `not_applicable_to_scope` or `unresolved`.
+
+It names no policy, decision, approval or release digest. Those point at it, so the digest graph stays acyclic.
+
+1. Write a private request, owner-only and outside every Git checkout. It holds every field except the text digest:
+   ```json
+   {"assessment_id": "d10-prop9l-pilot", "decided_on": "2026-12-12",
+    "signed_at": "2026-12-12T12:00:00Z", "valid_from": "2026-12-12T00:00:00Z", "valid_until": "2027-12-12T00:00:00Z",
+    "scope": {"kind": "documents", "document_types": ["prop-l"],
+              "covers": [{"rights_class": "official_text", "evidence": "official_document_authorship"}],
+              "documents": [{"document_id": "regjeringen-3072988", "version_id": "<FC6 version id>",
+                             "assessment_sha256": "<span-assessment/2 sha256>"}]},
+    "answers": [{"question": "attachments", "answer": "answered"}, ...one per question, in order...]}
+   ```
+2. Prepare the unsigned record. The engine never signs:
+   ```bash
+   uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+     legal-assessment-prepare --request /abs/private/d10.json --text /abs/private/D10.md
+   ```
+   It stores `<ws>/legal_assessments/<sha256>.json` and prints the digest and the signing command. It refuses an unreadable or empty text, an extra field, a scope that names nothing, and answers that are not exactly one per question in order.
+3. The owner signs offline with the owner key, in the policy namespace ([owner signing key](forarbeider-owner-signing-key.md#sign-the-d10-assessment)):
+   ```bash
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
+   ```
+4. Verify it against the engine's pinned trust root:
+   ```bash
+   ... policy legal-assessment-verify --record <sha256> --at <UTC instant>
+   ```
+   It takes only a 64-hex digest and reads only `<ws>/legal_assessments/`. It prints:
+   - `verified`, `invalid` or `missing`, with reasons;
+   - the signer's principal and fingerprint;
+   - the open (`unresolved`) questions;
+   - `revocations not checked here` (the schema 2 verifier checks them);
+   - `not an authorization`. The shipped root lists one key, the owner's policy key (#1311); a signature by any other key is `invalid`.
+
+Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
+- `legal_assessment_missing`;
+- `legal_assessment_invalid`;
+- `legal_assessment_unresolved:<question>`;
+- `legal_assessment_policy_mismatch`;
+- `legal_assessment_reference_mismatch`.
+
+`authorization_gate_v2` adds coverage against the FC7 decision:
+- `legal_assessment_source_mismatch`;
+- `legal_assessment_family_not_covered`;
+- `legal_assessment_out_of_scope`;
+- `legal_assessment_evidence_mismatch`;
+- `legal_assessment_class_not_covered:<class>/<evidence>`;
+- `legal_assessment_attachment_not_covered:<kind>`: the scope names no attachment kind, so an allowed attachment is never covered.
+
+D6, D11 and release integration still block: `authorized` and `release_eligible` stay `false`. Schema 1 keeps its constant blocker unchanged.
 
 ## Forarbeider: private batch plan (issue #738, contract Amendment 1, A2b)
 

@@ -1,6 +1,6 @@
 """Stdio MCP server exposing the lovverk corpus to AI consumers.
 
-Bundles seventeen read-only tools over a local clone of the lovverk
+Bundles twenty-one read-only tools over a local clone of the lovverk
 Markdown corpus (produced by the lovspor sync engine). Each tool
 answers a class of question an AI agent would naturally ask about
 Norwegian law:
@@ -72,6 +72,7 @@ from lovspor.access import (
     self_service_limits_from_env,
 )
 from lovspor.attestation import compute_attestation, corpus_present
+from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
 from lovspor.embeddings import (
     EmbeddingConfig,
     EmbeddingFile,
@@ -102,8 +103,11 @@ from lovspor.headings import (
 )
 from lovspor.hosted_calls import offload_to_thread as _offload_to_thread
 from lovspor.hosted_calls import record_usage
+from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
+from lovspor.section_inventory import available_ids_message
+from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
 from lovspor.slug_index import SlugEntry, SlugIndex, build_slug_index, cited_acts, short_name_entry
 from lovspor.snapshot import (
@@ -212,23 +216,6 @@ _SNIPPET_CONTEXT_CHARS = 50
 returned snippet. 50 chars on each side + match length ~= 100-130 chars
 total, which fits a single AI message line and gives enough context
 to judge relevance without overwhelming the response."""
-
-CORPUS_SCOPE_NOTE = (
-    "Corpus scope: acts (lover) and central regulations (forskrifter) from "
-    "Lovdata's public data. It does NOT contain agency circulars "
-    "(NAV/Helsedirektoratet rundskriv), Trygderetten or court decisions, "
-    "forarbeider, or municipal regulations. A rule can be binding and absent "
-    "here — an empty result is not evidence that no such rule exists."
-)
-"""Scope disclaimer attached to empty results.
-
-An AI that searches a legal corpus, finds nothing, and reports "there is
-no such rule" has made a claim the corpus cannot support. The gap is
-routine rather than exotic: the fees a Norwegian GP is paid for issuing
-a sykmelding are set by L-takster in a NAV rundskriv whose hjemmel is
-folketrygdloven § 21-4 — binding, in force, and outside every dataset
-this server ingests. Saying so costs a sentence; the alternative is a
-confident denial."""
 
 _TABLE_ROW_SNIPPET_CHARS = 1200
 """Cap on a whole-table-row snippet.
@@ -629,8 +616,9 @@ class CorpusReader:
 
         Raises ``CorpusNotFoundError`` if the slug is unknown OR the
         section is absent — the error message lists the act's
-        available section ids in natural order so the AI can recover
-        without a separate get_law call.
+        available section ids in natural order (on an act of more than
+        60, only the requested chapter's, plus the total) so the AI can
+        recover without a separate get_law call.
 
         Reads only this act's Markdown file (plus the files of acts
         its cross-references point at) — never the corpus-wide body
@@ -2221,26 +2209,6 @@ def _parse_sections(body: str) -> list[ParsedSection]:
     return sections
 
 
-def _available_ids_message(by_id: dict[str, list[ParsedSection]]) -> str:
-    """Render the recovery list for a failed section lookup.
-
-    Enumerates ``§`` ids, and only counts content blocks. An act like
-    takstforskriften has a handful of ``§`` and dozens of blocks, so
-    listing both inline would bury the thing the caller asked for. The
-    count still has to be there: this message is what an AI reads as the
-    act's inventory, and silently omitting a whole category of
-    addressable content is how it concludes something is not in the
-    corpus when it is.
-    """
-    sections = sorted((sid for sid in by_id if not is_block_id(sid)), key=_natural_section_key)
-    blocks = sum(1 for sid in by_id if is_block_id(sid))
-    listed = ", ".join(f"§ {sid}" for sid in sections)
-    if blocks:
-        suffix = f"{blocks} non-§ content block(s) — call list_sections to see them"
-        return f"{listed}; {suffix}" if listed else suffix
-    return listed or "(no sections in this act)"
-
-
 def _sections_by_id(sections: list[ParsedSection]) -> dict[str, list[ParsedSection]]:
     """Group parsed sections by id, preserving document order within each id.
 
@@ -2285,24 +2253,6 @@ def _select_occurrence(
         f"occurrence {occurrence} of section {section_id!r} not found in {slug!r}; "
         f"it has {len(matches)} (valid: 1-{len(matches)})",
     )
-
-
-def _natural_section_key(section_id: str) -> tuple[tuple[int, int | str], ...]:
-    """Sort key that orders ``5-2``, ``5-10``, ``5-11`` numerically
-    rather than lexicographically. Falls back to string for any non-
-    numeric component (e.g. trailing letter suffix in ``5-12a``).
-
-    Each segment becomes a ``(kind, value)`` pair where ``kind`` is
-    ``0`` for numeric and ``1`` for string. This keeps comparisons
-    type-homogeneous: a numeric segment always sorts before a string
-    segment (so ``5-12 < 5-12a``), and within either kind the natural
-    int / str comparison applies. Without the kind tag, mixing
-    ``(5, 12)`` and ``(5, '12a')`` in the same sort raises
-    ``TypeError`` in Python 3 — exactly the crash that turned the
-    available-sections recovery message into an unhelpful traceback
-    on acts that contain both ``§ 5-12`` and ``§ 5-12a``.
-    """
-    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in section_id.split("-"))
 
 
 def _section_text(data: ParsedSection) -> str:
@@ -2820,7 +2770,7 @@ def _section_from_body(
     if not matches:
         raise CorpusNotFoundError(
             f"section {section_id!r} not found in {slug!r}; "
-            f"available: {_available_ids_message(by_id)}",
+            f"available: {available_ids_message(by_id, section_id)}",
         )
     return _select_occurrence(slug, section_id, matches, occurrence), by_id
 
@@ -3240,7 +3190,7 @@ def _build_embedder() -> EmbeddingModel | None:
     this function used to re-implement provider-side knowledge of.
 
     Returns None rather than raising in every failure mode, because the server
-    hosts seventeen tools that need no embedding provider at all: a missing
+    hosts twenty tools that need no embedding provider at all: a missing
     credential or a misconfigured provider must cost ``semantic_search`` and
     nothing else. The reason is printed once at startup and repeated in
     ``semantic_search``'s own error, so it is not lost in a scrollback.
@@ -3257,7 +3207,7 @@ def _build_embedder() -> EmbeddingModel | None:
     except ConfigError as exc:
         print(
             f"lovspor mcp: embedding provider not configured: {exc} "
-            "semantic_search will be disabled; the other seventeen tools work normally.",
+            "semantic_search will be disabled; the other twenty tools work normally.",
             file=sys.stderr,
             flush=True,
         )
@@ -3265,7 +3215,7 @@ def _build_embedder() -> EmbeddingModel | None:
     if embedder is None:
         print(
             "lovspor mcp: OPENAI_API_KEY not set; semantic_search will be disabled "
-            "but the other seventeen tools work normally. Set OPENAI_API_KEY "
+            "but the other twenty tools work normally. Set OPENAI_API_KEY "
             "and restart to enable semantic search.",
             file=sys.stderr,
             flush=True,
@@ -3613,7 +3563,7 @@ def _require_section_id(slug: str, body: str, section_id: str) -> str:
     if canonical not in by_id:
         raise CorpusNotFoundError(
             f"section {section_id!r} not found in {slug!r}; "
-            f"available: {_available_ids_message(by_id)}",
+            f"available: {available_ids_message(by_id, canonical)}",
         )
     return canonical
 
@@ -4077,7 +4027,7 @@ def build_server(
     the OpenAI embedder at startup (so a malformed key surfaces
     immediately, not on the first tool call); if it is not set we
     log a warning and disable ``semantic_search`` with a clear
-    runtime error. The other seventeen tools do not need the embedder
+    runtime error. The other twenty tools do not need the embedder
     so they continue to work without an OpenAI key — refusing to
     start the whole server over one optional dependency would be
     user-hostile.
@@ -4111,10 +4061,9 @@ def build_server(
         """
 
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            if http is None:
-                mcp.add_tool(fn)
-                return fn
-            mcp.add_tool(_hosted(fn, enforcer, usage))
+            hints = tool_annotations(fn.__name__)
+            target = fn if http is None else _hosted(fn, enforcer, usage)
+            mcp.add_tool(target, title=hints.title, annotations=hints)
             return fn
 
         return decorator
@@ -4522,12 +4471,12 @@ def build_server(
         full Lovdata key) to restrict the scan.
         ``limit``: max results (default 20). Must be non-negative.
 
-        An empty result does not mean the rule does not exist. This
-        corpus is acts and central regulations only — not agency
-        circulars (NAV/Helsedirektoratet rundskriv), court or
-        Trygderetten practice, forarbeider, or municipal regulations.
-        Say what was searched rather than concluding the rule is not
-        there; call ``corpus_status`` for the full scope statement.
+        An empty result does not mean the rule does not exist. This tool scans acts and central
+        regulations only; the observed local regulations (incomplete, not asserted to be in
+        force) are opt-in through ``search_laws(dataset="lokale-forskrifter")``. Neither has
+        agency circulars (NAV/Helsedirektoratet rundskriv), court or Trygderetten practice, or
+        forarbeider. Say what was searched rather than concluding the rule is not there; call
+        ``corpus_status`` for the full scope statement.
 
         Performance note: the body index is loaded lazily on the first
         call and stays resident. Measured on the renderer-5 corpus

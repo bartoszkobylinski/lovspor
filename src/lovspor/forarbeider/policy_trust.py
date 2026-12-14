@@ -9,11 +9,27 @@ The trust root is two files in OpenSSH formats, the same mechanism the
 crosswalk approval uses (``ssh-keygen -Y``, #792, #840):
 
 - ``policy-signers`` (allowed_signers): every entry names one role by its
-  namespaces, either the owner's policy key (``lovspor-forarbeider-policy``
-  only) or the bot's execution key (``lovspor-forarbeider-release`` and/or
-  ``lovspor-forarbeider-publication``), and carries a UTC validity window. A
-  key holding both roles, a wildcard principal, an entry without a window, any
-  other option or a key listed twice refuses the whole root;
+  namespaces, either the owner's key (any of ``lovspor-forarbeider-policy``,
+  ``lovspor-forarbeider-limits``, ``lovspor-forarbeider-control``,
+  ``lovspor-forarbeider-inventory`` and ``lovspor-forarbeider-quarantine``;
+  AR1b added the limits and control namespaces for signed limits and
+  stop/resume records, AR2 the inventory
+  namespace for the owner-signed document inventory, AR3 the quarantine
+  namespace for owner-signed quarantine exceptions, AR7a the log namespace
+  ``lovspor-forarbeider-log`` for the owner-approved bootstrap of a witness
+  log) or the bot's
+  execution key (``lovspor-forarbeider-release`` and/or
+  ``lovspor-forarbeider-publication``), or, since AR5a, the anchor
+  witness's key (``lovspor-forarbeider-anchor`` and, since AR7a,
+  ``lovspor-forarbeider-checkpoint``: the authority outside the runner that
+  countersigns control-plane anchors and witness-log checkpoints), or, since
+  AR7c-2, the protection observer's key (``lovspor-forarbeider-protection-observation``:
+  the owner-operated job, off the runner, that signs GitHub protection
+  evidence; its principal, ``observer-app-<app id>[.<label>]``, binds the key to
+  one observer App), and carries
+  a UTC validity window. A key holding both roles, a wildcard principal, an
+  entry without a window, any other option or a key listed twice refuses the
+  whole root;
 - ``revoked-keys``: public keys no verification accepts.
 
 The engine ships both files under ``trust/``, empty of keys: D6 and D11 are
@@ -31,7 +47,7 @@ the revocation list and the stated time.
 
 import base64
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -43,14 +59,41 @@ from lovspor.ssh_signature import SshVerification, ssh_verify
 POLICY_NAMESPACE = "lovspor-forarbeider-policy"
 RELEASE_NAMESPACE = "lovspor-forarbeider-release"
 PUBLICATION_NAMESPACE = "lovspor-forarbeider-publication"
-OWNER_NAMESPACES = frozenset({POLICY_NAMESPACE})
-BOT_NAMESPACES = frozenset({RELEASE_NAMESPACE, PUBLICATION_NAMESPACE})
+LIMITS_NAMESPACE = "lovspor-forarbeider-limits"
+CONTROL_NAMESPACE = "lovspor-forarbeider-control"
+INVENTORY_NAMESPACE = "lovspor-forarbeider-inventory"
+QUARANTINE_NAMESPACE = "lovspor-forarbeider-quarantine"
+ANCHOR_NAMESPACE = "lovspor-forarbeider-anchor"
+#: AR7a: the witness signs checkpoints of a witness log in its own namespace.
+CHECKPOINT_NAMESPACE = "lovspor-forarbeider-checkpoint"
+#: AR7a: the owner approves a witness log's identity (its bootstrap) in this namespace.
+LOG_NAMESPACE = "lovspor-forarbeider-log"
+#: AR7c-2: the protection observer's key signs GitHub protection evidence. It is
+#: a role of its own: never the owner's policy key, the bot's or a witness's.
+OBSERVATION_NAMESPACE = "lovspor-forarbeider-protection-observation"
+OWNER_NAMESPACES = frozenset(
+    {
+        POLICY_NAMESPACE,
+        LIMITS_NAMESPACE,
+        CONTROL_NAMESPACE,
+        INVENTORY_NAMESPACE,
+        QUARANTINE_NAMESPACE,
+        LOG_NAMESPACE,
+    }
+)
+#: AR7c-4A: the path-A runner signs what its own App credentials read about its
+#: installation. Its key's principal binds it to the runner App (``runner-app-<id>``).
+RUNNER_IDENTITY_NAMESPACE = "lovspor-forarbeider-runner-identity"
+BOT_NAMESPACES = frozenset({RELEASE_NAMESPACE, PUBLICATION_NAMESPACE, RUNNER_IDENTITY_NAMESPACE})
+WITNESS_NAMESPACES = frozenset({ANCHOR_NAMESPACE, CHECKPOINT_NAMESPACE})
+OBSERVER_NAMESPACES = frozenset({OBSERVATION_NAMESPACE})
 TRUST_DIRECTORY = Path(__file__).with_name("trust")
 SIGNERS_FILE = "policy-signers"
 REVOKED_FILE = "revoked-keys"
-#: The digest of the shipped trust root (no keys). Changing the shipped files
-#: changes it; only an owner-merged change may update it, with its test.
-ENGINE_TRUST_ROOT_SHA256 = "4c81a13a95cbda76081a8267a2204c6fb88c0e532d5d003272a289be3ab38c1d"
+#: The digest of the shipped trust root: the owner's policy key only (#1311).
+#: Changing the shipped files changes it; only an owner-merged change may update
+#: it, with its test.
+ENGINE_TRUST_ROOT_SHA256 = "80c398adb258814bb8f1a198e47770fc30a322a3778de00940edfbe7ea6a27cc"
 MAX_TRUST_FILE_BYTES = 64 * 1024
 MAX_SIGNATURE_BYTES = 64 * 1024
 _KEY_TYPE = "ssh-ed25519"
@@ -62,7 +105,7 @@ _INSTANT = re.compile(r"^\d{14}Z$")
 _GOOD = re.compile(r'^Good "([^"]+)" signature for (\S+) with ED25519 key (SHA256:\S+)$')
 _ARMOR = ("-----BEGIN SSH SIGNATURE-----", "-----END SSH SIGNATURE-----")
 
-Role = Literal["owner_policy", "bot_execution"]
+Role = Literal["owner_policy", "bot_execution", "anchor_witness", "protection_observer"]
 Origin = Literal["engine_pinned", "unpinned"]
 
 
@@ -191,11 +234,18 @@ def _instant(value: str) -> datetime:
 
 
 def _role(namespaces: frozenset[str]) -> Role:
-    if namespaces == OWNER_NAMESPACES:
+    if namespaces and namespaces <= OWNER_NAMESPACES:
         return "owner_policy"
     if namespaces and namespaces <= BOT_NAMESPACES:
         return "bot_execution"
-    raise _refused("an entry must hold exactly one role: owner policy or bot execution")
+    if namespaces and namespaces <= WITNESS_NAMESPACES:
+        return "anchor_witness"
+    if namespaces and namespaces <= OBSERVER_NAMESPACES:
+        return "protection_observer"
+    raise _refused(
+        "an entry must hold exactly one role: owner policy, bot execution, anchor witness "
+        "or protection observer"
+    )
 
 
 def _public_key(fields: list[str]) -> bytes:
@@ -298,6 +348,28 @@ def check_signature(
         return SignatureCheck(False, refusal or "signer_not_in_trust_root", namespace, entry)
     reason = _ssh_verdict(root, signed, _Claim(entry, namespace, at))
     return SignatureCheck(reason == "signature_verified", reason, namespace, entry)
+
+
+def check_historical_signature(
+    root: TrustRoot, signed: SignedBytes, namespace: str, at: datetime
+) -> SignatureCheck:
+    """The cryptographic integrity of a *past* signature, made at ``at`` (#1040).
+
+    Exactly :func:`check_signature`, except that a key revoked since is judged as
+    if it were not revoked: neither ``revoked_blobs`` nor the revocation list
+    handed to ``ssh-keygen -r`` takes part. A revocation in the trust root carries
+    no time, so it cannot make a mathematically valid signature invalid, and it
+    cannot say the key was good either: whether the key was revoked before the
+    publication is an *authorization* question, which an untimed revocation
+    leaves ``authorization_unknown`` (``publication_integrity.authorization``).
+    The listed key, its namespace and its validity window at ``at`` still decide.
+
+    Only recovery's integrity checks of a publication that already happened use
+    it. Every live gate (authorizing, sending, attesting) uses
+    :func:`check_signature`, which refuses a revoked key.
+    """
+    unrevoked = replace(root, revoked=b"", revoked_blobs=frozenset())
+    return check_signature(unrevoked, signed, namespace, at)
 
 
 def _key_refusal(
