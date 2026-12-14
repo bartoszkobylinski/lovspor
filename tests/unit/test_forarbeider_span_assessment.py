@@ -132,6 +132,105 @@ def test_a_named_party_quoting_a_legal_source_is_conflicting_and_unknown() -> No
     assert verdict(quote) == (RightsClass.UNKNOWN, Evidence.CONFLICTING)
 
 
+def introduced(intro: str, heading: str = "") -> tuple[EntryAssessment, dict[str, Any]]:
+    """The quotation ``intro`` introduces, under an optional section ``heading``."""
+    head = f"<h2>{heading}</h2>" if heading else ""
+    spans = chapter_two(f"{head}<p>{intro}</p><blockquote><p>Sitert ordlyd.</p></blockquote>")
+    return spans["Sitert ordlyd."], spans
+
+
+@pytest.mark.parametrize(
+    ("intro", "reason"),
+    [
+        (
+            "Høringsinstansene foreslår at bestemmelsen skal lyde:",
+            "consultation_body_and_legal_source",
+        ),
+        (
+            "Flere høringsinstanser mener at bestemmelsen bør lyde:",
+            "consultation_body_and_legal_source",
+        ),
+        (
+            "Departementet viser til at høringsinstansene foreslår at § 3 skal lyde:",
+            "consultation_body_and_own_text",
+        ),
+        ("Etter utvalgets forslag skulle bestemmelsen lyde:", "third_party_and_legal_source"),
+        ("Advokatforeningens forslag til § 3 lyder:", "third_party_and_legal_source"),
+        ("Forslaget fra Finans Norge til ny § 3 lyder:", "third_party_and_legal_source"),
+    ],
+)
+def test_a_non_legal_subject_never_makes_a_quotation_statute_text(intro: str, reason: str) -> None:
+    quote, spans = introduced(intro)
+    assert verdict(quote) == (RightsClass.UNKNOWN, Evidence.CONFLICTING)
+    assert quote.rights_reasons == ("quotation", reason)
+    assert quote.evidence_entries == (spans[intro].entry_id,)
+
+
+@pytest.mark.parametrize(
+    "intro",
+    [
+        "Artikkel 3 i direktivet lyder:",
+        "Artikkel 5 i forordningen lyder:",
+        "Departementet viser til direktivets artikkel 3, som lyder:",
+        "Bestemmelsen i EØS-avtalen lyder:",
+    ],
+)
+def test_an_eu_legal_source_is_unknown_not_statute_or_official_text(intro: str) -> None:
+    quote, _ = introduced(intro)
+    assert verdict(quote) == (RightsClass.UNKNOWN, Evidence.INSUFFICIENT)
+    assert quote.rights_reasons == ("quotation", "eu_legal_source")
+
+
+@pytest.mark.parametrize(
+    ("heading", "reason"),
+    [
+        ("2.2 Høringsinstansenes syn", "legal_source_in_consultation_section"),
+        ("2.2 EØS-rett", "legal_source_in_eu_law_section"),
+        ("2.2 Forholdet til direktivet", "legal_source_in_eu_law_section"),
+    ],
+)
+def test_section_context_comes_before_a_legal_source_in_the_introduction(
+    heading: str, reason: str
+) -> None:
+    quote, spans = introduced("Lovens § 3 første ledd lyder:", heading)
+    assert verdict(quote) == (RightsClass.UNKNOWN, Evidence.CONFLICTING)
+    assert quote.rights_reasons == ("quotation", reason)
+    assert quote.evidence_entries == (
+        spans["Lovens § 3 første ledd lyder:"].entry_id,
+        spans[heading].entry_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "intro",
+    [
+        "Lovens § 3 første ledd lyder:",
+        "Straffelovens § 5 lyder:",
+        "Bestemmelsen lyder i dag slik. Paragrafen lyder:",
+        "Grunnloven § 100 lyder:",
+    ],
+)
+def test_a_legal_source_outside_those_sections_stays_statute_text(intro: str) -> None:
+    quote, _ = introduced(intro, "2.2 Gjeldende rett")
+    assert verdict(quote) == (RightsClass.STATUTE_TEXT, Evidence.STRUCTURE_AND_ATTRIBUTION)
+    assert quote.rights_reasons == ("quotation", "quoted_legal_source")
+
+
+def test_a_public_body_in_a_consultation_section_keeps_its_attribution() -> None:
+    quote, _ = introduced("Oslo kommune uttaler om § 3:", "2.2 Høringsinstansenes syn")
+    assert verdict(quote) == (RightsClass.PUBLIC_STATEMENT, Evidence.STRUCTURE_AND_ATTRIBUTION)
+
+
+def test_a_section_closed_by_a_sibling_heading_no_longer_fences_a_legal_source() -> None:
+    body = (
+        "<h2>2.2 EØS-rett</h2><p>Departementet er enig.</p>"
+        "<h2>2.3 Gjeldende rett</h2><p>Lovens § 3 lyder:</p>"
+        "<blockquote><p>Sitert ordlyd.</p></blockquote>"
+    )
+    quote = chapter_two(body)["Sitert ordlyd."]
+    assert verdict(quote) == (RightsClass.STATUTE_TEXT, Evidence.STRUCTURE_AND_ATTRIBUTION)
+
+
 def test_a_quotation_without_attribution_or_context_stays_unknown() -> None:
     spans = chapter_two("<p>Det vises til følgende.</p><blockquote><p>Løst sitat.</p></blockquote>")
     assert verdict(spans["Løst sitat."]) == (RightsClass.UNKNOWN, Evidence.INSUFFICIENT)
