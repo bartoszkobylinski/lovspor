@@ -11,15 +11,8 @@ import typer
 from pydantic import SecretStr, ValidationError
 
 from lovspor import __version__
-from lovspor.access import (
-    default_credentials_path,
-    describe_credential,
-    issue_credential,
-    load_credentials,
-    revoke_credential,
-    write_credential_file,
-)
-from lovspor.corpus_audit import AuditFinding, AuditReport, audit_corpus
+from lovspor.access import default_credentials_path
+from lovspor.corpus_audit import AuditFinding, AuditReport, audit_published_corpus
 from lovspor.corpus_fetch import default_corpus_path, fetch_corpus, is_corpus
 from lovspor.errors import ConfigError
 from lovspor.github_output import append_step_summary, set_output
@@ -29,17 +22,16 @@ from lovspor.mcp import serve_http as _mcp_serve_http
 from lovspor.observatory.entrypoint import observatory_app
 from lovspor.ops_cli import ops_app
 from lovspor.promotion.app import promote_app
-from lovspor.publish.check import check_release
+from lovspor.publication_seal_cli import publication_seal_app
 from lovspor.publish.emit import emit_site
 from lovspor.publish.inventory import PublishError
 from lovspor.publish.pages import SITE_ORIGIN
 from lovspor.release.admin_socket import DEFAULT_UNPRIVILEGED_USER, AdminSocket
 from lovspor.release.caddy import DEFAULT_ADMIN, SubprocessRunner
-from lovspor.release.check import check_envelope
-from lovspor.release.commands import release_app
-from lovspor.release.envelope import CORPUS_DIR, RECORD_NAME, SITE_DIR
+from lovspor.release.check import publish_check_summary
 from lovspor.release.errors import AdminSocketError, ControlPlaneError, ReleaseError
 from lovspor.release.migrate import DEFAULT_RELEASE_GROUP
+from lovspor.release.observed_cli import release_app
 from lovspor.rendering.markdown_renderer import RENDERER_VERSION
 from lovspor.settings import Settings, load_env
 from lovspor.site.build import SiteInputs, build_site, discover_checkout
@@ -60,11 +52,12 @@ from lovspor.site.probe import (
     require_http_url,
 )
 from lovspor.site.probe_credential import ProbeTokenFileOption, load_probe_token
-from lovspor.storage.manifest import read_manifest
 from lovspor.sync.input_annotation import annotate_embedding_input_identity
 from lovspor.sync.lspe_cutover import migrate_lspe_v2
 from lovspor.sync.orchestrator import mark_undersized_embeddings_stale, run_sync
 from lovspor.temporal_epoch_cli import temporal_epoch_app
+from lovspor.tokens_cli import CredentialsOption as _CredentialsOption
+from lovspor.tokens_cli import tokens_app
 
 app = typer.Typer(
     name="lovspor",
@@ -73,79 +66,22 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-tokens_app = typer.Typer(
-    name="tokens",
-    help="Issue, list and revoke hosted-MCP beta credentials.",
-    no_args_is_help=True,
-)
-for _sub in (tokens_app, observatory_app, release_app, temporal_epoch_app, ops_app, promote_app):
+for _sub in (
+    tokens_app,
+    observatory_app,
+    release_app,
+    temporal_epoch_app,
+    ops_app,
+    promote_app,
+    publication_seal_app,
+):
     app.add_typer(_sub)
-
-_CredentialsOption = Annotated[
-    Path | None,
-    typer.Option(
-        "--credentials",
-        help="Path to the credential store (default: ~/.config/lovspor/credentials.json).",
-        envvar="LOVSPOR_CREDENTIALS",
-    ),
-]
 
 
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"lovspor {__version__}")
         raise typer.Exit
-
-
-@tokens_app.command("issue")
-def tokens_issue(
-    label: Annotated[str, typer.Option("--label", help="Who this credential is for.")],
-    expires_in_days: Annotated[
-        int,
-        typer.Option("--expires-in-days", help="Lifetime in days. 0 means never expires."),
-    ] = 90,
-    credentials_path: _CredentialsOption = None,
-) -> None:
-    """Mint a beta credential and print its token once.
-
-    The token is never stored — only its SHA-256 — so it cannot be recovered
-    later, only reissued.
-    """
-    path = (credentials_path or default_credentials_path()).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = load_credentials(path)
-    credential, token = issue_credential(existing, label, expires_in_days or None)
-    write_credential_file(path, [*existing, credential])
-    typer.echo(f"Issued {credential.credential_id} ({label}) -> {path}")
-    expiry = credential.expires_at.date().isoformat() if credential.expires_at else "never"
-    typer.echo(f"Expires: {expiry}")
-    typer.echo("\nToken (shown once, store it now):\n")
-    typer.echo(f"  {token}\n")
-    typer.echo("The server re-reads the store on change, so it is live immediately.")
-
-
-@tokens_app.command("list")
-def tokens_list(credentials_path: _CredentialsOption = None) -> None:
-    """List issued credentials. Never prints tokens — they are not stored."""
-    path = (credentials_path or default_credentials_path()).expanduser()
-    credentials = load_credentials(path)
-    if not credentials:
-        typer.echo(f"No credentials in {path}.")
-        return
-    for credential in credentials:
-        state = describe_credential(credential)
-        typer.echo(f"{credential.credential_id}  {state}  {credential.label}")
-
-
-@tokens_app.command("revoke")
-def tokens_revoke(
-    credential_id: Annotated[str, typer.Argument(help="Credential id, e.g. beta-001.")],
-    credentials_path: _CredentialsOption = None,
-) -> None:
-    """Revoke a credential. Takes effect on the running server without a restart."""
-    path = (credentials_path or default_credentials_path()).expanduser()
-    write_credential_file(path, revoke_credential(load_credentials(path), credential_id))
-    typer.echo(f"Revoked {credential_id}. The running server picks this up on its next call.")
 
 
 @app.callback()
@@ -536,17 +472,16 @@ def site_drift_check(
     typer.echo(_drift_line(report, observer))
 
 
-def _is_envelope(release: Path) -> bool:
-    """An envelope has ``corpus/`` and ``site/``; a bare corpus tree has ``lov/`` at its root."""
-    return any((release / name).exists() for name in (CORPUS_DIR, SITE_DIR, RECORD_NAME))
-
-
 @app.command(name="publish-check")
 def publish_check(
     release: Annotated[
         Path,
         typer.Argument(help="A release envelope (corpus/ + site/), or a bare corpus tree."),
     ],
+    previous: Annotated[
+        Path | None,
+        typer.Option(help="The release served now: refuse if one of its URLs would 404."),
+    ] = None,
 ) -> None:
     """Refuse to serve a release that is not complete and self-consistent.
 
@@ -556,14 +491,12 @@ def publish_check(
     envelope records. For a bare corpus tree (ADR-0013 Decision 8): manifest
     present and of this engine's schema, every page's JSON twin hashing to
     its HTML, every sitemap URL and redirect target served by a file in the
-    tree. Exit 1 names the first offending path.
+    tree. With --previous, every page, JSON twin and redirect source the
+    previous release served must stay live, 301 or answer 410 (#747).
+    Exit 1 names the first offending path.
     """
     try:
-        summary = (
-            check_envelope(release).summary()
-            if _is_envelope(release)
-            else check_release(release).summary()
-        )
+        summary = publish_check_summary(release, previous)
     except (PublishError, ReleaseError) as error:
         typer.echo(f"release refused: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -800,8 +733,9 @@ def audit(
     file (`missing_document`), embedding sidecars no current record owns
     (`orphan_embedding`) or missing in an embedded corpus (`missing_embedding`),
     renderer-bump leftovers (`stale_render`), a path with two owners or an owner
-    with two paths (`duplicate_path_ownership`), and frontmatter ids that
-    contradict their owning record (`identity_mismatch`).
+    with two paths (`duplicate_path_ownership`), frontmatter ids that contradict
+    their owning record (`identity_mismatch`), and an identity schema the sync
+    would refuse to start on (`identity_schema`, #871).
 
     ADVISORY findings are registered follow-up work, not corruption — today
     that is `unparsed_section_heading` (18 pre-existing findings). They are
@@ -813,7 +747,7 @@ def audit(
     findings (or on any finding with `--fail-on all`), so it can gate CI.
     """
     root = corpus_path or Settings.from_env().lovverk_repo_path
-    report = audit_corpus(root, read_manifest(root / "manifest.json"), RENDERER_VERSION)
+    report = audit_published_corpus(root, RENDERER_VERSION)
     _echo_audit(report)
     blocking = report.findings if fail_on is AuditFailOn.all else report.integrity_findings
     if blocking:
@@ -875,11 +809,11 @@ def mcp(
     ``fetch-corpus`` cache (``~/.cache/lovverk``). Does not pull from GitHub
     or trigger an engine sync.
 
-    Eighteen read-only tools are served — see ``docs/mcp.md`` for the
+    Twenty-one read-only tools are served — see ``docs/mcp.md`` for the
     full list, sample inputs/outputs, and the Sprint 9 anti-
     hallucination flow (semantic_search → get_section + cross_references
     → verify_quote → validate_citation). ``OPENAI_API_KEY`` is optional;
-    missing key disables only ``semantic_search``, the other seventeen
+    missing key disables only ``semantic_search``, the other twenty
     tools work normally.
     """
     target = (corpus_path or default_corpus_path()).expanduser()
@@ -938,7 +872,7 @@ def mcp_http(
 ) -> None:
     """Serve the lovverk corpus over the MCP Streamable HTTP transport.
 
-    Exposes the same eighteen read-only tools as ``mcp`` (stdio) to remote
+    Exposes the same twenty-one read-only tools as ``mcp`` (stdio) to remote
     clients, authenticated with bearer credentials from the store (see
     ``lovspor tokens issue``). Tool bodies run on worker threads so one slow
     call cannot block other clients.

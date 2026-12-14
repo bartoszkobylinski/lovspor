@@ -200,7 +200,7 @@ query vectors.
 
 Lovspor core requires **no embedding provider at all**. Without one the sync
 renders Markdown, history and manifest exactly as usual, simply skipping
-sidecars, and seventeen of the eighteen MCP tools work untouched — only
+sidecars, and twenty of the twenty-one MCP tools work untouched — only
 `semantic_search` is unavailable. Credentials are always operator-supplied;
 nothing is bundled.
 
@@ -371,3 +371,61 @@ tooling during the rollout, superseded as the normal drift detector. The
 one-time metadata migration for the published corpus is
 `lovspor annotate-input-identity` — manifest-only, drift-guarded, idempotent,
 and keyless.
+
+## Durable embedding cache (#802, off by default)
+
+Design: [`docs/proposals/embedding-cache-802.md`](proposals/embedding-cache-802.md)
+(Proposed; the remote backend is an open owner decision).
+
+Setting `LOVSPOR_EMBEDDING_CACHE_DIR` to an absolute directory outside the
+`lovverk` and engine checkouts puts a cache in front of the one paid call
+(`_write_embeddings_for_doc`, shared by the change path and the
+backfill/repair path). Unset, the sync is exactly what it was.
+
+- Entries are keyed by the ESI and the ADR-0006 `embedding_input_hash`. A
+  cached document costs zero provider calls, and the sidecar built from it is
+  byte-identical to the one the paying run wrote.
+- A document longer than one provider request is checkpointed per request: a
+  run killed between requests pays again only for the requests it had not
+  finished. A request in flight when the process dies is lost.
+- Every read is validated (digest, identity, shape, finiteness, retention).
+  A bad entry stops the sync with `EmbeddingCacheError`; it is never paid
+  over silently.
+- `LOVSPOR_EMBEDDING_CACHE_MAX_AGE_DAYS` (default 30) is the retention; an
+  older entry is refused.
+- The cache refuses an embedder without a declared ESI and the LSPE
+  version-1 writer.
+
+The store is local disk. On a GitHub-hosted runner it does not outlive the
+job, so it does not yet protect the scheduled sync; `sync.yml` does not set it.
+
+## Spend progress and the per-run token budget (#790)
+
+Every paid embedding call of a keyed sync goes through one metered adapter
+(`embeddings/meter.py`), and one `run_sync` builds exactly one: the backfill/
+repair phase and the change loop share it, so they share one meter and one
+budget.
+
+- Every `LOVSPOR_EMBEDDING_PROGRESS_EVERY` completed calls (default 25) the
+  sync prints `embedding-spend: completed_calls=… inputs=…
+  estimated_tokens_completed=… budget=…` to stderr. Counts only.
+- `LOVSPOR_EMBEDDING_TOKEN_BUDGET` (unset: none) caps the estimated tokens of
+  the calls one sync run completes. The call that would cross it is refused
+  **before it is sent**, with `EmbeddingBudgetError`, and the sync exits 1
+  without committing the refused phase.
+- With the durable cache on, cache hits never reach the meter: they cost
+  nothing against the budget, and a rerun resumes from what the stopped run
+  paid for. With it off, the stopped run keeps nothing.
+
+**What the budget is not.** It is a ceiling on *estimated tokens of completed
+calls*, not a monetary cap. A call is one `encode` on the metered adapter:
+with the cache on, one provider request; with it off, one document, which the
+provider adapter may split into several requests. The counts move only when a
+call returns vectors, and the HTTP attempts inside it are invisible: a retried
+attempt (429, 5xx, transport error) or a call that finally fails may still
+have been billed, and is not counted. The tiktoken estimate is what was
+sent, not what was invoiced. Attempt-level accounting needs a change at the
+provider boundary and is tracked in #835.
+
+The ADR-0006 guards still decide, before any spend, whether a large workload
+may start at all. The budget bounds what an allowed run may spend.

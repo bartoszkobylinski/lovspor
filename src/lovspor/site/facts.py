@@ -29,6 +29,13 @@ degraded wording in the page language — *not attested at this release —
 unobserved (reason), observed <observed_at>* — never the previous value,
 never blank, never zero (ADR:940-948); it is ledgered like any other.
 
+A ``corpus`` or ``code`` fact the artifact does not record (#1237: a
+manifest from before the coverage block, a shallow clone's history
+boundary, a schedule file absent from the checkout) is ``unknown`` with
+its reason and renders *unknown at this release (reason)*. It is not
+``unobserved``: nothing was observed, the release simply does not hold
+the value — and it is never rendered as a zero or a guessed date.
+
 Every rendered value is HTML-escaped at this boundary (Decision 3) and
 wrapped in ``<span data-fact data-kind>`` so the post-render numeral scan
 can tell a ledgered number from a typed one.
@@ -55,6 +62,11 @@ _DEGRADED: dict[Lang, str] = {
     "nb": "ikke attestert ved denne utgivelsen — uobservert ({reason}), observert {observed_at}",
     "en": "not attested at this release — unobserved ({reason}), observed {observed_at}",
     "pl": ("niepotwierdzone w tym wydaniu — brak obserwacji ({reason}), obserwacja {observed_at}"),
+}
+_UNKNOWN: dict[Lang, str] = {
+    "nb": "ukjent ved denne utgivelsen ({reason})",
+    "en": "unknown at this release ({reason})",
+    "pl": "nieznane w tym wydaniu ({reason})",
 }
 _THOUSANDS: dict[Lang, str] = {"nb": "\u00a0", "en": ",", "pl": "\u00a0"}
 _DECIMAL: dict[Lang, str] = {"nb": ",", "en": ".", "pl": ","}
@@ -108,15 +120,22 @@ class FactSource(BaseModel):
     field: Annotated[str, StringConstraints(min_length=1)]
     value: FactValue | None = None
     unobserved: Unobserved | None = None
+    #: Why a corpus or code artifact does not hold the value (#1237).
+    unknown: Annotated[str, StringConstraints(pattern=r"^[a-z_]+$")] | None = None
 
     @model_validator(mode="after")
     def _one_reading(self) -> Self:
         if not _artifact_is_of_kind(self.kind, self.artifact):
             raise ValueError(f"a {self.kind} fact cannot read {self.artifact!r}")
-        if (self.value is None) == (self.unobserved is None):
-            raise ValueError("a fact has a value or an unobserved record, never both or neither")
+        readings = (self.value, self.unobserved, self.unknown)
+        if sum(reading is not None for reading in readings) != 1:
+            raise ValueError(
+                "a fact has exactly one of a value, an unobserved or an unknown record"
+            )
         if self.unobserved is not None and self.kind != "hosted":
             raise ValueError("only a hosted fact can be unobserved")
+        if self.unknown is not None and self.kind == "hosted":
+            raise ValueError("a hosted fact is unobserved, never unknown")
         return self
 
 
@@ -154,6 +173,7 @@ class LedgerEntry(BaseModel):
     kind: FactKind
     value: FactValue | None
     unobserved: Unobserved | None
+    unknown: str | None = None
 
 
 class FactLedger:
@@ -174,6 +194,7 @@ class FactLedger:
             kind=source.kind,
             value=source.value,
             unobserved=source.unobserved,
+            unknown=source.unknown,
         )
         if entry not in self._entries:
             self._entries.append(entry)
@@ -194,6 +215,8 @@ def _wording(source: FactSource, lang: Lang) -> str:
         return _DEGRADED[lang].format(
             reason=source.unobserved.reason, observed_at=source.unobserved.observed_at
         )
+    if source.unknown is not None:
+        return _UNKNOWN[lang].format(reason=source.unknown)
     if source.value is None:  # pragma: no cover - excluded by FactSource's validator
         raise SiteBuildError(f"fact {source.id!r} has no value")
     return _format_value(source.value, lang)

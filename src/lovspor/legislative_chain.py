@@ -21,6 +21,12 @@ from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.stortinget_case_source import CaseMetadata, LawDecision, Status, resolve_publication
 
 CHAIN_PARSER_VERSION = "lovtidend-identity-1"
+# Which archive members are read for an act (#1059, #1093), apart from how a kept
+# member's header is parsed (CHAIN_PARSER_VERSION). Bump it with any change to
+# what `read_lovtidend_members` keeps: `_member_pattern`, `_claimants`,
+# `_declares_another_kind`, and `_header_value`, which the selection shares with
+# identity parsing, so a change there may move both versions.
+LOVTIDEND_MEMBER_SELECTION_VERSION = "lovtidend-member-selection-1"
 _MEMBER_LIMIT = 2_000_000
 _LAW_ID = re.compile(r"LOV-(\d{4})-(\d{2})-(\d{2})-([1-9]\d*)")
 _CITATION = re.compile(r"\bLovvedtak\s+(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I)
@@ -28,6 +34,11 @@ _BESL_O = re.compile(
     r"\bBesl\.\s*O\.\s*nr\.?\s*(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I
 )
 ODELSTING_PARSER_VERSION = "besl-o-header-1"
+# E18: the Innst. O. a Besl. O. act's header names; read only as a discovery hint.
+_INNST_O = re.compile(
+    r"\bInnst\.\s*O\.\s*nr\.?\s*(\d{1,4})\s*\(\s*(\d{4})\s*[-\u2013]\s*(\d{4})\s*\)", re.I
+)
+INNST_O_PARSER_VERSION = "innst-o-header-1"
 _WORST_FIRST: tuple[Status, ...] = ("contradicted", "ambiguous", "unresolved", "attested")
 
 
@@ -87,20 +98,28 @@ def _read_member(tar: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     return handle.read()
 
 
+def _declares_another_kind(body: bytes) -> bool:
+    """A readable header naming a document that is not an act (#1059).
+
+    The member prefix does not say which kind a document is: `sf-20080111-0002` is
+    FOR-2008-01-11-2, while some acts are published as `sf-` members. Only another
+    kind is dropped: a member naming another LOV id stays, so the identity check
+    still reports the mismatch, and an unreadable header stays a candidate.
+    """
+    try:
+        root = etree.fromstring(body, parser=safe_parser())
+    except etree.XMLSyntaxError:
+        return False
+    declared = _header_value(root, "legacyID")
+    return bool(declared) and not declared.startswith("LOV-")
+
+
 def read_lovtidend_member(archive: Path, law_id: str) -> LovtidendMember | None:
     """Stream one act from the archive; nothing is extracted to disk."""
-    pattern = _member_pattern(law_id)
-    try:
-        with tarfile.open(archive, "r:bz2") as tar:
-            found = [m for m in tar if m.isfile() and pattern.fullmatch(m.name)]
-            if len(found) > 1:
-                raise ExtractionError(f"Several Lovtidend members claim {law_id}")
-            if not found:
-                return None
-            body = _read_member(tar, found[0])
-    except tarfile.TarError as exc:
-        raise ExtractionError(f"Unreadable Lovtidend archive: {archive.name}") from exc
-    return LovtidendMember(law_id, found[0].name, body, sha256(body).hexdigest())
+    found = read_lovtidend_members(archive, [law_id])[law_id]
+    if len(found) > 1:
+        raise ExtractionError(f"Several Lovtidend members claim {law_id}")
+    return found[0] if found else None
 
 
 def _claimants(member: tarfile.TarInfo, patterns: dict[str, re.Pattern[str]]) -> list[str]:
@@ -133,6 +152,7 @@ def read_lovtidend_members(
         law_id: tuple(
             LovtidendMember(law_id, name, body, sha256(body).hexdigest())
             for name, body in found[law_id]
+            if not _declares_another_kind(body)
         )
         for law_id in patterns
     }
@@ -162,6 +182,11 @@ def parse_law_publication(member: LovtidendMember) -> LawPublication:
 def cited_odelsting_decisions(member: LovtidendMember) -> tuple[LawDecision, ...]:
     """`Besl. O.` citations of the header, read for reporting; no chain resolves them."""
     return _cited_decisions(_checked_misc_information(member), _BESL_O)
+
+
+def cited_innst_o(member: LovtidendMember) -> tuple[LawDecision, ...]:
+    """`Innst. O.` references of the header, each with its own session: hints, never links."""
+    return _cited_decisions(_checked_misc_information(member), _INNST_O)
 
 
 def _checked_misc_information(member: LovtidendMember) -> str:

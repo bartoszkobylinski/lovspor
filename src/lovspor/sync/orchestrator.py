@@ -44,7 +44,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from itertools import islice
@@ -53,6 +53,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
+from lovspor.embeddings.cache import sync_embedder
 from lovspor.embeddings.inputs import (
     build_embedding_inputs,
     hash_embedding_inputs,
@@ -62,9 +63,8 @@ from lovspor.embeddings.model import (
     count_input_tokens,
 )
 from lovspor.embeddings.provider import UNKNOWN_SPACE_ID, create_embedder, space_id_of
-from lovspor.embeddings.quantize import quantize_int8
 from lovspor.embeddings.sections import strip_frontmatter
-from lovspor.embeddings.store import read_embeddings, write_embeddings
+from lovspor.embeddings.store import read_embeddings, sidecar_sha256, write_embeddings
 from lovspor.errors import (
     ConfigError,
     CorpusStateError,
@@ -73,7 +73,9 @@ from lovspor.errors import (
     RenderError,
 )
 from lovspor.extraction.tarball import iter_tarball_xml
-from lovspor.history import HistoryRecord, extract_history, write_history
+from lovspor.history import HistoryRecord, extract_lineage
+from lovspor.identity import registered_ownership, replace_manifest, verified_corpus_identity
+from lovspor.identity.history import preserve_displaced, write_document_history
 from lovspor.parsing.placeholder import is_content_placeholder
 from lovspor.parsing.xml_normalizer import hash_normalized_xml
 from lovspor.rendering.document import (
@@ -88,12 +90,20 @@ from lovspor.storage.manifest import (
     Manifest,
     ManifestRecord,
     read_manifest,
-    write_manifest,
 )
 from lovspor.sync.change_detector import (
     detect_changes,
     force_rerender_changeset,
     stale_render_changeset,
+)
+from lovspor.sync.delta_embed import (
+    PriorVectors,
+    document_vectors,
+    embedding_target,
+    grant_headroom,
+    paid_tokens,
+    prior_for,
+    reusing,
 )
 from lovspor.sync.document_io import (
     dataset_dir,
@@ -104,6 +114,7 @@ from lovspor.sync.document_io import (
     write_derived_views,
     write_document,
 )
+from lovspor.sync.document_io import embeddings_path as _embeddings_path
 from lovspor.sync.git_commit import add as git_add
 from lovspor.sync.git_commit import commit as git_commit_msg
 from lovspor.sync.git_commit import (
@@ -133,13 +144,13 @@ logger = logging.getLogger(__name__)
 # ``ManifestRecord.removed_reason`` for a doc Lovdata still lists as current but
 # serves as an error notice rather than legal text.
 _PLACEHOLDER_REASON = "upstream_placeholder"
+_TAKEN_OVER_REASON = "render_failed_path_taken"  # a record is tombstoned, never dropped (#871)
 
 _TRACKED_DATASETS = (
     "gjeldende-lover",
     "gjeldende-sentrale-forskrifter",
 )
 _MANIFEST_FILENAME = "manifest.json"
-_EMBEDDINGS_SUBDIR = "embeddings"
 """Per-dataset directory holding ``<slug>.bin`` embedding files.
 
 Lives under each ``<dataset>/`` so the existing INDEX, history, and
@@ -177,6 +188,7 @@ class _UpstreamDoc:
     title: str
     eu_basis: tuple[str, ...]
     retrieved_at: datetime | None = None
+    prior_vectors: PriorVectors | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -287,12 +299,12 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # single bulk ``migration: backfill embeddings for N documents``
     # commit BEFORE the regular sync flow runs. Skipped entirely
     # when no OpenAI key is configured.
-    sprint9_embedder = _load_embedder(settings)
+    embedder = _load_embedder(settings)  # one adapter, meter and budget per run (#790)
     # The target space is the identity the configured adapter would produce.
     # Passing it makes an embedding-space change select exactly the affected
     # documents for backfill, so switching model no longer needs an operator
     # to delete sidecars by hand.
-    sprint9_target = space_id_of(sprint9_embedder) if sprint9_embedder is not None else None
+    sprint9_target = space_id_of(embedder) if embedder is not None else None
     upstream_hashes = {doc_id: u.xml_hash for doc_id, u in upstream.items()}
     changes = detect_changes(upstream_hashes, prior)
 
@@ -320,12 +332,12 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # Vetoes before ANY paid call, the Sprint 9 backfill below included (#790);
     # the backfill stamps only embedding fields, so this classification holds.
     now = datetime.now(UTC)
-    if sprint9_embedder is not None:
+    if embedder is not None:
         plan = _ChangePlan(changes.new, changes.changed, renamed, upstream, prior, now)
-        _guard_change_reembed(settings, plan, allow=allow_mass_reembed)
+        upstream = _guard_change_reembed(settings, plan, embedder, allow=allow_mass_reembed)
     _guard_mass_removal(changes.removed, prior, settings.max_removal_ratio)
 
-    if sprint9_embedder is not None and _needs_sprint9_embeddings_migration(
+    if embedder is not None and _needs_sprint9_embeddings_migration(
         prior,
         settings.lovverk_repo_path,
         sprint9_target,
@@ -333,7 +345,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
         prior = _run_sprint9_embeddings_migration(
             settings,
             prior,
-            sprint9_embedder,
+            embedder,
             datetime.now(UTC),
             sprint9_target,
             allow_mass_reembed=allow_mass_reembed,
@@ -360,9 +372,8 @@ def run_sync(  # noqa: PLR0912, PLR0915
         )
 
     new_records = _carry_unchanged(prior, changes.unchanged)
-    new_records.update(_carry_tombstones(prior, set(upstream)))
+    new_records.update(_carry_tombstones(prior))
     actions: list[_DocAction] = []
-    embedder = _load_embedder(settings)
 
     # All paths written by ANY action this sync. The two delete sites
     # below — changed-with-slug-change and the renamed phase 2 —
@@ -467,20 +478,20 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # Markdown path was not written by a successful action this sync. If it was
     # (e.g. a rename moved into the failed doc's slug), carrying it would leave
     # two current records at one file — and that file now holds the OTHER doc's
-    # content. Drop it instead: it re-appears as ``new`` and is re-added once it
-    # renders on a future sync. A rename was already carried as unchanged, so it
-    # is un-carried (#421). Same invariant the phase-2 delete guards enforce (Codex #104).
+    # content. Tombstone it instead (never drop it, #871): it re-appears as ``new``
+    # and is re-added once it renders. A rename was already carried as unchanged,
+    # so it is un-carried (#421). Same invariant the phase-2 delete guards enforce (Codex #104).
     for doc_id, prior_record in deferred_carries:
         if settings.lovverk_repo_path / prior_record.markdown_path not in written_paths:
             new_records[doc_id] = prior_record
             continue
         logger.warning(
-            "dropping %s this sync: its file %s was taken over by another "
+            "tombstoning %s this sync: its file %s was taken over by another "
             "document; it will be re-added once it renders on a future sync",
             doc_id,
             prior_record.markdown_path,
         )
-        new_records.pop(doc_id, None)
+        new_records[doc_id] = _tombstone(prior_record, _TAKEN_OVER_REASON)
 
     # Phase 2a: changed-action deletes + action build. ``written_paths``
     # now reflects every write from new + changed + rename loops, so
@@ -645,9 +656,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
 
 def _ensure_corpus_git_repo(path: Path) -> None:
     if not (path / ".git").exists():
-        raise ConfigError(
-            f"{path} is not a git repository (expected .git/ inside it)",
-        )
+        raise ConfigError(f"{path} is not a git repository (expected .git/ inside it)")
 
 
 def _ensure_clean_corpus(path: Path) -> None:
@@ -662,6 +671,7 @@ def _ensure_clean_corpus(path: Path) -> None:
     clones lovverk fresh each run, so this only fires on a persistent
     checkout carrying crash residue; the operator inspects ``git status``
     and, if it is residue, ``git reset --hard`` + ``git clean`` and re-runs.
+    Then the identity schema must be enforceable, before any write (#871, N1).
     """
     if has_uncommitted_changes(path):
         raise CorpusStateError(
@@ -670,6 +680,7 @@ def _ensure_clean_corpus(path: Path) -> None:
             f"committing. Inspect `git -C {path} status`; if this is crash "
             "residue, `git reset --hard` and `git clean -fd`, then re-run.",
         )
+    verified_corpus_identity(path)
 
 
 _REMOVAL_GUARD_MIN_DOCS = 20
@@ -743,11 +754,11 @@ def _collect_upstream(
     a law and a regulation share a kortform.
 
     ``prior`` supplies permanent slug ownership (ADR-0003): every slug in
-    the prior manifest — current AND removed records — stays reserved for
-    its original doc_id, so a replacement act sharing a repealed act's
+    the prior manifest (current AND removed records) and in the corpus slug
+    registry (``slugs.json``, #871, which outlives a lost record) stays
+    reserved for its owner, so a replacement act sharing a repealed act's
     kortform gets an identity-suffixed slug instead of overwriting the
-    tombstone's file and fusing two documents' histories (root-cause
-    analysis 2026-07-30, defect 3). ``None`` means no prior corpus.
+    tombstone's file (RCA 2026-07-30, defect 3). ``None``: no prior corpus.
     """
     client = LovdataClient(
         timeout_seconds=settings.http_timeout_seconds,
@@ -764,11 +775,11 @@ def _collect_upstream(
             tar_path = client.download(archive, cache_dir).path
             by_dataset[dataset] = _index_tarball(tar_path, dataset)
 
-    owners_by_dataset = _prior_slug_ownership(prior)
+    owners = registered_ownership(settings.lovverk_repo_path, _prior_slug_ownership(prior))
     upstream: dict[str, _UpstreamDoc] = {}
     for dataset, docs in by_dataset.items():
         base_slugs = {doc.doc_id: doc.slug for doc in docs}
-        final_slugs = resolve_collisions(base_slugs, owners_by_dataset.get(dataset, {}))
+        final_slugs = resolve_collisions(base_slugs, owners.get(dataset, {}))
         for doc in docs:
             upstream[doc.doc_id] = _with_slug(doc, final_slugs[doc.doc_id])
     return upstream, drift
@@ -797,29 +808,11 @@ def _prior_slug_ownership(prior: Manifest | None) -> dict[str, dict[str, str]]:
 
 
 def _with_slug(doc: _UpstreamDoc, slug: str) -> _UpstreamDoc:
-    return _UpstreamDoc(
-        doc_id=doc.doc_id,
-        source_dataset=doc.source_dataset,
-        xml_bytes=doc.xml_bytes,
-        xml_hash=doc.xml_hash,
-        slug=slug,
-        title=doc.title,
-        eu_basis=doc.eu_basis,
-        retrieved_at=doc.retrieved_at,
-    )
+    return replace(doc, slug=slug)
 
 
 def _with_retrieved_at(doc: _UpstreamDoc, retrieved_at: datetime) -> _UpstreamDoc:
-    return _UpstreamDoc(
-        doc_id=doc.doc_id,
-        source_dataset=doc.source_dataset,
-        xml_bytes=doc.xml_bytes,
-        xml_hash=doc.xml_hash,
-        slug=doc.slug,
-        title=doc.title,
-        eu_basis=doc.eu_basis,
-        retrieved_at=retrieved_at,
-    )
+    return replace(doc, retrieved_at=retrieved_at)
 
 
 def _frontmatter_context(upstream: _UpstreamDoc, now: datetime) -> FrontmatterContext:
@@ -1004,7 +997,6 @@ def _write_one(
         upstream.source_dataset,
         upstream.slug,
     )
-    doc_type = doc_type_for_dataset(upstream.source_dataset)
     rendered = render_full_document(upstream.xml_bytes, _frontmatter_context(upstream, now))
     write_document(path, rendered)
 
@@ -1018,14 +1010,14 @@ def _write_one(
             upstream.source_dataset,
             upstream.slug,
             rendered,
-            embedder,
+            reusing(embedder, upstream.prior_vectors),
             lspe_version=settings.lspe_writer_version,
         )
         written_paths.append(embed_path)
         descriptor, space_id = _embedder_identity(embedder)
 
     record = ManifestRecord(
-        doc_type=doc_type,
+        doc_type=doc_type_for_dataset(upstream.source_dataset),
         xml_hash=upstream.xml_hash,
         markdown_path=str(path.relative_to(settings.lovverk_repo_path)),
         source_dataset=upstream.source_dataset,
@@ -1057,6 +1049,7 @@ def _write_one(
         # recomputed, so it cannot drift from the embedded payload. Keyless:
         # None, same honesty rule as the space fields above.
         embedding_input_hash=input_hash,
+        embedding_sidecar_sha256=space_id and sidecar_sha256(written_paths[-1]),
         # Stamp the renderer that produced this Markdown, so a later renderer
         # bump makes the doc detectably stale even though its XML is unchanged.
         renderer_version=RENDERER_VERSION,
@@ -1105,7 +1098,7 @@ def _load_embedder(settings: Settings) -> EmbeddingModel | None:
     ``LOVSPOR_EMBEDDING_PROVIDER`` fails the run instead of quietly producing a
     corpus with no embeddings and no explanation.
     """
-    return create_embedder(settings.embedding)
+    return sync_embedder(create_embedder(settings.embedding), settings)
 
 
 def _embedder_identity(embedder: EmbeddingModel) -> tuple[str | None, str | None]:
@@ -1122,11 +1115,6 @@ def _embedder_identity(embedder: EmbeddingModel) -> tuple[str | None, str | None
     if not isinstance(descriptor, str) or not descriptor or space_id == UNKNOWN_SPACE_ID:
         return None, None
     return descriptor, space_id
-
-
-def _embeddings_path(corpus_root: Path, dataset: str, slug: str) -> Path:
-    """Resolve the on-disk ``.bin`` path for a doc's embeddings."""
-    return dataset_dir(corpus_root, dataset) / _EMBEDDINGS_SUBDIR / f"{slug}.bin"
 
 
 def _write_embeddings_for_doc(
@@ -1188,8 +1176,7 @@ def _write_embeddings_for_doc(
     if not inputs:
         write_embeddings(path, [], scale=1.0, dim=dim, embedding_space_id=header_esi)
         return path, input_hash
-    matrix = embedder.encode([item.text for item in inputs])
-    quantized, scale = quantize_int8(matrix)
+    quantized, scale = document_vectors(embedder, inputs, input_hash)
     pairs = [(inputs[i].section_id, quantized[i]) for i in range(len(inputs))]
     write_embeddings(path, pairs, scale, dim=dim, embedding_space_id=header_esi)
     return path, input_hash
@@ -1286,26 +1273,19 @@ def _withhold_content_placeholders(
     return kept, withheld
 
 
-def _carry_tombstones(
-    prior: Manifest,
-    upstream_ids: set[str],
-) -> dict[str, ManifestRecord]:
-    """Preserve ``removed`` records across syncs so a removal stays a
-    permanent audit record.
+def _carry_tombstones(prior: Manifest) -> dict[str, ManifestRecord]:
+    """Preserve every ``removed`` record across syncs: a removal is a
+    permanent audit record and a record never disappears (#871).
 
     ``detect_changes`` excludes tombstones from its ``current`` set, so a
     tombstoned doc lands in none of new/changed/removed/unchanged and would
     be dropped from the rewritten manifest on the next sync that commits
-    anything — surviving exactly one sync instead of forever. A tombstone
-    still absent upstream is carried verbatim. One whose ``doc_id`` reappears
-    upstream is a ``new`` doc this sync and is deliberately NOT carried — the
-    new-doc write replaces it with a fresh ``current`` record.
+    anything. Every tombstone is carried verbatim, including one whose
+    ``doc_id`` reappears upstream: that doc is ``new`` this sync, and a
+    successful write replaces the tombstone with a fresh ``current`` record,
+    while a failed one keeps it instead of losing the record and its slug.
     """
-    return {
-        doc_id: rec
-        for doc_id, rec in prior.documents.items()
-        if rec.status == "removed" and doc_id not in upstream_ids
-    }
+    return {doc_id: rec for doc_id, rec in prior.documents.items() if rec.status == "removed"}
 
 
 def _tombstone(old: ManifestRecord, reason: str | None = None) -> ManifestRecord:
@@ -1313,7 +1293,7 @@ def _tombstone(old: ManifestRecord, reason: str | None = None) -> ManifestRecord
     Keeps ``doc_type``, ``xml_hash``, ``markdown_path``, ``source_dataset``, ``last_seen``,
     ``slug``, ``title``. Drops to ``None`` ``total_changes``, ``last_changed``, ``eu_basis``,
     ``embedding_hash``, ``embedding_space``, ``embedding_space_id``, ``embedding_input_hash``,
-    ``renderer_version``: the removal's audit trail is ``history/<slug>.json``.
+    ``embedding_sidecar_sha256``, ``renderer_version``: the audit trail is ``history/<slug>.json``.
 
     ``reason`` is ``None`` for an ordinary removal (the doc left the upstream
     dataset) and set when the corpus withheld a doc upstream still lists — see
@@ -1440,7 +1420,7 @@ def _commit_with_history(
             else _single_message(other_actions)
         )
         manifest = Manifest(generated_at=now, documents=new_records)
-        write_manifest(manifest, manifest_path)
+        replace_manifest(manifest, manifest_path)
         index_paths = write_derived_views(repo, manifest, _TRACKED_DATASETS)
         _commit_bulk(repo, other_actions, [manifest_path, *index_paths], message)
         _commit_history_followup(repo, manifest_path, new_records, target_doc_ids, now)
@@ -1449,7 +1429,7 @@ def _commit_with_history(
     _commit_per_doc_actions_only(repo, other_actions)
     new_records, history_paths = _generate_and_apply_history(repo, new_records, target_doc_ids)
     manifest = Manifest(generated_at=now, documents=new_records)
-    write_manifest(manifest, manifest_path)
+    replace_manifest(manifest, manifest_path)
     index_paths = write_derived_views(repo, manifest, _TRACKED_DATASETS)
     git_add(repo, [manifest_path, *index_paths, *history_paths])
     if has_staged_changes(repo):
@@ -1472,13 +1452,11 @@ def _commit_history_followup(
     if not history_paths:
         return
     manifest = Manifest(generated_at=now, documents=new_records)
-    write_manifest(manifest, manifest_path)
+    replace_manifest(manifest, manifest_path)
     git_add(repo, [manifest_path, *history_paths])
     if has_staged_changes(repo):
-        git_commit_msg(
-            repo,
-            f"sync: update history for {len(history_paths) // 2} documents",
-        )
+        documents = sum(p.parent.name == "history" and p.suffix == ".json" for p in history_paths)
+        git_commit_msg(repo, f"sync: update history for {documents} documents")
 
 
 def _commit_per_doc_actions_only(
@@ -1531,8 +1509,9 @@ def _generate_and_apply_history(
     target_doc_ids: list[str],
 ) -> tuple[dict[str, ManifestRecord], list[Path]]:
     """For each target ``doc_id``, extract history from git, write the
-    history files, and return updated records with ``total_changes`` /
-    ``last_changed`` populated plus all written paths for staging.
+    history files (slug and by-id, #871), and return updated records with
+    ``total_changes`` / ``last_changed`` populated plus all written paths.
+    A slug's displaced holder is kept first by ``preserve_displaced`` (this run's records).
 
     Tombstones (``status='removed'``) and slug-less records (legacy
     Sprint 3 format) are skipped — see decisions.md §12d for the
@@ -1546,12 +1525,8 @@ def _generate_and_apply_history(
         record = updated[doc_id]
         if record.status == "removed" or record.slug is None:
             continue
-        history = extract_history(
-            repo_path=repo,
-            current_path=record.markdown_path,
-            doc_id=doc_id,
-            slug=record.slug,
-        )
+        lineage = extract_lineage(repo, record.markdown_path, doc_id)
+        history = lineage.record(record.slug)
         if not history.events and record.total_changes is not None:
             # An empty extraction can only mean every commit touching the
             # file is history-exempt (e.g. "migration: re-render"). Never
@@ -1559,8 +1534,8 @@ def _generate_and_apply_history(
             # overwrite the doc's history files with an empty record.
             continue
         history_target_dir = dataset_dir(repo, record.source_dataset)
-        json_path, md_path = write_history(history, history_target_dir)
-        written_paths.extend([json_path, md_path])
+        written_paths.extend(preserve_displaced(repo, history, history_target_dir, updated))
+        written_paths.extend(write_document_history(repo, lineage, history, history_target_dir))
         updated[doc_id] = _record_with_history(record, history)
     return updated, written_paths
 
@@ -1617,7 +1592,7 @@ def _run_sprint5_history_migration(
     if not history_paths:
         return prior
     new_manifest = Manifest(generated_at=now, documents=new_records)
-    write_manifest(new_manifest, manifest_path)
+    replace_manifest(new_manifest, manifest_path)
     git_add(repo, [manifest_path, *history_paths])
     if has_staged_changes(repo):
         git_commit_msg(
@@ -1714,7 +1689,7 @@ def _run_sprint8_eu_basis_migration(
     if not written_paths:
         return prior
     new_manifest = Manifest(generated_at=now, documents=new_records)
-    write_manifest(new_manifest, manifest_path)
+    replace_manifest(new_manifest, manifest_path)
     git_add(settings.lovverk_repo_path, [manifest_path, *written_paths])
     if has_staged_changes(settings.lovverk_repo_path):
         git_commit_msg(
@@ -1925,24 +1900,33 @@ def _docs_to_embed(settings: Settings, plan: _ChangePlan) -> Iterator[_UpstreamD
             yield doc
 
 
-def _guard_change_reembed(settings: Settings, plan: _ChangePlan, *, allow: bool) -> None:
-    """ADR-0006 §7 on the change path: the whole run's workload, before any spend (#790).
+def _guard_change_reembed(
+    settings: Settings, plan: _ChangePlan, embedder: EmbeddingModel | None = None, *, allow: bool
+) -> dict[str, _UpstreamDoc]:
+    """ADR-0006 §7 on the change path: the whole run's paid workload, before any spend (#790).
 
-    Every document is rendered and its inputs counted with the production
-    tokenizer, the same estimate the backfill guard uses: it is the input
-    the provider is sent, not a bill (a retried request may be billed again).
-    A document that cannot render is skipped by the write loop too.
+    Every document is rendered and its paid inputs counted with the production
+    tokenizer: the inputs the provider is sent, not a bill (a retried request
+    may be billed again). An input whose text the document's verified committed
+    sidecar already embeds is carried, not counted (#919), unless carrying cannot
+    keep the full re-embed's scale: then the whole document counts, and a louder
+    paid row re-pays only within what the ceiling leaves (#936). The map returned
+    feeds the write loops; a document that cannot render is skipped there too.
     """
-    documents = tokens = 0
+    upstream, target, documents, tokens = dict(plan.upstream), embedding_target(embedder), 0, 0
     for doc in _docs_to_embed(settings, plan):
         render = partial(render_full_document, doc.xml_bytes, _frontmatter_context(doc, plan.now))
         prior = plan.prior.documents.get(doc.doc_id)
         rendered = rendered_or_refused(render, doc.doc_id, doc.xml_hash, prior)
         if rendered is None:
             continue
-        documents += 1
-        tokens += sum(count_input_tokens(item.text) for item in build_embedding_inputs(rendered))
+        inputs = build_embedding_inputs(rendered)
+        vectors = prior_for(settings.lovverk_repo_path, prior, target, inputs)
+        upstream[doc.doc_id] = replace(upstream[doc.doc_id], prior_vectors=vectors)
+        documents, tokens = documents + 1, tokens + paid_tokens(inputs, vectors)
     enforce_reembed_guard(change_scope(documents, tokens), plan.prior, settings, allow)
+    grant_headroom(target, None if allow else settings.reembed_guard_max_tokens - tokens)
+    return upstream
 
 
 def _run_sprint9_embeddings_migration(
@@ -1966,7 +1950,6 @@ def _run_sprint9_embeddings_migration(
     write would clobber the ``embedding_hash`` fields).
     """
     repo = settings.lovverk_repo_path
-    manifest_path = repo / _MANIFEST_FILENAME
     selection = _select_embedding_backfill(prior, repo, target_space_id)
     if not selection:
         return prior
@@ -1993,11 +1976,12 @@ def _run_sprint9_embeddings_migration(
                 "embedding_space": descriptor,
                 "embedding_space_id": space_id,
                 "embedding_input_hash": input_hash,
+                "embedding_sidecar_sha256": space_id and sidecar_sha256(new_path),
             },
         )
     new_manifest = Manifest(generated_at=now, documents=new_records)
-    write_manifest(new_manifest, manifest_path)
-    git_add(repo, [manifest_path, *written])
+    replace_manifest(new_manifest, repo / _MANIFEST_FILENAME)
+    git_add(repo, [repo / _MANIFEST_FILENAME, *written])
     if has_staged_changes(repo):
         git_commit_msg(
             repo,
@@ -2077,7 +2061,7 @@ def mark_undersized_embeddings_stale(settings: Settings) -> int:
     new_records = dict(prior.documents)
     for doc_id in flagged:
         new_records[doc_id] = new_records[doc_id].model_copy(update={"embedding_hash": None})
-    write_manifest(Manifest(generated_at=datetime.now(UTC), documents=new_records), manifest_path)
+    replace_manifest(Manifest(generated_at=datetime.now(UTC), documents=new_records), manifest_path)
     git_add(repo, [manifest_path])
     git_commit_msg(repo, f"migration: flag {len(flagged)} under-embedded documents for re-embed")
     return len(flagged)

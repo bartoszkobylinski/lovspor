@@ -14,13 +14,22 @@ from typing import Annotated
 
 import typer
 
+from lovspor import eli_commands as _eli_commands  # noqa: F401
+from lovspor import owner_changes_cli as _owner_changes_cli  # noqa: F401
 from lovspor.crosswalk import commands as _crosswalk_commands  # noqa: F401
+from lovspor.embeddings import cache_cli as _embedding_cache_cli  # noqa: F401
 from lovspor.forarbeider import commands as _forarbeider_commands  # noqa: F401
 from lovspor.forarbeider import edition_commands as _forarbeider_edition  # noqa: F401
 from lovspor.forarbeider import reader_cli as _forarbeider_reader  # noqa: F401
 from lovspor.forarbeider import release_cli as _forarbeider_release  # noqa: F401
+from lovspor.forarbeider import release_reader_cli as _forarbeider_release_read  # noqa: F401
 from lovspor.forarbeider import review_commands as _forarbeider_review  # noqa: F401
+from lovspor.forarbeider import simple_publish_commands as _forarbeider_publish  # noqa: F401
+from lovspor.identity import apply_commands as _identity_apply  # noqa: F401
+from lovspor.identity import commands as _identity_commands  # noqa: F401
+from lovspor.legaltime import commands as _legaltime_commands  # noqa: F401
 from lovspor.ops.commands import ops_app
+from lovspor.regjeringen_fetch import commands as _regjeringen_fetch  # noqa: F401
 from lovspor.usage_report import (
     UsageReportError,
     parse_usage,

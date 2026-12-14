@@ -1,0 +1,34 @@
+# GitHub Actions jobs API, successful runs 2026-12-07. Per run: runner_min = sum of job durations, wall_min = first start to last end, fastci_min = the fast-ci job.
+fix/test-temp-cleanup Test f489df46 runner_min=93.9 wall_min=11.1 fastci_min=0
+fix/test-temp-cleanup PR_Pipeline f489df46 runner_min=18 wall_min=18 fastci_min=17.7
+fix/test-temp-cleanup Test c06085b2 runner_min=116.3 wall_min=13.9 fastci_min=0
+fix/test-temp-cleanup PR_Pipeline c06085b2 runner_min=36.6 wall_min=19.8 fastci_min=17.1
+fix/test-temp-cleanup PR_Pipeline c06085b2 runner_min=21.7 wall_min=21.7 fastci_min=21.7
+fix/1156-deep-gate-slots Test 2a18d177 runner_min=82.2 wall_min=10 fastci_min=0
+fix/1156-deep-gate-slots PR_Pipeline 2a18d177 runner_min=16.9 wall_min=16.9 fastci_min=16.6
+fix/1156-deep-gate-slots Test 028635ca runner_min=77.8 wall_min=9.9 fastci_min=0
+fix/1156-deep-gate-slots PR_Pipeline 028635ca runner_min=12.3 wall_min=12.3 fastci_min=12.1
+fix/1156-deep-gate-slots Test a7f9cf8d runner_min=110.9 wall_min=14.1 fastci_min=0
+fix/1156-deep-gate-slots PR_Pipeline a7f9cf8d runner_min=48.9 wall_min=25.2 fastci_min=25.2
+fix/1156-deep-gate-slots PR_Pipeline a7f9cf8d runner_min=17.4 wall_min=17.3 fastci_min=17.3
+fix/1155-git-auto-maintenance PR_Pipeline a22e99a6 runner_min=16.3 wall_min=16.2 fastci_min=16
+fix/1155-git-auto-maintenance Test a22e99a6 runner_min=85.5 wall_min=10.2 fastci_min=0
+fix/1155-git-auto-maintenance PR_Pipeline a22e99a6 runner_min=14.3 wall_min=14.2 fastci_min=14.2
+fix/1155-git-auto-maintenance PR_Pipeline 0f10aed0 runner_min=18.6 wall_min=18.5 fastci_min=18.5
+fix/1155-git-auto-maintenance PR_Pipeline 733976b3 runner_min=16.3 wall_min=16.3 fastci_min=16.3
+docs/ci-performance-status Test 8289de29 runner_min=86.7 wall_min=10.1 fastci_min=0
+docs/ci-performance-status PR_Pipeline 8289de29 runner_min=14.1 wall_min=13.6 fastci_min=0.7
+docs/ci-performance-status PR_Pipeline 8289de29 runner_min=0.8 wall_min=0.8 fastci_min=0.8
+docs/ci-performance-status PR_Pipeline b3bc1228 runner_min=1 wall_min=0.9 fastci_min=0.9
+perf/d7-ssh-verify-memo PR_Pipeline f8de2cbf runner_min=16.7 wall_min=16.7 fastci_min=16.4
+perf/d7-ssh-verify-memo Test f8de2cbf runner_min=81.5 wall_min=10 fastci_min=0
+perf/d7-ssh-verify-memo Test f08eb716 runner_min=86.4 wall_min=11.7 fastci_min=0
+fix/1167-crosswalk-trusted-ssh-keygen PR_Pipeline 236411a9 runner_min=35.3 wall_min=18.9 fastci_min=16.5
+fix/1167-crosswalk-trusted-ssh-keygen Test 236411a9 runner_min=93.2 wall_min=12.5 fastci_min=0
+fix/1167-crosswalk-trusted-ssh-keygen PR_Pipeline 236411a9 runner_min=20.4 wall_min=20.3 fastci_min=20.3
+feat/1093-member-selection-version Test 24780ee1 runner_min=82.1 wall_min=11.8 fastci_min=0
+feat/1093-member-selection-version PR_Pipeline 24780ee1 runner_min=7.2 wall_min=7.2 fastci_min=7
+main Test 09820f85 run=47841047263 runner_min=93.4 wall_min=12.1
+main PR_Pipeline 09820f85 run=47841047284 runner_min=12.1 wall_min=12.1
+feat/d6-codex-shards author-round ea83178c run=47814428826 codex_suite_wall_min=9.2 codex_suite_runner_min=28.3 jobs=6
+local M1 pushes (verify-deep, D8): fix/1155 0f10aed0 508s full scope; feat/d6 ea83178c 551s full scope; feat/d6 ccb103fd 107s narrow scope

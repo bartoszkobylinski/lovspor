@@ -4,8 +4,12 @@
 # nothing is committed or pushed.
 set -euo pipefail
 
-BASE_SHA="${1:?usage: assert_codex_scope.sh <base-sha> [tests|remediation]}"
+BASE_SHA="${1:?usage: assert_codex_scope.sh <base-sha> [tests|remediation] [<commit>]}"
 LANE="${2:-tests}"
+# #1254: the push job guards the agent's commit itself, in a clean clone that
+# never checks it out. Given a commit, only BASE..commit is read; without one,
+# the working tree is, as before.
+COMMIT="${3:-}"
 
 # Patterns are shell `case` globs (fnmatch, `*` crosses `/`), so tests/*.py
 # covers every Python file in the tests/ tree. Code and fixtures only, never
@@ -31,14 +35,63 @@ esac
 
 # Committed range + staged + unstaged + untracked: the guard holds no matter
 # whether Codex committed its edits or left them in the working tree.
-changed="$(
-  {
-    git diff --name-only "$BASE_SHA"..HEAD
-    git diff --name-only
-    git diff --name-only --cached
-    git ls-files --others --exclude-standard
-  } | sort -u
-)"
+if [ -n "$COMMIT" ]; then
+  changed="$(git diff --name-only "$BASE_SHA".."$COMMIT" | sort -u)"
+  against=("$BASE_SHA" "$COMMIT")
+else
+  changed="$(
+    {
+      git diff --name-only "$BASE_SHA"..HEAD
+      git diff --name-only
+      git diff --name-only --cached
+      git ls-files --others --exclude-standard
+    } | sort -u
+  )"
+  against=("$BASE_SHA")
+fi
+
+# Preservation contracts: snapshots, goldens and the gate modules that pin
+# them. Each freezes a served surface on purpose (#958;
+# owner decision: goldens are never auto-regenerated or silently updated), so
+# no lane may add, modify or delete one, although tests/*.py and fixtures are
+# otherwise allowed. A change to any of them is an owner-reviewed PR. Every
+# entry is also a .github/CODEOWNERS line; a unit test keeps the two lists in
+# step and fails when an exact path no longer exists, so a rename cannot drop
+# a contract out of the guard unnoticed. New coverage for a pinned surface
+# goes in a new sibling test module.
+PROTECTED_PATTERNS=(
+  "tests/fixtures/add_only/*"
+  "tests/fixtures/mcp-existing-calls.json"
+  "tests/fixtures/synthetic-flat-law.xml"
+  "tests/fixtures/forarbeider/corpus/*"
+  "tests/unit/fixtures/site/pre-envelope/*"
+  "tests/unit/test_mcp_existing_calls.py"
+  "tests/unit/test_llhb_mcp_surface.py"
+  "tests/unit/test_rendering_golden.py"
+  "tests/unit/test_publish_pages_golden.py"
+  "tests/unit/test_forarbeider_corpus_golden.py"
+  "tests/unit/test_site_routes.py"
+  "tests/unit/test_agentic_ci_scripts.py"
+  "tests/unit/test_add_only_contract.py"
+)
+
+protected=()
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  for pat in "${PROTECTED_PATTERNS[@]}"; do
+    # shellcheck disable=SC2254
+    case "$f" in
+      $pat) protected+=("$f"); break ;;
+    esac
+  done
+done <<< "$changed"
+
+if [ "${#protected[@]}" -gt 0 ]; then
+  echo "SCOPE VIOLATION — Codex touched protected preservation contracts (snapshots, goldens, gate modules); refusing to commit:" >&2
+  printf '  %s\n' "${protected[@]}" >&2
+  echo "Put new coverage in a new sibling test module; changing a pinned contract is an owner-reviewed PR." >&2
+  exit 1
+fi
 
 violations=()
 while IFS= read -r f; do
@@ -64,7 +117,7 @@ fi
 # write passes the check above untouched (issue #162). Rename detection is off
 # on purpose: moving a human test out from under the name its failures are
 # reported by is the same loss as deleting it.
-deleted="$(git diff --no-renames --diff-filter=D --name-only "$BASE_SHA" -- 'tests/*')"
+deleted="$(git diff --no-renames --diff-filter=D --name-only "${against[@]}" -- 'tests/*')"
 if [ -n "$deleted" ]; then
   echo "SCOPE VIOLATION — Codex removed test files that existed at $BASE_SHA:" >&2
   # One path per line, quoted. Unquoted expansion splits on IFS, so a filename
@@ -83,7 +136,7 @@ fi
 # through shell word splitting. Pairing a count with a path by splitting would
 # not merely mangle a spaced path, it would print a plausible line count
 # against a filename that does not exist.
-rewritten="$(git diff --no-renames --numstat "$BASE_SHA" -- 'tests/*' \
+rewritten="$(git diff --no-renames --numstat "${against[@]}" -- 'tests/*' \
   | awk -F'\t' '$2 ~ /^[0-9]+$/ && $2 > 0 {print "  -" $2 " line(s)  " $3}')"
 if [ -n "$rewritten" ]; then
   {

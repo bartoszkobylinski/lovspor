@@ -59,7 +59,8 @@ _SURFACE = (
     "<section><h2>Kapittel 1</h2>"
     '<h3 class="legalArticleHeader"><span>§ 1.</span><span>Overskrift</span></h3>'
     '<article class="legalP">Tekst med <strong>fet</strong>, <em>kursiv</em> og '
-    '<a href="https://lovdata.no/lov/1965-06-18-4/x">lenke</a>.<br/>Ny linje.</article>'
+    '<a href="https://lovdata.no/lov/1965-06-18-4/x">lenke</a> '
+    '(<a href="lov/1997-02-28-19/§8-7">§ 8-7)</a>.<br/>Ny linje.</article>'
     '<article class="numberedLegalP">1. Nummerert ledd.</article>'
     '<article class="defaultP"><div aria-level="6" role="heading">Vedlegg 1</div>'
     "<table><caption>Skiltkatalog</caption>"
@@ -145,8 +146,8 @@ _SURFACE = (
 # document digest was re-pinned WITHOUT a version bump: the renderer did not
 # change, the pinned input did. The SURFACE digest is fixture-independent and
 # did not move.
-_PINNED_DOCUMENT = (8, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
-_PINNED_SURFACE = (8, "46d17a5a2b1979ac24a4cde466a66bbb070270d7caf5ec834092141a0383eae3")
+_PINNED_DOCUMENT = (9, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
+_PINNED_SURFACE = (9, "9c9f0386c30358a682156fc2a7fbb255780191762168b28186b22055f87a5929")
 
 
 def _digest(text: str) -> str:

@@ -43,7 +43,7 @@ Other MCP clients (Claude Desktop's `claude_desktop_config.json`, etc.):
 }
 ```
 
-Restart the client and `lovverk` appears in its MCP list. Seventeen of the eighteen tools
+Restart the client and `lovverk` appears in its MCP list. Twenty of the twenty-one tools
 work immediately — no key, and no network access beyond your local corpus clone.
 
 **The point-in-time tools need the full history.** `fetch-corpus` clones shallow
@@ -58,7 +58,7 @@ uvx lovspor fetch-corpus --full-history
 The same flag deepens an existing shallow clone in place (`git fetch --unshallow`), so this
 is not a decision you have to get right the first time.
 
-Full setup guide, all eighteen tools with examples, troubleshooting and limitations:
+Full setup guide, all twenty-one tools with examples, troubleshooting and limitations:
 [`docs/mcp.md`](docs/mcp.md).
 
 ## What's inside — and what's not
@@ -114,6 +114,7 @@ never lives here.
 
 Architecture and design rationale: [`docs/decisions.md`](docs/decisions.md).
 Release process: [`docs/releasing.md`](docs/releasing.md).
+URL contract for lovspor.no pages (what a published address promises): [`docs/url-contract.md`](docs/url-contract.md).
 Offline evals for the MCP surface: [`evals/`](evals/) (repo-only tooling).
 
 ## Install from source

@@ -7,18 +7,21 @@ A file passes only if all of these hold:
 - given the previous release, every earlier revision is still present,
   byte-identical (ruling D6: nothing rewritten, nothing deleted);
 - given the capture, a rebuild from the cached bytes reproduces the parsed
-  identity of every current record's evidence.
+  identity of every current record's evidence, and the record's substance (its
+  verdict, decision, reason and every other field the build derives) is the
+  rebuilt record's (#1139, #1047): reproduced evidence is not a reproduced verdict.
 
 A current record the capture cannot reproduce is reported as unverified. That
 is not a failure of `check`, but it bars the record from the release-candidate
 gate.
 """
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-from lovspor.crosswalk.build import BuildOptions, derive_records
+from lovspor.crosswalk.build import BuildOptions, derive_records, substance
 from lovspor.crosswalk.cache import load_manifest
 from lovspor.crosswalk.canonical import (
     Record,
@@ -28,7 +31,7 @@ from lovspor.crosswalk.canonical import (
     parse_records,
     record_key,
 )
-from lovspor.crosswalk.contract import validate_records
+from lovspor.crosswalk.contract import RESEARCH_SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError
 
 _IDENTITY_FIELDS = ("role", "upstream_id", "parsed_identity_sha256", "parser_version")
@@ -97,24 +100,41 @@ class Provenance:
     drifted: list[str] = field(default_factory=list)
 
 
+def _differing(record: Record, rebuilt: Record) -> list[str]:
+    """The fields whose substance differs: what the build would append as a new revision."""
+    mine, theirs = json.loads(substance(record)), json.loads(substance(rebuilt))
+    return sorted(
+        name for name in mine.keys() | theirs.keys() if mine.get(name) != theirs.get(name)
+    )
+
+
 def _judge(found: Provenance, law_id: str, record: Record, rebuilt: Record | None) -> None:
     if rebuilt is None or record["record_state"] != "active":
         found.unverified.append(law_id)
     elif _identities(record) != _identities(rebuilt):
         found.problems.append(f"{law_id}: evidence identities are not reproduced from the capture")
+    elif differing := _differing(record, rebuilt):
+        found.problems.append(
+            f"{law_id}: record differs from its rebuild from the capture in {', '.join(differing)}"
+        )
     elif _raw(record) != _raw(rebuilt):
         found.drifted.append(law_id)
 
 
 def provenance(records: list[Record], cache: Path) -> Provenance:
-    """Rebuild from the cached bytes: identities first, then the exact raw bytes claimed."""
+    """Rebuild from the cached bytes: identities, then substance, then the raw bytes claimed."""
     manifest, current = load_manifest(cache), current_records(records)
-    options = _rebuild_options(manifest, sorted(current))
+    options = replace(_rebuild_options(manifest, sorted(current)), besl_o=_research(current))
     fresh = {r["amending_lov_id"]: r for r in derive_records(cache, manifest, options)}
     found = Provenance()
     for law_id, record in sorted(current.items()):
         _judge(found, law_id, record, fresh.get(law_id))
     return found
+
+
+def _research(records: dict[str, Record]) -> bool:
+    """A research file is rebuilt as research: the same build, never the other one."""
+    return any(r.get("schema_version") == RESEARCH_SCHEMA_VERSION for r in records.values())
 
 
 def _rebuild_options(manifest: dict[str, object], law_ids: list[str]) -> BuildOptions:

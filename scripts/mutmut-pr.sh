@@ -133,14 +133,32 @@ if ! git rev-parse --verify --quiet "$base_ref" >/dev/null; then
   exit 2
 fi
 
+# The nightly lane hands over the functions of registered survivors that a
+# commit in its range claims to kill (#984, scripts/ci/mutation_remeasure.py),
+# one whole-function pattern a line. They are measured again whatever the diff
+# says: a test is not a change of `src/`, so nothing else would look at them.
+remeasure=()
+remeasure_file="${MUTMUT_PR_REMEASURE_FILE:-}"
+if [ -n "$remeasure_file" ] && [ -s "$remeasure_file" ]; then
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] && remeasure+=("$pattern")
+  done <"$remeasure_file"
+fi
+
 changed="$(git diff --name-only --diff-filter=ACMR "$base_ref"...HEAD -- 'src/lovspor/' | grep '\.py$' || true)"
-if [ -z "$changed" ]; then
+if [ -z "$changed" ] && [ "${#remeasure[@]}" -eq 0 ]; then
   echo "mutation not applicable: no src/lovspor logic changed relative to $base_ref"
   exit 0
 fi
 
-count="$(printf '%s\n' "$changed" | wc -l | tr -d ' ')"
+count=0
+if [ -n "$changed" ]; then
+  count="$(printf '%s\n' "$changed" | wc -l | tr -d ' ')"
+fi
 echo "mutation scope: $count changed file(s) relative to $base_ref"
+if [ "${#remeasure[@]}" -gt 0 ]; then
+  echo "re-measuring ${#remeasure[@]} function(s) of registered survivors a commit claims to kill"
+fi
 
 patterns=()
 # A changed function on the function-lines ratchet baseline is legacy (#228):
@@ -155,7 +173,7 @@ if [ -s "$legacy_plan" ]; then
   legacy_count="$("$python_bin" -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$legacy_plan")"
 fi
 
-if [ "${#patterns[@]}" -eq 0 ] && [ "$legacy_count" -eq 0 ]; then
+if [ "${#patterns[@]}" -eq 0 ] && [ "$legacy_count" -eq 0 ] && [ "${#remeasure[@]}" -eq 0 ]; then
   echo "mutation not applicable: $count changed file(s), but no mutatable function changed relative to $base_ref"
   exit 0
 fi
@@ -169,9 +187,25 @@ if [ "$list_only" -eq 1 ]; then
 fi
 
 cd "$repo_root"
-rm -rf mutants
-mkdir -p mutants/data
-ln -sfn "../.venv" "mutants/.venv"
+fresh_shadow_tree() {
+  rm -rf mutants
+  mkdir -p mutants/data
+  ln -sfn "../.venv" "mutants/.venv"
+}
+fresh_shadow_tree
+# The nightly lane hands over the ledger of earlier nights' results (#943):
+# mutmut keeps a restored result while its function is unchanged, so this run
+# measures only what no earlier night did.
+resume_archive="${MUTMUT_PR_RESUME_ARCHIVE:-}"
+resumed=0
+if [ -n "$resume_archive" ] && [ -f "$resume_archive" ]; then
+  if "$python_bin" "$repo_root/scripts/ci/mutation_ledger.py" unpack "$resume_archive"; then
+    resumed=1
+  else
+    echo "warning: the ledger $resume_archive could not be restored; measuring the whole range" >&2
+    fresh_shadow_tree
+  fi
+fi
 
 file_budget="${MUTMUT_PR_FILE_BUDGET_SECONDS:-1200}"
 # Before its first mutant, mutmut generates mutants and runs the stats pass
@@ -180,7 +214,19 @@ file_budget="${MUTMUT_PR_FILE_BUDGET_SECONDS:-1200}"
 # per-file allowance, it left a one-file PR no time for any mutant.
 setup_budget="${MUTMUT_PR_SETUP_BUDGET_SECONDS:-2400}"
 total_budget=$((setup_budget + file_budget * count))
-echo "budget: ${setup_budget}s for mutmut's setup + ${file_budget}s x $count changed file(s) = ${total_budget}s"
+# The nightly lane hands over one wall-clock budget, a fixed 300 min
+# (nightly-mutation.yml): it replaces the setup + per-file sum.
+total_override="${MUTMUT_PR_TOTAL_BUDGET_SECONDS:-}"
+if [ -n "$total_override" ]; then
+  if ! [[ "$total_override" =~ ^[1-9][0-9]*$ ]]; then
+    echo "error: MUTMUT_PR_TOTAL_BUDGET_SECONDS must be a positive whole number, got '$total_override'" >&2
+    exit 2
+  fi
+  total_budget="$total_override"
+  echo "budget: ${total_budget}s wall clock for the whole run (MUTMUT_PR_TOTAL_BUDGET_SECONDS), $count changed file(s)"
+else
+  echo "budget: ${setup_budget}s for mutmut's setup + ${file_budget}s x $count changed file(s) = ${total_budget}s"
+fi
 max_children="${MUTMUT_PR_MAX_CHILDREN:-4}"
 
 if [ "$legacy_count" -gt 0 ]; then
@@ -199,10 +245,42 @@ if [ "$legacy_count" -gt 0 ]; then
   while IFS= read -r name; do
     [ -n "$name" ] && patterns+=("$name")
   done <"$selected"
-  if [ "${#patterns[@]}" -eq 0 ]; then
+  if [ "${#patterns[@]}" -eq 0 ] && [ "${#remeasure[@]}" -eq 0 ]; then
     echo "mutation not applicable: no mutant sits on a changed line of the legacy function(s) — the remainder is reported above, not measured"
     exit 0
   fi
+fi
+if [ "$resumed" -eq 1 ]; then
+  if [ "$legacy_count" -eq 0 ] \
+    && ! "$python_bin" "$repo_root/scripts/ci/mutation_legacy.py" generate --jobs "$max_children" >/dev/null; then
+    echo "error: generating mutants over the restored ledger failed" >&2
+    echo "no score for this PR — do not report one" >&2
+    exit 3
+  fi
+  narrowed="$guard_dir/ledger-selected.txt"
+  if ! printf '%s\n' "${patterns[@]}" \
+    | "$python_bin" "$repo_root/scripts/ci/mutation_ledger.py" select >"$narrowed"; then
+    echo "error: narrowing the scope to the ledger's unmeasured mutants failed" >&2
+    echo "no score for this PR — do not report one" >&2
+    exit 3
+  fi
+  patterns=()
+  while IFS= read -r name; do
+    [ -n "$name" ] && patterns+=("$name")
+  done <"$narrowed"
+  if [ "${#patterns[@]}" -eq 0 ] && [ "${#remeasure[@]}" -eq 0 ]; then
+    # `mutmut run` with no name measures the whole package, never this range.
+    echo "error: the ledger left no mutant name to run" >&2
+    echo "no score for this PR — do not report one" >&2
+    exit 3
+  fi
+  echo "ledger: ${#patterns[@]} target(s) left to measure after the earlier nights' results"
+fi
+# Claimed kills join after the ledger narrowed the rest: a result the ledger
+# restored for one of them was measured before the test that claims the kill,
+# and mutmut measures a named mutant again whatever result it holds.
+if [ "${#remeasure[@]}" -gt 0 ]; then
+  patterns+=("${remeasure[@]}")
 fi
 timeout_bin="$(command -v timeout || true)"
 run_status=0

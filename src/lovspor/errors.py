@@ -62,6 +62,53 @@ class CorpusStateError(LovsporError):
     """
 
 
+class ManifestRecordLossError(CorpusStateError):
+    """A manifest write would drop a ``doc_id`` the manifest it replaces holds.
+
+    A record keyed by ``doc_id`` may change status but never disappear
+    (#871, ADR-0026 draft point 1): a lost record frees its slug for the next
+    document and loses the document's identity. The write is refused before
+    anything reaches disk; the message names the missing ``doc_id``s.
+    """
+
+
+class SlugOwnershipError(CorpusStateError):
+    """A slug would change owner (#871, ADR-0026 draft point 2).
+
+    ``slugs.json`` maps every slug the corpus has published to its owning
+    ``doc_id`` and the basis of that ownership (``first-holder``, or
+    ``threshold-exception`` with the earlier holders recorded as prior
+    holders); an entry is never deleted and its owner never changes, so no
+    other document ever answers at the owner's address.
+    """
+
+
+class HistoryIdentityError(CorpusStateError):
+    """A per-document history record would change identity or lose events (#871)."""
+
+
+class IdentitySchemaError(CorpusStateError):
+    """The corpus's identity schema cannot be enforced as declared (#871).
+
+    ``identity.json`` declares the identity schema the corpus is at. A corpus
+    that declares the enforced schema and lacks a readable ``slugs.json``, a
+    declaration that is unreadable or names a version this engine does not
+    know, a ``slugs.json`` that no declaration covers, an undeclared corpus
+    whose git history shows it was migrated (or cannot be read in full), and
+    a registry that misses an address the manifest holds all fail closed:
+    slug ownership is never silently left unenforced.
+    """
+
+
+class IdentityMigrationError(LovsporError):
+    """The offline identity migration cannot read its input (#871).
+
+    A missing ``manifest.json`` at the base, an unreadable revision, or a
+    base that is not a commit: the plan is refused rather than computed from
+    a partial walk.
+    """
+
+
 class ReadmeBlockError(LovsporError):
     """The corpus README's generated corpus-status markers are not one ordered pair.
 
@@ -107,6 +154,19 @@ class LocalScopeError(LovsporError):
     capability only local documents have (their observation history) is
     refused for a central one rather than answered with nothing.
     """
+
+
+class ForarbeiderCorpusError(CorpusNotFoundError):
+    """A published forarbeid that is not in the corpus, or whose file is not its contracted shape.
+
+    A subclass so every tool keeps reporting it as a corpus error. A file
+    whose front matter does not state the åndsverkloven § 14 basis and its
+    provenance digests is never served as if it did (#1311).
+    """
+
+
+class ForarbeiderRequestError(LovsporError):
+    """A forarbeider tool call whose argument cannot name what it asks for (#1311)."""
 
 
 class ObservedAtError(LovsporError):
@@ -374,3 +434,73 @@ class InnsynSendError(InnsynError):
     The run stops at the first such letter and records nothing for it: a
     request is in the ledger only once the server accepted the message.
     """
+
+
+class EmbeddingCacheError(LovsporError):
+    """A durable embedding-cache entry was refused, or the store cannot be used.
+
+    Never a cache miss: a refused entry stops the run (#802 design §5.4).
+    Paying for a replacement silently would hide whatever wrote the bad entry
+    and turn a cache defect into unbounded spend, the #790 failure mode. The
+    message names the key and the failed check, never vector values, document
+    text or credentials. Recovery is an operator action: invalidate the named
+    key, or turn the cache off.
+    """
+
+
+class EmbeddingCacheExpiredError(EmbeddingCacheError):
+    """A cache entry is older than the retention and was refused, not ignored.
+
+    Prune is the supported way to remove expired entries; reading one is a
+    refusal so that retention is enforced in one visible place.
+    """
+
+
+class EmbeddingCacheStorageError(EmbeddingCacheError):
+    """A paid unit could not be persisted, so the run stops before paying again.
+
+    The cache's promise is that a completed paid unit is durable before the
+    next request is sent. A store that cannot write breaks that promise, and
+    continuing would spend money the next run must spend again.
+    """
+
+
+class EmbeddingCacheConflictError(EmbeddingCacheError):
+    """The local copy of a cache key holds a different value than the remote winner.
+
+    With the remote store on, the first value committed in the bucket is the
+    key's only value (#802 design §8.1). A local entry that differs was written
+    outside that protocol: while the remote store was off, or by hand. The sync
+    stops, both copies are kept, and the owner chooses which value to keep with
+    the admin tooling. The sync never resolves a conflict by overwriting.
+    """
+
+
+class EmbeddingBudgetError(LovsporError):
+    """A keyed sync reached its embedding token budget and stopped (#790).
+
+    Raised before the request that would cross ``LOVSPOR_EMBEDDING_TOKEN_BUDGET``
+    is sent, so the budget is a ceiling on spend, not a report after it.
+    """
+
+
+class EmbeddingResponseError(LovsporError):
+    """The provider answered a paid embedding call with vectors the sidecar cannot hold.
+
+    Wrong shape or non-finite values: the document's sidecar is not written,
+    so no half-valid file is published (#919 changed-fragment path).
+    """
+
+
+class RegjeringenFetchError(LovsporError):
+    """An explicit-list fetch of regjeringen.no pages was refused (#738).
+
+    Carries a machine-readable ``reason`` (``url_not_allowed``,
+    ``robots_unreadable``, ``out_not_private`` …) and a ``detail``, so the CLI
+    prints ``refused: <reason>: <detail>`` like every forarbeider command.
+    """
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
+        self.detail = detail

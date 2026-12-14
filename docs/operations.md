@@ -48,6 +48,68 @@ override does not make a corpus-wide re-embed fit the sync job: one ran past the
 120-minute `timeout-minutes` twice, and the paid vectors were lost with the
 workspace.
 
+The change path pays only for changed fragments (#919). A vector depends on its
+input text alone, so an input whose text the document's committed sidecar already
+embeds is carried, not sent, and the guard counts only the inputs that are sent.
+Reuse needs proof that the committed rows belong to those texts: the prior record's
+`embedding_hash` equals its `xml_hash`, its `embedding_space_id` is the configured
+space, the committed Markdown re-derives the inputs named by its
+`embedding_input_hash`, the sidecar is LSPE v2 with the same space, dimension and
+section ids in input order, and its quantization provenance is known: its bytes match
+the record's `embedding_sidecar_sha256`, or, for a record without one, they are in the
+audited legacy set (`attested_sidecars.txt`: 3,930 non-empty sidecars at lovverk
+`c310127e`, each paired with its record's `embedding_input_hash`, writer audit
+2026-11-15; 8 sidecars whose bytes predate the 2026-08-04 regeneration are left out).
+`lovspor annotate` clears the stamp of a record it re-annotates. A document that fails any check is paid and counted in
+full, as before. Removed inputs drop out of the rewritten sidecar; the manifest
+records the new full `embedding_input_hash`. The rows are snapshotted from the
+clean committed tree before the first write. The token ceiling is unchanged and
+still fails closed. On 2026-11-14 a one-note amendment to 48 laws counted
+2,797,261 tokens in full; replayed offline against the same corpus head, the paid
+delta is 141,015 tokens (260 of 8,214 inputs), before the #936 re-pays below.
+
+Every sidecar the change path writes is byte-identical to a full re-embed of the
+same inputs (#936). LSPE stores one int8 scale per file and no float vectors, so
+a carried row is reused only while the document's scale provably stays the
+stored one; it is never rounded twice. That holds when (1) every committed row
+reaching ±127 is carried, so the old maximum is still in the document, and (2) no
+paid row needs a larger scale. A document failing (1) is known before any spend
+and is paid and counted in full. A document failing (2) is only known once its
+paid rows are back: it re-pays its carried inputs and is quantized from the
+floats of all its inputs, as a rebuild is. That re-pay is spent from what the
+guard's token ceiling leaves after the counted workload, and refused before it is
+sent if it does not fit (`MassReembedError`, nothing committed); the operator
+override lifts that limit too. So the guard's pre-spend count is a lower bound of
+the run's spend, and the ceiling is still never exceeded. With
+`LOVSPOR_EMBEDDING_CACHE_DIR` set, a cached document entry (only a full re-embed
+writes one) still costs nothing. The change path reads only the runner's local
+copy, even with the R2 remote on (a remote lookup reconciles: it uploads,
+adopts or refuses a conflict), and never stores an entry, so a rerun after a
+crash pays its delta again and a cached rebuild is never served rows a delta
+assembled. The fraction dimension still counts a fully carried document (a
+rename), which is conservative.
+
+Two assumptions carry the byte-equivalence. First, provenance: int8 rows cannot
+prove that their header scale was derived from the original floats, so reuse
+trusts that every committed sidecar was written by the rebuild quantizer, by
+the change path (byte-identical to it) or by the LSPE cutover (which copies
+vectors and scale). A test pins that writer set. At lovverk `c310127e` (the
+last commit before #933 opened), the sidecar history is 1,821 `lovspor-sync[bot]`
+commits plus 22 owner-run migrations (embedding backfills, a regeneration, the
+LSPE v2 cutover, renames and removals), all made by engine paths. The quantizer
+formula has not changed since it was introduced. All 3,938 non-empty sidecars
+have a finite positive scale, a ±127 row and `127 * scale <= 1`, which is
+consistent with that provenance but does not prove it. Second, a vector depends on its text alone, not on the
+request it was batched in.
+
+A run that fails mid-embed commits nothing: each sidecar is staged and renamed,
+so none is ever half-written, and HEAD is unchanged. Files it already wrote stay
+in the corpus worktree, and the next run refuses with `CorpusStateError` until
+the operator inspects `git -C <corpus> status` and, if it is that residue, runs
+`git -C <corpus> reset --hard && git -C <corpus> clean -fd`. The retry then
+writes the same bytes as an uninterrupted run. The scheduled workflow clones the
+corpus fresh, so it never meets residue.
+
 `lovspor annotate-input-identity` is the one-time metadata migration for an
 existing fully-embedded corpus: manifest-only, keyless, idempotent, and
 drift-guarded (corpus HEAD re-verified and every digest recomputed immediately
@@ -93,6 +155,88 @@ OPENAI_API_KEY=sk-... uv run lovspor sync  # Sprint 9 backfill re-embeds exactly
 
 It is idempotent — a no-op with no commit once every embedding matches its sections. When last run (2026-07-07) the affected set was ~2,333 acts (~$0.57 one-time at `text-embedding-3-large` pricing); that backfill has since completed. The churn is `.bin` rewrites only, markdown is untouched.
 
+### Maintenance: the durable embedding cache (#802, off by default)
+
+Design: `docs/proposals/embedding-cache-802.md`. The cache keeps vectors a
+keyed sync has paid for, keyed by ESI and the ADR-0006 input hash, so a rerun
+after a killed sync pays only for what it had not finished. It is **off**
+unless `LOVSPOR_EMBEDDING_CACHE_DIR` is set, and `sync.yml` does not set it.
+
+**Enable (a local or self-hosted sync only).** Choose an absolute directory
+outside the `lovverk` checkout and outside the engine checkout; the sync
+refuses one inside either. It is created `0700` if missing.
+
+```bash
+export LOVSPOR_EMBEDDING_CACHE_DIR=/var/lib/lovspor/embedding-cache
+export LOVSPOR_EMBEDDING_CACHE_MAX_AGE_DAYS=30   # optional, default 30
+uv run lovspor sync
+```
+
+During a keyed sync the cache prints one line every 50 documents to stderr:
+
+```text
+embedding-cache: documents=50 documents_cached=48 units_cached=0 units_paid=2 estimated_tokens_paid=3114
+```
+
+Counts only: no text, key or path. `estimated_tokens_paid` is the tiktoken
+count of what was sent, not a bill; a retried request may be billed again.
+
+**After a killed sync.** Rerun the same command with the same cache
+directory. Documents and long-document requests that were checkpointed cost
+nothing; the request in flight when the run died is paid again (no response
+means nothing was stored). The ADR-0006 guards still count the whole
+workload, so a resumed mass re-embed still needs `--allow-mass-reembed`.
+
+**A sync stopped with `EmbeddingCacheError`.** An entry failed validation (or
+the store cannot be written). The run did not pay over it. Look before
+deleting anything:
+
+```bash
+uv run lovspor ops embedding-cache verify      # exit 1 lists each refused or expired entry
+uv run lovspor ops embedding-cache invalidate --esi <esi> --input-hash <hash>
+uv run lovspor ops embedding-cache invalidate --esi <esi>   # a whole space
+```
+
+An `EmbeddingCacheExpiredError` names an entry past the retention:
+
+```bash
+uv run lovspor ops embedding-cache prune
+```
+
+`prune` removes expired entries, unit checkpoints whose document entry
+exists, and temporary files older than one hour. It never removes an entry it
+refuses: that is evidence, and `invalidate` is the deliberate removal.
+`status` prints entry counts and bytes per space.
+
+**Roll back.** Unset `LOVSPOR_EMBEDDING_CACHE_DIR`. The corpus never depends
+on the cache, so nothing else changes; deleting the directory loses only
+money already spent, never corpus state.
+
+**Remote store (Cloudflare R2), built but off.** GitHub-hosted runners discard
+their disk with the job, so the local store alone does not protect the
+scheduled sync.
+
+* **Decided:** the owner accepted R2 Standard as the remote backend on
+  2026-11-08, for architecture and offline development only (ADR-0022, G0 and
+  D1–D3).
+* **Built:** the adapter (`embeddings/r2_client.py`, `embeddings/cache_remote.py`)
+  writes each paid unit to the bucket before the next request, remote first.
+* **Off:** the sync uses it only when `LOVSPOR_EMBEDDING_CACHE_REMOTE=r2`, the
+  local directory and the four `LOVSPOR_EMBEDDING_CACHE_R2_*` variables are
+  all set. No workflow sets them.
+* **Not approved:** bucket, token and secrets (G1), staging tests (G3) and
+  activation (G4/G5).
+* **Runbook:** every owner step, rotation and rollback are in
+  [`docs/embedding-cache-r2.md`](embedding-cache-r2.md).
+
+With the remote store on, two more refusals can stop a sync. Neither one pays
+over anything:
+
+* `EmbeddingCacheConflictError`: the local copy and the bucket hold different
+  values for one key. Both copies are kept.
+* `EmbeddingCacheStorageError`: the bucket stayed unreachable after three
+  attempts, or refused a request.
+
 ### Renderer versioning and self-healing re-renders
 
 Change detection is driven entirely by the upstream XML hash. A **renderer** fix changes no XML, so every document stays `unchanged` and the corpus keeps serving whatever the renderer produced when it last wrote each file.
@@ -115,7 +259,7 @@ It is **self-limiting**. A document whose re-render is byte-identical is skipped
 
 Two things to know before running it:
 
-- **Cost.** Embeddings are computed inside `_write_one`, so every document that *does* change is re-embedded. Budget accordingly, or run without `OPENAI_API_KEY` and let the Sprint 9 backfill re-embed on the next keyed sync.
+- **Cost.** Embeddings are computed inside `_write_one`, so every document that *does* change is re-embedded; inputs whose text the committed sidecar already embeds are carried, not paid (#919). Budget accordingly, or run without `OPENAI_API_KEY` and let the Sprint 9 backfill re-embed on the next keyed sync.
 - **Commit volume.** The re-rendered documents land in one bulk `migration: re-render …` commit followed by the manifest/index/history commit; use `LOVSPOR_GIT_COMMIT_MODE=single` to keep any accompanying real changes to one commit too.
 
 It is a CLI flag and a `run_sync` parameter, never a `Settings`/env field — a stray environment variable must not be able to rewrite the whole corpus from the scheduled workflow.
@@ -247,10 +391,10 @@ commands and the droplet procedure are in
 ```bash
 uv run lovspor release live                      # the reconciled live id, or 'none'
 uv run lovspor release build --corpus <clone> --live <id|none>   # probe + seven steps; prints the id
-uv run lovspor release commit <id>               # stage, validate, commit the fragment, reload, mark
+uv run lovspor release commit <id>               # URL continuity vs the live release (#820), then stage, validate, commit, reload, mark
 uv run lovspor release reconcile [--complete|--abandon]          # name and resolve a crash state
-uv run lovspor release rollback                  # the marker's previous, same transaction
-uv run lovspor release prune                     # only when reconciled; never R, D, M or previous
+uv run lovspor release rollback                  # the marker's previous, same transaction; not judged by URL continuity
+uv run lovspor release prune                     # only when reconciled; never R, D, M, previous or LAST_OBSERVED (#1262)
 uv run lovspor release rehearse <id> --unit <unit> …  # walk that migration on a SECOND instance first
 uv run lovspor release rehearse-urls <id>        # …and dry-run what the two configurations ANSWER
 uv run lovspor release migrate <id>              # the FIRST envelope: install the Caddyfile and cut over
@@ -260,6 +404,7 @@ uv run lovspor release migrate --rollback --offline  # the same, dialling nothin
 uv run lovspor release migrate --retire          # list the pre-envelope paths; removes nothing
 uv run lovspor release migrate --retire --yes    # remove them; no way back after
 uv run lovspor publish-check <envelope>          # the final check: both trees, cross-tree, ids
+uv run lovspor publish-check <envelope> --previous <live envelope>  # + no URL the live release served would 404 (docs/url-contract.md)
 ```
 
 Exit codes: `0` done (a `commit` of the live release included), `1` refused
@@ -2459,6 +2604,64 @@ schedule is a constant in `src/lovspor/observatory/triggers.py` that mirrors
 `StartCalendarInterval` in the plist; a unit test fails when the two drift, so
 moving the job's hour means changing both.
 
+## Identity migration: plan, then apply (#871, #910)
+
+The migration itself is an owner decision (#871); these are the two supported
+steps. Neither commits or pushes.
+
+```bash
+# 1. Plan, read-only, twice: the two directories must be identical.
+uv run lovspor ops identity-plan --repo <checkout> --base <B> --u1-threshold <T> --out <run1>
+uv run lovspor ops identity-plan --repo <checkout> --base <B> --u1-threshold <T> --out <run2>
+diff -r <run1> <run2> && echo IDENTICAL
+
+# 2. Pin the reviewed plan: the sha256 of its SHA256SUMS, recorded in the review.
+PIN=$(shasum -a 256 <run1>/SHA256SUMS | cut -d' ' -f1)
+
+# 3. Dry run: every check below, then the summary; writes nothing.
+uv run lovspor ops identity-apply --repo <build checkout> --plan <run1> --expect-sha256 "$PIN" --dry-run; echo "exit $?"
+
+# 4. Apply the reviewed plan to a clean checkout at <B>; prints a JSON summary.
+uv run lovspor ops identity-apply --repo <build checkout> --plan <run1> --expect-sha256 "$PIN"; echo "exit $?"
+```
+
+`planned/` holds every file the apply writes: `manifest.json`, `slugs.json`,
+`identity.json`, the repaired histories and each U1-renamed document's Markdown,
+with its front-matter `slug` already rewritten. `report.json` adds what cannot be
+a text file: `planned_sidecars_sha256` (each moved embedding sidecar's digest),
+`moved_from_paths` (the sources the moves delete) and `move_problems` (a rename
+whose Markdown lacks exactly one `id` and one old `slug` line; the apply refuses it).
+
+`identity-apply` refuses with exit 2, before writing anything (with
+`--dry-run` it stops there and writes nothing in any case):
+- no `--expect-sha256`, or a `SHA256SUMS` whose sha256 is not that pin (another
+  plan, even one this engine would compute at another threshold);
+- a plan directory inside the checkout, or one that does not match its
+  `SHA256SUMS` (a changed, missing or unlisted file), or a `SHA256SUMS` entry that
+  is absolute or has a `..` part;
+- a checkout that is not its work tree's root, whose `HEAD` is not the plan's
+  `base_commit`, or that is not clean, so a second apply is refused before and
+  after the commit;
+- a plan directory that is not byte for byte the plan this engine computes at
+  that base and threshold ref (a forged plan with re-computed checksums);
+- a blocked plan, one with nothing to do, or one with `move_problems`;
+- a path the apply would write, move or remove that is unsafe (absolute, `..`,
+  a `.git` part anywhere and in any case) or passes through a symlink at any
+  part, even one whose target is inside the checkout.
+
+`SHA256SUMS` is read once: the bytes hashed for the pin are the bytes parsed.
+Swapping files in the plan directory or planting a symlink in the checkout
+while the command runs is a local same-user race outside this check; run it on
+a checkout and plan directory no other process writes to.
+
+It then writes through `apply_plan` (the same code the tests run) and verifies
+the tree: every written file against its planned digest, sidecars included;
+every moved-away source gone; and `git status` naming exactly `changed_paths`.
+Exit 0 is applied and verified, then the owner runs `lovspor audit`, stages and
+commits. Exit 3 means written but not as planned (a write error included): the
+problems are printed, and the checkout is left as it is for inspection. It was
+clean at the base, so `git checkout -- . && git clean -fd` restores it.
+
 ## Scheduled runs (production)
 
 `.github/workflows/sync.yml` runs daily at **04:00 UTC (~05:00–06:00 CET)** — about 2.5 hours after Lovdata's nightly tarball drop at ~01:30 UTC. Manual reruns are available via the **Actions → Sync legal corpus → Run workflow** button on GitHub.
@@ -2479,6 +2682,8 @@ The workflow:
    removed, syncs keep working but embeddings stop updating until
    the next keyed run triggers the backfill migration.)
 6. Pushes corpus changes only if HEAD is ahead of `origin/main`.
+
+A separate `seal` job then signs the published head as an SSH-signed tag, and a run can be required to start from a sealed head: see [`publication-seal.md`](publication-seal.md).
 
 Concurrency is set to a single `sync` group: a second invocation queues until the active one finishes, never races.
 
@@ -2699,6 +2904,30 @@ ssh root@100.77.85.60 'journalctl -u lovspor-mcp --since today -o cat | grep lov
 are UTC. `lovspor ops usage` also takes a saved file (`lovspor ops usage
 journal.txt`) and `--since today|all|YYYY-MM-DD` to filter by UTC day. Metrics
 are recorded only by the hosted server; `lovspor mcp` (stdio) records none.
+
+## Forarbeider: fetch the listed pages (issue #738)
+
+`lovspor ops forarbeider-fetch` fetches the regjeringen.no Prop. L / Prop. LS pages the owner lists, and nothing else. It replaces saving each page by hand (PR3B contract, Amendment 1, points 6 and 8). It publishes nothing, and the pages it stores are read by the offline commands below.
+
+```bash
+install -d -m 700 ~/forarbeider-staging
+cat > ~/forarbeider-staging/urls.txt <<'URLS'
+# Prop. 112 L (2025-2026)
+https://www.regjeringen.no/no/dokumenter/prop.-112-l-20252026/id3172654/?ch=1
+https://www.regjeringen.no/no/dokumenter/prop.-112-l-20252026/id3172654/?ch=10
+URLS
+uv run lovspor ops forarbeider-fetch --urls ~/forarbeider-staging/urls.txt --out ~/forarbeider-staging/pages \
+  --terms-url "$TERMS_URL"   # the owner-named regjeringen.no terms page; omit to read no terms
+```
+
+- **Only the list, only the grammar.** Each line is a Prop. L / LS landing page or one `?ch=N` chapter page on `https://www.regjeringen.no/no/dokumenter/`. A tracking parameter, another document type, another host or plain HTTP refuses the whole list before any request, with `url_not_allowed`. Blank lines and `#` comments are skipped, and repeats are dropped. `--max` (default 50, at most 200) caps a list. Nothing is discovered: no links are followed and no sitemap is read.
+- **robots.txt.** It is read live once per run from `https://www.regjeringen.no/robots.txt`, with no automatic redirect. A 301/302/303/307/308 is followed by hand for at most five hops, each to `https` on `www.regjeringen.no` and spaced like any request; a missing `Location`, another host, scheme, port or user, or a sixth hop refuses the run (`robots_unreadable: redirect_off_host` / `too_many_redirects`). A redirect body is never read as robots. A 403 or 429 refuses the run before any page request (`robots_refused: <status>`). Any other 4xx (the usual 404) means no rules are published: the run goes on, nothing is stored, and the record says `absent`. A 5xx, a timeout, a body over 512 KiB, a body that is not UTF-8 or any other status refuses the run (`robots_unreadable: <detail>`).
+- **Website terms.** With `--terms-url`, one owner-named page on `https://www.regjeringen.no` (no query, fragment or dot segments; anything else refuses before any request with `terms_url_not_allowed`) is read once, after robots.txt, under its rules and spacing, following no redirect. A 200 stores it; a 403 or 429 stops the run, and every listed URL is recorded as `not_attempted`; any other 4xx records the terms as `absent`; a 3xx, 5xx, transport failure, oversized body or a robots.txt disallow records them as `unreadable`.
+- **Politeness.** A disallowed URL is recorded as `robots_disallowed` and never requested. Requests are at least 5 s apart, longer if robots.txt sets a longer `Crawl-delay`. A 403 or 429 stops the run, and the remaining URLs are recorded as `not_attempted`. Every request carries `User-Agent: lovspor-forarbeider/1 (+https://lovspor.no; kontakt@lovspor.no)`.
+- **Exact bytes as served.** Every request sends `Accept-Encoding: identity`. A body with no content coding is stored and hashed byte for byte as it came off the wire (HTTP/1.1 chunked framing is not content; no charset decoding or normalisation), so the same served content always has the same digest and the size cap bounds real bytes. A body that still arrives with a `Content-Encoding` other than `identity` is never decoded or stored: a page records `content_encoded`, robots.txt refuses the run (`robots_unreadable: content_encoded`), and the terms read as `unreadable`. A compressed body's digest would depend on the server's compressor, and inflating it is how a small response becomes an unbounded one.
+- **What is stored.** Each page is stored as served, as `<sha256>.html`, owner-only (0600). The output directory must be absolute, owner-only (created 0700 if missing) and outside every Git checkout. Redirects are recorded with their `Location` and never followed. A body over 16 MiB is never stored, not even in part. A published robots.txt is stored as served as `robots-<sha256>.txt`, and terms as `terms-<sha256>.html`, both 0600 and written once: a second run that finds a stored copy whose bytes no longer match its name refuses (`evidence_mismatch`). Beside them, `fetch-run-<start>.json` (0600, schema 3) records the spacing, per URL the outcome, status, `retrieved_at` (the machine clock, with offset), digest and size, and for robots.txt and the terms page the requested URL, every redirect hop (URL, status, `Location`), the final status, the state (`published`, `absent`, `refused`, `unreadable`), the retrieval time, and for a stored body its SHA-256 and size. That is the current source proof a standing policy is compared against (Amendment 1 point 8). **Normalized digest (schema 3, FC1a).** Every stored HTML page (each fetched page, and a published terms page) also records `normalized_sha256` and `normalization_rule` (`regjeringen-csp-nonce/1`): the SHA-256 of the served bytes after replacing each strict `nonce="…"` attribute value, and the `content` of the one `<meta name="csp-nonce">`, with `NONCE` (architecture §3.3; grammar in `regjeringen_fetch/normalize.py`). A nonce outside that grammar, two `nonce` attributes on one tag, or two csp-nonce metas are left as served, so a change there changes the normalized digest. robots.txt never has one. It is a comparison value only and is not used yet: files are still named, verified and compared by the raw SHA-256, extraction reads the raw bytes, and a standing policy still compares raw digests (switching the terms comparison is FC1b, after owner decision D4). A schema 2 record (written before FC1a) carries neither field and is still read; nothing is filled in for it. `check_source_proof` refuses a record no fetch run writes (`source_proof_inconsistent: <fault>`): a page under the wrong kind, robots.txt requested from any URL but `https://www.regjeringen.no/robots.txt`, a redirect chain that does not start there or does not chain hop to hop on `https://www.regjeringen.no`, more than five redirects, a final hop whose status differs from the record's, a terms page outside the `--terms-url` grammar or with more than one request, a state its status contradicts, times that run backwards, another User-Agent, or (checked last, so every fault before it keeps its precedence) a normalized digest where none belongs: in schema 3 every stored HTML page has one and nothing else does, in schema 2 nothing does (`normalized_digest`). That is the record's integrity, not authentication: nothing proves regjeringen.no served these bytes, and anyone who can write the owner-only staging directory can write a consistent record. That directory is the trust boundary. An absent page is never evidence. Robots access does not grant reuse rights.
+- **Output.** One line each for robots.txt and the terms page (`<kind> <state> <url> status <status> at <when>`, plus `file <path>` for a stored body: pass that path as policy evidence), one line per URL, then a summary. For a stored page the line gives what `forarbeider-metadata` and `forarbeider-chapter` need: `fetched <url> retrieved_at <when> file <path>`. Exit 0 means every URL was stored. Exit 2 means some were not (each named with its outcome). Exit 1 is a refusal with nothing fetched (`refused: <reason>: <detail>`).
+- **Not here.** This command does not review, clear or publish anything. A fetched page is still raw source in private staging, under the retention rules below.
 
 ## Forarbeider: offline staging metadata (issue #738)
 
@@ -2935,7 +3164,7 @@ release sandbox-withdraw --sandbox ~/forarbeider-sandbox \
 Make the sandbox before the plan you mean to apply: a plan records the dataset state it was made against, and `simulate` refuses it against any other (`plan_stale: plan`).
 
 - **`plan`** takes an `eligible_preview` report and the checkpoints it was evaluated against, and evaluates the preflight again from the private files as they are now, at the report's own `--at`. Anything different, even one chapter fewer, is a DENY (exit 2, `promotion_denied`): a held, rejected or reopened review, a revocation, a changed page, text, dossier or evidence file, a missing or other checkpoint. It then reads the corpus checkout's `forarbeider/` tree, which must be exactly what its manifest lists, and renders the manifest, index and document. Those bytes go to `<workspace>/previews/<sha256>.preview`, the plan to `<workspace>/plans/<sha256>.json`, both owner-only and outside Git. The checkout is never written, a real one included. A plan says `publication_authorized=false writes_corpus=false`.
-- **`sandbox-create`** makes a new, owner-only directory outside every repository: the skeleton `git init` writes (unborn `main`, no remote, no commit), a marker inside `.git`, and placeholder `README.md`, `manifest.json`, `lover/`, `forskrifter/` and `lokale-forskrifter/` that every write checks unchanged. No Git command runs: this package never starts a subprocess.
+- **`sandbox-create`** makes a new, owner-only directory outside every repository: the skeleton `git init` writes (unborn `main`, no remote, no commit), a marker inside `.git`, and placeholder `README.md`, `manifest.json`, `lover/`, `forskrifter/` and `lokale-forskrifter/` that every write checks unchanged. No Git command runs for the simulator; the package starts no process itself, and the only Git it causes is the read-only release-checkout guard of `batch preflight`, through `lovspor.git_read`.
 - **`simulate`** refuses anything but a sandbox it made (a clone, a remote, an edited baseline, a symlink, a directory others can write), and a plan whose pages are not the bundled synthetic ones. It re-runs the preflight, ends the authorization by the machine clock against `valid_until`, and rebuilds the plan from the sandbox as it is now. Then it writes one change under an exclusive lock: the new bytes, and the previous bytes of every file replaced or removed, are staged inside `.git`, each staging file created and read through a no-follow descriptor (a symlink, FIFO or hard link there is refused, never followed), and a journal lists every operation and names its action and the plan behind it. Documents, index and manifest are each replaced whole, and the tree is read back and verified before the journal is removed. Every run re-checks the plan first, a retry included: an interrupted change of this plan is finished only while the plan still holds, and rolled back, every file put back as it was, once it is revoked, expired or otherwise denied. An applied plan retried after that is denied, not `UNCHANGED`; taking it down is a withdrawal. A journal of another plan or a withdrawal is refused and left alone. A journal can only name dataset files.
 - **`sandbox-withdraw`** keeps the member, marked `withdrawn` with its `withdrawn_at`, removes its file and drops it from the index. It needs no grant: an interrupted release is rolled back first, whatever its plan's state, and an interrupted withdrawal finished; a journal naming no plan or intent in the workspace is refused. Before the sandbox changes it stores a withdrawal intent (owner, time, document, manifest digests before and after) in the workspace's `withdrawal_intents/`; the receipt in `withdrawals/` follows the change, under the intent's digest. If the receipt cannot be written the withdrawal still stands, and the next run of the same command writes that receipt from the original decision, once. A withdrawal that has its receipt is refused as `document_not_released`. It says, and the withdrawal record keeps (`history_erased: false`), that **Git history and every clone keep the earlier bytes; a revert does not erase them**. For a real corpus that is why the only safe choice for a doubtful chapter is to withhold it before release: taking down published bytes is the owner's decision and an escalation outside any command here.
 
@@ -2960,8 +3189,8 @@ lovspor ops forarbeider-read --sandbox ~/forarbeider-sandbox provenance \
 ```
 
 - **What it serves.** Only members the manifest lists as `released`; a `withdrawn` one never, even though it was released before (`document_not_released`). A document is named exactly by its government id, session and type: no law id, title or path lookup, and anything else is `document_unknown`. A chapter that is held, unlisted or not released is `chapter_not_released`.
-- **What it proves first.** `require_sandbox` (the marker, no remote, the baseline, owner-only), no change in progress (a lock or journal is `corpus_locked`), and the whole `forarbeider/` tree exactly as its manifest lists it: a stray file, a dangling member, an edited index, other bytes than the manifest's digest, a symlink, hard link, FIFO, oversized file, wrong schema or duplicate member are refused. Then each member is rendered again from the bundled synthetic pages: its manifest entry and its file must be byte-identical to that rendering, or it is `input_not_synthetic`. That refuses a forged entry, an injected link or front matter line, malformed UTF-8, and any real document. The bytes printed are the ones whose digest was checked, read once.
-- **What it prints.** One JSON record per call, `schema_version: 1`, `record_type` `forarbeider_reader_list`, `_document`, `_chapter` or `_provenance`, each `synthetic: true` with the notice that a forarbeid is preparatory material, NOT enacted law. `show` gives identity, the labels (`forarbeid`, `normative: false`, `regjeringen.no`, `åndsverkloven § 14`, `source_license: null`, `asserts_complete_proposition: false`), coverage and `partial_curated_excerpt`, every released chapter's receipt and the separate time axes (source published, reviewed, owner decided, released; all `operator_supplied_unauthenticated`, the corpus time being Git's). `chapter` prints that one chapter's synthetic Markdown under its source URL. `provenance` gives the source receipts and the manifest and document digests it verified. No reviewer handle, dossier, evidence, authorization or raw page is ever printed. A refusal is `refused: <reason>: <detail>` on stderr, exit 1, a path shown as `input`.
+- **What it proves first.** `require_sandbox` (the marker, no remote, the baseline, owner-only), no change in progress (a lock or journal is `corpus_locked`), and the whole `forarbeider/` tree exactly as its manifest lists it: a stray file, a dangling member, an edited index, other bytes than the manifest's digest, a symlink, hard link, FIFO, oversized file, wrong schema or duplicate member are refused. The manifest may be schema 1 or 2; schema 1 is read as schema 2 with each chapter `owner_review`, `provenance: manifest_v1` (see the batch plan section), and any other version is `manifest_incompatible`. Then each member is rendered again from the bundled synthetic pages: its manifest entry must restate that rendering (only release status, times and clearances are the entry's own word, re-validated) and its file must be byte-identical to it, or it is `input_not_synthetic`. That refuses a forged entry, an injected link or front matter line, malformed UTF-8, and any real document. The bytes printed are the ones whose digest was checked, read once.
+- **What it prints.** One JSON record per call: `forarbeider_reader_list` (`schema_version: 1`), `_document`, `_chapter` or `_provenance` (`schema_version: 2`: each receipt carries its `clearance`, and the times carry `policy_decided_at`), each `synthetic: true` with the notice that a forarbeid is preparatory material, NOT enacted law. `show` gives identity, the labels (`forarbeid`, `normative: false`, `regjeringen.no`, `åndsverkloven § 14`, `source_license: null`, `asserts_complete_proposition: false`), coverage and `partial_curated_excerpt`, every released chapter's receipt and the separate time axes (source published, reviewed, owner decided, released; all `operator_supplied_unauthenticated`, the corpus time being Git's). `chapter` prints that one chapter's synthetic Markdown under its source URL. `provenance` gives the source receipts and the manifest and document digests it verified. No reviewer handle, dossier, evidence, authorization or raw page is ever printed. A refusal is `refused: <reason>: <detail>` on stderr, exit 1, a path shown as `input`.
 - **Writes nothing.** No file, cache, index, HTTP, subprocess or background job; the reader's modules hold no write call at all (tested).
 
 **Limits.** Reading a synthetic sandbox is **not** approval to publish or host real forarbeider text, and the reader refuses anything but the bundled synthetic propositions. Checksums prove which bytes these are, not whether they may be published: åndsverkloven § 14 and § 24, personopplysningsloven and the source's terms are decided by the owner, outside any command. A real pilot needs its own owner, legal, privacy and source-terms gates and a separately reviewed change.
@@ -3041,6 +3270,517 @@ Each item is a private, dated note, written and judged by a person. Code checks 
 ### What a future real-data PR needs
 
 A separate PR, separately approved, would have to: allow a reviewed real document set through `simulate` into a staging checkout (today synthetic only); decide where a real dataset lives and who may push it; extend the reader beyond the bundled synthetic propositions with the same labels; add a takedown runbook that accepts Git history permanence; and carry the owner's dated sign-off for exactly those documents. Until then no real chapter body belongs in any Git repository or branch, including tests, fixtures, PR text and CI logs.
+
+## Forarbeider: standing release policy (issue #738, contract Amendment 1)
+
+[Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) replaces the per-chapter ceremony for chapters no detector flags with one owner record, signed once. This slice (A2a) only records, revokes and shows that policy. **Nothing here releases a chapter**: the batch plan that uses it (below) only plans, its apply is a later slice, and a flagged chapter keeps the per-chapter review, dossier and authorization path whatever the policy says.
+
+```bash
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy sign \
+  --evidence source_rights=/abs/source-rights.md \
+  --evidence publication_purpose=/abs/purpose.md \
+  --evidence retention_deindexing=/abs/retention.md \
+  --evidence git_permanence_accepted=/abs/git-permanence.md \
+  --evidence privacy_basis_clean=/abs/privacy-clean.md \
+  --evidence robots_txt=<fetch out>/robots-<sha256>.txt \
+  --evidence terms_page=<fetch out>/terms-<sha256>.html \
+  --evidence unflagged_unread_acceptance=/abs/unflagged-unread.md \
+  --terms-url "$TERMS_URL" \
+  --decided <handle>@2026-11-10T12:00:00+01:00 \
+  --valid 2026-11-10T12:00:00+01:00/2027-02-07T00:00:00+01:00
+```
+
+- Every kind is required, once, and no file (by digest) may be bound for two kinds. Each file must be absolute, owner-only, outside every Git checkout and non-empty; its digest and size are read from the file. `publication_purpose` carries the takedown contact (`kontakt@lovspor.no`) and who answers it.
+- `robots_txt` and `terms_page` are the exact files `forarbeider-fetch` stored (its report prints their paths), never a browser copy: only those bytes can match a later run's digests. `--terms-url` is the page that run read the terms from (same grammar as `forarbeider-fetch --terms-url`); the policy records it, sign prints it before the phrase, and it is inside the digest the phrase carries. Sign does not check that the terms file came from that URL: it makes no request, and that pairing is the owner's assertion. What it buys is the comparison below: a current proof must come from the same URL, so an unchanged copy of the old terms served elsewhere cannot stand in for the page the owner read.
+- `privacy_basis_clean` is the owner-approved personal-data assessment: the processing basis under personopplysningsloven and the residual risk accepted for chapters no detector flags. Detector silence is not proof that a chapter holds no personal data.
+- Every acceptance is the owner's own file, never a value set in code: `git_permanence_accepted` for Git-history permanence and `unflagged_unread_acceptance` for publishing a chapter no detector flags without a person reading it.
+- The scope is fixed: `regjeringen.no`, `prop-l` and `prop-ls`. The record states only `clears: unflagged_chapters`, `legal_sufficiency_decided_by_code: false` and `identity_authenticated: false` of itself.
+- Before the prompt, sign prints the source, the document types, the validity window, every bound kind with the first 12 hex of its SHA-256, and the first 12 hex of the SHA-256 of the exact record it will store (`policy <sha12> ...`). At a terminal only, the owner types `sign standing policy <sha12> regjeringen.no prop-l,prop-ls until <valid_until in UTC>`. Any changed byte in any bound file, or a different `--decided`, changes `<sha12>`; an old or wrong phrase writes nothing. The record is stored as `<ws>/policies/<sha256>.json`, whose digest starts with the `<sha12>` shown, and sign prints that digest.
+- **At most one effective policy.** Sign refuses with `policy_overlap: <sha256>` while an unrevoked policy for the same source, sharing a document type and with an overlapping window, is stored: revoke it first. A window that only touches (one ends when the next starts) does not overlap. Sign never overwrites a record: re-signing a revoked policy unchanged is refused with `release_already_revoked`, and a new policy decided before an overlapping policy's revocation is refused with `release_out_of_order`.
+
+```bash
+... policy show <policy sha256> --at 2026-12-01T12:00:00+01:00 --source-proof <fetch out>/fetch-run-<start>.json
+... policy revoke --policy <policy sha256> --decided <handle>@<ISO-8601>
+```
+
+`show` re-reads every evidence file and every stored policy, and prints `state usable` or `state faults <codes>`: `evaluated_before_policy`, `policy_not_yet_valid`, `policy_expired`, `policy_revoked`, `policy_evidence_changed`, `policy_evidence_unavailable`, `policy_ambiguous` (two unrevoked overlapping policies for the source are stored, which only a hand-placed file can cause; every evaluation for that source denies), `policy_overlaps_revoked` (an overlapping policy was revoked after this one was decided). Any fault and the policy clears nothing. Revocation is final and revokes exactly one record; a revocation cannot be dated before the policy's decision. A revoked or expired policy is never reinstated, and revoking one never brings another into effect: sign a new one, decided at or after the revocation. `state` judges the record alone: its local evidence, window and the register.
+
+Then `show` judges the **current source proof** (Amendment 1 point 8). `--source-proof` names a `forarbeider-fetch` run record; show reads it (absolute, owner-only, outside every Git checkout), re-hashes the robots.txt and terms bytes stored beside it and refuses (`release_record_corrupt: source_proof <reason>`, or `release_invalid: source_proof` for a malformed record) if they changed. It also refuses a record no fetch run writes (`release_record_corrupt: source_proof source_proof_inconsistent: <fault>`, see `forarbeider-fetch`). These checks are integrity, not authentication: a consistent record whose bytes re-hash proves the record is intact and could have come from a fetch run, never that regjeringen.no served it. Anyone who can write the owner-only staging directory can write such a record, so that directory is the trust boundary. It makes no network request. It prints `source proof missing` or `source proof run <start> <kind> <state> <sha256> ...`, then `source matches` or `source faults <codes>`: `source_proof_missing`, `source_proof_stale` (the oldest page is more than 24 hours older than `--at`, or a page was read after `--at`), `robots_not_published` / `terms_not_published` (absent, refused, unreadable, or no terms page read), `robots_changed` / `terms_changed` (the digest differs from the signed evidence), `terms_url_changed` (the proof read the terms from another URL than the policy names, whatever their bytes). The last line is `automatic clearance allowed` only when the record has no fault and the source matches; otherwise `automatic clearance denied`. Intact local files never stand in for the current proof: a changed terms page denies until the owner fetches it and signs again.
+
+**FC1b: nonce-normalized comparison (D4, architecture §3.3).** regjeringen.no puts a fresh CSP nonce in every page. `show`, and the batch plan below, therefore accept the terms page, or a chapter page, whose raw digest differs from the signed or staged one, but only when the two pages differ in nothing except those nonce values. Both pages must then carry the same `normalized_sha256` under the current rule (`regjeringen-csp-nonce/1`, recorded by `forarbeider-fetch`):
+- the normalized digest of a signed copy is taken only while its bytes still hash to the policy's raw digest;
+- the normalized digest of a chapter page is taken only from saved bytes that hash to its staged `source_sha256`.
+- the run's normalized digests are recomputed from its verified stored files, never taken from the record. A record whose normalized digest is not its stored bytes' refuses (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`), and a fetched page whose stored file is missing or changed cannot match by its normalized digest.
+
+Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.txt is always compared raw. A run record from before schema 3 is compared raw.
+
+### Documented absence of terms (FC2, D4, architecture §3.2)
+
+regjeringen.no publishes no text-reuse terms. A policy can rest on that documented absence, `terms_basis: none_identified`, only with an owner-confirmed terms search. **The absence of terms is never a licence or a legal clearance:** the record says so (`grants_licence: false`, `rights_basis: åndsverkloven § 14`), and the D10 legal assessment is still required before public release.
+
+1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/id450429/`. Its stored `terms-<sha256>.html` is the locus copy. This is the owner-approved locus (#1258). The bare `https://www.regjeringen.no/no/om-nettstedet/` answered 301 to it on 2026-12-10, and the fetcher follows no redirect for terms, so the bare URL records `unreadable` and yields no copy. If the approved locus itself starts to redirect or fail, the run records it as `unreadable` the same way: the owner names a new locus and searches again. Nothing follows the redirect automatically.
+2. Write a private JSON request, owner-only and outside every Git checkout:
+   ```json
+   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/id450429/",
+    "locus_copy": "<fetch out>/terms-<sha256>.html",
+    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/id450429/", "read_at": "2026-12-08T10:00:00+01:00"},
+              {"url": "https://www.regjeringen.no/no/om-nettstedet/bruk-av-bilder-og-videomateriale/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
+    "method": "read the locus and every page it links to on reuse; site search for vilkår",
+    "expires_at": "2027-01-07T10:30:00+01:00"}
+   ```
+   Then record it at a terminal:
+   ```bash
+   ... policy terms-search --request /abs/terms-search.json --decided <handle>@2026-12-08T10:30:00+01:00
+   ```
+   It refuses:
+   - a locus that is not among the pages;
+   - a page outside `www.regjeringen.no`, or read after `--decided`;
+   - an empty method;
+   - an expiry that is not after the search;
+   - an expiry more than **30 days** after the search. Up to **90 days** is allowed only with `"extended_validity_decision": "<the owner's own decision, quoted>"`.
+
+   The command prints the record's digest, locus and expiry, then the owner types `record terms search <sha12>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
+3. Sign the policy with the search's digest:
+   ```bash
+   ... policy sign-none-identified --evidence ... --evidence terms_page=<fetch out>/terms-<sha256>.html \
+     --terms-search <terms search sha256> --decided <handle>@<ISO-8601> --valid <FROM/UNTIL>
+   ```
+   - The policy's `terms_url` is the search's locus, and `terms_page` must be the very locus copy the search hashed (`terms_search_copy_mismatch`).
+   - The search must not outlive the policy (`terms_search_outlives_policy`), nor be decided after it (`terms_search_after_policy`).
+   - The record is a schema 2 policy with `terms_basis: none_identified` and `terms_search_sha256`. `policy sign` (the page basis) is unchanged, and its records are schema 1, byte for byte as before.
+4. `show` prints `terms_basis <basis>` and adds three faults:
+   - `terms_search_expired` from the search's expiry;
+   - `terms_search_invalid` for a search that contradicts the policy;
+   - `terms_locus_changed` in place of `terms_changed` or `terms_url_changed` when a current proof's locus differs beyond its nonces.
+
+   A missing or edited search record refuses (`release_record_missing`, `release_record_corrupt`).
+
+## Forarbeider: the signed D10 legal assessment (#1257 A3, roadmap M11)
+
+The D10 assessment is a signed record, `forarbeider_legal_assessment` (proposal [#1260 §3.4](proposals/forarbeider-official-authorship-evidence.md)). It binds:
+- the SHA-256 of the exact assessment text;
+- its scope: source, families, the `(rights_class, evidence)` pairs it covers, and for a `documents` scope each `(document_id, version_id)` pair with, optionally, the FC5 assessment digest read;
+- one answer per D10 question: `answered`, `not_applicable_to_scope` or `unresolved`.
+
+It names no policy, decision, approval or release digest. Those point at it, so the digest graph stays acyclic.
+
+1. Write a private request, owner-only and outside every Git checkout. It holds every field except the text digest:
+   ```json
+   {"assessment_id": "d10-prop9l-pilot", "decided_on": "2026-12-12",
+    "signed_at": "2026-12-12T12:00:00Z", "valid_from": "2026-12-12T00:00:00Z", "valid_until": "2027-12-12T00:00:00Z",
+    "scope": {"kind": "documents", "document_types": ["prop-l"],
+              "covers": [{"rights_class": "official_text", "evidence": "official_document_authorship"}],
+              "documents": [{"document_id": "regjeringen-3072988", "version_id": "<FC6 version id>",
+                             "assessment_sha256": "<span-assessment/2 sha256>"}]},
+    "answers": [{"question": "attachments", "answer": "answered"}, ...one per question, in order...]}
+   ```
+2. Prepare the unsigned record. The engine never signs:
+   ```bash
+   uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+     legal-assessment-prepare --request /abs/private/d10.json --text /abs/private/D10.md
+   ```
+   It stores `<ws>/legal_assessments/<sha256>.json` and prints the digest and the signing command. It refuses an unreadable or empty text, an extra field, a scope that names nothing, and answers that are not exactly one per question in order.
+3. The owner signs offline with the owner key, in the policy namespace ([owner signing key](forarbeider-owner-signing-key.md#sign-the-d10-assessment)):
+   ```bash
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
+   ```
+4. Verify it against the engine's pinned trust root:
+   ```bash
+   ... policy legal-assessment-verify --record <sha256> --at <UTC instant>
+   ```
+   It takes only a 64-hex digest and reads only `<ws>/legal_assessments/`. It prints:
+   - `verified`, `invalid` or `missing`, with reasons;
+   - the signer's principal and fingerprint;
+   - the open (`unresolved`) questions;
+   - `revocations not checked here` (the schema 2 verifier checks them);
+   - `not an authorization`. The shipped root lists one key, the owner's policy key (#1311); a signature by any other key is `invalid`.
+
+Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
+- `legal_assessment_missing`;
+- `legal_assessment_invalid`;
+- `legal_assessment_unresolved:<question>`;
+- `legal_assessment_policy_mismatch`;
+- `legal_assessment_reference_mismatch`.
+
+`authorization_gate_v2` adds coverage against the FC7 decision:
+- `legal_assessment_source_mismatch`;
+- `legal_assessment_family_not_covered`;
+- `legal_assessment_out_of_scope`;
+- `legal_assessment_evidence_mismatch`;
+- `legal_assessment_class_not_covered:<class>/<evidence>`;
+- `legal_assessment_attachment_not_covered:<kind>`: the scope names no attachment kind, so an allowed attachment is never covered.
+
+D6, D11 and release integration still block: `authorized` and `release_eligible` stay `false`. Schema 1 keeps its constant blocker unchanged.
+
+## Forarbeider: private batch plan (issue #738, contract Amendment 1, A2b)
+
+[Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) points 2–4 and 7. `batch plan` decides, for at most 25 propositions, which chapters a later batch release could carry and by which path. **It publishes, authorizes, confirms and applies nothing**: the plan states `publication_authorized: false`, `writes_corpus: false`, `applies: false` and `owner_confirmation: required_not_given` by type, and no command reads a plan to write anything. `batch preflight` (B1a, below) re-checks a plan read-only; `batch release-clone apply` (B1b, below) is the one command that confirms and writes it.
+
+```bash
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch plan \
+  --request /abs/private/batch.json \
+  --policy <policy sha256> \
+  --source-proof <fetch out>/fetch-run-<start>.json \
+  --at 2026-12-01T12:00:00+01:00
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch show <plan sha256>
+```
+
+The request is the owner's private JSON file (absolute, owner-only, outside every Git checkout; its paths are never copied into the plan or printed):
+
+```json
+{
+  "schema_version": 1,
+  "record_type": "forarbeider_batch_request",
+  "target_branch": "forarbeider/batch-2026-12-01",
+  "documents": [
+    {"metadata": "/abs/staged/p1-metadata.json",
+     "observations": ["/abs/staged/p1-ch2.json", "/abs/staged/p1-ch3.json"],
+     "pages": ["/abs/pages/p1-ch2.html", "/abs/pages/p1-ch3.html"]},
+    {"metadata": "/abs/staged/p2-metadata.json",
+     "observations": ["/abs/staged/p2-ch2.json", "/abs/staged/p2-ch3.json"],
+     "pages": ["/abs/pages/p2-ch2.html", "/abs/pages/p2-ch3.html"],
+     "review": {"report": "<eligible preflight report sha256>",
+                "checkpoints": ["<SUBJECT>@<REVISION>:<HEAD>"]}}
+  ]
+}
+```
+
+`review` is needed only for a document with flagged chapters: the report is the stored `eligible_preview` from `chapters preflight` over that document, and the checkpoints are the ones that preflight used (`forarbeider-review verify` prints them).
+
+**Options.** `--request` the file above; `--policy` the standing policy's sha256 (`policy sign` printed it); `--source-proof` one `forarbeider-fetch` run record, the current source proof (point 8) and the proof of which pages were fetched; `--at` the moment evaluated, ISO 8601 with offset (no clock is read, so the same inputs give the same plan).
+
+**What it checks, per chapter.** Each chapter is classified from its own hold reasons and body:
+- `withheld` (no body, or annex, image, table, figure, footnotes, ambiguous boundary, damaged DOM, unsupported structure, hidden content, malformed body, incomplete extraction): always excluded, `withheld`.
+- `flagged` (quotation, third-party work, hearing participants, personal data, sensitive data) and `unknown` (any hold reason the code has not classified): only the per-chapter path. The stored report must be `eligible_preview` and plan the chapter (`preflight_not_eligible`), be about the same document with the same chapter id, page and text digests (`preflight_changed`), and the preflight evaluated again at `--at`, under the report's authorization and the given checkpoints, must still find the chapter eligible: approval, dossier, evidence, checkpoint, an authorization valid and unrevoked at `--at` (its deny codes are listed). No report is `preflight_missing`. An approval alone never clears. The included chapter carries `cleared_by: owner_review` with the review pin, authorization and report digests.
+- `clean` (a body and nothing but `review_required`): only the standing policy. Every preflight reason blocks it except those of the per-chapter path (dossier, authorization, evidence, review status, checkpoint), so a staged page that changed (`source_page_missing`), a result its page no longer reproduces, including another extractor or normalizer output (`observation_not_reproducible`), a changed metadata page, a chapter outside the inventory or a corrupt review chain each exclude it. The policy and the source proof must have no fault (`policy_expired`, `policy_revoked`, `policy_ambiguous`, `policy_evidence_changed`, `source_proof_stale`, `robots_changed`, `terms_changed`, `terms_url_changed`, …, as `policy show` lists them), the policy must name the document type (`policy_scope_mismatch`), the chapter's exact page URL and SHA-256 must be a `fetched` record of the source-proof run (`page_not_fetched`), and a person's latest held or rejected PR3A decision vetoes it (`review_veto`): a human no is never overridden. The included chapter carries `cleared_by: standing_policy` with the policy digest and the source-proof run's digest.
+- **No fallback.** A clean chapter excluded by the policy is never cleared by a report covering it, and a flagged chapter is never cleared by the policy.
+
+**Refusals** (exit 1, nothing written; `refused: <reason>: <detail>` on stderr, a path shown as `input`): `batch_empty`, `batch_too_large` (more than 25 documents, refused before any staged file is read), `target_branch_invalid` (not `forarbeider/[a-z0-9][a-z0-9-]{0,62}`; `main`, `master` and `HEAD` never match), `document_duplicate` (two entries for one document, source id or destination), `chapter_duplicate`, `chapter_foreign` (an observation of another document), `schema_invalid` (a request, metadata or result not its schema, extractor or normalizer version 2 and an edited id included), `input_unreadable` / `unsafe_input_path`, `release_record_missing` (policy or report not stored), `release_record_corrupt` (an edited policy, report or source proof whose stored robots/terms bytes no longer re-hash), `release_invalid` (a malformed digest, checkpoint or source-proof record).
+
+**Output and exit.** Exit 0 when at least one chapter is included, exit 2 when none is; the plan is written either way. Printed: `BATCH PLAN <sha> documents <n> included <i> (standing_policy <p>, owner_review <r>) excluded <e>`, the target branch with `publication_authorized=false applies=false owner_confirmation=required_not_given`, the policy, source-proof and inputs digests, one line per document (id, destination, coverage) and per chapter (number, id, class, `included standing_policy policy <sha12>`, `included owner_review report <sha12> pin <key12>@<revision>` or `excluded <codes>`), then up to five `sample <chapter id> <source URL> (optional spot check, not a gate)` lines. Never chapter text, evidence, handles or a private path. `batch show <sha>` prints the same lines from the stored plan and refuses an edited one (`release_record_corrupt`).
+
+**Storage and determinism.** The plan is `<ws>/batch_plans/<sha256>.json`, owner-only, named by the digest of its exact bytes and never replaced; planning the same request again writes nothing new. `inputs_sha256` is the digest of every staged byte and named record the plan read (metadata, results, pages, review chain heads, report, checkpoints, policy, source proof, `--at` as its UTC instant, target branch), never a path, so the same instant given with another offset is the same plan and `batch preflight` can replay it; the request's document order does not matter. The C3 sample is the five policy-cleared chapters with the lowest `sha256(inputs_sha256 + "\n" + chapter_id)`, so the same inputs always give the same sample and any changed input reshuffles it. The plan's validator recomputes the sample, the counts and the coverage. Planning reads only private files, makes no request, starts no process and has no corpus or checkout argument: `lovverk` and the sync clone are never touched.
+
+**Manifest schema 2** (`corpus_models.py`; written only by `batch release-clone apply` and `withdraw`, B1b). Each chapter receipt carries `clearance`, one of:
+- `cleared_by: standing_policy`, `policy_sha256`, `source_proof_sha256`, `individually_reviewed: false`; no review field is allowed;
+- `cleared_by: owner_review`, `review_decided_at`, `review` (subject key, revision, head), `authorization_sha256`, `report_sha256`, `provenance`, `individually_reviewed: true`; no policy digest is allowed. `provenance: recorded` has all three references; `provenance: manifest_v1` has all three `null`.
+
+Times add `policy_decided_at`, `null` exactly when no chapter was policy-cleared, as `reviewed_at` is `null` exactly when none was reviewed; both are at or before `owner_decided_at`. `renderer_version` moves to each document. The labels are unchanged and fixed by type: `forarbeid`, `normative: false`, `regjeringen.no`, `åndsverkloven § 14`, `source_license: null`, `asserts_complete_proposition: false`. A version 1 manifest is read as version 2: v1 was written only by the per-chapter path, so each chapter becomes `owner_review` with the review time v1 recorded and `provenance: manifest_v1`, and the pin, authorization and report v1 never recorded stay `null`, never filled in. The synthetic reader (`forarbeider-read`) reads both versions this way.
+
+**Limits.** A plan is code checking evidence that exists and is bound to a chapter; legal sufficiency stays the owner's decision (`legal_sufficiency_decided_by_code: false`). Detector silence is not proof a chapter holds no personal data or third-party work; `hearing_participants` fires on any *høring*, so many real chapters will be flagged.
+
+### Acceptance matrix (A2b)
+
+| Requirement | Test |
+|---|---|
+| Every hold reason in exactly one class; withheld set is staging's | `tests/unit/test_forarbeider_batch_classify.py::test_every_hold_reason_is_in_exactly_one_set`, `::test_the_withheld_set_is_the_staging_withholding_set_itself` |
+| All classifications, built results | `tests/unit/test_forarbeider_batch_classify.py::test_each_member_alone_after_review_required_has_its_class`, `::test_a_built_result_is_classified_from_its_own_reasons_and_body` |
+| Mixed reasons, withholding precedence, missing body, unknown | `tests/unit/test_forarbeider_batch_classify.py::test_mixed_reasons_take_the_strictest_class` |
+| Only flagged/unknown take the review path | `tests/unit/test_forarbeider_batch_classify.py::test_only_flagged_and_unknown_need_the_per_chapter_review` |
+| Deny reasons partitioned; exclusion codes disjoint | `tests/unit/test_forarbeider_batch_clearance.py::test_every_deny_reason_is_in_exactly_one_set`, `tests/unit/test_forarbeider_batch_models.py::test_exclusion_reason_values_are_disjoint_across_their_four_sources` |
+| Clean cleared by a valid policy alone | `tests/unit/test_forarbeider_batch_clearance.py::test_clean_chapters_are_cleared_by_a_valid_policy_alone`, `tests/unit/test_forarbeider_batch_cli.py::test_a_mixed_batch_clears_each_chapter_by_its_one_path` |
+| Expired / revoked / ambiguous / not-yet-valid / evidence-changed policy; stale / changed source proof | `tests/unit/test_forarbeider_batch_clearance.py::test_any_policy_or_source_fault_excludes_every_clean_chapter`, `tests/unit/test_forarbeider_batch_cli.py::test_a_revoked_policy_clears_nothing_but_the_review_path_still_does`, `::test_nothing_included_writes_the_plan_and_exits_two` |
+| Scope-mismatched policy | `tests/unit/test_forarbeider_batch_clearance.py::test_a_policy_not_naming_the_document_type_excludes_with_scope_mismatch` |
+| Missing / corrupt source proof refused | `tests/unit/test_forarbeider_batch_cli.py::test_a_missing_or_edited_source_proof_is_refused`, `tests/unit/test_forarbeider_source_run.py::test_a_stored_source_page_edited_after_the_run_is_corrupt`, `::test_a_missing_or_malformed_run_record_is_refused` |
+| Page not fetched in the proof run (Q3) | `tests/unit/test_forarbeider_source_run.py::test_only_fetched_pages_are_listed_by_url_and_digest`, `tests/unit/test_forarbeider_batch_clearance.py::test_a_page_the_proof_run_did_not_fetch_is_excluded`, `tests/unit/test_forarbeider_batch_cli.py::test_a_page_the_proof_run_did_not_fetch_is_excluded_by_name` |
+| Held/rejected decision vetoes the policy (Q2) | `tests/unit/test_forarbeider_batch_clearance.py::test_a_held_or_rejected_decision_vetoes_the_policy`, `::test_approved_or_absent_history_does_not_veto_a_clean_chapter` |
+| Withheld always denied | `tests/unit/test_forarbeider_batch_clearance.py::test_a_withheld_chapter_is_excluded_whatever_else_holds`, `tests/unit/test_forarbeider_batch_cli.py::test_withheld_and_flagged_chapters_without_a_report_are_excluded` |
+| Unknown never policy-cleared | `tests/unit/test_forarbeider_batch_clearance.py::test_the_unknown_class_takes_the_review_path_and_never_the_policy` |
+| No fallback, both ways | `tests/unit/test_forarbeider_batch_clearance.py::test_a_clean_chapter_with_a_faulted_policy_never_falls_back_to_a_report`, `::test_a_flagged_chapter_without_a_report_is_excluded_though_the_policy_is_valid` |
+| Flagged: eligible report + fresh preflight clears; approval alone does not | `tests/unit/test_forarbeider_batch_clearance.py::test_a_flagged_chapter_with_an_eligible_report_is_cleared_by_review`, `::test_an_approved_flagged_chapter_without_dossier_or_checkpoint_is_excluded`, `::test_a_flagged_chapter_needs_its_checkpoint_at_plan_time`, `::test_a_review_after_the_report_supersedes_it`, `::test_an_authorization_expired_at_plan_time_excludes_the_flagged_chapter` |
+| Report of another document / stale text hash | `tests/unit/test_forarbeider_batch_clearance.py::test_a_report_of_another_document_is_a_changed_preflight`, `::test_a_chapter_restaged_since_the_report_is_a_changed_preflight` |
+| Stale source / text / metadata hashes, corrupt chain | `tests/unit/test_forarbeider_batch_clearance.py::test_a_page_changed_since_staging_blocks_a_clean_chapter`, `::test_a_result_its_page_does_not_reproduce_blocks_a_clean_chapter`, `::test_a_changed_metadata_page_blocks_every_clean_chapter`, `::test_a_corrupt_review_chain_blocks_a_clean_chapter` |
+| Extractor/normalizer version mismatch, mismatched id | `tests/unit/test_forarbeider_batch_cli.py::test_a_result_of_another_code_version_or_identity_is_refused` |
+| Cross-document mixing, duplicates | `tests/unit/test_forarbeider_batch_cli.py::test_a_chapter_of_another_document_is_refused`, `::test_the_same_document_twice_is_refused`, `::test_the_same_chapter_twice_is_refused`, `tests/unit/test_forarbeider_batch_models.py::test_a_document_planned_twice_or_out_of_order_is_invalid` |
+| 25 ok / 26 refused / 0 refused | `tests/unit/test_forarbeider_batch_cli.py::test_twenty_five_documents_plan_and_twenty_six_are_refused_unread`, `::test_an_empty_batch_is_refused`, `tests/unit/test_forarbeider_batch_models.py::test_twenty_five_documents_are_a_plan_and_twenty_six_are_not` |
+| Target branch grammar | `tests/unit/test_forarbeider_batch_models.py::test_a_branch_outside_the_grammar_is_refused`, `::test_a_branch_inside_the_grammar_is_accepted`, `tests/unit/test_forarbeider_batch_cli.py::test_a_target_branch_outside_the_grammar_is_refused` |
+| Plan determinism (same → same bytes/digest; different → different) | `tests/unit/test_forarbeider_batch_clearance.py::test_the_same_inputs_give_the_same_plan_bytes_in_any_order`, `::test_a_changed_input_changes_the_inputs_digest_and_reseeds_the_sample`, `tests/unit/test_forarbeider_batch_cli.py::test_the_same_request_gives_the_same_plan_and_stores_it_once`, `::test_another_moment_is_another_plan` |
+| Sample determinism; edited plan invalid | `tests/unit/test_forarbeider_batch_models.py::test_the_sample_is_the_lowest_keys_of_policy_cleared_chapters_only`, `::test_fewer_policy_cleared_chapters_than_the_sample_size_are_all_sampled`, `::test_an_edited_sample_or_count_is_invalid`, `tests/unit/test_forarbeider_batch_cli.py::test_show_prints_the_stored_plan_and_refuses_an_edited_one` |
+| Plan authorizes and applies nothing | `tests/unit/test_forarbeider_batch_models.py::test_a_valid_plan_states_that_it_authorizes_and_applies_nothing`, `::test_a_plan_cannot_state_that_it_permits_anything`, `tests/unit/test_forarbeider_batch_cli.py::test_the_commands_state_their_options_and_that_they_authorize_nothing` |
+| One clearance per included chapter, matching its class | `tests/unit/test_forarbeider_batch_models.py::test_an_included_chapter_has_exactly_the_one_clearance_its_class_allows`, `::test_a_flagged_chapter_may_carry_only_a_recorded_review_clearance` |
+| Zero writes outside the workspace; no corpus, process or network | `tests/unit/test_forarbeider_batch_cli.py::test_planning_writes_only_its_plan_and_never_the_corpus`, `::test_the_batch_modules_hold_no_process_network_or_corpus_write` |
+| No chapter text, evidence, handle or private path printed or stored | `tests/unit/test_forarbeider_batch_cli.py::test_no_chapter_text_evidence_handle_or_private_path_is_printed_or_stored`, `::test_a_malformed_request_is_refused_without_its_path` |
+| Manifest v2 canonical bytes, determinism | `tests/unit/test_forarbeider_manifest_v2.py::test_the_v2_golden_round_trips_byte_exact`, `::test_the_serializer_gives_the_same_bytes_for_the_same_input_in_any_key_order`, `::test_a_different_input_gives_different_bytes` |
+| Clearance variants: policy has digests and no review field; review has provenance and no policy digest | `tests/unit/test_forarbeider_manifest_v2.py::test_a_policy_clearance_carries_its_digests_and_no_review_field`, `::test_a_review_clearance_carries_review_provenance_and_no_policy_digest`, `::test_a_legacy_review_clearance_has_every_unrecorded_reference_null` |
+| v2 labels and distinct time axes | `tests/unit/test_forarbeider_manifest_v2.py::test_a_label_that_is_fixed_by_type_cannot_change`, `::test_the_distinct_time_axes_survive_a_round_trip`, `::test_review_time_is_null_exactly_when_no_chapter_was_reviewed`, `::test_policy_time_is_null_exactly_when_no_chapter_was_policy_cleared` |
+| v1 lift; `parse_manifest` stays v1-only | `tests/unit/test_forarbeider_manifest_v2.py::test_a_v1_manifest_is_lifted_with_owner_review_and_explicit_legacy_nulls`, `::test_parse_manifest_still_refuses_version_2`, `tests/unit/test_forarbeider_corpus_manifest.py::test_another_schema_version_is_incompatible` |
+| Reader reads v1 and v2 | `tests/unit/test_forarbeider_reader_v2.py::test_a_v1_sandbox_is_served_with_lifted_owner_review_clearances`, `::test_a_v2_sandbox_serves_each_chapter_with_its_stated_clearance`, `::test_a_forged_v2_receipt_is_not_synthetic_whatever_clears_it` |
+
+## Forarbeider: read-only apply preflight (issue #738, contract Amendment 1, B1a)
+
+[Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) points 4, 5 and 8. `batch preflight` answers one question before a batch release may write: **does this stored plan still hold, exactly, against this release clone, now?** It writes nothing at all, runs only read-only Git, makes no request, asks no confirmation and applies nothing. The batch confirmation, apply, recovery and withdrawal (B1b) follow below. The architecture is in the contract's [B1 appendix](proposals/forarbeider-pr3b-release-contract.md#appendix-b1-implementation-architecture-non-normative).
+
+**The release clone** is a dedicated lovverk clone, used for nothing else, on the plan's target branch. Make it once, by hand, outside every other repository:
+
+```bash
+git clone https://github.com/bartoszkobylinski/lovverk.git /abs/lovverk-release
+git -C /abs/lovverk-release switch -c forarbeider/batch-2026-12-01
+```
+
+It is never the sync clone (`lovspor fetch-corpus`, `~/.cache/lovverk` or `$XDG_CACHE_HOME/lovverk`), never `$LOVVERK_CORPUS_PATH`, never a worktree of either, never a shallow clone, and never the engine checkout. No command makes or updates it.
+
+```bash
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch preflight <plan sha256> \
+  --checkout /abs/lovverk-release \
+  --request /abs/private/batch.json \
+  --source-proof <fetch out>/fetch-run-<start>.json
+```
+
+`--request` and `--source-proof` are the files the plan was made from: the plan stores neither path. The policy is the plan's own; there is no `--policy`. There is no `--at` either: the moment is the machine clock.
+
+**What it checks, in order; the first failure refuses.**
+1. The workspace already exists and is private (a preflight never creates it). The plan is stored under its digest, intact (counts, sample, coverage and each clearance's policy, proof or report digest re-validated), and includes at least one chapter.
+2. **The checkout guard.**
+   - The path is absolute and already canonical, with no symlink on the way, owner-only, and so are its parents (a root-owned sticky `/tmp` excepted).
+   - It is not, inside or around the engine, the sync clone or `$LOVVERK_CORPUS_PATH`. Each is compared by device and inode when it exists, so a letter-case alias counts, and by canonical path when it does not.
+   - `.git` is its own directory: no linked worktree, gitfile or `objects/info/alternates`.
+   - The local config holds no filter, fsmonitor, hooks path, include, `core.worktree`, sparse checkout or URL rewrite.
+   - There is exactly one remote, `origin`, at `https://github.com/bartoszkobylinski/lovverk(.git)`, `git@github.com:bartoszkobylinski/lovverk(.git)` or `ssh://git@github.com/bartoszkobylinski/lovverk(.git)`, and any push URL is one of those.
+   - Git agrees the repository is rooted at that path, not bare and not shallow.
+   - No merge, rebase, cherry-pick, revert, bisect, `am` or sequencer is in progress, and no forarbeider lock, journal or staging is left in `.git`.
+   - HEAD is the plan's branch, born, not detached.
+   - The tree has `manifest.json`, `lover/` and `forskrifter/`, and every root commit is lovverk's initial commit `27aef25110812552319a83228b65aed9af44bfd5`, read with replace objects and grafts ignored; no `.git/info/grafts` and no ref under `refs/replace/` exists.
+   - Index and worktree are clean, nothing is untracked, no assume-unchanged or skip-worktree flag hides an edit, nothing is ignored inside `forarbeider/` (ignored files elsewhere are allowed), and the existing `forarbeider/` dataset is exactly what its manifest lists.
+3. The request names the plan's target branch.
+4. **Reproduction.** The A2b evaluation runs again **now**, from the request and the source proof, under the plan's policy: policy state, source-proof freshness, every staged byte, review chain, report, authorization and checkpoint. Stamped with the plan's own moment, the result must be the stored plan **byte for byte**, digest for digest. A stored eligible plan never approves by itself. A chapter excluded or withheld in the plan stays out, and a chapter that would now be excluded fails the whole preflight.
+
+**Git** runs only through `lovspor.git_read`. The commands are an exact read-only allowlist (`version`, `rev-parse`, `symbolic-ref`, `config --local --list`, `status --porcelain=v2`, `ls-files`, `rev-list --max-parents=0`, `for-each-ref refs/replace`). Replace objects and grafts are ignored on every run (`--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE` at the null device), so a local history override cannot make a foreign root commit look like lovverk's; a clone that carries a graft file or a replace ref is refused anyway. Every run passes `--no-optional-locks`, so `git status` never rewrites `.git/index`, with fsmonitor and the untracked cache off. The environment is built from scratch: `GIT_DIR`, `GIT_WORK_TREE` and global or system config are never inherited. That isolation needs Git 2.32 or newer: an older Git silently ignores `GIT_CONFIG_GLOBAL` and would read the operator's global config, so the guard asks `git version` before any other Git command and refuses an older or unreadable one (`checkout_unverifiable: git_version`).
+
+**The 24-hour consequence.** The plan's source proof must be at most 24 hours old *when the preflight runs* (point 8), and every authorization a flagged chapter relies on must still be valid then. So a preflight, and the B1b apply that repeats it, must run within 24 hours of the `forarbeider-fetch` run the plan was made from, before any authorization expires, and before anyone records a new PR3A decision on a batch chapter. Otherwise it refuses with `plan_not_reproduced`, and the way forward is always the same: fetch again, plan again (and in B1b, confirm again).
+
+**Output and exit.**
+- **Exit 0** prints:
+  - `APPLY PREFLIGHT PASS plan <sha> binding <sha>`;
+  - `target <branch> head <commit> base forarbeider/manifest.json <sha|absent>`;
+  - the counts;
+  - one `document <id> <destination> coverage <c> chapters <n,...>` line per document, naming its included chapters only;
+  - `writes_corpus=false applies=false owner_confirmation=required_not_given evaluated_at <iso>`.
+
+  The binding digest covers the plan digest, branch, HEAD commit, base manifest digest, remote, each included chapter id with its text digest, and the counts, and leaves out the moment. The same world gives the same binding; the B1b confirmation will name it. Never printed: chapter text, a handle, a private path, the checkout path included.
+- **Exit 2** is `refused: plan_not_reproduced: <where>`. `<where>` is `inputs` (a staged byte, review chain head, report or checkpoint changed), `source_proof` (another proof file), or `<chapter id>: <reasons now>` for the first chapter whose verdict changed (for example `authorization_revoked`, `authorization_expired`, `policy_revoked`, `source_proof_stale`).
+- **Exit 1** is any other refusal; each is written `refused: <reason>: <detail>` on stderr:
+
+| Reason | Detail |
+|---|---|
+| `release_record_missing` | `workspace` (absent), or the plan digest (not stored) |
+| `release_invalid` | `plan` (malformed digest) |
+| `release_record_corrupt` | the plan digest (edited) |
+| `batch_nothing_included` | the plan digest |
+| `target_branch_mismatch` | `request` |
+| `checkout_unsafe` | `path`, `parent`, `grafts` (`.git/info/grafts` present), `replace_refs` (any ref under `refs/replace/`) |
+| `checkout_forbidden` | `engine`, `sync_clone`, `corpus_path` |
+| `checkout_alias` | `git_dir`, `alternates`, `toplevel`, `common_dir` |
+| `checkout_config_unsafe` | `filter`, `include`, `includeif`, `url`, `core.fsmonitor`, `core.worktree`, `core.sparsecheckout`, `core.hookspath`, `extensions.worktreeconfig` |
+| `checkout_remote_untrusted` | `origin`, `remotes`, `pushurl` |
+| `checkout_identity_mismatch` | `shallow`, `structure`, `root_commit` |
+| `checkout_operation_in_progress` | `merge`, `rebase`, `cherry_pick`, `revert`, `bisect`, `am`, `sequencer` |
+| `checkout_pending_change` | `lock`, `journal`, `staging` |
+| `checkout_branch_mismatch` | `detached`, `unborn`, `branch` |
+| `checkout_dirty` | `index`, `worktree`, `untracked`, `hidden_flag`, `ignored_dataset` |
+| `checkout_unverifiable` | `git_version` (Git older than 2.32 or its version unreadable), or the Git command whose answer could not be read |
+| `corpus_tree_mismatch` / `manifest_invalid` / `unsafe_input_path` | the existing dataset is not exactly its manifest |
+
+The planner's own refusals for the request, staged files, policy and proof apply unchanged.
+
+### Acceptance matrix (B1a)
+
+| Requirement | Test |
+|---|---|
+| Read-only Git: exact allowlist, no write/network/notes verb, refused before any process | `tests/unit/test_git_read.py::test_the_allowlist_holds_no_write_network_or_notes_verb`, `::test_an_argv_outside_the_allowlist_is_refused_before_any_process` |
+| No optional locks; minimal env never inherited | `tests/unit/test_git_read.py::test_status_does_not_rewrite_a_stale_index`, `::test_the_environment_is_minimal_and_never_inherited`, `::test_an_inherited_git_dir_cannot_point_the_reader_elsewhere`, `::test_the_process_is_started_with_list_argv_no_shell_and_the_fixed_prefix` |
+| Only the guard imports the Git reader; the package still imports no `subprocess` | `tests/unit/test_forarbeider_boundary.py::test_only_the_release_checkout_guard_imports_the_git_reader`, `::test_package_cannot_reach_the_network` |
+| Canonical path, symlinks, unsafe parents, never creates a clone | `tests/unit/test_forarbeider_release_checkout.py::test_a_symlinked_checkout_is_refused`, `::test_a_checkout_below_a_symlinked_parent_is_refused`, `::test_a_relative_path_is_refused`, `::test_a_missing_path_is_refused_and_never_created`, `::test_a_parent_others_can_write_is_refused`, `::test_a_parent_is_unsafe_when_someone_else_could_rename_the_checkout` |
+| Never the engine, the sync clone or the configured corpus | `tests/unit/test_forarbeider_release_checkout.py::test_the_engine_checkout_is_refused_before_any_git_runs`, `::test_the_sync_clone_is_refused`, `::test_the_configured_corpus_path_is_refused`, `::test_a_checkout_holding_the_sync_path_is_refused_though_it_does_not_exist`, `::test_a_letter_case_alias_of_the_sync_clone_is_refused` |
+| Aliases of another repository | `tests/unit/test_forarbeider_release_checkout.py::test_a_linked_worktree_is_refused`, `::test_borrowed_objects_are_refused`, `::test_an_inherited_git_environment_cannot_redirect_the_guard` |
+| Trusted remote and repository identity | `tests/unit/test_forarbeider_release_checkout.py::test_every_trusted_remote_form_is_accepted`, `::test_an_untrusted_origin_is_refused`, `::test_a_second_remote_is_refused`, `::test_a_foreign_pushurl_is_refused`, `::test_the_pinned_root_is_the_lovverk_initial_commit`, `::test_an_unknown_root_commit_is_refused`, `::test_a_clone_without_the_lovverk_shape_is_refused`, `::test_a_shallow_clone_is_refused` |
+| Unsafe configuration | `tests/unit/test_forarbeider_release_checkout.py::test_unsafe_local_configuration_is_refused` |
+| Replace objects and grafts cannot disguise a foreign root; either is refused | `tests/unit/test_forarbeider_release_checkout.py::test_local_history_overrides_cannot_disguise_a_foreign_root`, `::test_a_graft_file_on_a_genuine_history_is_refused`, `::test_a_replace_ref_on_a_genuine_history_is_refused`, `tests/unit/test_git_read.py::test_the_environment_is_minimal_and_never_inherited` |
+| Explicit non-main branch equal to the plan's | `tests/unit/test_forarbeider_release_checkout.py::test_main_is_refused`, `::test_another_forarbeider_branch_is_refused`, `::test_a_detached_head_is_refused`, `::test_an_unborn_branch_is_refused` |
+| No operation in progress | `tests/unit/test_forarbeider_release_checkout.py::test_a_real_operation_in_progress_is_refused`, `::test_every_operation_marker_is_refused_alone`, `::test_an_unfinished_forarbeider_change_is_refused` |
+| Clean index/worktree, no untracked, no hidden edit, dataset exact | `tests/unit/test_forarbeider_release_checkout.py::test_an_unstaged_edit_is_refused`, `::test_a_staged_edit_is_refused`, `::test_an_untracked_file_is_refused`, `::test_an_ignored_file_inside_the_dataset_is_refused`, `::test_an_edit_hidden_from_status_by_an_index_flag_is_refused`, `::test_a_dataset_that_is_not_its_manifest_is_refused` |
+| Ambiguous or unverifiable Git refuses | `tests/unit/test_forarbeider_release_checkout.py::test_git_that_fails_or_answers_unexpectedly_is_unverifiable`, `::test_a_head_that_is_not_a_commit_digest_is_unverifiable` |
+| Git too old (< 2.32) or version unreadable refuses; asked first | `tests/unit/test_forarbeider_release_checkout.py::test_a_git_too_old_or_unreadable_to_ignore_global_config_is_refused`, `::test_a_failing_version_command_is_refused`, `::test_a_git_new_enough_is_accepted`, `::test_the_version_is_asked_before_any_other_git` |
+| Plan integrity, ≥1 included, branch match | `tests/unit/test_forarbeider_apply_preflight.py::test_an_unknown_malformed_or_edited_plan_is_refused`, `::test_a_plan_that_includes_nothing_is_refused`, `::test_a_request_for_another_branch_is_refused`, `tests/unit/test_forarbeider_batch_models.py::test_a_policy_clearance_naming_another_policy_or_proof_is_invalid`, `::test_a_review_clearance_must_name_its_own_document_report` |
+| Re-evaluation now must reproduce the plan exactly | `tests/unit/test_forarbeider_apply_preflight.py::test_an_unchanged_world_passes_and_prints_the_binding`, `::test_a_restaged_page_is_not_reproduced`, `::test_a_new_review_decision_is_not_reproduced`, `::test_another_checkpoint_is_not_reproduced`, `::test_an_authorization_revoked_since_the_plan_is_not_reproduced`, `::test_an_authorization_expired_since_the_plan_is_not_reproduced`, `::test_a_policy_revoked_since_the_plan_is_not_reproduced`, `::test_a_source_proof_older_than_a_day_is_not_reproduced`, `::test_another_source_proof_is_not_reproduced`, `::test_a_plan_made_at_an_offset_moment_reproduces` |
+| Excluded and withheld never in the binding | `tests/unit/test_forarbeider_apply_preflight.py::test_the_binding_lists_only_included_chapters` |
+| One function for the CLI and B1b; stable binding | `tests/unit/test_forarbeider_apply_preflight.py::test_the_command_prints_what_apply_preflight_returns_and_the_binding_is_stable` |
+| Writes nothing anywhere, on a pass and on every refusal; no text or private path printed | every test in `tests/unit/test_forarbeider_apply_preflight.py` (whole `tmp_path` snapshot, markers and paths absent), every refusal in `tests/unit/test_forarbeider_release_checkout.py`; `test_forarbeider_apply_preflight.py::test_a_missing_workspace_is_refused_and_never_created` |
+
+## Forarbeider: batch apply, recovery and withdrawal (issue #738, contract Amendment 1, B1b)
+
+[Amendment 1](proposals/forarbeider-pr3b-release-contract.md#amendment-1-2026-11-09-standing-policy-automatic-clearance-batch-release) points 4, 5 and 7. Three commands write, and only `forarbeider/` in the **working tree** of the dedicated release clone the B1a guard accepts (see the preflight section for how to make it). **None runs `git add`, commit or push.** The owner reviews the diff, commits, pushes and opens the lovverk PR; merging that PR is the publication. Nothing here touches the root `manifest.json`, `lover/`, `forskrifter/`, `lokale-forskrifter/`, the sync clone, `$LOVVERK_CORPUS_PATH` or the engine.
+
+```bash
+CLONE="--checkout /abs/lovverk-release --branch forarbeider/batch-2026-12-01"
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch release-clone $CLONE \
+  apply <plan sha256> --request /abs/private/batch.json \
+  --source-proof <fetch out>/fetch-run-<start>.json --decided owner@2026-12-01T13:00:00+01:00
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch release-clone $CLONE recover
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch release-clone $CLONE \
+  withdraw --document regjeringen-3172654 --chapters 9 --reason privacy --decided owner@2026-12-02T09:00:00+01:00
+```
+
+`--branch` is the owner's own statement of the target: apply refuses it unless it is the plan's branch (`target_branch_mismatch: branch`), and every command refuses a branch outside `forarbeider/<name>` (`target_branch_invalid: branch`) and a clone on another branch (`checkout_branch_mismatch: branch`). `--decided` is `HANDLE@ISO-8601`, the operator's word, never after the machine clock (`invalid_timestamp: decided`).
+
+### `apply`: one confirmed batch, all or nothing
+
+In order; the first failure refuses, and before step 7 nothing in the clone has changed.
+
+1. The workspace exists, `--decided` is not in the future, the plan names `--branch`, and the path is safe to lock (canonical, not the engine, sync clone or corpus path, owner-only, its own `.git`).
+2. **The lock.** `.git/lovspor-forarbeider.lock` is created exclusively and held by an advisory `flock` for the whole run. One already there is `corpus_locked: checkout`, whether its holder is alive or died: apply never takes a lock over.
+3. **Already applied?** If the clone's manifest is the one a stored confirmation of this plan leads to, and status lists exactly that confirmation's files (or the owner has committed them and the tree is clean), the run prints `UNCHANGED`, writes the receipt if a crash lost it, asks no phrase and writes nothing.
+4. **Preflight under the lock.** `apply_preflight` (B1a) runs whole: the guard, with this run's own lock the only one accepted (by device and inode; a journal or staging still refuses), and the plan evaluated again now, which must reproduce byte for byte. A stored eligible plan never approves by itself.
+5. **The draft.** Only included chapters are rendered, by the existing deterministic renderer, with each chapter's clearance from the plan (`standing_policy` or `owner_review`) into manifest schema 2. A document the manifest already lists, released or withdrawn, is `release_conflict: <id>`: a batch only adds documents. Labels are fixed by type: `forarbeid`, `normative: false`, `åndsverkloven § 14`, `source_license: null`, NOT enacted law, `partial_curated_excerpt` where chapters are missing.
+6. **The owner's confirmation.** The preflight lines and every file to be written (path, SHA-256, size) are printed, then one phrase is typed at a terminal: `apply <plan prefix> binding <binding prefix> documents <n> chapters <n> to <branch>`. A wrong phrase, a pipe or cron is `review_not_interactive: batch_confirmation`. The confirmation is stored in `<workspace>/batch_confirmations/<result manifest sha256>.json`: plan and binding digests, the binding itself (branch, HEAD, base manifest, remote, every included chapter id with its text digest, counts), document ids, chapter count, the phrase, owner handle and time, the result manifest digest and every planned file, and `identity_authenticated: false`. It is the owner's dated, written sign-off, not authenticated identity.
+7. **Preflight again, then the transaction.** Immediately before staging, the preflight runs once more; its binding must be the confirmed one and the redrafted files the confirmed files (`confirmation_mismatch: binding|files`, exit 2). Then the journal is written in `.git` before the first operation, every new file's bytes and every replaced file's previous bytes are staged in `.git`, and documents, then the index, then the manifest are moved into place.
+8. **Read-back.** Before the journal is cleared: `git status` (read-only) lists exactly the written paths, each an unstaged change or a new file, nothing else; HEAD has not moved; the lock is still ours; the dataset read back is exactly the new manifest (every member file's digest, the index, no symlink, hard link or stray file). Then the journal and staging are removed, the whole guard runs once more on the result, and the receipt is stored in `<workspace>/batch_releases/<confirmation sha256>.json`.
+
+Exit 0 prints `BATCH APPLIED plan <sha> confirmation <sha> receipt <sha>` (or `UNCHANGED ...`), the target, head, base and result manifest, the counts, every `wrote <path> <sha256>`, and the two notices: not committed, and `identity_authenticated=false`. Exit 2 is `plan_not_reproduced` or `confirmation_mismatch`; exit 1 any other refusal (the B1a table applies, plus `release_conflict`, `corpus_locked`, `checkout_unsafe: lock`, `output_write_failed`, `corpus_tree_mismatch: status|head|forarbeider/manifest.json`, `review_not_interactive`). Never printed: chapter text, a handle, evidence or a private path.
+
+**Times.** Each document's manifest times keep their axes: `policy_decided_at` (the policy's signature, when a chapter was policy-cleared), `reviewed_at` (the latest review decision, when a chapter was owner-reviewed), `owner_decided_at` and `released_at` (both the batch confirmation's `--decided`). The publication itself is the owner's merge, which Git records (`recorded_at: git_commit_time`). A confirmation before the policy or a review it rests on is `release_invalid: decided`.
+
+### Transaction invariants
+
+- **One writer at a time.** The `flock`-held lock; whoever holds the `flock` owns it. A second apply, a withdrawal, a preflight and a recovery all refuse while it is held.
+- **Validate before modifying.** Every input, the guard, the reproduction, the draft and the confirmation are settled before the journal exists. Paths come only from the dataset grammar (`forarbeider/<session>/prop-l|prop-ls/<id>.md`, `INDEX.md`, `manifest.json`), re-checked when a journal is read back from disk, so an edited journal cannot steer a write elsewhere.
+- **No overwrite of unrelated or hand-edited files.** The tree must be clean and exactly its manifest before; a document path that already exists is a conflicting release; a rollback refuses a file holding neither its old nor its new bytes.
+- **Never silently half-published.** Once the journal exists, every command but `recover` refuses the clone (`checkout_pending_change: journal|staging|lock`), and so does the B1a preflight.
+- **Zero writes outside `forarbeider/`.** Besides the dataset, only the lock, journal and staging inside the clone's `.git` (all removed on success) and the private records in the workspace.
+
+### `recover`: settle an interrupted run
+
+Run it when a command refuses with `corpus_locked` or `checkout_pending_change`. First make sure no apply or withdrawal is still running (`pgrep -fl forarbeider-release`).
+
+- It takes over the lock only when no process holds its `flock` (the holder died); a live one is `corpus_locked: checkout`.
+- It runs every identity check of the guard (path, not forbidden, owner-only, trusted origin and root, no Git operation, the branch); a dirty tree and the journal are what it settles.
+- A **release** journal is always **rolled back**, never completed: completing it would publish on a confirmation whose world may have moved. Run `apply` again afterwards; it re-checks everything and asks the phrase again (with a later `--decided`).
+- A **withdrawal** journal is **finished** and its receipt written: a confirmed takedown is never undone.
+- The journal must name a decision the workspace holds (the confirmation or intent stored under the manifest it leads to, with the digest it names), or it is `corpus_tree_mismatch: journal` and nothing is touched. A file edited by hand since, holding neither its old nor its new bytes, is `corpus_tree_mismatch: forarbeider` on both a rollback and a forward finish; it is never overwritten.
+- Staging with no journal is removed (`RECOVERED orphaned staging removed`); a clean clone prints `RECOVERED nothing pending`.
+
+### `withdraw`: forward-only takedown
+
+Against a clean, committed clone (commit the release first). The owner names the document, the chapters that triggered the takedown and a reason code (`privacy`, `rights`, `correction`, `source_withdrawn`, `owner_decision`; never free text). The document's file holds all its released chapters, so **the whole document is withdrawn**; the phrase names every chapter withdrawn: `withdraw <id> chapters <all> from <branch>`. The intent is stored first (`release_withdrawal_intents/<result manifest sha256>.json`), then the same transaction: the member is kept with its chapter receipts and clearances as provenance, marked `withdrawn` with `withdrawn_at`, its rendering digest cleared, its file removed, the index no longer listing it. The receipt follows (`release_withdrawals/`). A document is withdrawn once (`document_not_released: document` after); a withdrawn document is never released again by a batch (`release_conflict`). Withdrawal needs no release grant and no current source proof.
+
+Refusals: `document_not_released: document` (no such released member), `chapter_not_released: chapters` (a chapter not released, or named twice), `manifest_invalid: withdrawn_at` (before the release), `review_not_interactive: withdrawal`, and the guard's.
+
+**Git history is never rewritten.** The command says so on every run: earlier commits, forks, clones, caches and any copy already served keep the bytes. A revert does not erase them either.
+
+### Takedown runbook
+
+When a correction or takedown request arrives at `kontakt@lovspor.no`, or the owner finds a problem in a released chapter:
+
+1. **Identify** the document id and chapters from the request (the INDEX.md entry or the file's front matter `id`, `released_chapters`). Do not copy the requester's personal data into any issue, PR, commit message or log.
+2. **Freeze new releases**: do not run `apply` until this is settled.
+3. **Withdraw** in the release clone, on a fresh `forarbeider/takedown-<date>` branch from current lovverk `main`:
+   ```bash
+   git -C /abs/lovverk-release fetch origin
+   git -C /abs/lovverk-release switch -c forarbeider/takedown-2026-12-02 origin/main
+   uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> batch release-clone \
+     --checkout /abs/lovverk-release --branch forarbeider/takedown-2026-12-02 \
+     withdraw --document <id> --chapters <n,...> --reason <code> --decided owner@<now>
+   ```
+4. **Publish the removal**: `git -C /abs/lovverk-release diff --stat` must show only the document file deleted and `forarbeider/INDEX.md`, `forarbeider/manifest.json` modified. Commit, push, open the lovverk PR, merge it. Merging is the takedown.
+5. **Downstream**: after the merge, the sync clone and every server pull the corpus as usual; the dataset reader serves only `released` members, and a withdrawn document's file returning without its manifest entry is refused (`corpus_tree_mismatch`).
+6. **History exposure.** The earlier commit still holds the bytes, and so do forks, clones and caches. If that is unacceptable (for example special-category personal data), escalate: GitHub support for cached views and forks, search-engine removal requests for indexed copies. Rewriting lovverk history is the owner's separate decision and is not done by any command here.
+7. **Answer the requester** from `kontakt@lovspor.no` with what was removed and when, and that earlier public copies may persist.
+8. **Record** the case privately (date, document id, reason code, PR link); the intent and receipt in the workspace are the machine record.
+
+### Acceptance matrix (B1b)
+
+| Requirement | Test |
+|---|---|
+| Writes only `forarbeider/` in the working tree; no add, commit or push; HEAD and index untouched; every other byte below `tmp_path` identical | `tests/unit/test_forarbeider_batch_apply.py::test_a_confirmed_batch_writes_only_the_dataset_and_commits_nothing`, `test_forarbeider_batch_withdraw.py::test_a_withdrawal_removes_the_file_keeps_provenance_and_warns` |
+| Phrase names plan and binding digests, counts and branch; dated confirmation bound to exact inputs and files; `identity_authenticated: false` | `test_forarbeider_batch_apply.py::test_the_phrase_names_both_digests_the_counts_and_the_branch` |
+| Invalid confirmation, no terminal, future or too-early moment | `::test_a_wrong_phrase_writes_nothing_and_stores_no_confirmation`, `::test_no_terminal_no_apply`, `::test_a_moment_after_the_clock_or_before_the_policy_is_refused` |
+| Invalid branch, HEAD or binding; world moved while the owner typed | `::test_a_wrong_branch_an_unknown_plan_or_another_request_is_refused`, `::test_a_head_moved_while_the_owner_typed_is_a_confirmation_mismatch`, `::test_a_policy_revoked_while_the_owner_typed_is_not_reproduced` |
+| Expired policy, stale proof, changed inputs, review veto | `::test_a_changed_input_is_refused_before_the_phrase` (page, veto, stale_proof, weeks_later), `::test_a_policy_window_that_ended_since_the_plan_is_not_reproduced` |
+| Mixed clean/flagged/withheld: only included chapters, clearance and labels preserved | `::test_only_included_chapters_are_written`, `::test_the_manifest_records_each_clearance_and_every_label`, `test_forarbeider_batch_release.py::test_a_mixed_document_keeps_each_chapters_own_path_and_review_time`, `::test_a_policy_cleared_document_is_written_with_every_fixed_label` |
+| 25-document boundary | `test_forarbeider_batch_apply.py::test_twenty_five_documents_apply_as_one_batch`, `test_forarbeider_batch_release.py::test_twenty_five_documents_are_one_draft` |
+| Malformed manifest, symlink, hard link, traversal | `test_forarbeider_batch_apply.py::test_a_malformed_base_manifest_is_refused_before_the_phrase`, `::test_a_symlink_hard_link_or_stray_file_in_the_dataset_is_refused`, `test_forarbeider_batch_recovery.py::test_a_journal_edited_to_escape_the_dataset_is_refused`, `test_forarbeider_release_lock.py::test_a_symlinked_or_hard_linked_lock_is_refused`, `::test_a_symlinked_git_directory_is_refused` |
+| Crash at every phase, recovery, retry | `test_forarbeider_batch_recovery.py::test_a_crash_after_the_journal_is_rolled_back_by_recovery_then_retried[2-5]`, `::test_a_crash_while_installing_the_journal_leaves_only_orphaned_staging`, `::test_a_failed_read_back_keeps_the_journal_for_recovery`, `::test_a_crash_after_the_journal_is_cleared_is_completed_by_the_retry`, `::test_a_killed_process_leaves_its_lock_which_only_recovery_takes_over` |
+| Concurrent apply, lock and journal conflicts; B1a never bypassed | `test_forarbeider_batch_apply.py::test_a_second_apply_is_refused_while_one_holds_the_lock`, `::test_the_preflight_refuses_a_clone_while_an_apply_holds_it`, `test_forarbeider_release_lock.py` (all), `test_forarbeider_release_checkout.py::test_the_lock_the_caller_holds_is_accepted_and_no_other`, `::test_a_held_lock_never_excuses_a_journal_or_staging`, `test_forarbeider_batch_recovery.py::test_recovery_refuses_a_journal_no_stored_decision_names` |
+| Existing files, conflicting releases, rollback safety | `test_forarbeider_batch_apply.py::test_a_plan_whose_document_is_already_released_is_a_conflicting_release`, `test_forarbeider_batch_release.py::test_a_document_the_manifest_already_lists_is_a_conflicting_release`, `test_forarbeider_batch_recovery.py::test_recovery_never_overwrites_a_file_edited_by_hand`, `::test_finishing_a_withdrawal_never_overwrites_a_file_edited_by_hand` |
+| Idempotent retry | `test_forarbeider_batch_apply.py::test_a_second_run_after_the_write_or_after_the_owners_commit_is_unchanged`, `test_forarbeider_batch_release.py::test_the_same_batch_gives_the_same_bytes` |
+| Post-write status lists exactly the written paths | `test_forarbeider_release_checkout.py::test_exactly_the_written_paths_are_accepted`, `::test_a_deleted_tracked_file_counts_as_written_but_a_staged_change_never`, `::test_a_write_outside_the_named_paths_is_dirty`, `::test_only_unstaged_changes_and_new_files_name_a_path` |
+| Withdrawal: provenance, reason, once, refused from a wrong or dirty clone, phrase and terminal | `test_forarbeider_batch_withdraw.py` (all), `test_forarbeider_batch_release.py::test_a_withdrawal_keeps_provenance_and_removes_only_the_file`, `::test_a_withdrawal_refuses_an_unknown_a_withdrawn_or_a_too_early_document` |
+| Withdrawn content is not served; never re-released by a batch | `test_forarbeider_batch_withdraw.py::test_withdrawn_content_is_no_longer_served`, `::test_a_withdrawn_document_is_never_released_again_by_a_batch` |
+| Interrupted withdrawal is finished, never undone | `test_forarbeider_batch_recovery.py::test_an_interrupted_withdrawal_is_finished_by_recovery_never_undone` |
+| No chapter text, private note, handle or path in output | every CLI call through `tests/unit/forarbeider_apply_support.py::ApplyBench.invoke` |
+| Regression: `extensions.worktreeConfig` in a real clone | `test_forarbeider_release_checkout.py::test_a_real_worktree_config_extension_is_refused_though_its_file_hides_a_hook` |
+| Regression: a missing fresh preflight chapter outcome never clears | `test_forarbeider_batch_clearance.py::test_a_clean_chapter_the_fresh_preflight_has_no_outcome_for_is_excluded`, `::test_a_flagged_chapter_the_fresh_preflight_has_no_outcome_for_is_excluded`, `test_forarbeider_batch_apply.py::test_an_included_chapter_the_fresh_evaluation_has_no_result_for_is_refused` |
+
+## Forarbeider: receipt-verified reader of a real release (issue #738, contract Amendment 1, B2)
+
+`forarbeider-release-read` reads released forarbeider from a lovverk `main` in a release clone whose HEAD **the owner has attested as published**, and only after verifying them against the owner's private release records.
+
+**What "published" means here, exactly.** Three levels, kept apart:
+
+1. *A clean, committed local checkout*: the B1a guard on `main`. Local state only.
+2. *A matching local remote-tracking ref* (`refs/remotes/origin/main`): a file `git update-ref` moves offline. It proves nothing about the remote, so **the reader never reads it**.
+3. *Independently verified remote publication*: needs the network or a signature the remote makes. Neither is available, so the reader **never claims it** (`remote_verified: false`).
+
+What the reader requires instead is the owner's **publication attestation**: after the owner has seen the merge commit on lovverk `main` (on GitHub, by their own means) and pulled it, they attest that commit at a terminal. The record lives in the private workspace (`publications/<commit>.json`, outside the mutable checkout, written once) and names the repository, `main`, the commit and the forarbeider manifest digest at it, with `basis: owner_asserted_unverified`, `remote_verified: false`, `identity_authenticated: false`. `attest` refuses unless the clone is clean on `main` with HEAD exactly the commit the owner typed (`release_not_published: commit`), so the attestation binds the bytes in front of them. It is the owner's word, not a verification.
+
+```bash
+git -C /abs/lovverk-release switch main && git -C /abs/lovverk-release pull --ff-only
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> publication attest \
+  --checkout /abs/lovverk-release --commit <the main commit you saw on GitHub> --decided owner@<now>
+```
+
+The typed phrase is `attest <commit prefix> on main of github.com/bartoszkobylinski/lovverk manifest <digest prefix>`. Attesting the same commit and dataset again prints `UNCHANGED` and writes nothing. Every later commit on `main` needs its own attestation before the reader serves it. It is separate from the synthetic `forarbeider-read` by command, module (`release_reader*.py`) and record type (`forarbeider_release_*`, `synthetic: false`). No existing law reader, MCP tool, search, embedding or default index sees it; only `ops_cli.py` mounts it.
+
+```bash
+uv run lovspor ops forarbeider-release-read --workspace <ws> --checkout /abs/lovverk-release list
+uv run lovspor ops forarbeider-release-read --workspace <ws> --checkout /abs/lovverk-release show --document regjeringen-3172654
+uv run lovspor ops forarbeider-release-read --workspace <ws> --checkout /abs/lovverk-release chapter --document regjeringen-3172654 --chapter 9
+uv run lovspor ops forarbeider-release-read --workspace <ws> --checkout /abs/lovverk-release provenance --document regjeringen-3172654
+```
+
+Each call prints one JSON record (`forarbeider_release_list|document|chapter|provenance`, `schema_version: 1`, `synthetic: false`, `publication: owner_attested_commit`, `remote_verified: false`, the NOT-enacted-law notice and the trust notice). `show` gives identity, the fixed labels (`forarbeid`, `normative: false`, `regjeringen.no`, `åndsverkloven § 14`, `source_license: null`, `asserts_complete_proposition: false`), coverage with the partial-excerpt notice, every chapter receipt with its clearance (`standing_policy` with policy and source-proof digests and `individually_reviewed: false`, or `owner_review` with the review pin, report and authorization digests and `individually_reviewed: true`), and the separate time axes. `chapter` prints that one chapter's Markdown, cut from the verified file at its `Source: <url>` line. `provenance` adds the confirmation, receipt and plan digests it verified. Never printed: an owner handle, evidence, a dossier, a private path. A refusal is `refused: <reason>: <detail>` on stderr, exit 1, with no text and no path (a path is shown as `input`).
+
+### What it verifies before serving anything
+
+In order; the first failure refuses and nothing is printed but the code.
+
+1. **The checkout** passes the B1a guard on `main`: canonical owner-only path, not the engine, sync clone or `$LOVVERK_CORPUS_PATH`, its own `.git`, Git ≥ 2.32, safe config, trusted `origin`, not shallow, lovverk root commit, no graft or replace ref, **no Git operation and no forarbeider lock, journal or staging**, clean index and worktree with nothing untracked or hidden, and the `forarbeider/` dataset exactly its manifest (no symlink, hard link, special or stray file; every member file's SHA-256; the index the manifest's).
+2. **The owner's attestation of HEAD** is stored in the workspace and names this commit, `main` and this dataset's manifest digest (`release_not_published: attestation` for none, `release_record_corrupt: <commit>` for edited bytes, `release_not_published: attestation_mismatch` otherwise). A working tree, a local commit, a branch or a moved `origin/main` is never publication.
+3. **Manifest schema 2** in canonical bytes; version 1 (only ever written by the synthetic sandbox) or any other version is `manifest_incompatible`.
+4. **Each released document's file restates its member** (`corpus_tree_mismatch: front_matter`): id, labels, release status, coverage, listed and released chapters and their text digests, and the NOT-enacted-law block.
+5. **The owner's records** in `--workspace` (`release_record_missing`, `release_record_corrupt`, `receipt_mismatch`):
+   - exactly one stored batch confirmation wrote this member's path with these bytes and names the document (`ambiguous` for two);
+   - its receipt in `batch_releases/` is exactly the one `batch apply` writes for it;
+   - the stored plan it names includes exactly the member's chapters (number, id, source URL and digest, text digest) with exactly the member's clearances (`chapters`);
+   - the binding lists each chapter with its text digest (`binding`); the owner's moment is the document's (`times`);
+   - every record a clearance cites is stored and intact: the standing policy, or the review report and authorization.
+6. **No change while reading.** The guard and the attestation are checked again after the dataset is read and must be the same (`corpus_tree_mismatch: concurrent`).
+
+Withdrawn members are listed nowhere and served by no command (`document_not_released: document`), whatever Git history keeps; a withdrawn file put back is a stray file and refuses.
+
+### Trust assumptions and security analysis
+
+- **The private workspace is the trust mechanism**, and its boundary is the owner-only directory. The reader checks the integrity and mutual consistency of the owner's own records (confirmation, receipt, plan, policy, report, authorization), never their authenticity: nothing is signed, a digest proves bytes, not who made them, and anyone able to write that directory could write a consistent set. Without the workspace, or without a record, the reader refuses; it never infers a clearance or a review.
+- **Publication is the owner's attestation, nothing more.** The reader proves a clean committed local `main` and that the owner attested exactly that commit and dataset; it never verifies the remote, never reads the remote-tracking ref, and never authenticates the owner. If the owner attests a commit that is not on GitHub, the reader serves it.
+- **Read-only.** No write to the checkout, Git, or the workspace (every test compares the whole `tmp_path` tree, `.git` included, byte for byte and mtime for mtime), no network, and only the existing read-only Git allowlist (B2 adds no Git command). `publication attest` writes only the workspace. Files are read through no-follow descriptors with size bounds.
+- **Chapter text** appears only in a successful `chapter` (one chapter) or never at all; refusals carry codes only.
+- **Residual risks:** a consistent forgery inside the owner-only workspace is accepted; the chapter cut relies on the renderer's escaped `<`, so it is exact only for files the renderer wrote (which the front-matter and digest checks require); a document re-released after withdrawal is impossible by B1b and unsupported here; the reader needs a dedicated release clone (the guard refuses the sync clone).
+
+### Acceptance matrix (B2)
+
+| Requirement | Test (`tests/unit/test_forarbeider_release_reader.py::`) |
+|---|---|
+| Valid committed release: list, show, chapter, provenance; both clearance paths; labels | `test_a_published_release_is_listed_with_its_labels`, `test_show_states_labels_coverage_times_and_both_clearance_paths`, `test_a_chapter_is_served_alone_under_its_source_line`, `test_provenance_names_the_verified_owner_records`, `test_a_checkout_without_forarbeider_lists_nothing` |
+| Uncommitted and dirty checkout | `test_a_batch_in_the_working_tree_is_never_served` |
+| Publication: a local commit with `origin/main` moved to it; missing, corrupt or mismatched attestation; valid attestation; `origin/main` is not a trust input; HEAD or attestation changing while reading | `test_a_local_commit_with_origin_main_moved_to_it_is_not_published`, `test_without_an_attestation_for_head_nothing_is_published`, `test_a_corrupt_or_mismatched_attestation_is_refused`, `test_a_published_release_is_listed_with_its_labels`, `test_moving_origin_main_during_a_read_changes_nothing_it_is_not_trusted`, `test_a_publication_change_while_reading_is_refused` (head, attestation) |
+| Attestation command: owner's word only, workspace-only write, exact clean `main` HEAD, phrase | `test_an_attestation_records_the_owners_word_and_writes_only_the_workspace`, `test_an_attestation_names_head_exactly_from_a_clean_main` |
+| Wrong branch, repository or path | `test_a_wrong_branch_repository_or_path_is_refused` |
+| Interrupted transaction, concurrent change | `test_an_interrupted_transaction_is_never_read_through`, `test_a_change_while_reading_is_refused` |
+| Modified manifest, index or chapter bytes; unsupported versions | `test_edited_chapter_or_index_bytes_are_refused`, `test_a_file_that_does_not_restate_its_member_is_refused`, `test_a_version_1_or_unknown_manifest_is_refused` |
+| Missing, forged, mismatched, stale or ambiguous receipts | `test_without_the_workspace_or_its_records_nothing_is_served`, `test_a_forged_or_mismatched_receipt_is_refused`, `test_a_confirmation_naming_a_plan_that_is_gone_is_refused`, `test_two_confirmations_for_the_same_bytes_are_ambiguous` |
+| Missing or incorrect clearance provenance | `test_a_clearance_whose_cited_record_is_gone_is_refused` (policies, reports, authorizations), `test_a_clearance_rewritten_in_the_manifest_is_refused` |
+| Withdrawn and partially released documents | `test_a_withdrawn_document_is_never_served_again`, `test_a_partial_release_carries_its_notice_and_serves_only_its_chapters` |
+| Read-only, nothing private printed | every call through `read()` (whole-tree snapshot; marker, handle and path absent) |
+| Isolation from law readers, MCP, search; root manifest unchanged | `test_the_reader_is_reached_only_through_its_own_ops_command`, `tests/unit/test_forarbeider_boundary.py`, the snapshot in `read()` (root `manifest.json` included) |
 
 ## Idempotency
 

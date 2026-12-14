@@ -1,0 +1,909 @@
+{
+  "cleanup": [
+    "gh api -X DELETE repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405067",
+    "gh api -X DELETE repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405069",
+    "gh repo delete bartoszkobylinski/lovspor-ar7c4b-probe-20261130 --yes  # owner; needs delete_repo"
+  ],
+  "probe": "rulesets",
+  "started_at": "2026-11-30T15:48:11+00:00",
+  "steps": [
+    {
+      "capture": {
+        "body": {
+          "commit": {
+            "author": {
+              "date": "2026-11-30T15:48:13Z",
+              "email": "bartosz.kobylinski@gmail.com",
+              "name": "bartoszkobylinski"
+            },
+            "committer": {
+              "date": "2026-11-30T15:48:13Z",
+              "email": "bartosz.kobylinski@gmail.com",
+              "name": "bartoszkobylinski"
+            },
+            "html_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/commit/eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "message": "probe: second commit",
+            "node_id": "C_kwDOWBmSetoAKGVlYjc2ZWNjZTc1M2M0MTIwNjRjNTU3MTdkNmEzMmY4ZDE4ZjJjMGI",
+            "parents": [
+              {
+                "html_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/commit/d6e8c2f5ca90d1a846dbabc6024301cf966f20b9",
+                "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9",
+                "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+              }
+            ],
+            "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "tree": {
+              "sha": "caca832cf0ace4b9d680d4969cdeed464889a935",
+              "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/trees/caca832cf0ace4b9d680d4969cdeed464889a935"
+            },
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "verification": {
+              "payload": null,
+              "reason": "unsigned",
+              "signature": null,
+              "verified": false,
+              "verified_at": null
+            }
+          },
+          "content": {
+            "_links": {
+              "git": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/blobs/da0c4eb8d9a48d171a33574b380752e183286751",
+              "html": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/blob/main/probe-20261130154811.txt",
+              "self": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/contents/probe-20261130154811.txt?ref=main"
+            },
+            "download_url": "https://raw.githubusercontent.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/main/probe-20261130154811.txt?token=<redacted>",
+            "git_url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/blobs/da0c4eb8d9a48d171a33574b380752e183286751",
+            "html_url": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/blob/main/probe-20261130154811.txt",
+            "name": "probe-20261130154811.txt",
+            "path": "probe-20261130154811.txt",
+            "sha": "da0c4eb8d9a48d171a33574b380752e183286751",
+            "size": 6,
+            "type": "file",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/contents/probe-20261130154811.txt?ref=main"
+          }
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:13 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C53E:126D23:1EF92EC:2DFB5AF:6B0D9ABC"
+        },
+        "method": "PUT",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/contents/probe-20261130154811.txt",
+        "request": {
+          "branch": "main",
+          "content": "cHJvYmUK",
+          "message": "probe: second commit"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "add a second commit to main",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAOXJlZnMvdGFncy9mb3JhcmJlaWRlci1hdHRlc3RhdGlvbi1iYXNlbGluZS0yMDI2MTEzMDE1NDgxMQ",
+          "object": {
+            "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+          },
+          "ref": "refs/tags/forarbeider-attestation-baseline-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/forarbeider-attestation-baseline-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:14 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C53F:139ACC:1F1B423:2E48F2C:6B0D9ABD"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs",
+        "request": {
+          "ref": "refs/tags/forarbeider-attestation-baseline-20261130154811",
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "create a protected-pattern tag before any ruleset",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAKXJlZnMvaGVhZHMvcHJvYmUtcHJvdGVjdGVkLTIwMjYxMTMwMTU0ODEx",
+          "object": {
+            "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+          },
+          "ref": "refs/heads/probe-protected-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-protected-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:16 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C540:3EA67C:1FADE82:2EEEAB1:6B0D9ABF"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs",
+        "request": {
+          "ref": "refs/heads/probe-protected-20261130154811",
+          "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "create branch probe-protected at c2",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAJ3JlZnMvaGVhZHMvcHJvYmUtY29udHJvbC0yMDI2MTEzMDE1NDgxMQ",
+          "object": {
+            "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+          },
+          "ref": "refs/heads/probe-control-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-control-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:17 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C542:139ACC:1F1DA6B:2E4C7D0:6B0D9AC0"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs",
+        "request": {
+          "ref": "refs/heads/probe-control-20261130154811",
+          "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "create branch probe-control at c2",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "_links": {
+            "html": {
+              "href": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules/28405067"
+            },
+            "self": {
+              "href": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405067"
+            }
+          },
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "refs/tags/forarbeider-attestation-*"
+              ]
+            }
+          },
+          "created_at": "2026-11-30T16:48:18.200+01:00",
+          "current_user_can_bypass": "never",
+          "enforcement": "active",
+          "id": 28405067,
+          "name": "ar7c4b-probe-attestation-tags",
+          "node_id": "RRS_lACqUmVwb3NpdG9yec5YGZJ6zgGxbUs",
+          "rules": [
+            {
+              "type": "update"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+          "source_type": "Repository",
+          "target": "tag",
+          "updated_at": "2026-11-30T16:48:18.223+01:00"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:18 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C544:3F5339:1FB95F6:2F10EA5:6B0D9AC1"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets",
+        "request": {
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "refs/tags/forarbeider-attestation-*"
+              ]
+            }
+          },
+          "enforcement": "active",
+          "name": "ar7c4b-probe-attestation-tags",
+          "rules": [
+            {
+              "type": "update"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "target": "tag"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "create the tag ruleset",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "_links": {
+            "html": {
+              "href": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules/28405069"
+            },
+            "self": {
+              "href": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405069"
+            }
+          },
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "~DEFAULT_BRANCH",
+                "refs/heads/probe-protected-*"
+              ]
+            }
+          },
+          "created_at": "2026-11-30T16:48:18.933+01:00",
+          "current_user_can_bypass": "never",
+          "enforcement": "active",
+          "id": 28405069,
+          "name": "ar7c4b-probe-integrity",
+          "node_id": "RRS_lACqUmVwb3NpdG9yec5YGZJ6zgGxbU0",
+          "rules": [
+            {
+              "type": "non_fast_forward"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+          "source_type": "Repository",
+          "target": "branch",
+          "updated_at": "2026-11-30T16:48:18.968+01:00"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:19 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C545:3F5339:1FB9F32:2F11D20:6B0D9AC2"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets",
+        "request": {
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "~DEFAULT_BRANCH",
+                "refs/heads/probe-protected-*"
+              ]
+            }
+          },
+          "enforcement": "active",
+          "name": "ar7c4b-probe-integrity",
+          "rules": [
+            {
+              "type": "non_fast_forward"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "target": "branch"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "create the branch ruleset",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "_links": {
+            "html": {
+              "href": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules/28405067"
+            },
+            "self": {
+              "href": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405067"
+            }
+          },
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "refs/tags/forarbeider-attestation-*"
+              ]
+            }
+          },
+          "created_at": "2026-11-30T16:48:18.200+01:00",
+          "current_user_can_bypass": "never",
+          "enforcement": "active",
+          "id": 28405067,
+          "name": "ar7c4b-probe-attestation-tags",
+          "node_id": "RRS_lACqUmVwb3NpdG9yec5YGZJ6zgGxbUs",
+          "rules": [
+            {
+              "type": "update"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+          "source_type": "Repository",
+          "target": "tag",
+          "updated_at": "2026-11-30T16:48:18.223+01:00"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:19 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C547:3F2E41:1F2A558:2E5E96C:6B0D9AC3"
+        },
+        "method": "GET",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405067",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "read ruleset 28405067 as its admin",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "_links": {
+            "html": {
+              "href": "https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules/28405069"
+            },
+            "self": {
+              "href": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405069"
+            }
+          },
+          "bypass_actors": [],
+          "conditions": {
+            "ref_name": {
+              "exclude": [],
+              "include": [
+                "~DEFAULT_BRANCH",
+                "refs/heads/probe-protected-*"
+              ]
+            }
+          },
+          "created_at": "2026-11-30T16:48:18.933+01:00",
+          "current_user_can_bypass": "never",
+          "enforcement": "active",
+          "id": 28405069,
+          "name": "ar7c4b-probe-integrity",
+          "node_id": "RRS_lACqUmVwb3NpdG9yec5YGZJ6zgGxbU0",
+          "rules": [
+            {
+              "type": "non_fast_forward"
+            },
+            {
+              "type": "deletion"
+            }
+          ],
+          "source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+          "source_type": "Repository",
+          "target": "branch",
+          "updated_at": "2026-11-30T16:48:18.968+01:00"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:20 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C548:2C32CD:1F1870A:2E21AD8:6B0D9AC4"
+        },
+        "method": "GET",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405069",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "read ruleset 28405069 as its admin",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": [
+          {
+            "ruleset_id": 28405069,
+            "ruleset_source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+            "ruleset_source_type": "Repository",
+            "type": "non_fast_forward"
+          },
+          {
+            "ruleset_id": 28405069,
+            "ruleset_source": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+            "ruleset_source_type": "Repository",
+            "type": "deletion"
+          }
+        ],
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:20 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C549:195B5C:2185E34:31AD3C6:6B0D9AC4"
+        },
+        "method": "GET",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules/branches/main",
+        "request": null,
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "read effective rules on main",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoASnJlZnMvdGFncy9mb3JhcmJlaWRlci1hdHRlc3RhdGlvbi1lZWI3NmVjY2U3NTNjNDEyMDY0YzU1NzE3ZDZhMzJmOGQxOGYyYzBi",
+          "object": {
+            "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+          },
+          "ref": "refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:22 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C54C:11D68E:1ED98D1:2DD0A46:6B0D9AC4"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs",
+        "request": {
+          "ref": "refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+          "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "tag: create a new protected tag",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#update-a-reference",
+          "message": "Repository rule violations found\n\nCannot update this protected ref.\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:23 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C54E:113F9F:1FED02E:2F64993:6B0D9AC6"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+        "request": {
+          "force": true,
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "tag: move the protected tag (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#update-a-reference",
+          "message": "Repository rule violations found\n\nCannot update this protected ref.\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:24 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C551:19927E:1F0A12B:2E1BC7E:6B0D9AC7"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/forarbeider-attestation-baseline-20261130154811",
+        "request": {
+          "force": true,
+          "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "tag: move the pre-ruleset protected tag (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAJnJlZnMvdGFncy9jb250cm9sLXByb2JlLTIwMjYxMTMwMTU0ODEx",
+          "object": {
+            "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+          },
+          "ref": "refs/tags/control-probe-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/control-probe-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:25 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C558:34E0E5:1F5EB2B:2EA3148:6B0D9AC8"
+        },
+        "method": "POST",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs",
+        "request": {
+          "ref": "refs/tags/control-probe-20261130154811",
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 201
+      },
+      "expected": "allowed",
+      "name": "control tag: create",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAJnJlZnMvdGFncy9jb250cm9sLXByb2JlLTIwMjYxMTMwMTU0ODEx",
+          "object": {
+            "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+          },
+          "ref": "refs/tags/control-probe-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/control-probe-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:25 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C559:184EFC:1F46997:2E848A0:6B0D9AC9"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/control-probe-20261130154811",
+        "request": {
+          "force": true,
+          "sha": "eeb76ecce753c412064c55717d6a32f8d18f2c0b"
+        },
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "control tag: move (API)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": [
+          "To https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+          "!\td6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b\t[remote rejected] (push declined due to repository rule violations)",
+          "Done",
+          "remote: error: GH013: Repository rule violations found for refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b.        ",
+          "remote: Review all repository rules at https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules?ref=refs%2Ftags%2Fforarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b        ",
+          "remote: ",
+          "remote: - Cannot update this protected ref.        ",
+          "remote: ",
+          "error: failed to push some refs to 'https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git'"
+        ],
+        "headers": {},
+        "method": "GIT PUSH",
+        "path": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+        "request": {
+          "force": true
+        },
+        "status": 1
+      },
+      "expected": "rejected by a repository rule",
+      "name": "tag: move the protected tag (git push --force)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": [
+          "To https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+          "!\t:refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b\t[remote rejected] (push declined due to repository rule violations)",
+          "Done",
+          "remote: error: GH013: Repository rule violations found for refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b.        ",
+          "remote: Review all repository rules at https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules?ref=refs%2Ftags%2Fforarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b        ",
+          "remote: ",
+          "remote: - Cannot delete this tag        ",
+          "remote: ",
+          "error: failed to push some refs to 'https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git'"
+        ],
+        "headers": {},
+        "method": "GIT PUSH",
+        "path": ":refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+        "request": {
+          "force": false
+        },
+        "status": 1
+      },
+      "expected": "rejected by a repository rule",
+      "name": "tag: delete the protected tag (git push)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": [
+          "To https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+          "+\td6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/tags/control-probe-20261130154811\teeb76ec...d6e8c2f (forced update)",
+          "Done"
+        ],
+        "headers": {},
+        "method": "GIT PUSH",
+        "path": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/tags/control-probe-20261130154811",
+        "request": {
+          "force": true
+        },
+        "status": 0
+      },
+      "expected": "allowed",
+      "name": "control tag: move (git push --force)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#delete-a-reference",
+          "message": "Repository rule violations found\n\nCannot delete this tag\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:33 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C563:2B1890:1F567A5:2E9ADB0:6B0D9AD1"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/forarbeider-attestation-eeb76ecce753c412064c55717d6a32f8d18f2c0b",
+        "request": null,
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "tag: delete the protected tag (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:34 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C564:12F4B7:200E567:2F90CFB:6B0D9AD1"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/tags/control-probe-20261130154811",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "control tag: delete (API)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#update-a-reference",
+          "message": "Repository rule violations found\n\nCannot force-push to this branch\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:35 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C565:3658E8:20B92D6:30903D5:6B0D9AD2"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-protected-20261130154811",
+        "request": {
+          "force": true,
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "branch: force probe-protected back to c1 (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": [
+          "To https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git",
+          "!\td6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/heads/main\t[remote rejected] (push declined due to repository rule violations)",
+          "Done",
+          "remote: error: GH013: Repository rule violations found for refs/heads/main.        ",
+          "remote: Review all repository rules at https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rules?ref=refs%2Fheads%2Fmain        ",
+          "remote: ",
+          "remote: - Cannot force-push to this branch        ",
+          "remote: ",
+          "error: failed to push some refs to 'https://github.com/bartoszkobylinski/lovspor-ar7c4b-probe-20261130.git'"
+        ],
+        "headers": {},
+        "method": "GIT PUSH",
+        "path": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9:refs/heads/main",
+        "request": {
+          "force": true
+        },
+        "status": 1
+      },
+      "expected": "rejected by a repository rule",
+      "name": "branch: force main back to c1 (git push --force)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#update-a-reference",
+          "message": "Repository rule violations found\n\nCannot force-push to this branch\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:38 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C568:94C98:1EACA57:2DA12CB:6B0D9AD5"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/main",
+        "request": {
+          "force": true,
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "branch: force main back to c1 (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "documentation_url": "https://docs.github.com/rest/git/refs#delete-a-reference",
+          "message": "Repository rule violations found\n\nCannot delete this branch\n\n",
+          "status": "422"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:39 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C56A:94C98:1EADB1B:2DA2B4F:6B0D9AD6"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-protected-20261130154811",
+        "request": null,
+        "status": 422
+      },
+      "expected": "rejected by a repository rule",
+      "name": "branch: delete probe-protected (API)",
+      "outcome": "rejected"
+    },
+    {
+      "capture": {
+        "body": {
+          "node_id": "REF_kwDOWBmSetoAJ3JlZnMvaGVhZHMvcHJvYmUtY29udHJvbC0yMDI2MTEzMDE1NDgxMQ",
+          "object": {
+            "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9",
+            "type": "commit",
+            "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/commits/d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+          },
+          "ref": "refs/heads/probe-control-20261130154811",
+          "url": "https://api.github.com/repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-control-20261130154811"
+        },
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:40 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C56B:12F4B7:2013387:2F97DD4:6B0D9AD7"
+        },
+        "method": "PATCH",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-control-20261130154811",
+        "request": {
+          "force": true,
+          "sha": "d6e8c2f5ca90d1a846dbabc6024301cf966f20b9"
+        },
+        "status": 200
+      },
+      "expected": "allowed",
+      "name": "control branch: force back to c1 (API)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:40 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C56C:A8421:1EFC6BC:2E06CCB:6B0D9AD8"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/git/refs/heads/probe-control-20261130154811",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "control branch: delete (API)",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:41 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C56D:11D68E:1EE96FE:2DE8679:6B0D9AD9"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405067",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "cleanup: delete ruleset 28405067",
+      "outcome": "allowed"
+    },
+    {
+      "capture": {
+        "body": null,
+        "headers": {
+          "date": "Mon, 30 Nov 2026 15:48:42 GMT",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-request-id": "C56E:2C32CD:1F29C11:2E3B863:6B0D9AD9"
+        },
+        "method": "DELETE",
+        "path": "repos/bartoszkobylinski/lovspor-ar7c4b-probe-20261130/rulesets/28405069",
+        "request": null,
+        "status": 204
+      },
+      "expected": "allowed",
+      "name": "cleanup: delete ruleset 28405069",
+      "outcome": "allowed"
+    }
+  ],
+  "target": "bartoszkobylinski/lovspor-ar7c4b-probe-20261130",
+  "verdicts": {
+    "an_admin_not_listed_as_bypass_actor_is_bound_by_the_ruleset": {
+      "verdict": "LIVE VERIFIED",
+      "why": "current_user_can_bypass is 'never' for the owner; the owner's changes were refused"
+    },
+    "bypass_actors_are_shown_to_an_admin_reader": {
+      "verdict": "LIVE VERIFIED",
+      "why": "bypass_actors present in 2 of 2 ruleset details"
+    },
+    "deletion_rule_blocks_deleting_a_branch": {
+      "verdict": "LIVE VERIFIED",
+      "why": "refused by a rule; the unprotected control was allowed"
+    },
+    "non_fast_forward_rule_blocks_force_push": {
+      "verdict": "LIVE VERIFIED",
+      "why": "refused by a rule; the unprotected control was allowed"
+    },
+    "tag_creation_allowed_under_update_and_deletion_rules": {
+      "verdict": "LIVE VERIFIED",
+      "why": "creating a new protected-pattern tag was allowed"
+    },
+    "tag_deletion_rule_blocks_deleting_a_tag": {
+      "verdict": "LIVE VERIFIED",
+      "why": "refused by a rule; the unprotected control was allowed"
+    },
+    "tag_update_rule_blocks_moving_a_tag_api": {
+      "verdict": "LIVE VERIFIED",
+      "why": "refused by a rule; the unprotected control was allowed"
+    },
+    "tag_update_rule_blocks_moving_a_tag_git_push": {
+      "verdict": "LIVE VERIFIED",
+      "why": "refused by a rule; the unprotected control was allowed"
+    }
+  }
+}

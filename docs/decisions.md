@@ -104,7 +104,17 @@ Optional later:
 > ruling R2 for now (2026-11-06). A licence statement made for the endpoint is not
 > yet accepted as confirmation for that specific archive, so crosswalk records
 > resting on it stay `research_only` until further evidence is obtained. R3
-> (attribution wording) and R4 (regjeringen.no) remain blocked.
+> (attribution wording) and R4 (regjeringen.no) remained blocked on that date.
+> Successor (2026-11-07, lovspor-notebook ADR-0021, on the owner's direction; the
+> ADR holds its own status): the R2 ruling stands, and `stated_for_endpoint` stays
+> unaccepted. The archive gets a separate dataset-level basis,
+> `stated_for_dataset`, as the current-year part of the NLOD 2.0 dataset "Norsk
+> Lovtidend, Avdeling I" (data.norge.no, stated by Lovdata on
+> `api.lovdata.no/om-api-tjenesten/`). R3 is resolved for that dataset's data in
+> the crosswalk manifest, by NLOD 2.0 §5 attribution with Lovdata brukervilkår 2.3
+> ("oppgir Lovdata som kilde"). R4 stays blocked; publication is not granted. The
+> schema stays `1.0.0-rc` (a widening of an unpublished pre-release; ADR-0021,
+> "Contract version").
 
 ## 4. Legal posture — Option A (conservative)
 
@@ -197,7 +207,7 @@ Local layout:
 | Types | `mypy` strict mode | Wired into CI + the fast gate (pre-commit stage); see §9d |
 | Tests | `pytest` + `pytest-httpx` + `pytest-cov` | Transport mocked only; logic never mocked |
 | Mutation | `mutmut == 3.8.0` | Function-scoped per-PR runs; see §9 and §9c |
-| Hooks | `pre-commit` | Transport only (§9d): pre-commit stage runs `scripts/quality/verify-fast.sh` (gitleaks, conflict markers, ruff, format, mypy, equivalents register, ratchets, boundaries, release contracts); pre-push stage runs `scripts/quality/verify-deep.sh` (fast gate + fail-closed security scan + unit suite) |
+| Hooks | `pre-commit` | Transport only (§9d): pre-commit stage runs `scripts/quality/verify-fast.sh` (gitleaks, conflict markers, ruff, format, mypy, equivalents register, ratchets, boundaries, release contracts); pre-push stage runs `scripts/quality/verify-deep.sh` (fast gate + fail-closed security scan + the push's unit tests, #864) |
 | Build | `hatchling` | Default modern backend |
 | HTTP | `httpx` (sync) | Simple and enough for sequential downloads |
 | XML | `lxml` with `resolve_entities=False, huge_tree=False` (when added) | XXE / billion-laughs mitigation |
@@ -329,7 +339,10 @@ The suite was ~99% of the commit's cost, which defeats an agent's edit → gate 
 
 - `.pre-commit-config.yaml` names no check. Its pre-commit stage runs `scripts/quality/verify-fast.sh` and its pre-push stage `scripts/quality/verify-deep.sh`. `default_install_hook_types: [pre-commit, pre-push]` makes a plain `pre-commit install` (which `scripts/bootstrap.sh` runs) install both; a clone with hooks installed before this change re-runs it to add pre-push.
 - `verify-fast.sh` runs the gitleaks staged scan, the conflict-marker check (`scripts/quality/check_conflict_markers.sh`, the same script fast-ci runs), `ruff check`, `ruff format --check`, `mypy src/`, the mutation-equivalents register check (`scripts/ci/mutation_to_json.py --check-equivalents`, §9a), the size and complexity ratchets (`scripts/quality/check_ratchets.py`), the architecture boundaries (`scripts/quality/check_boundaries.py`, §9g) and the release contracts (§9h). It runs from any cwd without hooks installed, runs every check even after one fails, ends with one `FAIL <check>: <last output line> (exit N)` line per failure, and exits non-zero if any failed. A new fast check is one line in that script.
-- `verify-deep.sh` runs `verify-fast.sh`, then `uv run pytest tests/unit/ -q -m "not network"` (a test gated on a live third-party credential reports the operator's key, not the change — #359), and does not start the suite when the fast gate failed. Re-running the fast gate at push costs about a second and still catches a commit made before the hooks were installed.
+- `verify-deep.sh` runs `verify-fast.sh`, then `uv run pytest tests/unit/ -q -m "not network"` (since #864 the push's scope through `scripts/quality/run_suite.py`, next bullet; a test gated on a live third-party credential reports the operator's key, not the change — #359), and does not start the suite when the fast gate failed. Re-running the fast gate at push costs about a second and still catches a commit made before the hooks were installed.
+- **Since 2026-11-10 (issue #864) the push stage runs the push's scope, not the whole suite.** Observed that day on the 8-core dev Mac that also hosts the self-hosted runners: load averages 11.86 12.98 15.59, three deep gates running at once (`pytest tests/unit/ -q -m "not network"`, ~19k tests, one process each) — one at 01:03:02 elapsed for 15:47 CPU (43% of a core), one at 28:29 for 10:35 (53%); a deep gate normally takes ~15–20 min. The suite re-ran what CI already runs on every PR on GitHub-hosted runners. The owner decided the same day: the unit step became `scripts/quality/run_suite.py`, which takes the changed paths (`git diff --name-only <base>...<head>`, base = pre-commit's from-ref, or `git merge-base HEAD origin/main` when it is absent or all zeros) and runs the unit test files they reach through the static import graph of `src/lovspor` and `tests/unit` (`scripts/quality/unit_scope.py`). The whole suite runs on a change to `pyproject.toml`, `uv.lock`, a conftest, a non-`test_*.py` file under `tests/`, `scripts/quality/` or `.pre-commit-config.yaml`, on an unparsable source file, on a Python change no unit test reaches, when git fails, and with `VERIFY_DEEP_FULL=1`. Every run takes one of two machine-wide slots (`flock` on `~/.cache/lovspor/suite-slots/`, `LOVSPOR_SUITE_SLOTS` overrides) and runs under `nice -n 10`, never `taskpolicy -b`: background QoS pins a process to the efficiency cores on Apple Silicon even when the performance cores are idle (measured the same day: a full run at 4:44 CPU in 30 min, `PRI 4`). CI is unchanged and authoritative.
+- **Since 2026-12-06 (owner decision D8) a push that reaches everything leaves the whole suite to CI.** Measured that day on the dev Mac: whole-suite serial deep-gate runs of 75–110 min under contention. Pushes waited 63 min for a slot, and one hung run held a slot for 2 h 31 min (#1156). The same suite takes ~13 min in CI's shards, and CI runs it on every such change anyway: fast-ci runs the whole unit suite on shared-infrastructure and `.github/` changes, and the required `test (3.x)` before merge. Of the options put to the owner (A: keep, B: `-n 2` in the slot, C: hand the whole suite to CI), the owner chose C. `run_suite.py` now runs, for a whole-suite scope, the changed unit test files plus `scripts/quality/always_run.txt` (the repository-wide tests, D10) and says so. `VERIFY_DEEP_FULL=1` still runs the whole suite locally. A broken test is found in CI ~15–20 min after the push instead of before it, and merge is still blocked until the whole suite is green.
+- **Since 2026-12-06 (issue #1156) a deep-gate run is bounded and its slot is visible.** Observed that day: one session's full-scope run had held a slot for 2 h 31 min at ~14 % CPU (likely a hung test), a second held the other slot, and a third push waited 63 min with nothing saying why. `run_suite.py` now runs pytest in its own session, so it can be stopped as a group, and passes its output on as it arrives. It stops the group when the run prints nothing for `LOVSPOR_SUITE_IDLE_SECONDS` (default 1200 s; the longest unit test takes ~30 s) or passes `LOVSPOR_SUITE_TIMEOUT_SECONDS` in all (default 14400 s, a backstop). The push then fails with a message saying so, and the slot is free. A plain 90-min wall-clock limit was tried first and rejected on evidence: on its own push it stopped a whole-suite serial run that was still printing. Each slot carries a holder record (pid, start, worktree, scope), removed on release. A waiting push prints the holders at once and every 60 s, and calls a record whose process is gone stale. The gate never stops a process it did not start.
 - Under the hook, pre-commit stashes unstaged changes, so the commit stage checks what is being committed; run by hand, the script checks the working tree.
 - Hook and script cannot drift because the config holds no check to drift. Two test files pin that: `tests/unit/test_quality_hook_config.py` has pre-commit itself resolve which script each stage reaches, and `tests/unit/test_quality_fast_gate.py` runs both scripts against stub tools.
 - **The fast gate mirrors fast-ci (issue #558).** `--check-equivalents` ran only in fast-ci, so PR #554 passed both local gates and then failed fast-ci on two stale register entries — a full CI cycle the local gate exists to save. `tests/unit/test_quality_fast_gate.py` (`TestFastCiParity`) reads the fast-ci job from `.github/workflows/pr-pipeline.yml` and fails on any `run:` step that `verify-fast.sh` does not run by the same command, unless the test lists it with a reason: `Sync dependencies` is CI-only (runner provisioning; `uv run` syncs locally), and the security scan (~2 s, §9f) and the unit suite (~260 s) are push-time, asserted to be checks in `verify-deep.sh`. A listed step that is renamed, removed or moved into the fast gate fails the test too. The conflict-marker step moved into `scripts/quality/check_conflict_markers.sh` so fast-ci and the fast gate run one script. Measured 2026-10-06 on one machine shared with other jobs: `--check-equivalents` alone 0.13 s warm (0.18 s first), the conflict-marker script 0.08 s; the whole gate 3.83–4.86 s warm before and 4.54–6.59 s after (five runs each — the spread is machine noise larger than the ~0.2 s the two checks add).
@@ -460,7 +473,7 @@ Full contract in `CLAUDE.md`. Key points:
 
 1. **Small chunks** — 1 commit = 1 logical change. Every commit independently green and bisectable.
 2. **TDD per chunk** — failing unit test first, then minimal code to green.
-3. **Local gates mandatory** — commit: the fast gate (`scripts/quality/verify-fast.sh`: gitleaks + conflict markers + ruff + format + mypy + equivalents register + ratchets + boundaries + release contracts) + `/security-check`; push: the deep gate (`scripts/quality/verify-deep.sh`: fast gate + fail-closed security scan + unit suite). See §9d, §9e, §9f and §9g.
+3. **Local gates mandatory** — commit: the fast gate (`scripts/quality/verify-fast.sh`: gitleaks + conflict markers + ruff + format + mypy + equivalents register + ratchets + boundaries + release contracts) + `/security-check`; push: the deep gate (`scripts/quality/verify-deep.sh`: fast gate + fail-closed security scan + the push's unit tests, #864). See §9d, §9e, §9f and §9g.
 4. **Feature branches only** — `feat/`, `fix/`, `refactor/`, `test/`, `docs/`. Never commit to `main` except the single bootstrap commit.
 5. **PR → Codex → merge** — Claude opens PR with prepared Codex prompt, STOPS, user runs Codex, Claude fixes any bugs on the same branch, **only the user merges**.
 6. **No AI attribution** in commit messages, PR descriptions, or code comments.
@@ -1016,6 +1029,156 @@ under it, so their approvals carry (§19). Two stubs that name a phone number mo
 **Rejected.** Relaxing the shared anchors for both channels: that is a new decision about
 what the observatory accepts at all, with a corpus-wide re-render behind it, for texts
 whose provenance the website cannot vouch for.
+
+## 21. Legal-time replay pilot from Norsk Lovtidend avd. I (proposed 2026-11-06, #744)
+
+**Status:** pilot complete; ADR-0020 **accepted** by the owner on 2026-11-08 (lovspor-notebook PR #165,
+merge `1f857f22`) as architectural direction only — phase 3 merged 2026-11-09/10 (#847 `fe93dca5`,
+#848 `97f5f7fe`), closeout note `docs/research/legal-time-replay-phase3-closeout-2026-11-10.md`;
+nothing is served, published or written into `lovverk`; serving, materialisation and publication each
+need their own decision (ADR-0020 Decision 13). Phase 4 is tracked in #861 and waits for the owner's
+rulings in lovspor-notebook #169–#173.
+
+A bounded package `src/lovspor/legaltime/` reconstructs an act's provisions at a legal date by
+applying the announced amendments from the `lovtidend-avd1` archives in legal-effective order:
+`document.py` (one parser for both the announcement and the consolidated dialect), `instructions.py`
+(a closed grammar of operation kinds; everything else is `unsupported` with its target named),
+`commencement.py` (dates only from the amending law's `dateInForce` header, its own commencement
+clause and the decisions citing it; `pending` for an undecided delegation, `unresolved` for
+evidence outside the grammar), `replay.py` (future and pending events listed, never applied; an
+inapplicable or undated operation marks its targets `unresolved`), `verify.py` (per-section verdicts
+against the consolidated member and a two-way check of Lovdata's amendment notes against the
+replay's events), `archive.py` and `run.py` (digest-pinned inputs, deterministic JSON report).
+
+What it does not do, by design (#744, ADR-0002/0003/0009/0011/0012): no `lovverk` write, no commit
+keyed on a legal date, no change to `get_law_at`, `recorded_at` or `valid_at`, no MCP tool, no
+public JSON. The evidence (`docs/research/legal-time-replay-pilot-2026-11-06.md`, data under
+`docs/research/data/legal-time-replay-2026-11-06-*.json`) is regenerated by
+`lovspor ops legal-time replay` from the pinned archives; `tests/integration/test_legaltime_pilot.py`
+reproduces it byte for byte wherever the archives are cached.
+
+Hardening round (2026-11-07, same PR): commencement decisions are folded in publication order with
+no precedence rule — agreement keeps `dated` and cites every source, disagreement or narrowing by a
+later `Delt` decision is `unresolved`, and an unreadable decision unsettles what it could reach
+instead of leaving it `pending`; a renumbering statement is applied only when the operation before
+it already caused exactly that shift (`absorbed_by`), otherwise `unresolved`; an act-level problem
+makes every section of that state `unresolved` in verification; term substitution is atomic. The
+four evidence files were regenerated and every difference traced: added `host_section`,
+`absorbed_by` and `act_level_problems` fields, renumberings now addressed to their section, and
+second proofs where a decision agrees with the law's own clause.
+
+Phase 2 (2026-11-07, branch `feat/744-phase2-stress`, note
+`docs/research/legal-time-replay-phase2-2026-11-07.md`, report
+`docs/research/data/legal-time-coverage-2026-11-07.json` from `scripts/legal_time_coverage.py`):
+eight harder acts chosen by measured amendment count (utlendingsloven, straffeloven,
+arbeidsmiljøloven, friskolelova, tvisteloven, merverdiavgiftsloven, naturmangfoldloven,
+barnevernsloven). The closed grammar grew by counted sentence shapes only (delegation header
+spellings, staggering and transitional sentences, commencement references, multi-law resolutions
+read block by block, part lists and remainders in `Delt` decisions, part-scoped clauses, numbered
+list items, new chapters, `(1)` ledd, `§ 6A-4` keys); an independent review of the diff found four
+fail-open paths, each closed with a test. Result: 4 of 8 acts have a readable own commencement,
+477 of 2,432 operations apply, 1,199 are unresolved on commencement, 324 instruction sentences are
+unsupported and 337 unattributed, and **0 sections are proven** because every replayed state
+carries act-level problems. The four pilot evidence files are byte-identical at every commit. The
+next limiting factor is commencement at section granularity (partial own commencement, `Delt`
+decisions with exceptions) and commencement stated in another act — a model decision for ADR-0020,
+not a grammar extension. Nothing served, published or written into `lovverk`.
+
+Phase 3 (2026-11-08, after ADR-0020 was accepted; note
+`docs/research/legal-time-replay-phase3-2026-11-08.md`, evidence
+`docs/research/data/legal-time-replay-2026-11-08-barnevernsloven.json`, coverage
+`docs/research/data/legal-time-coverage-2026-11-08.json`; two PRs, part 1 grammar and structure
+`feat/744-phase3-commencement` = PR #847, merged `fe93dca5`; part 2 per-unit commencement and replay
+`feat/744-phase3-replay` = PR #848, merged `97f5f7fe`; both merged by the owner): commencement is modelled per legal unit (`baseline.py`: a default
+timing plus units dated apart — a section, a ledd, a chapter under a part — folded in publication
+order with Decision 6's rules: same day cited, different days `conflicting commencement decisions`,
+an excepted unit keeps the header's state, an unreadable scope unsettles every unit); a commencement
+sentence another dated instrument writes into the act is a statement about the act with provenance
+naming both (Decision 5(d): straffelovens ikraftsettingslov dates straffeloven 2015-10-01); the
+replay gates every dated operation on its target unit's effectiveness at D (`withheld`, ledd-level
+flags, restructurings under a flag refused); the unit grammar (`units.py`) and scopes with
+exceptions (`scopes.py`) read the decisions' own shapes; `REPLAY_VERSION` is `legaltime-replay-3`.
+Measured: barnevernsloven dated 2023-01-01 less § 2-6 (pending) and § 15-7 fjerde ledd (2023-07-01),
+states proven before and after each day; straffeloven dated 2015-10-01 by the 2015 statute, chapter 16
+(2008-03-07 by resolution) `unresolved` as a Decision-6 contradiction; on the phase-2 set 6 of 8 own
+commencements readable (was 4), 1,990 of 2,783 events dated (was 1,196 of 2,432), 1,107 applied (was
+477), **0 sections proven** under the act-level blanket of Decision 7 (818 of 1,540 agree with the
+oracle behind it, reported as `counts_before_blanket`, never as a verdict). Section renumbering stays
+`unresolved` (Decision 7, Decision 13), which is why straffeloven's text does not pass 2008.
+
+Closeout (2026-11-10, note above): the phase-3 evidence was reproduced from the pinned archives on the
+merged tree (integration rebuild byte-for-byte; phase-1 evidence structurally identical modulo
+`replay_version` and the additive fields; the eight-act coverage content-identical to the committed
+2026-11-08 file). Four engine defects found during the reproduction are filed, none changes a verdict:
+#856 (operations after an unrecognised intro inherit the previous act — 71 militær-straffelov
+operations of lov/2015-06-19-65 § 4 attributed to straffeloven, 11 applied, hidden only by the
+blanket), #857 (`_INFORMATIONAL` drops dated `Fra samme tid` sentences), #858 (unresolved-timing
+unknown-target operations never reach the blanket), #859 (Decision 7's unattributed leg not
+implemented). They are prerequisites of any blanket refinement. The five owner decisions phase 3
+left open are filed in lovspor-notebook: #169 kap. 16 as a staged reading (a reservation in the
+act's own commencement section), #170 section label lineage across renumbering, #171 applicability
+statements are not commencement (arbeidsmiljøloven, naturmangfoldloven), #172 a part unit, #173
+reach sets under Decision 7 (stricter-only, report-only, gated on #856–#859).
+
+Phase 4A (2026-11-10, #861; note `docs/research/legal-time-replay-phase4a-2026-11-10.md`, coverage
+`docs/research/data/legal-time-coverage-2026-11-10.json`; `REPLAY_VERSION` `legaltime-replay-4`): the
+four engine defects are fixed without narrowing the blanket. An amendment block's act is bound only by
+an intro that names it inside its own article; anything after an intro the grammar cannot bind is
+unattributed, never inherited (#856: lov/2015-06-19-65 §§ 4–5, 216 operations of militær straffelov
+and straffeprosessloven, 41 applied into straffeloven at `51c5d702`, now 0; an audit of every changed
+attribution found 56 more operations that had inherited the wrong *other* act). A commencement-shaped
+sentence with a date, exception or reservation is never dropped as informational (#857). Unresolved-
+timing unknown-target operations (#858) and unattributed operations in effect at D (#859) are act-level
+problems. Proven stays 0 of 1,540 phase-2 sections; the four phase-1 acts are unchanged in content.
+
+Phase 4B (2026-11-10, #861; note `docs/research/legal-time-replay-phase4b-2026-11-10.md`, coverage
+`docs/research/data/legal-time-coverage-2026-11-10-phase4b.json`, per-operation audit
+`docs/research/data/legal-time-attribution-audit-2026-11-10.json`; `REPLAY_VERSION`
+`legaltime-replay-5`): an intro outside the two canonical shapes binds its act only on a reproducible
+evidence chain: a closed sentence shape, exactly one act cited by day, month, year and number in
+the slot that names the amended act (never in a clause about another text), no amendment of an
+amendment, and the member's own `changesToDocuments` header listing that act. A short
+title alone is never an identity. A numbered list item led by an act citation closes the open block,
+so it no longer inherits the act before it. Every one of the 410 changed attributions is classified:
+380 source-proven (9 replacing a false attribution), 23 false attributions removed, 7 intro sentences
+no longer counted as operations, 0 incorrect. Unattributed 1,392 → 175 (451 → 96 distinct), act-level
+1,788 → 570; proven stays 0 of 1,540, the blanket is not narrowed, and the four phase-1 acts are
+unchanged in content.
+
+#872 (2026-11-11; note `docs/research/legal-time-replay-872-date-only-2026-11-11.md`, coverage
+`docs/research/data/legal-time-coverage-2026-11-11-872.json`, audit
+`docs/research/data/legal-time-attribution-audit-2026-11-11-872.json`; `REPLAY_VERSION`
+`legaltime-replay-6`): a canonical intro (`INTRO`, `INTRO_SLIK`) citing an act by date alone binds
+only when the member's own `changesToDocuments` lists exactly that date-only refid and no numbered
+act of the same date (`attribution.header_proves`, shared with Phase 4B; a term-substitution list
+item naming its act by date alone follows the same rule). Otherwise it closes the block and what
+follows is unattributed. Fully numbered canonical citations bind as before. Of the
+128 date-only operations in the eight acts' amenders, 77 header-proven are retained and 51 are now
+unattributed (none was ever a coverage-act event). Unattributed 175 → 326 (96 → 147 distinct),
+act-level 570 → 720; events, applied operations and every verdict are unchanged; proven stays 0.
+
+## 22. Forarbeider: the simple publication path (decided 2026-12-12, #1311)
+
+**Status:** decided by the owner on 2026-12-12 ([#1311](https://github.com/bartoszkobylinski/lovspor/issues/1311)). Supersedes, for the publication path only, the integrity ceremony that ADR-0025 (lovspor-notebook) and the owner decisions of 2026-12-07 ([forarbeider owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding)) required before any forarbeid could be published. ADR-0025's content decisions stay. The ADR register lives in lovspor-notebook; this entry is the record in this repository until the owner files the notebook ADR.
+
+**Context.** The FC10 plan made the first publication depend on a ceremony: owner-signed policies and trust root (D6), automatic publication under signed limits (D11), the budget ledger, witness and pins (AR5, AR7, M9, M14), path A/B execution, the bot's attestation and the independent auditor (AR6), GitHub App and runner identity (AR7c), and a 1/day limit. None of it changes what is published; it guards how. A year of work produced no published file.
+
+**Decision.**
+
+1. Forarbeider are published into a `forarbeider/` folder of the lovverk corpus repository, next to `lokale-forskrifter/`, on the same pattern as local regulations (ADR-0016): published on the basis of åndsverkloven § 14, never under NLOD; the engine writes the files and **the operator commits** them; the engine never commits or pushes.
+2. The content depth stays, and every publication must pass it: the D10 legal assessment, signed by the owner and bound by digest to the FC7 v2 decision and, by scope, to the exact document version; per-span rights and authorship decisions (FC5 A1, FC7 v2 / A2); privacy minimisation (only spans are rendered, and every one with silent privacy detectors); provenance (source page digests, manifest, decision and D10 digests in the front matter); source completeness (FC6 source axis `source_complete`).
+3. Paused, kept in code and tests, not deleted: D6 multi-key policy signing and the policy trust root; D11 automatic publication; the AR1–AR3 release contracts, inventory, plan, quarantine and limits; the AR4 publication proposal, preparation and path A/B execution; AR5 anchors and the budget ledger (incl. M14 ledger v2); AR6 manifest signatures, attestation and the auditor; AR7 pins, GitHub protection checks, GitHub App and runner identity; the M9 witness; FC9 withdrawal v2 authorization and execution; the 1/day limit.
+4. **Re-enable trigger:** a new written owner decision. Nothing re-enables the ceremony automatically, and files published on this path are not retro-attested by it.
+
+**Consequences.**
+
+- `lovspor ops forarbeider-publish` (`src/lovspor/forarbeider/simple_publish*.py`, `simple_d10.py`) takes one staged document directory, the owner-signed D10 record (A3, #1257) with any revocation records, and a lovverk checkout; it rebuilds the manifest and the FC7 v2 decision from the raw evidence, refuses anything incomplete, out of the D10 scope, bound to another assessment, with a privacy hit or not allowed by FC7 v2, and writes `forarbeider/documents/<document_id>.md`. The D10 record is verified with A3's `check_legal_assessment` and the D10 parts of `authorization_gate_v2` (record revocations, policy binding, coverage), never its `authorized` flag, against the engine-pinned trust root, which holds the owner's key since #1318.
+- lovverk `main` is sealed (`LOVVERK_SEAL_REQUIRED`), so the operator's commit reaches it through a pinned owner change ([owner-changes.md](owner-changes.md)), which admits `forarbeider/` since [#1315](https://github.com/bartoszkobylinski/lovspor/pull/1315) (closing [#1312](https://github.com/bartoszkobylinski/lovspor/issues/1312)).
+- The sync never writes, stages or deletes `forarbeider/` (`tests/integration/test_sync_keeps_forarbeider.py`).
+- Integrity rests on Git history and the owner's account, as for `lokale-forskrifter/`; no witness or auditor detects a rewritten file.
+- **Historical label (owner decision 2026-12-13).** A forarbeid to an act later repealed carries the label "Historisk dokument: Forarbeid til endringer i en lov som senere er opphevet (<act>, opphevet <dd.mm.yyyy>).", rendered after the notices from the structured front matter fields `historical_repealed_act` and `historical_repealed_on`; `normative: false` and the notices are unchanged. The facts are staged as `historical.json` beside `historical-source` (`simple_historical.py`), and the publish refuses a marking for another version, a source with another digest or one that does not name the act and the repeal date, or a cited D10 condition in another D10 text than the one the signed record binds (`assessment_text_sha256`). The record has no structured field for the condition, so a D10 that requires the label cannot be enforced from the record: a document staged without a marking gets none. The front matter carries `d10_assessment_text_sha256` (the D10 text digest the record binds) in place of the former `d10_assessment_sha256`, which repeated `d10_record_sha256`.
+- MCP read tools (owner decision 2026-12-13, [#1320](https://github.com/bartoszkobylinski/lovspor/pull/1320)): the owner approves `list_forarbeider`, `get_forarbeider` and `search_forarbeider` (`src/lovspor/mcp_forarbeider.py`) and the ADD-ONLY changes they need: the G2 tool-list golden gains the three tools, G5 admits exactly `FORARBEIDER_TOOLS` instead of banning every tool name with "forarbeid", and G4 still holds (the module imports nothing from `lovspor.forarbeider`). The LLHB apparatus surface moves from v10 to v11 (18 to 21 tools); every existing tool and every earlier surface file (`benchmarks/llhb/runner/tool-surface-v1.json` to `-v10.json`) is kept, and no benchmark run may span the change.
+- Open follow-up: [#1322](https://github.com/bartoszkobylinski/lovspor/issues/1322), enforcing the historical label before unattended publication; the owner accepted the limitation for the manually reviewed first Prop. 9 L publication only (2026-12-13), with no new D10 schema now.
 
 ## How to use this document
 

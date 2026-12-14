@@ -85,8 +85,9 @@ class TestToolSurface:
         assert "semantic_search" in surface.names
         assert "get_temporal_events" in surface.names
         assert "get_observation_history" in surface.names
+        assert "get_forarbeider" in surface.names
         assert list(surface.names) == sorted(surface.names)
-        assert len(surface.names) == 18
+        assert len(surface.names) == 21
 
     def test_schema_hash_is_hex_and_reproducible(self, corpus: Path) -> None:
         first = tool_surface(corpus)
@@ -256,7 +257,7 @@ class TestToolConfig:
         assert names and all(re.match(pattern, name) for name in names)
 
     def test_the_frozen_surface_document_is_what_the_code_serves(self, tmp_path: Path) -> None:
-        """tool-surface-v9.json is the expectation check_fairness compares a
+        """tool-surface-v13.json is the expectation check_fairness compares a
         run's declaration against, so it must be the code's own account,
         re-derived here on every run. Two corpora with disjoint content are
         the witness that the surface comes from build_server, not from the
@@ -341,16 +342,40 @@ class TestToolConfig:
         The call-time refusal is behaviour the hash cannot see, so the bump
         is taken between runs.
 
-        v1 through v8 stay committed untouched so the runs that recorded
+        v9 -> v10 (2026-12-10): issue #1238 — the search_body and
+        corpus_status descriptions stop saying the corpus holds no municipal
+        regulations and name the opt-in, observed, unasserted local dataset
+        instead. No tool name or schema changes; taken between runs.
+
+        v10 -> v11 (2026-12-13): issue #1311 — list_forarbeider,
+        get_forarbeider and search_forarbeider are added (eighteen tools
+        become twenty-one); they serve the forarbeider published into
+        lovverk's forarbeider/ folder. No existing tool's name, schema or
+        description changes; existing calls answer byte-identically. Taken
+        with the implementation, between runs.
+
+        v11 -> v12 (2026-12-14): issue #1311 — get_forarbeider returns
+        ``historical_label``, the published historical label line, also with
+        a ``part``, whose slice starts after the document-level notices; its
+        description names the field. No tool name or input schema changes;
+        taken between runs.
+
+        v12 -> v13 (2026-12-14): Connectors Directory submission — every
+        tool gains a ``title`` and ToolAnnotations (read-only, non-destructive,
+        idempotent; openWorldHint true for semantic_search alone, which calls
+        the embeddings API). No tool name, description or schema changes;
+        taken between runs.
+
+        v1 through v12 stay committed untouched so the runs that recorded
         their hashes remain verifiable (check_fairness --surface-path);
-        this test guards the CURRENT apparatus, which v9 describes."""
+        this test guards the CURRENT apparatus, which v13 describes."""
         committed = json.loads(
             (
                 Path(__file__).resolve().parents[2]
                 / "benchmarks"
                 / "llhb"
                 / "runner"
-                / "tool-surface-v9.json"
+                / "tool-surface-v13.json"
             ).read_text(encoding="utf-8")
         )
         corpora = (

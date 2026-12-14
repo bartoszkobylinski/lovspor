@@ -234,17 +234,26 @@ the live release (old mtimes, truthful `ETag`/`Last-Modified`), computes
 final `lovspor publish-check` on the temporary directory, and only then
 renames it to `/var/www/lovspor-releases/<release_content_id>/` — so nothing
 under an id name is ever incomplete. `lovspor release commit <id>` (root)
-stages the release's fragment as `/etc/caddy/lovspor-release.caddy.next`,
+first refuses a release that would break a URL the live release serves
+(`docs/url-contract.md` §4, #820): every page, JSON twin and redirect source
+of the live release's `corpus/` must stay live, 301 to a live page, or answer
+410. The live release is the reconciled one, and its trees must still hash to
+its id. The host is read again before anything moves, under an exclusive lock
+on `/var/www/lovspor-releases`. A refusal prints `release refused: …` naming
+the URL, exits 1 and changes nothing. Then the commit stages the release's fragment as `/etc/caddy/lovspor-release.caddy.next`,
 runs `caddy validate` and `caddy adapt` on the composed configuration,
 renames the fragment into place, `systemctl reload caddy`, reads the running
 configuration back, and only then writes the marker. A reload failure puts
 the previous release's fragment back and exits non-zero; the live release is
-untouched throughout. `~4 min` to build ~93k pages, then the link pass and a
-hash of every page.
+untouched throughout. A full release measured 26–44 min end to end on the
+2 GB droplet (#1256: I/O- and swap-bound); `lovspor-publish.service` is bounded at 90 min
+(`TimeoutStartSec=5400`) and alerts on a timeout like any other failure.
 
 Rollback is the previous release's own fragment through the same transaction
 — the marker's `previous` is kept for exactly this; run it twice to roll
-forward. A release keeps the fragment it was built with, so rolling back to
+forward. It is the one switch not judged by URL continuity: URLs that only
+the release being left introduced answer 404 until a newer release is
+committed. A release keeps the fragment it was built with, so rolling back to
 one built before the framed 404 page (#662) serves Caddy's empty 404 again
 until a newer release is committed:
 
@@ -254,18 +263,53 @@ sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --rollback
 
 Publish a specific corpus commit, see what is live, or resolve a state a
 crash left (`reconcile` names it — R, D and M — and offers `--complete` or
-`--abandon` when there is a choice):
+`--abandon` when there is a choice). A publication run outside the unit has no
+`LoadCredential=`, so it names the credential's directory itself; without it
+the wrapper refuses before it reads what is live or builds anything (#1262):
 
 ```bash
-sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
+sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --ref <sha>
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --reconcile --complete
 sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
 curl -fsS https://lovspor.no/lov/ | head -c 300
 ```
 
+A release with any hosted fact `unobserved` is degraded: built without the
+credential (`probe_credential_missing`), with an expired or rejected one, or
+while the host could not be reached. After the build and before the commit the
+wrapper runs `lovspor release observed <id>`, which reads the release's own
+`site/site-facts.json`; a degraded release is not committed and the live
+release stays. Publishing a degraded release — without the credential, or one
+the observation refused — needs a separate, explicit owner decision, and the
+run says so with `--allow-degraded` (never read from the environment); the
+wrapper logs a warning and goes on. `--migrate`, the first envelope, passes
+the same two gates (`--allow-degraded --migrate` for a degraded one):
+
+```bash
+sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --allow-degraded --ref <sha>
+```
+
 `prune` runs only on a reconciled host and never removes the release named
-by R, D, the marker's `active` or its `previous`. The commands read
+by R, D, the marker's `active` or its `previous`, nor the last fully observed
+release (#1262): `<releases>/LAST_OBSERVED` names the release most recently
+made live whose hosted facts in `site/site-facts.json` are all observed.
+The commit, the reconcile that writes the marker and prune record it, and a
+degraded release never replaces it, so degraded releases in a row cannot leave
+only degraded releases to go back to. A `LAST_OBSERVED` that cannot be read
+stops prune with nothing removed, and no release is recorded until it is
+repaired. With no publish running, look at it and remove it, then prune: prune
+records the marker's `previous` or `active` again if either is fully observed.
+A fully observed release that neither names is no longer protected, so check
+`ls` first and keep its id if one is meant to stay:
+
+```bash
+sudo cat /var/www/lovspor-releases/LAST_OBSERVED; sudo ls /var/www/lovspor-releases
+sudo rm /var/www/lovspor-releases/LAST_OBSERVED
+sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --prune
+``` `--rollback` still goes to the marker's
+`previous`; the kept release goes live again through `lovspor release commit
+<id>`, judged by URL continuity like any other. The commands read
 `LOVSPOR_RELEASES_ROOT`, `LOVSPOR_CADDYFILE`, `LOVSPOR_RELEASE_FRAGMENT` and
 `LOVSPOR_CADDY_ADMIN` (`unix//run/caddy/admin.sock`; TCP only during the
 migration) — the script exports the droplet's values.
@@ -767,7 +811,7 @@ Exit 0 or **stop here**; nothing has moved.
 ### 5. Build and cut over
 
 ```bash
-sudo /opt/lovspor/app/deploy/digitalocean/publish-release.sh --migrate
+sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials /opt/lovspor/app/deploy/digitalocean/publish-release.sh --migrate
 ```
 
 About five minutes: ~4 min to render ~93k pages, then the link pass and a hash of
@@ -775,12 +819,15 @@ every page, then the cutover. It prints the three report lines —
 `migrated: <id> (admin unix//run/caddy/admin.sock)`, the running configuration,
 and the path of the kept previous Caddyfile.
 
-This run has **no probe credential** (that is delivered by
-`lovspor-publish.service`'s `LoadCredential=`, and this is a manual run), so the
-first `deployment-capabilities.json` records `hosted_state: unknown` with
-`probe_credential_missing`. That is a truthful reading, not a failure: the site
-says "not attested (unobserved: …)" rather than claiming anything. Step 7
-replaces it with a document a credentialed observation produced.
+The migration passes the same gates as any publication (#1262): without the
+probe credential it is refused before the build, and a build whose hosted facts
+are unobserved is not cut over. A box whose credential does not exist yet
+(step 7 issues it) migrates degraded only on the owner's explicit decision —
+`publish-release.sh --allow-degraded --migrate` — and its first
+`deployment-capabilities.json` then records `hosted_state: unknown` with
+`probe_credential_missing`. That is a truthful reading: the site says "not
+attested (unobserved: …)" rather than claiming anything, and step 7 replaces it
+with a document a credentialed observation produced.
 
 If the reload at the end is refused, nothing public has changed — Caddy keeps
 serving the previous configuration — but its admin endpoint may not be where it
