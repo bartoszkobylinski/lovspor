@@ -336,8 +336,12 @@ def test_an_intro_naming_another_act_never_lends_the_block_act() -> None:
     ]  # fmt: skip
 
 
-def test_a_list_outside_any_amendment_block_gives_nothing_as_before() -> None:
-    assert _listed(_law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])), intro="")) == []
+def test_a_list_outside_any_amendment_block_is_refused_of_no_act() -> None:
+    """#1331: no longer prose; the markup alone proves no act without the block's intro."""
+    ops = _listed(_law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])), intro=""))
+    assert [(op.kind, op.act, op.instruction) for op in ops] == [
+        ("unsupported", None, ITEMS_1[0]),
+    ]
 
 
 # 4. A refused item is nobody's neighbour: renumbering reads past it (review of e91fede8) ----
@@ -466,4 +470,4 @@ def test_an_item_keeps_every_other_problem() -> None:
 
 @pytest.mark.parametrize("version", [run.REPLAY_VERSION])
 def test_the_replay_version_names_this_change(version: str) -> None:
-    assert version == "legaltime-replay-41"
+    assert version == "legaltime-replay-42"

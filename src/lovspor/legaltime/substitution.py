@@ -1,0 +1,47 @@
+"""The grammar of a term-substitution intro: ``I følgende bestemmelser skal «a» endres til «b»:``.
+
+Inside an amendment block the intro opens a list whose items name the sections (#1213 F-a).
+Outside a proven block (#1331) the same sentence, its noun singular too, either ends in the
+colon with its list as the payload, or states the list inline after the colon; either way it
+is one instruction. Nothing here applies a substitution: the reader refuses every one.
+"""
+
+import re
+
+SUBSTITUTE = re.compile(
+    r"^I\s+(?:følgjande|følgende)\s+(?:lovføresegner|bestemmelser|lover|føresegner)\s+"
+    r"(?:vert|skal|blir)\s+(?:ordet|ordene|orda|uttrykket|uttrykka)?\s*«(?P<old>[^»]+)»"
+    r"(?:\s+og\s+«(?P<old2>[^»]+)»)?\s+(?:endra|endres|endrast)\s+til\s+(?:henholdsvis\s+)?"
+    r"«(?P<new>[^»]+)»(?:\s+og\s+«(?P<new2>[^»]+)»)?:$"
+)
+OUTSIDE = re.compile(
+    SUBSTITUTE.pattern.replace("|bestemmelser|", "|bestemmelser?|").removesuffix(":$")
+    + r":(?:\s+(?P<inline>\S.*))?$"
+)
+
+Terms = tuple[str | None, str | None]
+NO_PAIR: tuple[Terms, ...] = ((None, None),)  # terms ``pairs`` cannot read: named none
+
+
+def pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
+    """``«a» og «b» … henholdsvis «c» og «d»`` is two substitutions, in order."""
+    old, new, old2, new2 = match.group("old", "new", "old2", "new2")
+    if old2 is None and new2 is None:
+        return ((old, new),)
+    if old2 is None or new2 is None:
+        return ()  # one side lists a pair, the other does not: not a substitution we read
+    return ((old, new), (old2, new2))
+
+
+def outside(sentence: str, payload: tuple[str, ...]) -> tuple[Terms, str] | None:
+    """#1331: a substitution sentence outside a block, as (terms, scope), or None for prose.
+
+    The terms are named only when the sentence states exactly one pair; the scope is the list
+    after the colon, or else the payload the sentence opened, as the member prints it.
+    """
+    match = OUTSIDE.match(sentence)
+    if match is None:
+        return None
+    read = pairs(match)
+    terms = read[0] if len(read) == 1 else NO_PAIR[0]
+    return terms, match.group("inline") or " ".join(payload)
