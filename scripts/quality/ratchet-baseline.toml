@@ -523,14 +523,14 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 rule = "function-complexity"
 path = "src/lovspor/mcp.py"
 name = "build_server"
-value = 19
+value = 18
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
 rule = "function-lines"
 path = "src/lovspor/mcp.py"
 name = "build_server"
-value = 689
+value = 688
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]

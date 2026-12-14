@@ -24,11 +24,12 @@ Gates, with what each pins and what it does not:
 * G2 MCP surface: the 21 tool names and each tool's parameter names. Adding
   a tool or a parameter fails here too, so an addition is reviewed as one.
   The three forarbeider tools (#1311) were added that way.
-  Names only: parameter types, required fields, defaults and descriptions are
-  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v12.json``
-  (``test_llhb_mcp_surface.py``, compared on the apparatus interpreter only)
-  and by the wire output of existing calls (``test_mcp_existing_calls.py``),
-  not here.
+  Names only: parameter types, required fields, defaults, descriptions, titles
+  and tool annotations are pinned by the schema hash of
+  ``benchmarks/llhb/runner/tool-surface-v13.json`` (``test_llhb_mcp_surface.py``,
+  compared on the apparatus interpreter only), by the wire output of existing
+  calls (``test_mcp_existing_calls.py``) and, for the read-only annotations, by
+  ``test_mcp_tool_annotations.py``, not here.
 * G3 MCP temporal answers: the wire output of the version and
   ``recorded_at`` calls on a deterministic two-state git corpus. A sample on a
   fixture, not a replay of every document's real history. The 21 existing
