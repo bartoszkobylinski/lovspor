@@ -192,8 +192,11 @@ def test_every_item_is_one_refused_operation_of_the_amended_act() -> None:
 
 
 def test_the_operations_before_the_lists_are_unchanged() -> None:
-    before = [(op.id, op.kind, op.act) for op in _ops(_member()) if op.term_old is None]
-    assert before == [(f"{LAW}#1:I:{tag}", kind, ACT) for tag, kind in EARLIER]
+    before = [op for op in _ops(_member()) if op.term_old is None]
+    assert [(op.id, op.kind, op.act) for op in before] == [
+        (f"{LAW}#1:I:{tag}", kind, ACT) for tag, kind in EARLIER
+    ]
+    assert before == _ops(_law(EARLIER_MARKUP))  # every field: refusal, renumbered, address
 
 
 def test_the_list_intros_stay_no_operation_and_no_clause() -> None:
@@ -337,7 +340,62 @@ def test_a_list_outside_any_amendment_block_gives_nothing_as_before() -> None:
     assert _listed(_law(_change(CP_1, _list(LIST_1, ITEMS_1[:1])), intro="")) == []
 
 
-# 4. The replay: always refused, never applied, never lifting another problem -----------------
+# 4. A refused item is nobody's neighbour: renumbering reads past it (review of e91fede8) ----
+
+REPLACED = _change(
+    f"{ACT}/§19/setning/2", _p("§ 19 andre punktum skal lyde:"), _l("Ny tekst.")
+)  # fmt: skip
+RENUMBERED = _change(f"{ACT}/§19", _l("§ 19 nåværende andre punktum blir nytt tredje punktum."))
+
+
+def _proof(between: str, changes: tuple[str, ...] = (ACT,)) -> list[tuple[str, str | None]]:
+    ops = _ops(_law(REPLACED + between + RENUMBERED, changes=changes))
+    return [(op.kind, op.refusal) for op in ops if op.term_old is None]
+
+
+@pytest.mark.parametrize(
+    ("markup", "changes"),
+    [(f"{ACT}/§13/ledd/1", (ACT,)), ("", (ACT,)), (f"{OTHER}/§2", (ACT, OTHER))],
+)
+def test_an_item_between_a_punktum_and_its_renumbering_changes_nothing(
+    markup: str, changes: tuple[str, ...]
+) -> None:
+    """Without the list the renumbering proves an insertion; with it, still exactly that."""
+    listed = _list(LIST_1, ("§ 13 første ledd",))
+    between = _change(markup, listed) if markup else listed
+    assert _proof("") == [("insert_punktum", None), ("renumber", None)]
+    assert _proof(between, changes) == _proof("")
+    assert len(_listed(_law(REPLACED + between + RENUMBERED, changes=changes))) == 1
+
+
+def test_an_item_naming_a_moving_punktum_refuses_no_replacement() -> None:
+    item = _change(CP_1, _list(LIST_1, ("§ 19 andre punktum, som blir tredje punktum",)))
+    ops = _ops(_law(REPLACED + item))
+    assert [(op.kind, op.refusal) for op in ops] == [
+        ("replace_punktum", None), ("unsupported", None),
+    ]  # fmt: skip
+
+
+def test_an_item_before_the_first_act_of_a_list_of_acts_is_withdrawn() -> None:
+    """The list turns out to name acts (F-b): it reads as on main, its act-less head unread."""
+    items = ("§ 9 første ledd", "lov 17. juni 2005 nr. 62 om arbeidsmiljø", "§ 2 første ledd")
+    ops = _listed(_law(_change(CP_1, _list(LIST_1, items)), changes=(ACT, OTHER)))
+    assert [(op.kind, op.act, op.instruction) for op in ops] == [
+        ("substitute_term", OTHER, "§ 2 første ledd"),
+    ]  # fmt: skip
+
+
+def test_a_withdrawn_list_keeps_the_items_of_an_earlier_list() -> None:
+    first = _change(CP_1, _list(LIST_1, ITEMS_1[:1]))
+    items = ("§ 9 første ledd", "lov 17. juni 2005 nr. 62 om arbeidsmiljø", "§ 2 første ledd")
+    second = _change(CP_2, _list(LIST_2, items))
+    ops = _listed(_law(first + second, changes=(ACT, OTHER)))
+    assert [(op.kind, op.instruction) for op in ops] == [
+        ("unsupported", ITEMS_1[0]), ("substitute_term", "§ 2 første ledd"),
+    ]  # fmt: skip
+
+
+# 5. The replay: always refused, never applied, never lifting another problem -----------------
 
 BLANKET = "lov/2019-06-14-99"  # the blanket fixtures' act; the item's kind decides, not its act
 REASON = "partial decision outside the grammar"

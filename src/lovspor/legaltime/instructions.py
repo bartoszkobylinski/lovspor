@@ -14,6 +14,7 @@ from lovspor.legaltime import (
     actwide,
     attribution,
     default_payload,
+    list_items,
     nested_target,
     payload_list,
     renumbering,
@@ -318,9 +319,6 @@ def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> 
     return len(nodes)
 
 
-_Run = tuple[int, bool, str | None]  # next item's index, an item named an act, change article
-
-
 class _Reader:
     """Walks one document's parts; state is the act under amendment."""
 
@@ -331,7 +329,7 @@ class _Reader:
         self.clauses: list[str] = []
         self.substitution: tuple[tuple[str, str], ...] | None = None
         self.pending_item_act: str | None = None
-        self.list_run: _Run | None = None  # #1213: where the open list's next item must be
+        self.items = list_items.Items()  # #1213: the open list's run and the refused items
         self.bound_host: str | None = None  # the article whose intro bound ``act``
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
@@ -422,7 +420,8 @@ class _Reader:
         text = node.text
         substitute = _SUBSTITUTE.match(text)
         if substitute is not None:
-            self.substitution, self.list_run = _pairs(substitute), (index + 1, False, node.change)
+            self.substitution = _pairs(substitute)
+            self.items.open(index + 1, node.change)
             return False
         if self.substitution is not None and self._substitution_item(part, index, node):
             return False
@@ -458,7 +457,8 @@ class _Reader:
     def _substitution_item(self, part: tuple[str, str], index: int, node: Node) -> bool:
         act = attribution.item_act(node.text, self.document.header.changes_to_documents)
         has_locations = "§" in node.text
-        self._step_list(index, node.change, act)
+        if withdrawn := self.items.step(index, node.change, act):  # a list of acts: F-b's
+            self.operations = [op for op in self.operations if op.id not in withdrawn]
         if act is not None and not has_locations:
             self.pending_item_act = act
             return True
@@ -473,15 +473,6 @@ class _Reader:
             self.operations.append(self._substitute(where, act or None, node.text, terms))
         return True
 
-    def _step_list(self, index: int, change: str | None, act: str | None) -> None:
-        """#1213: a list runs while each item follows the one before in the intro's change
-        article; once broken, never again. Whether any item named an act is kept (F-b)."""
-        run = self.list_run
-        if run is None or run[0] != index or run[2] != change:
-            self.list_run = None
-        else:
-            self.list_run = (index + 1, act is not None or run[1], change)
-
     def _unread_item(self, part: tuple[str, str], index: int, node: Node) -> None:
         """#1213 F-a: an item naming sections and no act, in a list that names none, is refused.
 
@@ -489,8 +480,7 @@ class _Reader:
         act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
         block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
         """
-        run = self.list_run
-        if run is None or run[1] or "§" not in node.text:  # None: broken (``_step_list``)
+        if not self.items.readable() or "§" not in node.text:
             return
         if self.act is None and not self.unbound:
             return
@@ -499,6 +489,7 @@ class _Reader:
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             op = self._substitute(where, act, node.text, terms)
             self.operations.append(op.model_copy(update={"kind": "unsupported"}))
+            self.items.refuse(op.id)
 
     def _block_act(self, change_part: tuple[str, ...]) -> str | None:
         """The block's act, only when its intro, the header and the item's markup all name it."""
@@ -679,6 +670,11 @@ def _shift(sentence: str) -> Shift | None:
 
 def interpret(document: Document) -> Interpretation:
     """Every operation an amending law states, in document order, plus its bare clauses."""
-    reading = _Reader(document).run()
-    operations = renumbering.with_insertions(list(reading.operations), _shift)
-    return reading.model_copy(update={"operations": moved_addressed(document, operations, _shift)})
+    reader = _Reader(document)
+    reading = reader.run()
+    refused = reader.items.refused
+    read = [op for op in reading.operations if op.id not in refused]
+    operations = renumbering.with_insertions(read, _shift)
+    operations = moved_addressed(document, operations, _shift)
+    restored = list_items.restored(reading.operations, operations, refused)
+    return reading.model_copy(update={"operations": restored})
