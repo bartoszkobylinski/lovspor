@@ -187,3 +187,34 @@ def test_mcp_serves_the_attachment_list_as_a_label() -> None:
     served = _parse(DOCUMENT, text.encode())
     expected = [{"number": 1, "title": "Høringsnotat", "url": PDF_URL}]
     assert _row(served)["labels"]["attachments"] == expected
+
+
+@pytest.mark.parametrize(
+    ("payloads", "reason"),
+    [
+        ((b"not a supported attachment",), "attachment_unsupported"),
+        ((PDF, PDF + b"changed"), "attachment_capture_conflicting"),
+    ],
+)
+def test_v2_reference_rule_does_not_clear_unsafe_capture(
+    payloads: tuple[bytes, ...], reason: str
+) -> None:
+    source = attached({2: link(PDF_URL, "Vedlegg")})
+    source = source._replace(captures=tuple(capture(PDF_URL, payload) for payload in payloads))
+    decision = evaluate_policy_v2(source, policy_v2())
+    (item,) = decision.attachments
+    assert (item.decision, item.rule) == ("deny", "attachment:attachment")
+    assert reason in item.reasons
+    assert "attachments_deny:1" in decision.document.blockers
+
+
+def test_first_reference_title_collapses_whitespace_even_when_repeated() -> None:
+    source = attached(
+        {2: link(PDF_URL, " Første  <em>tittel</em> \n her "), 3: link(PDF_URL, "Senere")},
+        PDF_URL,
+    )
+    text = published(source)
+    assert text.endswith(f"1. [Første tittel her](<{PDF_URL}>)\n")
+    assert front(text)["attachments"] == [
+        {"number": 1, "title": "Første tittel her", "url": PDF_URL}
+    ]
