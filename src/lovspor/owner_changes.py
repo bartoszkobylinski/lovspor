@@ -1,7 +1,7 @@
 """The owner-change pin file, ``ops/lovverk-owner-changes``: grammar and parser.
 
 A pin names a reviewed lovverk commit that a later sync step may merge into
-``lokale-forskrifter/`` (docs/owner-changes.md). This module only reads the
+``lokale-forskrifter/`` or ``forarbeider/`` (docs/owner-changes.md). This module only reads the
 file; :mod:`lovspor.owner_changes_run` applies it. An empty file, or one
 holding only comments, changes nothing.
 

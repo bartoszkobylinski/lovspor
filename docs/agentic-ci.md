@@ -63,13 +63,19 @@ gh api "repos/bartoszkobylinski/lovspor/rulesets/rule-suites/$sid" \
 ```text
 Draft PR (opened as draft, every push)
   ├─ fast-ci        (ubuntu, 3.12: conflict-marker check, ruff, mypy, security scan,
-  │                  equivalents register check (#535), unit tests with -n auto)
-  ├─ Test           (existing workflow, matrix 3.12–3.14 — unchanged)
+  │                  equivalents register check (#535), the unit tests the diff reaches,
+  │                  -n auto — scripts/ci/unit_targets.py, the deep gate's scope rules; the
+  │                  whole unit suite on any .github/ change or doubt; a selector failure
+  │                  fails the step)
   └─ mutation       (trivial pass, required by name only)
+     Test does not run on a draft (docs/ci-performance.md).
      A newer push cancels a draft's running pipeline (cheap to redo).
 
 Marked "Ready for review" (or opened ready) — the author runs ONCE
-  ├─ fast-ci, Test, mutation (as above)
+  ├─ fast-ci, mutation (as above)
+  ├─ Test           (whole suite per interpreter, in file shards under -n 4: 3.12 ×4 with
+  │                  coverage, 3.13 ×3, 3.14 ×3; `test (3.x)` passes only when every shard
+  │                  passed and together they ran each collected test exactly once)
   ├─ diff-scope     (ubuntu: is every changed file under tests/? then no author round, #986)
   ├─ codex-author   (self-hosted `codex-lovspor` runner on the Mac mini: independent test author ONLY)
   │     └─ hands its work to the verdict lane as artifact `agent-tests-<head-sha>`
@@ -83,7 +89,8 @@ Later pushes to a ready PR (synchronize, the author's own push included)
   └─ fast-ci, Test, mutation, ready — no new author round.
 
 Merge (owner) → push to main
-  └─ fast-ci on the merged commit (post-merge check: combined breakage of two green PRs)
+  └─ fast-ci (no unit tests: Test runs them) and Test on the merged commit
+     (post-merge check: combined breakage of two green PRs)
 
 Nightly, 00:30 Europe/Oslo, dispatched by launchd on the Mac mini (not `schedule:`), 210 min budget
   └─ nightly-mutation (ubuntu, no LLM): scripts/mutmut-pr.sh over
@@ -96,7 +103,7 @@ Nightly, 00:30 Europe/Oslo, dispatched by launchd on the Mac mini (not `schedule
   `scripts/quality/verify-fast.sh` at commit, `scripts/quality/verify-deep.sh` at push
   (`docs/decisions.md` §9d; agent rules in `CLAUDE.md`). The push gate runs only the unit
   tests the push's changed paths reach (the full suite on a shared-infrastructure change
-  or `VERIFY_DEEP_FULL=1`, #864); fast-ci and the Test matrix run the full suite. The fast gate runs every fast-ci
+  or `VERIFY_DEEP_FULL=1`, #864); the Test matrix runs the full suite on every interpreter and fast-ci the PR's scope. The fast gate runs every fast-ci
   step by the same command, except those a test lists as push-time or CI-only (#558). No workflow installs git hooks,
   so neither gate runs on a CI lane; the lanes' own steps stay the gate there.
   Never invokes Codex manually for PR testing; never waits locally for mutation results.
@@ -334,8 +341,11 @@ Equivalent mutants are **not** removed by rewriting `src/`. A provably equivalen
 read `src/` as text or AST and cannot kill a mutant) are deselected inside mutmut only, by
 `-m "not structural"` in `pytest_add_cli_args`.
 
-PRs are opened as **draft** and marked ready when the implementation is done: a draft gets
-fast-ci only, marking it ready starts the one independent author round.
+A PR whose implementation is done before its first push is opened **ready**: `opened` on a
+non-draft starts the one independent author round, as `ready_for_review` does. A **draft**
+is for unfinished work only: it gets fast-ci only, and marking it ready starts the round.
+Opening finished work as a draft buys nothing: the draft's fast-ci is repeated by the ready
+run, which waits behind it (PR #1351: three fast-ci runs, one of them only the draft's).
 
 ## Mutation policy: the wrapper (`scripts/mutmut-pr.sh`)
 
@@ -343,7 +353,7 @@ Since the tiered pipeline the wrapper runs in the nightly lane (above); its rule
 unchanged. Wherever the text below says "PR" or "gate", read "the nightly range" and "the
 nightly verdict".
 
-`scripts/mutmut-pr.sh <base-sha>` runs mutmut 3.8.0 for functions changed by the PR.
+`scripts/mutmut-pr.sh <base-sha>` runs mutmut 3.10.0 for functions changed by the PR.
 The script rebuilds the shadow tree for each run, then uses mutmut's warm baseline and
 parallel workers. Mutants are judged by `tests/unit/` only
 (`pytest_add_cli_args_test_selection` in `pyproject.toml`): mutmut's stats pass records which
@@ -566,8 +576,38 @@ box free — the agent session was never the expensive half.
 Hosted minutes are free on this public repository, so the verdict lanes cost nothing and
 run on 4 cores / 16 GB.
 
-**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the unit suite
-as fast-ci does, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
+**Sharded, then verified (D6, 2026-12-06).** Four `codex-tests-shard` jobs start with the
+author's result. Each applies and normalizes the agent's tests as `codex-tests` does, records
+the tree it tested (`git write-tree` on a scratch index), and runs its file share of
+`tests/unit/` under `codex_suite.sh`. `codex-tests` then uses their merged junit only if
+`suite_shards.py gate` proves all four reached a test verdict on its own tree and together ran
+each collected test once. Otherwise it runs the whole suite itself, as below. The verdict, the
+escalations, the push and the advisory recheck are unchanged.
+
+**A round that changed nothing (#1189, owner decision 2026-12-07).** When the author round
+wrote no tests, the suite run would re-test the PR head itself, which the required
+`test (3.x)` matrix tests on the same commit. 22 of 228 real rounds in the 30 days to
+2026-12-07 handed over an empty patch, using 457 runner-minutes of codex-tests. The shards
+do not start for an explicitly empty patch (`patch == 'false'`). `codex-tests` runs
+"Classify the author round" (`scripts/ci/codex_round_state.py`) and skips its suite, the
+verdict and the advisory report only on **NO_CHANGE**. NO_CHANGE needs all of the following:
+- the author job succeeded, was not stopped by the anti-loop check, and executed commands;
+- the author is `codex` or `claude`, and the patch output is explicitly `false`;
+- the SHA the round recorded is the event's head and the verifier's checkout;
+- the PR is not a draft, so the required matrix tests that commit;
+- the checkout is clean and its tree is that head's.
+
+Every other state keeps the whole suite as before:
+- **CHANGED:** a patch, or a tree other than the head's;
+- **ANTILOOP:** the head is the agent's own commit;
+- **FAILURE:** a failed or cancelled author job, or a round that executed no command;
+- **UNKNOWN:** a missing or malformed output, another head, a draft, or a head without the script.
+
+A NO_CHANGE round says so in the job summary. No earlier verdict is read or reused, and the
+escalation and push steps are unchanged.
+
+**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the whole unit
+suite, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
 wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
 33 % of 24 640 tests in the old 30-minute job limit (PR #1062, run 46506444383). Under
 xdist, fast-ci's `Unit tests` took 573–1387 s over 52 green runs (to 2026-11-30).
@@ -611,11 +651,12 @@ variant of the same file-format class, each costing ~30 min of pipeline plus a f
 commit, with no signal separating "implementation broken" from "author still inventing".
 
 `scripts/ci/codex_convergence.py` is the fixed point. After the author's tests run it
-sorts every failure into one of three bins:
+sorts every failure into one of these bins:
 
 | failure | verdict | why |
 |---|---|---|
-| a test the author neither added nor changed | **blocks**, always | a pre-existing test broken by the PR is a regression, never a proposal. "Changed" is the function's AST at `before-sha` vs the head, decorators included, so a rewrite or a new parametrize case is the author's work (#354, #264); a test that carried a `codex proposal` xfail at `before-sha` is a proposal whatever the author did to its marker |
+| a test the author neither added nor changed | **blocks**, always | a pre-existing test broken by the PR is a regression, never a proposal. "Changed" is the function's AST at `before-sha` vs the head, decorators included, so a rewrite or a new parametrize case is the author's work (#354, #264); a test that carried a `codex proposal` xfail at `before-sha` is a proposal whatever the author did to its marker. Each one is first run again, serially and alone (five times), on the author's tree and (three times) on the clean head (`before-sha` in a temporary worktree, without the author's patch) |
+| a test the author neither added nor changed that **fails every rerun on the author's tree and runs and passes every rerun on the clean head** | author-induced: the patch is **discarded**, the round does not block | the author's patch broke it, not the PR (#1273: a new author file whose name matched an always-run family failed `test_quality_always_run`). All reruns select the same tests serially, and every run on a side must agree, so a failure that depends on order or xdist keeps blocking and a flake is induced only with a small probability (at most about 0.6 %), as does one that is skipped or fails on the clean head, or gets no test verdict from either rerun (no checkout, a 240 s timeout, a collection error). The verdict saves the patch as the `codex-tests-<sha>` artifact and the push step is skipped, so nothing of the patch reaches the branch; the round reports into the `pipeline` sticky comment without the counted BLOCKED phrase and is not counted as a blocking round. An author test that fails against the head still blocks beside it. The names the author must not give a new file are in `.github/codex/pr-tests.md`, kept in step with `test_quality_always_run.py` by a test |
 | an author test marked `@pytest.mark.codex_proposal`, on itself or an enclosing class (pytest inherits class marks) | advisory | the author itself said "stricter contract I propose", not "violation of what the PR states" — the prompt requires the distinction |
 | any author test, once the PR has been blocked `CODEX_BLOCKING_CAP` times (repo variable, default 3) | advisory | the implementation side has converged; the cap gives the test side its missing notion of diminishing returns |
 | any other author test | blocks | a contract violation within the cap |
@@ -633,6 +674,8 @@ for them by staying red. A round with advisory findings and no blockers is **gre
 reports into the same `pipeline` sticky comment (one marker per workflow); the advisory
 body never contains the counted BLOCKED phrase, so it sits in the history without
 inflating the round count.
+
+**Retesting a suspected flake (#1292).** The suite runs in the `codex-tests shard (N/4)` jobs, which succeed even when a test fails: a red suite is evidence for the verdict, not a job failure. `gh run rerun <id> --failed` therefore re-runs only the `codex-tests` verdict job, and the verdict reads the same shard junit again and blocks on the same failure. To retest, re-run the shard job that ran the failing test with `gh run rerun --job <shard job id>`. GitHub re-runs the jobs that depend on it, the verdict among them. A BLOCKED comment that names a pre-existing failure says so.
 
 The round count is read from the `pipeline` sticky comment by counting the phrase
 `Codex-authored tests fail against this head` — a blocking round pushes no commit, so
@@ -942,11 +985,25 @@ Two rules follow, and they are pinned by tests:
   Never `OPENAI_API_KEY` on this runner. Auth self-refreshes; if it dies, log in again in
   that home (`CODEX_HOME=... codex login`). Never copy an `auth.json` between machines: two
   copies of one refresh token invalidate each other.
-- Push token: fine-grained PAT (this repo only; Contents RW, Pull requests RW) as secret
-  `LOVSPOR_CI_PUSH_TOKEN`. The push happens on the hosted `codex-tests` lane, so the
-  commits retrigger the pipeline (`GITHUB_TOKEN` pushes would not). The token is **not**
-  checked out on the agent box: `codex-author` runs with `persist-credentials: false` and
-  `permissions: contents: read`, so an agent session cannot reach the branch.
+- Push identity: the GitHub App `lovspor-ci-push` (Contents RW, Metadata R, installed on
+  this repo only, no ruleset bypass; owner decision 2026-12-10, #1254). Its key is the
+  secret `LOVSPOR_CI_APP_PRIVATE_KEY`, its Client ID the variable
+  `LOVSPOR_CI_APP_CLIENT_ID`. The jobs that run the agent's tests (`codex-tests`,
+  `remediate-verify`) hold no write credential: they hand the round's one commit over
+  as a git bundle to a push job on a fresh hosted runner (`codex-push`,
+  `remediate-push`). That job takes its helpers from the workflow's own tree, verifies
+  the commit against the round's base (`scripts/ci/verify_agent_commit.sh`: one commit,
+  pinned identity and message, the lane's scope, no symlink or submodule), and only then
+  mints the write token and pushes the verified id, so the commits retrigger the pipeline
+  (`GITHUB_TOKEN` pushes would not). The token lives in the push step's environment
+  only, is revoked as the step ends and again by the action at the job's end.
+  `follow-up` waits on the push job.
+  No push credential reaches the agent box: `codex-author` and the mutation `remediate`
+  lane run with `persist-credentials: false` and `permissions: contents: read` (#1252).
+  Until the App is configured, or after `LOVSPOR_CI_APP_CLIENT_ID` is deleted for a
+  rollback, the push job falls back to the fine-grained PAT `LOVSPOR_CI_PUSH_TOKEN`, which is
+  retired after two weeks of App pushes. Provisioning, the 90-day key rotation, rollback
+  and the PAT's retirement: `docs/ci-push-app.md`.
 - Mutation and fast-ci run on GitHub-hosted runners — free for this public repo, no LLM
   auth anywhere near them.
 - Stranded worktrees (issue #621): a subagent that fixes a PR in

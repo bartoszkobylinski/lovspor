@@ -100,6 +100,10 @@ def test_unattestable_change_veto_comes_before_any_spend_with_the_cache_on(
 _TIMESTAMP = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:\+00:00|Z)")
 _COMMIT_JSON = re.compile(rb'"commit": "[0-9a-f]{7,40}"')
 _COMMIT_MD = re.compile(rb"`[0-9a-f]{7,40}`")
+# A history event's date is its sync commit's date: wall-clock, like retrieved_at.
+# Three syncs that straddle midnight UTC wrote two different dates (#1157).
+_EVENT_DATE_JSON = re.compile(rb'"date": "\d{4}-\d\d-\d\d"')
+_EVENT_DATE_MD = re.compile(rb"^## \d{4}-\d\d-\d\d ", re.MULTILINE)
 
 
 def _tree(repo: Path) -> dict[str, bytes]:
@@ -107,7 +111,8 @@ def _tree(repo: Path) -> dict[str, bytes]:
 
     The sync stamps wall-clock times (retrieved_at and the like) into text
     files, and history files name commits whose ids depend on those times, so
-    ISO timestamps and history commit ids are masked there; every other byte,
+    ISO timestamps, history commit ids and history event dates are masked
+    there; every other byte,
     and every byte of a binary sidecar, is compared as written.
     """
     names = subprocess.run(
@@ -119,6 +124,10 @@ def _tree(repo: Path) -> dict[str, bytes]:
         if not name.endswith(".bin"):
             data = _TIMESTAMP.sub(b"<time>", data)
             data = _COMMIT_MD.sub(b"`<id>`", _COMMIT_JSON.sub(b'"commit": "<id>"', data))
+        if "/history/" in name:
+            data = _EVENT_DATE_MD.sub(
+                b"## <date> ", _EVENT_DATE_JSON.sub(b'"date": "<date>"', data)
+            )
         tree[name] = data
     return tree
 
@@ -152,3 +161,36 @@ def test_cached_sync_publishes_the_same_corpus_bytes_as_an_uncached_one(
         assert cold[name] == uncached[name], name
         assert warm[name] == uncached[name], name
     assert any(name.endswith(".bin") for name in uncached)
+
+
+def _committed(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    for name, data in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(data)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    return repo
+
+
+def test_history_event_dates_are_masked_as_wall_clock(tmp_path: Path) -> None:
+    """#1157: the sync commit's date reaches history files; a run across midnight
+    must not read as a different corpus."""
+    one = _committed(tmp_path / "a", {
+        "lover/history/by-id/lov-1.json": b'{"events": [{"date": "2026-12-03"}]}\n',
+        "lover/history/lov-1.md": b"# History\n\n## 2026-12-03 \xe2\x80\x94 Changed\n",
+    })  # fmt: skip
+    two = _committed(tmp_path / "b", {
+        "lover/history/by-id/lov-1.json": b'{"events": [{"date": "2026-12-04"}]}\n',
+        "lover/history/lov-1.md": b"# History\n\n## 2026-12-04 \xe2\x80\x94 Changed\n",
+    })  # fmt: skip
+
+    assert _tree(one) == _tree(two)
+
+
+def test_a_date_outside_history_is_compared_as_written(tmp_path: Path) -> None:
+    one = _committed(tmp_path / "a", {"lover/lov-1.md": b'---\n"date": "2020-01-01"\n---\n'})
+    two = _committed(tmp_path / "b", {"lover/lov-1.md": b'---\n"date": "2020-01-02"\n---\n'})
+
+    assert _tree(one) != _tree(two)

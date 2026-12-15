@@ -15,17 +15,36 @@ At most one policy is effective for a source: two unrevoked policies whose
 types intersect and whose windows overlap deny every evaluation of that source,
 and a revocation recorded after a policy was decided suppresses every
 overlapping policy, so revoking one never brings another back.
+
+**FC2 (D4; architecture §3.2).** A policy's ``terms_basis`` is ``page`` (the
+terms page the owner read, schema 1, the default and byte for byte as before)
+or ``none_identified`` (schema 2). ``none_identified`` binds, by digest, an
+owner-confirmed :class:`TermsSearchRecord`: the pages searched with their read
+dates, the method, the finding and an expiry at most 30 days after the search
+(up to 90 only with its own recorded owner decision). The policy's
+``terms_url`` is then the **terms locus**, the page every current proof reads,
+and its ``terms_page`` evidence is the owner's copy of that locus. The absence
+of terms is never a licence: the record says so by type.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from itertools import combinations
 from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from lovspor.errors import RegjeringenFetchError
 from lovspor.forarbeider.identity import DocumentType
@@ -34,6 +53,92 @@ from lovspor.forarbeider.review_models import Reviewer
 from lovspor.regjeringen_fetch.fetch import check_terms_url
 
 _Digest = Annotated[str, Field(pattern=SHA256)]
+
+TermsBasis = Literal["page", "none_identified"]
+#: A terms search holds this long by default, and never longer without its own decision.
+TERMS_SEARCH_DEFAULT_VALIDITY = timedelta(days=30)
+#: The longest any terms search holds, even with an explicit owner decision.
+TERMS_SEARCH_MAX_VALIDITY = timedelta(days=90)
+_V2_ONLY = ("terms_basis", "terms_search_sha256")
+_SCHEMA_V2 = 2
+
+
+def _regjeringen_page(value: str) -> str:
+    try:
+        return check_terms_url(value)
+    except RegjeringenFetchError as error:
+        raise ValueError(error.reason) from error
+
+
+class SearchedPage(BaseModel):
+    """One page the owner read in a terms search, and when."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url: str
+    read_at: AwareDatetime
+
+    @field_validator("url")
+    @classmethod
+    def _on_regjeringen(cls, value: str) -> str:
+        return _regjeringen_page(value)
+
+    @field_validator("read_at")
+    @classmethod
+    def _in_utc(cls, value: datetime) -> datetime:
+        return value.astimezone(UTC)
+
+
+class TermsSearchRecord(BaseModel):
+    """The owner's documented search for text-reuse terms that found none (FC2, §3.2).
+
+    It is evidence for ``terms_basis: none_identified``, never a licence and
+    never a legal clearance: ``grants_licence`` is ``False`` by type, and the
+    rights basis stays the statute.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: Literal[1]
+    record_type: Literal["forarbeider_terms_search"]
+    source_provider: Literal["regjeringen.no"]
+    locus_url: str
+    locus_sha256: _Digest
+    pages: tuple[SearchedPage, ...] = Field(min_length=1)
+    method: str = Field(min_length=1, max_length=2000)
+    finding: Literal["no_text_reuse_terms_identified"]
+    grants_licence: Literal[False]
+    rights_basis: Literal["åndsverkloven § 14"]
+    owner: Reviewer
+    searched_at: AwareDatetime
+    expires_at: AwareDatetime
+    extended_validity_decision: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator("locus_url")
+    @classmethod
+    def _locus(cls, value: str) -> str:
+        return _regjeringen_page(value)
+
+    @field_validator("searched_at", "expires_at")
+    @classmethod
+    def _in_utc(cls, value: datetime) -> datetime:
+        return value.astimezone(UTC)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.locus_url not in {page.url for page in self.pages}:
+            raise ValueError("the terms locus must be among the pages searched")
+        if any(page.read_at > self.searched_at for page in self.pages):
+            raise ValueError("a page was read after the search was decided")
+        validity = self.expires_at - self.searched_at
+        limit = (
+            TERMS_SEARCH_MAX_VALIDITY
+            if self.extended_validity_decision is not None
+            else TERMS_SEARCH_DEFAULT_VALIDITY
+        )
+        if validity <= timedelta(0) or validity > limit:
+            raise ValueError("a terms search holds at most 30 days, or 90 with its own decision")
+        return self
 
 
 class PolicyEvidenceKind(StrEnum):
@@ -65,7 +170,7 @@ class StandingPolicy(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     record_type: Literal["forarbeider_standing_policy"]
     source_provider: Literal["regjeringen.no"]
     document_types: tuple[DocumentType, ...] = Field(min_length=1)
@@ -78,6 +183,18 @@ class StandingPolicy(BaseModel):
     clears: Literal["unflagged_chapters"]
     legal_sufficiency_decided_by_code: Literal[False]
     identity_authenticated: Literal[False]
+    #: FC2: schema 2 only; a schema 1 record never carries these keys.
+    terms_basis: TermsBasis = "page"
+    terms_search_sha256: _Digest | None = None
+
+    @model_serializer(mode="wrap")
+    def _as_written(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Schema 1 records serialize byte for byte as before FC2: no FC2 key."""
+        data: dict[str, object] = handler(self)
+        if self.schema_version == 1:
+            for key in _V2_ONLY:
+                data.pop(key, None)
+        return data
 
     @field_validator("decided_at", "valid_from", "valid_until")
     @classmethod
@@ -115,6 +232,18 @@ class StandingPolicy(BaseModel):
             raise ValueError("validity must end after it starts")
         return self
 
+    @model_validator(mode="after")
+    def _terms_basis(self) -> Self:
+        """Schema 1 is the page basis; schema 2 is ``none_identified`` and binds its search."""
+        searched = self.terms_search_sha256 is not None
+        if self.schema_version == 1 and (self.terms_basis != "page" or searched):
+            raise ValueError("a schema 1 policy has the page terms basis and no search")
+        if self.schema_version == _SCHEMA_V2 and (
+            self.terms_basis != "none_identified" or not searched
+        ):
+            raise ValueError("a schema 2 policy is none_identified and binds a terms search")
+        return self
+
 
 class PolicyRevocation(BaseModel):
     """The owner withdrew the policy. Nothing reinstates it: sign anew."""
@@ -144,6 +273,8 @@ class PolicyFault(StrEnum):
     POLICY_NOT_YET_VALID = "policy_not_yet_valid"
     POLICY_OVERLAPS_REVOKED = "policy_overlaps_revoked"
     POLICY_REVOKED = "policy_revoked"
+    TERMS_SEARCH_EXPIRED = "terms_search_expired"
+    TERMS_SEARCH_INVALID = "terms_search_invalid"
 
 
 class RegisteredPolicy(BaseModel):

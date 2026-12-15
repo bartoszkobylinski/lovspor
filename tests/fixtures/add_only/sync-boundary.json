@@ -11,6 +11,7 @@
   "mutation-remediation.yml": [
    "CLAUDE_TESTS_OAUTH_TOKEN",
    "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "nightly-mutation.yml": [
@@ -19,6 +20,7 @@
   "pr-pipeline.yml": [
    "CLAUDE_TESTS_OAUTH_TOKEN",
    "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "sync.yml": [
@@ -27,6 +29,8 @@
    "OPENAI_API_KEY"
   ],
   "token-expiry.yml": [
+   "GITHUB_TOKEN",
+   "LOVSPOR_CI_APP_PRIVATE_KEY",
    "LOVSPOR_CI_PUSH_TOKEN"
   ],
   "verify-lovverk-key.yml": [
@@ -42,6 +46,22 @@
    "defaults": null,
    "env_secrets": [],
    "jobs": {
+    "dispatch_approval": {
+     "actions": [],
+     "checkouts": [],
+     "container": null,
+     "environment": "lovverk-dispatch-approval",
+     "if": "github.event_name != 'schedule'",
+     "matrix": null,
+     "needs": null,
+     "permissions": {},
+     "pushes": [],
+     "runs-on": "ubuntu-latest",
+     "scripts": [],
+     "secrets": [],
+     "uses": null,
+     "variables": []
+    },
     "seal": {
      "actions": [
       "actions/checkout",
@@ -88,9 +108,9 @@
      ],
      "container": null,
      "environment": "lovverk-sync",
-     "if": null,
+     "if": "${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
      "matrix": null,
-     "needs": null,
+     "needs": "dispatch_approval",
      "permissions": null,
      "pushes": [
       "git push origin main",
@@ -140,6 +160,22 @@
    "defaults": null,
    "env_secrets": [],
    "jobs": {
+    "dispatch_approval": {
+     "actions": [],
+     "checkouts": [],
+     "container": null,
+     "environment": "lovverk-dispatch-approval",
+     "if": "github.ref == 'refs/heads/main'",
+     "matrix": null,
+     "needs": null,
+     "permissions": null,
+     "pushes": [],
+     "runs-on": "ubuntu-latest",
+     "scripts": [],
+     "secrets": [],
+     "uses": null,
+     "variables": []
+    },
     "verify": {
      "actions": [],
      "checkouts": [],
@@ -152,7 +188,7 @@
        "lovverk-seal"
       ]
      },
-     "needs": null,
+     "needs": "dispatch_approval",
      "permissions": null,
      "pushes": [
       "git -C \"$probe\" push --dry-run --porcelain \"$LOVVERK_URL\" \"HEAD:$PROBE_REF\""

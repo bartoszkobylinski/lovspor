@@ -56,6 +56,7 @@ from pydantic import ValidationError
 
 from lovspor.forarbeider import publication_anchors, publication_attempts, publication_receipts
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import (
     PUBLICATION_NAMESPACE,
     RELEASE_NAMESPACE,
@@ -81,6 +82,9 @@ from lovspor.forarbeider.publication_execute import ExecutionRequest, Simulation
 from lovspor.forarbeider.publication_execution_models import PublicationSettings
 from lovspor.forarbeider.publication_manifest_signature import parsed_manifest
 from lovspor.forarbeider.publication_models import (
+    LIFT_FILE,
+    LIFT_SIGNATURE_FILE,
+    REGISTER_FILE,
     RELEASE_FILE,
     ReleaseManifestFile,
     release_signature_path,
@@ -90,6 +94,7 @@ from lovspor.forarbeider.publication_path_b import Signer
 from lovspor.forarbeider.publication_recovery_models import RecoveryReceipt
 from lovspor.forarbeider.publication_remote import Reader, RemoteCommit, bare_reader, github_reader
 from lovspor.forarbeider.version_models import canonical_text
+from lovspor.forarbeider.withdrawal_lift import lift_signature_path, published_lift_reason
 
 #: How far back from ``main`` the reader looks for the commit.
 REACH_LIMIT: Final = 1024
@@ -179,7 +184,7 @@ def _on_main(main: Reader, commit: str) -> RemoteCommit | None:
     return None
 
 
-def _signed_by_bot(
+def bot_signer(
     signed: SignedBytes, namespace: str, trust: tuple[TrustRoot, str, datetime]
 ) -> tuple[list[str], str | None]:
     root, principal, at = trust
@@ -190,6 +195,38 @@ def _signed_by_bot(
     if entry is None or entry.role != "bot_execution" or entry.principal != principal:
         return ["not_the_bot"], None
     return [], entry.fingerprint
+
+
+def _is_lift_file(path: str) -> bool:
+    return bool(LIFT_FILE.fullmatch(path) or LIFT_SIGNATURE_FILE.fullmatch(path))
+
+
+def touches_withdrawals(commit: RemoteCommit) -> bool:
+    """Whether ``commit`` changes the register or anything under ``withdrawals/`` but a lift.
+
+    A release never does (FC9 slice 3): its files are exactly the documents,
+    the index, the catalogue, its manifest and, from slice 3c, the owner's
+    lifts it carries with their signatures (each checked by :func:`_lift_reasons`).
+    """
+    return any(
+        path == REGISTER_FILE or (path.startswith("withdrawals/") and not _is_lift_file(path))
+        for path in commit.files
+    )
+
+
+def _lift_reasons(commit: RemoteCommit, root: TrustRoot, at: datetime) -> list[str]:
+    """Every carried lift must be added with its signature, the owner's at ``at`` (live)."""
+    reasons = []
+    for path in sorted(p for p in commit.files if LIFT_FILE.fullmatch(p)):
+        sha = path.removeprefix("withdrawals/lifts/").removesuffix(".json")
+        raw, signature = commit.files[path], commit.files.get(lift_signature_path(sha))
+        if raw is None or not signature or sha256(raw).hexdigest() != sha:
+            reasons.append(f"lift_not_published:{path}")
+            continue
+        reason = published_lift_reason(root, SignedRecord(raw, signature), at)
+        if reason is not None:
+            reasons.append(f"lift_invalid:{path}:{reason}")
+    return reasons
 
 
 def _manifest_of(commit: RemoteCommit) -> tuple[str, bytes] | str:
@@ -221,6 +258,8 @@ def _manifest_reasons(
         reasons.append("manifest_base_not_the_parent")
     if commit.headline != headline_for(digest):
         reasons.append("message_not_the_manifests")
+    if touches_withdrawals(commit):
+        reasons.append("release_touches_withdrawals")
     listed = {item.path: item.sha256 for item in manifest.files}
     extra = {f"releases/{digest}.json", release_signature_path(digest)}
     return reasons + _file_reasons(commit, listed, extra)
@@ -248,13 +287,12 @@ def derive_facts(
         return None, (*reasons, found)
     digest, raw, manifest = found
     reasons += _manifest_reasons(commit, manifest, digest, expected.settings)
+    reasons += _lift_reasons(commit, expected.root, at)
     signature = commit.files.get(release_signature_path(digest)) or b""
     if not signature:
         return None, (*reasons, "manifest_signature_not_published")
     trust = (expected.root, expected.settings.bot_principal, at)
-    signer_reasons, fingerprint = _signed_by_bot(
-        SignedBytes(raw, signature), RELEASE_NAMESPACE, trust
-    )
+    signer_reasons, fingerprint = bot_signer(SignedBytes(raw, signature), RELEASE_NAMESPACE, trust)
     reasons += [f"manifest_signature:{r}" for r in signer_reasons]
     if reasons or fingerprint is None:
         return None, tuple(reasons)
@@ -318,7 +356,7 @@ def read_attestation(
         reasons.append("attestation_not_canonical")
     root, at = trust
     signed = SignedBytes(stored.attestation, stored.signature)
-    signer, _ = _signed_by_bot(signed, PUBLICATION_NAMESPACE, (root, settings.bot_principal, at))
+    signer, _ = bot_signer(signed, PUBLICATION_NAMESPACE, (root, settings.bot_principal, at))
     reasons += [f"attestation_signature:{r}" for r in signer]
     if found.remote.commit != facts.commit:
         reasons.append("attestation_not_this_commit")
@@ -420,7 +458,7 @@ def _signed(
     payload = canonical_text(attestation).encode()
     signature = signer.sign(payload, PUBLICATION_NAMESPACE)
     trust = (request.root, request.inputs.settings.bot_principal, at)
-    reasons, _ = _signed_by_bot(SignedBytes(payload, signature), PUBLICATION_NAMESPACE, trust)
+    reasons, _ = bot_signer(SignedBytes(payload, signature), PUBLICATION_NAMESPACE, trust)
     if reasons:
         raise _not_eligible(f"attestation_signature:{','.join(reasons)}")
     return {ATTESTATION_FILE: payload, ATTESTATION_SIGNATURE_FILE: signature}

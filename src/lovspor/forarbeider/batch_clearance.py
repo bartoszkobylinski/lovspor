@@ -59,6 +59,7 @@ from lovspor.forarbeider.release_models import (
 )
 from lovspor.forarbeider.release_preflight import Observed, PreflightInputs, Stored, current_pin
 from lovspor.forarbeider.review_models import ReviewStatus
+from lovspor.regjeringen_fetch.normalize import normalized_sha256
 
 #: What only the per-chapter path needs. A clean chapter ignores these and nothing else.
 REVIEW_PATH: frozenset[DenyReason] = frozenset(
@@ -117,6 +118,8 @@ class PolicyVerdict(NamedTuple):
     faults: tuple[PolicyFault | SourceFault, ...]
     proof_sha256: str
     fetched: frozenset[tuple[str, str]]
+    #: FC1b: ``(url, normalized_sha256)`` of the pages the proof run fetched.
+    fetched_normalized: frozenset[tuple[str, str]] = frozenset()
 
 
 class DocumentEvidence(NamedTuple):
@@ -149,11 +152,23 @@ def clean_reasons(
     reasons |= set(verdict.faults)
     if result.document_type not in verdict.policy.document_types:
         reasons.add(BatchReason.POLICY_SCOPE_MISMATCH)
-    if (result.source_page_url, result.source_sha256) not in verdict.fetched:
+    if not _page_fetched(observed, verdict):
         reasons.add(BatchReason.PAGE_NOT_FETCHED)
     if _vetoed(observed):
         reasons.add(BatchReason.REVIEW_VETO)
     return reasons
+
+
+def _page_fetched(observed: Observed, verdict: PolicyVerdict) -> bool:
+    """Whether the proof run fetched this chapter's page: the same raw bytes, or (FC1b) the
+    same bytes up to CSP nonces, judged only on saved page bytes that are the staged ones."""
+    result = observed.result
+    if (result.source_page_url, result.source_sha256) in verdict.fetched:
+        return True
+    page = observed.page
+    if page is None or hashlib.sha256(page).hexdigest() != result.source_sha256:
+        return False
+    return (result.source_page_url, normalized_sha256(page)) in verdict.fetched_normalized
 
 
 def _identity(report: PreflightReport, number: int) -> tuple[str, str | None, str | None] | None:

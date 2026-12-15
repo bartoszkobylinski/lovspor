@@ -12,7 +12,9 @@ the signature **published beside them** as ``releases/<manifest sha256>.sig``,
 with the same verifier as before the send
 (:mod:`~lovspor.forarbeider.publication_manifest_signature`), at the attempt's
 time. Nothing is read from the runner's clone. A signature that is missing or
-fails is ``failed``, never ``integrity_verified``.
+fails is ``failed``, never ``integrity_verified``. Integrity is cryptographic: a
+key revoked *since* does not make a valid signature fail it (#1040); the untimed
+revocation decides the authorization instead (below).
 
 **Authorization** asks a different question: did the policy hold at the
 publication event? Its evidence is (i) the runner's ``prepared_to_send``
@@ -50,7 +52,7 @@ from lovspor.forarbeider.publication_execution_models import AttemptRecord
 from lovspor.forarbeider.publication_manifest_signature import (
     ManifestClaim,
     ManifestSignature,
-    verify_manifest_signature,
+    verify_published_manifest_signature,
 )
 from lovspor.forarbeider.publication_models import (
     RELEASE_FILE,
@@ -187,9 +189,10 @@ def manifest_signature_check(
             IntegrityCheck(name=name, status="failed", reasons=reasons), None
         )
     root, at = trust
-    # A bot key revoked since fails, as the path B commit's ``signature_class`` does
-    # in practice (``ssh-keygen -r``); fail-closed, never integrity-verified (#1040).
-    found = verify_manifest_signature(_claim(inputs), SignedBytes(raw, published), root, at)
+    # A bot key revoked since does not fail integrity: the revocation carries no
+    # time, so it is an authorization question (``untimed_key_revocation``), #1040.
+    signed = SignedBytes(raw, published)
+    found = verify_published_manifest_signature(_claim(inputs), signed, root, at)
     return ManifestSignatureFinding(_check(name, list(found.reasons)), found)
 
 

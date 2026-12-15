@@ -28,7 +28,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lovspor.crosswalk.canonical import Record, serialize_records
 from lovspor.crosswalk.check import CheckReport, check, current_records, require_passed
-from lovspor.crosswalk.contract import ARCHIVE_URL, archive_member, validate_records
+from lovspor.crosswalk.contract import (
+    ARCHIVE_URL,
+    archive_member,
+    require_release_schema,
+    validate_records,
+)
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.rights import (
     STATED_FOR_DATASET,
@@ -119,6 +124,7 @@ def promote(data: bytes, approval: Approval, cache: Path) -> tuple[bytes, dict[s
         raise CrosswalkError("the approval names other bytes than this input")
     report = check(data, cache=cache)
     require_passed(report)
+    require_release_schema(report.records)
     appended, counts = _promotions(report, accepted_bases(approval))
     records = report.records + appended
     validate_records(records)

@@ -60,6 +60,7 @@ VerifiedKind = Literal[
     "batch_plan",
     "quarantine_assessment",
     "publication_authorization",
+    "withdrawal_authorization",
 ]
 #: Each kind that can be sealed and the verifier that seals it.
 VERIFIERS: Final[dict[VerifiedKind, str]] = {
@@ -74,6 +75,7 @@ VERIFIERS: Final[dict[VerifiedKind, str]] = {
     "batch_plan": "lovspor.forarbeider.release_plan.plan_release",
     "quarantine_assessment": "lovspor.forarbeider.release_quarantine_run.run_quarantine",
     "publication_authorization": "lovspor.forarbeider.publication_authorize.authorize",
+    "withdrawal_authorization": "lovspor.forarbeider.withdrawal_authorize.authorize_withdrawal",
 }
 _KEY: Final = secrets.token_bytes(32)
 

@@ -61,7 +61,7 @@ def _events(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_PROVEN = ("exact_raw", "exact_normalized", "editorial_omission")
+_PROVEN = ("exact_raw", "exact_normalized")  # #1200: an elided oracle is never proven
 
 
 def _proven(counts: dict[str, int]) -> str:

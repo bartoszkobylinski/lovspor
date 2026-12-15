@@ -1,17 +1,17 @@
-"""AR7a red: what the AR5 anchor witness cannot detect on its own (#738, #1037).
+"""AR5 rollback gap, closed by the pinned witness (#738, #1037; M9-3).
 
-Each test runs a real attack against the shipped AR5 witness
-(:class:`OfflineAnchorWitness`, :func:`verify`) with genuine witness
+Each test runs a real attack against AR5 (:func:`verify`) with genuine witness
 signatures and real file operations, and asserts the property an independent,
-monotonic checkpoint must give. AR5 has no such checkpoint: its pin is an
-optional value the caller keeps in memory and never persists, and the witness
-is a directory that whoever holds it can copy or restore. So these tests fail
-on AR5, and they stay ``xfail(strict=True)`` until an AR5 family adopts the
-AR7a checkpoint (:mod:`~lovspor.forarbeider.witness_checkpoint`); this PR does
-not migrate AR5 anchors or change their verification.
+monotonic checkpoint must give. The offline witness cannot give it: its
+directory is all it has, and whoever holds it can copy or restore it. These
+tests were ``xfail(strict=True)`` until AR5 adopted the AR7a checkpoint; they
+now run against the pinned witness (:mod:`~lovspor.forarbeider.pinned_anchor_witness`),
+whose stores are restored with the workspace while its pin is not. A refused
+append is the pinned witness's answer to a rolled-back or cloned store.
 """
 
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -22,24 +22,21 @@ from lovspor.forarbeider.control_plane_anchor import (
     verify,
 )
 from lovspor.forarbeider.control_plane_anchor_models import anchor_digest
-from lovspor.forarbeider.control_plane_witness import OfflineAnchorWitness
-from tests.unit.forarbeider_execution_support import KeySigner
+from lovspor.forarbeider.errors import ForarbeiderRefusedError
+from tests.unit.forarbeider_pinned_witness_support import PinnedWorld
 from tests.unit.test_forarbeider_control_plane_anchor import (
     REPOSITORY,
-    WITNESS,
     World,
     appended,
     attempt,
 )
 
-pytestmark = pytest.mark.xfail(
-    strict=True, reason="AR5 anchors have no independent checkpoint until they adopt AR7a"
-)
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
 
 
 @pytest.fixture
 def world(tmp_path: Path) -> World:
-    return World(tmp_path)
+    return PinnedWorld(tmp_path)
 
 
 def _snapshot(world: World, name: str) -> tuple[Path, Path]:
@@ -83,10 +80,12 @@ def test_a_pin_rolled_back_with_the_witness_is_not_current(world: World) -> None
 def test_two_witness_stores_with_one_key_never_both_verify(world: World) -> None:
     records = appended(world, 1)
     clone_ws, clone_store = _snapshot(world, "clone")
-    clone = OfflineAnchorWitness(clone_store, KeySigner(WITNESS, world.witness_key))
+    clone = world.witness_at(clone_store)
     durable_append(world.workspace, attempt(2, records[0]), REPOSITORY, world.authority())
     other = attempt(2, records[0], state="refused")
-    durable_append(clone_ws, other, REPOSITORY, world.authority(witness=clone, workspace=clone_ws))
+    with suppress(ForarbeiderRefusedError):
+        held = world.authority(witness=clone, workspace=clone_ws)
+        durable_append(clone_ws, other, REPOSITORY, held)
 
     original = verify(world.attempts(), world.authority())
     cloned = verify(world.attempts(clone_ws), world.authority(witness=clone, workspace=clone_ws))
@@ -102,7 +101,8 @@ def test_a_competing_signed_successor_never_replaces_the_witnessed_one(world: Wo
     assert first is not None
     _restore(world, saved)
     competing = attempt(2, records[0], state="refused")
-    durable_append(world.workspace, competing, REPOSITORY, world.authority())
+    with suppress(ForarbeiderRefusedError):
+        durable_append(world.workspace, competing, REPOSITORY, world.authority())
 
     verdict = verify(world.attempts(), world.authority())
 
@@ -110,7 +110,7 @@ def test_a_competing_signed_successor_never_replaces_the_witnessed_one(world: Wo
 
 
 def test_a_restart_remembers_the_newest_checkpoint_it_saw(world: World) -> None:
-    """The pin a run learnt is gone after a restart: AR5 never persists it."""
+    """The pin outlives a restart: it is the authority's, not the process's memory."""
     records = appended(world, 1)
     saved = _snapshot(world, "t1")
     durable_append(world.workspace, attempt(2, records[0]), REPOSITORY, world.authority())

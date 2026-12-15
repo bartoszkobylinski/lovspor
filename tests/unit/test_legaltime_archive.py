@@ -212,6 +212,18 @@ def test_skipped_members_survive_the_index_cache_round_trip(tmp_path: Path) -> N
     assert index_archive(archive) == fresh
 
 
+def test_non_xml_member_names_survive_the_index_cache_round_trip(tmp_path: Path) -> None:
+    archive = make_archive(
+        tmp_path / "other.tar.bz2",
+        extra={"lti/2020/z.XML": b"not XML", "lti/2020/a": b"\xff"},
+    )
+    fresh = index_archive(archive)
+    assert fresh.others == ("lti/2020/a", "lti/2020/z.XML")
+    cache = tmp_path / f"{archive.name}.{INDEX_VERSION}.json"
+    assert json.loads(cache.read_text(encoding="utf-8"))["others"] == list(fresh.others)
+    assert index_archive(archive) == fresh
+
+
 def test_matching_digest_does_not_reuse_an_obsolete_index_version(archive: Path) -> None:
     original = index_archive(archive)
     cache = archive.parent / f"{archive.name}.{INDEX_VERSION}.json"

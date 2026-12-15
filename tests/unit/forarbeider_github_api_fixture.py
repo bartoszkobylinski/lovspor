@@ -191,6 +191,8 @@ class Api:
     body_override: dict[str, Any] = field(default_factory=dict)
     tokens: set[str] = field(default_factory=set)
     requests: list[tuple[str, str]] = field(default_factory=list)
+    #: A second App on the same fixture GitHub (AR7c-7: the runner); it answers first, if it will.
+    other: Any = None
 
     def table(self, expectation: ProtectionExpectation) -> dict[str, tuple[int, Any]]:
         found = responses(self.config, expectation)
@@ -256,6 +258,10 @@ def _handler(api: Api, expectation: ProtectionExpectation) -> type[BaseHTTPReque
             length = int(self.headers.get("Content-Length") or 0)
             request = json.loads(self.rfile.read(length) or b"{}")
             prefix, suffix = "/app/installations/", "/access_tokens"
+            if api.other is not None:
+                answer = api.other.answer("POST", self.path, self.headers, request)
+                if answer is not None:
+                    return self._send(*answer)
             if not (self.path.startswith(prefix) and self.path.endswith(suffix)):
                 return self._send(404, {"message": "Not Found"})
             if not api.jwt_ok(self.headers.get("Authorization", "")):
@@ -270,6 +276,10 @@ def _handler(api: Api, expectation: ProtectionExpectation) -> type[BaseHTTPReque
                 return self._send(301, {"message": "Moved Permanently"}, {"Location": "/x"})
             extra = {"Link": f'<https://api.github.com{self.path}&page=2>; rel="next"'}
             link = extra if self.path in api.next_page else None
+            if api.other is not None:
+                answer = api.other.answer("GET", self.path, self.headers, None)
+                if answer is not None:
+                    return self._send(*answer, link)
             if self.path in {"/app", f"/repos/{REPO}/installation"}:
                 if not api.jwt_ok(auth):
                     return self._send(401, {"message": "A JSON web token could not be decoded"})

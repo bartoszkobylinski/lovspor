@@ -16,6 +16,7 @@ import pytest
 from pytest_httpx import HTTPXMock
 from typer.testing import CliRunner
 
+from lovspor import ssh_signature
 from lovspor.cli import app
 from lovspor.crosswalk import approval as approvals
 from lovspor.crosswalk import commands
@@ -371,7 +372,7 @@ def test_cli_gate_refuses_when_signature_verifier_cannot_run(
     real_run = subprocess.run
 
     def unavailable(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        if argv[:3] == ["ssh-keygen", "-Y", stage]:
+        if argv[:3] == [str(ssh_signature.TRUSTED_SSH_KEYGEN), "-Y", stage]:
             if failure == "missing":
                 raise FileNotFoundError("ssh-keygen unavailable")
             raise subprocess.TimeoutExpired(argv, 30)

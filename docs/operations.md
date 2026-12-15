@@ -394,7 +394,7 @@ uv run lovspor release build --corpus <clone> --live <id|none>   # probe + seven
 uv run lovspor release commit <id>               # URL continuity vs the live release (#820), then stage, validate, commit, reload, mark
 uv run lovspor release reconcile [--complete|--abandon]          # name and resolve a crash state
 uv run lovspor release rollback                  # the marker's previous, same transaction; not judged by URL continuity
-uv run lovspor release prune                     # only when reconciled; never R, D, M or previous
+uv run lovspor release prune                     # only when reconciled; never R, D, M, previous or LAST_OBSERVED (#1262)
 uv run lovspor release rehearse <id> --unit <unit> …  # walk that migration on a SECOND instance first
 uv run lovspor release rehearse-urls <id>        # …and dry-run what the two configurations ANSWER
 uv run lovspor release migrate <id>              # the FIRST envelope: install the Caddyfile and cut over
@@ -1798,6 +1798,33 @@ version and its blobs), then the same two `migrate` runs:
 uv run lovspor promote approve --authority 3118 --artifact <sha256> --decision decision-3118.json
 ```
 
+A document whose source the new extractor reads as **another text** (`extractor
+v<new> reads another text … from the same source`: pypdf 7 joining words pypdf 6
+split, #1349) is not a new version of the regulation, and `backfill` and `local`
+cannot write it: the bytes were observed once, so there is no later version to
+append. It is re-read in place, alone, after the owner reads and approves the new
+text (owner decision 2026-12-15, `docs/decisions.md` §19):
+
+```bash
+uv run lovspor promote preview --authority 5059 --artifact <sha256> \
+  --corpus /absolute/path/to/lovverk --klass-version <klass_version>
+uv run lovspor promote approve --authority 5059 --artifact <sha256> --decision decision-5059.json
+uv run lovspor promote migrate --corpus /absolute/path/to/lovverk \
+  --authority 5059 --slug <slug> --dry-run
+uv run lovspor promote migrate --corpus /absolute/path/to/lovverk --authority 5059 --slug <slug>
+git -C /absolute/path/to/lovverk add -- lokale-forskrifter
+git -C /absolute/path/to/lovverk commit -m 'migration(lokal-forskrift): re-read 5059/<slug> extractor v<old>→v<new>'
+```
+
+`preview` names the document `version: 2`; the re-read keeps `version: 1`, with
+the same provenance and observations. It rewrites the Markdown, the record's
+`content_hash`, the observations entry (its `content_hash`, and an audit carrying
+the fresh approval), the evidence sidecar and the manifest record, and records a
+`migrated` entry whose `content_hash` is the new text's. A run over every document
+never re-reads: it refuses the document and names the one-document command. Only a
+document with one promoted version is re-read. The history derivation reads the
+`re-read` commit as no event: the regulation did not change.
+
 A document promoted from a received text (`basis: "received"`, #643) names
 its source by `innsyn_request` and `source_sha256`, not by a URL, so
 `migrate` re-reads it from the innsyn workspace `LOVSPOR_INNSYN_DIR` names —
@@ -2369,12 +2396,44 @@ number of watchers closes that; it moves.
 
 ### Installing the job
 
+The job runs two things that live in different places (issue #1222):
+
+- **the engine**: a detached git worktree on a merged `main` commit, by default
+  `~/lovspor-ops/observatory-engine`. It is locked (`git worktree lock`), so `git worktree
+  prune` and `git worktree remove` leave it alone, and it lives outside `.claude/worktrees/`,
+  the directory agent sessions create and clean up;
+- **the launcher**: `deploy/launchd/observatory-nightly-launcher.sh`, copied to a path
+  outside every worktree, by default `~/lovspor-ops/bin/observatory-nightly`. The plist
+  runs the launcher, never the engine's `.venv/bin/lovspor`. It checks that the engine
+  named by `LOVSPOR_OBSERVATORY_ENGINE` and its virtualenv exist, then `exec`s the engine.
+  When they do not, it prints `ENGINE MISSING` and the repair on stderr, pings the
+  heartbeat's `/fail` endpoint, and exits 78.
+
+Why: the plist used to point straight at the engine worktree's `.venv/bin/lovspor`. In
+November 2026 that worktree (`.claude/worktrees/nightly`) disappeared. launchd had no
+program to start and failed with `78: EX_CONFIG` before any of our code ran, so there was
+no run record, no log line and no `/fail` ping. The observatory took no capture for four
+weeks.
+
+One idempotent command creates the engine, recreates it after it was deleted, and moves
+the pin after a merge. Run it from any checkout of the repository:
+
+```bash
+deploy/launchd/install-observatory-engine.sh                       # pin origin/main
+deploy/launchd/install-observatory-engine.sh --commit <merged-sha> # pin a given merged commit
+```
+
+It refuses a commit that is not on `origin/main` and an engine with local changes. It runs
+`uv sync --frozen`, checks that `lovspor` starts, and reinstalls the launcher from the pinned
+commit. It never touches launchd: a pin move needs no reload and takes effect at the next
+start. Do not `kickstart -k` to deploy, because that kills a running sweep.
+
 `deploy/launchd/no.lovspor.observatory.nightly.plist` is a template. Replace every
 `__PLACEHOLDER__`, then:
 
 ```bash
 cp deploy/launchd/no.lovspor.observatory.nightly.plist ~/Library/LaunchAgents/
-# edit __LOVSPOR_BIN__, __OBSERVATORY_ROOT__, __LOG_DIR__, __HEARTBEAT_URL__
+# edit __LAUNCHER__, __ENGINE_DIR__, __OBSERVATORY_ROOT__, __LOG_DIR__, __HEARTBEAT_URL__
 launchctl load ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
 launchctl list | grep lovspor          # confirm it is registered
 launchctl start no.lovspor.observatory.nightly   # one manual run, to prove the wiring
@@ -2398,10 +2457,12 @@ refuses to run from an engine checkout that is on a branch or has local changes,
 the bootstrap lane worker does, and records the refusal as `engine_not_pinned` (issue
 #219 — the nightly worktree was found on a feature branch within an hour of being
 installed). Every run record names the commit that produced it (`engine_commit`), and
-`observatory status` shows it. Move the pin only to a merged `main` commit:
+`observatory status` shows it. Move the pin only to a merged `main` commit, with the
+installer above. It checks that the commit is merged, refuses a dirty engine, and runs
+`uv sync --frozen`, which the earlier bare `git checkout --detach` left out:
 
 ```bash
-git -C <nightly worktree> fetch origin && git -C <nightly worktree> checkout --detach origin/main
+deploy/launchd/install-observatory-engine.sh --commit <merged-sha>
 ```
 
 `StartCalendarInterval`, not `StartInterval` or cron: if the machine is asleep at 03:00,
@@ -3120,7 +3181,7 @@ Exit 0 is an `eligible_preview` report, exit 2 a `deny` report, exit 1 a typed r
 - **A body proved by its page.** The saved page is parsed again and must reproduce the PR2 result byte for byte, so `source_sha256`, `text_sha256` and the extractor version are proved, not copied. The PR1 metadata must be reproduced by its own page too, list the chapter at its URL and title, and name the same document as every other input. A withheld body (annex, table, image, footnotes and the rest of `WITHHOLDING`) is denied, with its hold reasons in the report.
 - **A current PR3A approval with an external anchor.** The chain must verify, end in `approved`, and match a `--checkpoint` you copied from `review verify` and kept elsewhere: a cut or rewritten tail otherwise passes. A later decision of any kind, even a new approval, makes the authorization's pin stale (`review_superseded`).
 - **Evidence files for every gate.** `publication_purpose`, privacy (`privacy_processing_basis`, or a reviewed `privacy_no_personal_data` finding), `third_party_screening`, `source_rights` and `source_completeness`, each a private file bound to that chapter. Its bytes are read again and must match the digest recorded in the dossier. `adr:0018`, `issue:N`, `pr:N` and a bare `sha256:` are not files and are refused. A no-personal-data finding cannot stand alone on a chapter whose extractor flagged personal-data candidates.
-- **The owner's authorization.** Scoped to exactly these chapter identities and review pins, this dossier, its purpose file and the one path `forarbeider/<session>/<prop-l|prop-ls>/<document id>.md`. It holds from `valid_from` up to, not including, `valid_until`, and not once revoked.
+- **The owner's authorization.** Scoped to exactly these chapter identities and review pins, this dossier, its purpose file and the one path `forarbeider/<session>/<prop-l|prop-ls|otprp>/<document id>.md`. It holds from `valid_from` up to, not including, `valid_until`, and not once revoked.
 - **One authorized purpose, bound to the chapter.** Version 1 authorizes a single purpose. `authorize` stores the digest of the one intact `publication_purpose` file bound to *every* chapter of the dossier. It refuses with `release_not_eligible: publication_purpose` when no such file exists, and also when a second, different purpose is declared for any of the chapters, even one that covers only some of them, so it never takes whichever came first. Preflight checks each chapter again: every purpose bound to that chapter must be the authorized one, intact, or the chapter gets `purpose_not_authorized`. A purpose bound to chapter 2 never clears chapter 3. Separate purposes per chapter would need a reviewed schema change.
 - **Decisions in order.** Every chapter's latest PR3A approval must come no later than the owner's decision, the owner's decision no later than `--at`, and the dossier review no later than the owner's decision. `authorize` refuses a decision out of that order with `release_out_of_order` (`dossier`, or the chapter id), and records nothing. Preflight denies a stored authorization that breaks the order: `authorized_before_dossier` for the whole document, and `authorized_before_approval` or `evaluated_before_approval` for the chapter. Equal instants are in order. Times are compared as instants, so `12:00+02:00` comes before `11:00Z`. Only an approval is ordered: a later hold or rejection already denies the chapter as `review_not_approved`. A re-approval after the owner's decision is both `review_superseded` and `authorized_before_approval`.
 
@@ -3306,6 +3367,111 @@ uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy
 `show` re-reads every evidence file and every stored policy, and prints `state usable` or `state faults <codes>`: `evaluated_before_policy`, `policy_not_yet_valid`, `policy_expired`, `policy_revoked`, `policy_evidence_changed`, `policy_evidence_unavailable`, `policy_ambiguous` (two unrevoked overlapping policies for the source are stored, which only a hand-placed file can cause; every evaluation for that source denies), `policy_overlaps_revoked` (an overlapping policy was revoked after this one was decided). Any fault and the policy clears nothing. Revocation is final and revokes exactly one record; a revocation cannot be dated before the policy's decision. A revoked or expired policy is never reinstated, and revoking one never brings another into effect: sign a new one, decided at or after the revocation. `state` judges the record alone: its local evidence, window and the register.
 
 Then `show` judges the **current source proof** (Amendment 1 point 8). `--source-proof` names a `forarbeider-fetch` run record; show reads it (absolute, owner-only, outside every Git checkout), re-hashes the robots.txt and terms bytes stored beside it and refuses (`release_record_corrupt: source_proof <reason>`, or `release_invalid: source_proof` for a malformed record) if they changed. It also refuses a record no fetch run writes (`release_record_corrupt: source_proof source_proof_inconsistent: <fault>`, see `forarbeider-fetch`). These checks are integrity, not authentication: a consistent record whose bytes re-hash proves the record is intact and could have come from a fetch run, never that regjeringen.no served it. Anyone who can write the owner-only staging directory can write such a record, so that directory is the trust boundary. It makes no network request. It prints `source proof missing` or `source proof run <start> <kind> <state> <sha256> ...`, then `source matches` or `source faults <codes>`: `source_proof_missing`, `source_proof_stale` (the oldest page is more than 24 hours older than `--at`, or a page was read after `--at`), `robots_not_published` / `terms_not_published` (absent, refused, unreadable, or no terms page read), `robots_changed` / `terms_changed` (the digest differs from the signed evidence), `terms_url_changed` (the proof read the terms from another URL than the policy names, whatever their bytes). The last line is `automatic clearance allowed` only when the record has no fault and the source matches; otherwise `automatic clearance denied`. Intact local files never stand in for the current proof: a changed terms page denies until the owner fetches it and signs again.
+
+**FC1b: nonce-normalized comparison (D4, architecture §3.3).** regjeringen.no puts a fresh CSP nonce in every page. `show`, and the batch plan below, therefore accept the terms page, or a chapter page, whose raw digest differs from the signed or staged one, but only when the two pages differ in nothing except those nonce values. Both pages must then carry the same `normalized_sha256` under the current rule (`regjeringen-csp-nonce/1`, recorded by `forarbeider-fetch`):
+- the normalized digest of a signed copy is taken only while its bytes still hash to the policy's raw digest;
+- the normalized digest of a chapter page is taken only from saved bytes that hash to its staged `source_sha256`.
+- the run's normalized digests are recomputed from its verified stored files, never taken from the record. A record whose normalized digest is not its stored bytes' refuses (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`), and a fetched page whose stored file is missing or changed cannot match by its normalized digest.
+
+Any other byte change still gives `terms_changed` or `page_not_fetched`. robots.txt is always compared raw. A run record from before schema 3 is compared raw.
+
+### Documented absence of terms (FC2, D4, architecture §3.2)
+
+regjeringen.no publishes no text-reuse terms. A policy can rest on that documented absence, `terms_basis: none_identified`, only with an owner-confirmed terms search. **The absence of terms is never a licence or a legal clearance:** the record says so (`grants_licence: false`, `rights_basis: åndsverkloven § 14`), and the D10 legal assessment is still required before public release.
+
+1. Fetch the **terms locus** with `forarbeider-fetch --terms-url https://www.regjeringen.no/no/om-nettstedet/id450429/`. Its stored `terms-<sha256>.html` is the locus copy. This is the owner-approved locus (#1258). The bare `https://www.regjeringen.no/no/om-nettstedet/` answered 301 to it on 2026-12-10, and the fetcher follows no redirect for terms, so the bare URL records `unreadable` and yields no copy. If the approved locus itself starts to redirect or fail, the run records it as `unreadable` the same way: the owner names a new locus and searches again. Nothing follows the redirect automatically.
+2. Write a private JSON request, owner-only and outside every Git checkout:
+   ```json
+   {"locus_url": "https://www.regjeringen.no/no/om-nettstedet/id450429/",
+    "locus_copy": "<fetch out>/terms-<sha256>.html",
+    "pages": [{"url": "https://www.regjeringen.no/no/om-nettstedet/id450429/", "read_at": "2026-12-08T10:00:00+01:00"},
+              {"url": "https://www.regjeringen.no/no/om-nettstedet/bruk-av-bilder-og-videomateriale/id2715005/", "read_at": "2026-12-08T10:05:00+01:00"}],
+    "method": "read the locus and every page it links to on reuse; site search for vilkår",
+    "expires_at": "2027-01-07T10:30:00+01:00"}
+   ```
+   Then record it at a terminal:
+   ```bash
+   ... policy terms-search --request /abs/terms-search.json --decided <handle>@2026-12-08T10:30:00+01:00
+   ```
+   It refuses:
+   - a locus that is not among the pages;
+   - a page outside `www.regjeringen.no`, or read after `--decided`;
+   - an empty method;
+   - an expiry that is not after the search;
+   - an expiry more than **30 days** after the search. Up to **90 days** is allowed only with `"extended_validity_decision": "<the owner's own decision, quoted>"`.
+
+   The command prints the record's digest, locus and expiry, then the owner types `record terms search <sha12>`. The record is stored as `<ws>/terms_searches/<sha256>.json`.
+3. Sign the policy with the search's digest:
+   ```bash
+   ... policy sign-none-identified --evidence ... --evidence terms_page=<fetch out>/terms-<sha256>.html \
+     --terms-search <terms search sha256> --decided <handle>@<ISO-8601> --valid <FROM/UNTIL>
+   ```
+   - The policy's `terms_url` is the search's locus, and `terms_page` must be the very locus copy the search hashed (`terms_search_copy_mismatch`).
+   - The search must not outlive the policy (`terms_search_outlives_policy`), nor be decided after it (`terms_search_after_policy`).
+   - The record is a schema 2 policy with `terms_basis: none_identified` and `terms_search_sha256`. `policy sign` (the page basis) is unchanged, and its records are schema 1, byte for byte as before.
+4. `show` prints `terms_basis <basis>` and adds three faults:
+   - `terms_search_expired` from the search's expiry;
+   - `terms_search_invalid` for a search that contradicts the policy;
+   - `terms_locus_changed` in place of `terms_changed` or `terms_url_changed` when a current proof's locus differs beyond its nonces.
+
+   A missing or edited search record refuses (`release_record_missing`, `release_record_corrupt`).
+
+## Forarbeider: the signed D10 legal assessment (#1257 A3, roadmap M11)
+
+The D10 assessment is a signed record, `forarbeider_legal_assessment` (proposal [#1260 §3.4](proposals/forarbeider-official-authorship-evidence.md)). It binds:
+- the SHA-256 of the exact assessment text;
+- its scope: source, families (`prop-l`, `prop-ls`, `otprp`; a `family` scope may name all three, owner decision 2026-12-14), the `(rights_class, evidence)` pairs it covers, and for a `documents` scope each `(document_id, version_id)` pair with, optionally, the FC5 assessment digest read;
+- one answer per D10 question: `answered`, `not_applicable_to_scope` or `unresolved`.
+
+It names no policy, decision, approval or release digest. Those point at it, so the digest graph stays acyclic.
+
+1. Write a private request, owner-only and outside every Git checkout. It holds every field except the text digest:
+   ```json
+   {"assessment_id": "d10-prop9l-pilot", "decided_on": "2026-12-12",
+    "signed_at": "2026-12-12T12:00:00Z", "valid_from": "2026-12-12T00:00:00Z", "valid_until": "2027-12-12T00:00:00Z",
+    "scope": {"kind": "documents", "document_types": ["prop-l"],
+              "covers": [{"rights_class": "official_text", "evidence": "official_document_authorship"}],
+              "documents": [{"document_id": "regjeringen-3072988", "version_id": "<FC6 version id>",
+                             "assessment_sha256": "<span-assessment/2 sha256>"}]},
+    "answers": [{"question": "attachments", "answer": "answered"}, ...one per question, in order...]}
+   ```
+2. Prepare the unsigned record. The engine never signs:
+   ```bash
+   uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+     legal-assessment-prepare --request /abs/private/d10.json --text /abs/private/D10.md
+   ```
+   It stores `<ws>/legal_assessments/<sha256>.json` and prints the digest and the signing command. It refuses an unreadable or empty text, an extra field, a scope that names nothing, and answers that are not exactly one per question in order.
+3. The owner signs offline with the owner key, in the policy namespace ([owner signing key](forarbeider-owner-signing-key.md#sign-the-d10-assessment)):
+   ```bash
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy <ws>/legal_assessments/<sha256>.json
+   ```
+4. Verify it against the engine's pinned trust root:
+   ```bash
+   ... policy legal-assessment-verify --record <sha256> --at <UTC instant>
+   ```
+   It takes only a 64-hex digest and reads only `<ws>/legal_assessments/`. It prints:
+   - `verified`, `invalid` or `missing`, with reasons;
+   - the signer's principal and fingerprint;
+   - the open (`unresolved`) questions;
+   - `revocations not checked here` (the schema 2 verifier checks them);
+   - `not an authorization`. The shipped root lists one key, the owner's policy key (#1311); a signature by any other key is `invalid`.
+
+Under schema 2 (`legal_assessment.verify_authorization_v2`) the policy names the assessment in `legal_assessment_sha256`, and the automated-publication approval (schema 2) names it by digest. The constant `d10_legal_assessment_not_verifiable` gives way to these blockers:
+- `legal_assessment_missing`;
+- `legal_assessment_invalid`;
+- `legal_assessment_unresolved:<question>`;
+- `legal_assessment_policy_mismatch`;
+- `legal_assessment_reference_mismatch`.
+
+`authorization_gate_v2` adds coverage against the FC7 decision:
+- `legal_assessment_source_mismatch`;
+- `legal_assessment_family_not_covered`;
+- `legal_assessment_out_of_scope`;
+- `legal_assessment_evidence_mismatch`;
+- `legal_assessment_class_not_covered:<class>/<evidence>`;
+- `legal_assessment_attachment_not_covered:<kind>`: the scope names no attachment kind, so an allowed attachment is never covered.
+
+D6, D11 and release integration still block: `authorized` and `release_eligible` stay `false`. Schema 1 keeps its constant blocker unchanged.
 
 ## Forarbeider: private batch plan (issue #738, contract Amendment 1, A2b)
 
@@ -3537,7 +3703,7 @@ Exit 0 prints `BATCH APPLIED plan <sha> confirmation <sha> receipt <sha>` (or `U
 ### Transaction invariants
 
 - **One writer at a time.** The `flock`-held lock; whoever holds the `flock` owns it. A second apply, a withdrawal, a preflight and a recovery all refuse while it is held.
-- **Validate before modifying.** Every input, the guard, the reproduction, the draft and the confirmation are settled before the journal exists. Paths come only from the dataset grammar (`forarbeider/<session>/prop-l|prop-ls/<id>.md`, `INDEX.md`, `manifest.json`), re-checked when a journal is read back from disk, so an edited journal cannot steer a write elsewhere.
+- **Validate before modifying.** Every input, the guard, the reproduction, the draft and the confirmation are settled before the journal exists. Paths come only from the dataset grammar (`forarbeider/<session>/prop-l|prop-ls|otprp/<id>.md`, `INDEX.md`, `manifest.json`), re-checked when a journal is read back from disk, so an edited journal cannot steer a write elsewhere.
 - **No overwrite of unrelated or hand-edited files.** The tree must be clean and exactly its manifest before; a document path that already exists is a conflicting release; a rollback refuses a file holding neither its old nor its new bytes.
 - **Never silently half-published.** Once the journal exists, every command but `recover` refuses the clone (`checkout_pending_change: journal|staging|lock`), and so does the B1a preflight.
 - **Zero writes outside `forarbeider/`.** Besides the dataset, only the lock, journal and staging inside the clone's `.git` (all removed on success) and the private records in the workspace.

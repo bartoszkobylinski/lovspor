@@ -95,3 +95,18 @@ def split_applicability(sentences: list[str]) -> tuple[tuple[str, ...], tuple[st
     """The sentences that may date a unit, and the applicability statements kept apart."""
     facts = tuple(s for s in sentences if applicability(s) is not None)
     return tuple(s for s in sentences if applicability(s) is None), facts
+
+
+class DecisionBlock(Frozen):
+    """One law's share of a decision: its title sentence, its sentences, and whether it is alone."""
+
+    title: str
+    sentences: tuple[str, ...]
+    shared: bool  # the decision has blocks for other laws too
+    applicability: tuple[str, ...] = ()  # #171: conditions on whom a unit applies to; no date
+
+
+def decision_block(title: str, body: list[str], shared: bool) -> DecisionBlock:
+    """A block whose applicability statements are kept apart from the sentences that may date."""
+    dating, facts = split_applicability(body)
+    return DecisionBlock(title=title, sentences=dating, applicability=facts, shared=shared)

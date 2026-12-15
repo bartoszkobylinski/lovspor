@@ -27,6 +27,9 @@ from tests.unit.forarbeider_authorization_support import sign
 from tests.unit.forarbeider_execution_support import NOW, Rig, make_rig
 from tests.unit.test_forarbeider_publication_stale_authorization import Adapters, authorized
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 CHECK = "ar6_release_manifest_signature"
 
 

@@ -84,7 +84,7 @@ def test_empty_link_fields_are_preserved_for_validation() -> None:
 
 
 def test_fragment_link_does_not_stop_validation_of_later_links() -> None:
-    pages = {"/x/": _page('<a href="#ok">fragment</a><a href="/missing/">missing</a>')}
+    pages = {"/x/": _page('<a href="#ok" id="ok">fragment</a><a href="/missing/">missing</a>')}
 
     with pytest.raises(SiteBuildError, match="page /x/ links to '/missing/'"):
         check_links(pages)
@@ -116,7 +116,7 @@ def test_fragment_protocol_relative_and_scheme_links_are_not_checked_against_the
     check_links(
         {
             "/x/": _page(
-                '<a href="#top">a</a><a href="//example.com/">b</a>'
+                '<a href="#top" id="top">a</a><a href="//example.com/">b</a>'
                 '<a href="https://example.com/">c</a><a href="mailto:x@example.com">d</a>'
             )
         }
@@ -144,3 +144,67 @@ def test_head_text_outside_the_title_is_not_scanned() -> None:
     """Page text is the body, the title and the description (module doc):
     stray head text is not rendered, and is not the numeral scan's business."""
     scan_page("/x/", _page("safe").replace("<head>", "<head>7"))
+
+
+class TestFragmentLinks:
+    """A link into a section of an emitted page must name an anchor it carries (#1237)."""
+
+    def _pages(self, target: str) -> dict[str, str]:
+        return {
+            "/a/": f'<html><body><a href="{target}">x</a></body></html>',
+            "/b/": '<html><body><h2 id="coverage">c</h2></body></html>',
+        }
+
+    def test_a_fragment_the_page_carries_resolves(self) -> None:
+        check_links(self._pages("/b/#coverage"))
+
+    def test_a_fragment_the_page_lacks_fails_the_build(self) -> None:
+        with pytest.raises(SiteBuildError, match="anchor"):
+            check_links(self._pages("/b/#missing"))
+
+    def test_a_fragment_does_not_make_an_unserved_path_resolve(self) -> None:
+        with pytest.raises(SiteBuildError, match="does not serve"):
+            check_links(self._pages("/c/#coverage"))
+
+
+class TestSamePageFragments:
+    """A ``#fragment`` on its own names an element id on the linking page itself."""
+
+    @staticmethod
+    def _page(target: str, body: str) -> dict[str, str]:
+        return {"/a/": f'<html><body><a href="{target}">x</a>{body}</body></html>'}
+
+    def test_a_same_page_fragment_the_page_carries_resolves(self) -> None:
+        check_links(self._page("#coverage", '<h2 id="coverage">c</h2>'))
+
+    def test_a_same_page_fragment_the_page_lacks_fails_the_build(self) -> None:
+        with pytest.raises(SiteBuildError, match="anchor /a/ does not carry"):
+            check_links(self._page("#missing", '<h2 id="coverage">c</h2>'))
+
+    def test_a_bare_hash_needs_no_anchor(self) -> None:
+        check_links(self._page("#", ""))
+
+
+class TestFragmentIdsFromParsedElements:
+    """Ids come from parsed element attributes, never from a substring of the markup."""
+
+    @staticmethod
+    def _pages(target_body: str) -> dict[str, str]:
+        return {
+            "/a/": '<html><body><a href="/b/#coverage">x</a></body></html>',
+            "/b/": f"<html><body>{target_body}</body></html>",
+        }
+
+    def test_a_data_attribute_ending_in_id_is_not_an_anchor(self) -> None:
+        with pytest.raises(SiteBuildError, match="anchor"):
+            check_links(self._pages('<p data-id="coverage">c</p>'))
+
+    def test_id_text_inside_an_element_is_not_an_anchor(self) -> None:
+        with pytest.raises(SiteBuildError, match="anchor"):
+            check_links(self._pages('<pre>id="coverage"</pre>'))
+
+    def test_a_single_quoted_id_is_an_anchor(self) -> None:
+        check_links(self._pages("<h2 id='coverage'>c</h2>"))
+
+    def test_an_unquoted_id_is_an_anchor(self) -> None:
+        check_links(self._pages("<h2 id=coverage>c</h2>"))

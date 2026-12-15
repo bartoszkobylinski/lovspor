@@ -15,6 +15,7 @@ import pytest
 import lovspor
 from lovspor.observatory import engine
 from lovspor.observatory.engine import EngineCheckout, describe_engine, engine_root
+from tests.quiet_git import template_env
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -26,6 +27,7 @@ def _git(repo: Path, *args: str) -> str:
         text=True,
         env={
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            **template_env(),
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@t",
             "GIT_COMMITTER_NAME": "t",

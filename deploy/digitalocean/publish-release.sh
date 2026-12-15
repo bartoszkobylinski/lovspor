@@ -17,7 +17,8 @@
 #                       release serves (URL continuity, #820), then stage the
 #                       release's fragment, validate, commit it, reload Caddy,
 #                       then write the marker; a no-op for the id already live
-#   prune    (root)     only when reconciled; never R, D, M.active or M.previous
+#   prune    (root)     only when reconciled; never R, D, M.active, M.previous or
+#                       the last fully observed release, LAST_OBSERVED (#1262)
 #
 # Nothing here ever writes into a tree Caddy is serving, and no symlink exists.
 #
@@ -29,12 +30,27 @@
 #
 #   publish-release.sh                       build HEAD of the corpus clone and switch
 #   publish-release.sh --ref <sha>           build a specific corpus commit
+#   publish-release.sh --allow-degraded [--ref <sha>]   the same without the probe
+#                                            credential, and commit a build whose hosted
+#                                            facts are unobserved — the owner's decision
 #   publish-release.sh --rollback            the previous release, same transaction
 #   publish-release.sh --reconcile [--complete|--abandon]
 #   publish-release.sh --prune
 #   publish-release.sh --migrate [--ref <sha>]   the FIRST envelope: build, then cut over
+#   publish-release.sh --allow-degraded --migrate [--ref <sha>]   the same, degraded
 #   publish-release.sh --migrate-rollback    back to the pre-envelope Caddyfile and TCP admin
 #   publish-release.sh --retire [--yes]     list what retiring removes; --yes to do it
+#
+# A publication needs the probe credential and a fully observed release (#1262).
+# Without the credential the build still succeeds but its hosted facts read
+# `unobserved, probe_credential_missing`, found only after a ~40 min build. The
+# unit delivers it through LoadCredential=; a run outside the unit is refused
+# before anything is read or built unless CREDENTIALS_DIRECTORY names the
+# credential's directory. After the build, `release observed` refuses the commit
+# of a release with any hosted fact unobserved (an expired or rejected
+# credential, an unreachable host). Both give way only to --allow-degraded, the
+# owner's decision on the command line. --migrate, the first envelope, passes
+# the same two gates.
 #
 # Exit 0 on a switch or on "already live"; non-zero leaves the live release
 # exactly as it was (a reload failure puts the previous fragment back).
@@ -85,6 +101,8 @@ CORPUS=/opt/lovspor/.cache/lovverk
 LOVSPOR="$APP/.venv/bin/lovspor"
 BUILD_USER=lovspor
 LOCK=/run/lock/lovspor-publish.lock
+# Set only by --allow-degraded below, never taken from the caller's environment.
+DEGRADED_AUTHORIZED=no
 
 log() { printf '%s publish-release: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
@@ -114,8 +132,41 @@ build_as_build_user() {
 	fi
 }
 
+require_probe_credential() {
+	local token="${CREDENTIALS_DIRECTORY:-}/site-probe"
+	if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "$token" ] && [ -s "$token" ]; then
+		return 0
+	fi
+	if [ "${DEGRADED_AUTHORIZED:-no}" = owner ]; then
+		log "WARNING: no probe credential; --allow-degraded: hosted facts will read unobserved"
+		return 0
+	fi
+	die "no probe credential at \${CREDENTIALS_DIRECTORY}/site-probe; refusing before the build." \
+		"Run the unit (systemctl start lovspor-publish), or run this as" \
+		"sudo env CREDENTIALS_DIRECTORY=/etc/lovspor/credentials $0 ...;" \
+		"--allow-degraded only on the owner's decision"
+}
+
+require_observed() {
+	# A credential that is present can still be expired or rejected, and a probe
+	# can fail to reach the host: the build then succeeds with hosted facts
+	# unobserved. Only the release's own site-facts.json says so.
+	local status=0
+	control observed "$1" || status=$?
+	[ "$status" -eq 0 ] && return 0
+	# Exit 1 is the command's "degraded"; anything else is a check that did not run.
+	[ "$status" -eq 1 ] || die "release observed exited $status; release ${1:0:12} not committed"
+	if [ "${DEGRADED_AUTHORIZED:-no}" = owner ]; then
+		log "WARNING: release ${1:0:12} is degraded; --allow-degraded: committing it"
+		return 0
+	fi
+	die "release ${1:0:12} is degraded (see above); not committed, the live release is unchanged." \
+		"--allow-degraded only on the owner's decision"
+}
+
 publish() {
 	local ref="${1:-HEAD}" live release_id
+	require_probe_credential
 	[ -x "$LOVSPOR" ] || die "$LOVSPOR not found; is the app deployed?"
 	[ -d "$CORPUS/.git" ] || die "$CORPUS is not a git clone; run lovspor-fetch-corpus first"
 	install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 755 "$LOVSPOR_RELEASES_ROOT"
@@ -124,6 +175,9 @@ publish() {
 	log "live release: $live"
 	release_id="$(build_as_build_user "$ref" "$live")"
 	log "finalized release: $release_id"
+	# The live id back means nothing new was built and the commit is a no-op:
+	# nothing is published, so there is nothing to authorize.
+	[ "$release_id" = "$live" ] || require_observed "$release_id"
 	control commit "$release_id"
 	control prune
 	log "live: $(control live)"
@@ -135,12 +189,14 @@ migrate() {
 	# the build needs (nothing to hard-link against), and the preflight of
 	# `release migrate` checks the running configuration over TCP instead.
 	local ref="$1" release_id
+	require_probe_credential
 	[ -x "$LOVSPOR" ] || die "$LOVSPOR not found; is the app deployed?"
 	[ -d "$CORPUS/.git" ] || die "$CORPUS is not a git clone; run lovspor-fetch-corpus first"
 	install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 755 "$LOVSPOR_RELEASES_ROOT"
 
 	release_id="$(build_as_build_user "$ref" none)"
 	log "finalized release: $release_id"
+	require_observed "$release_id"
 	control migrate "$release_id"
 }
 
@@ -159,6 +215,23 @@ case "${1:-}" in
 	--migrate-rollback) control migrate --rollback ;;
 	--retire) shift; control migrate --retire "$@" ;;
 	--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; publish "$2" ;;
+	--allow-degraded)
+		shift
+		DEGRADED_AUTHORIZED=owner
+		case "${1:-}" in
+			"") publish ;;
+			--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; publish "$2" ;;
+			--migrate)
+				shift
+				case "${1:-}" in
+					"") migrate HEAD ;;
+					--ref) [ -n "${2:-}" ] || die "--ref needs a commit"; migrate "$2" ;;
+					*) die "usage: $0 --allow-degraded --migrate [--ref <commit>]" ;;
+				esac
+				;;
+			*) die "usage: $0 --allow-degraded [--migrate] [--ref <commit>]" ;;
+		esac
+		;;
 	"") publish ;;
-	*) die "usage: $0 [--ref <commit> | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
+	*) die "usage: $0 [--ref <commit> | --allow-degraded [--migrate] [--ref <commit>] | --rollback | --reconcile [--complete|--abandon] | --prune | --migrate [--ref <commit>] | --migrate-rollback | --retire [--yes]]" ;;
 esac

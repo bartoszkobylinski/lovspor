@@ -24,7 +24,8 @@ the AR7a checkpoint authority needs, as narrow as :mod:`lovspor.git_publish`:
 - hooks, fsmonitor, replace objects and grafts are off; the environment is
   built here, never inherited.
 
-Only :mod:`lovspor.forarbeider.witness_checkpoint` imports this module.
+Only :mod:`lovspor.forarbeider.pin_authority` imports this module, as the local bare
+authority behind the AR7a pin seam (M9-1).
 """
 
 import os

@@ -124,6 +124,7 @@ class ObserverRig:
     Runner-identity keys (AR7c-4A), in ``runner_keys``:
 
     - ``runner``: principal ``runner-app-<runner>``, the pinned runner's key;
+    - ``rotated``: principal ``runner-app-<runner>.rotated``, its rotated key;
     - ``foreign``: principal ``runner-app-<another App>``;
     - ``unbound``: a runner-identity key whose principal names no App.
     """
@@ -168,6 +169,7 @@ def _lines(keys: dict[str, Key], windows: dict[str, tuple[str, str]]) -> list[st
         line("test-observer-unbound", "unbound", OBSERVATION_NAMESPACE),
         line(f"{principal_of(OBSERVER)}x", "lookalike", OBSERVATION_NAMESPACE),
         line(f"runner-app-{APP_ID}", "runner", RUNNER_IDENTITY_NAMESPACE),
+        line(f"runner-app-{APP_ID}.rotated", "runner2", RUNNER_IDENTITY_NAMESPACE),
         line(f"runner-app-{APP_ID + 1}", "runner_foreign", RUNNER_IDENTITY_NAMESPACE),
         line("test-runner-unbound", "runner_unbound", RUNNER_IDENTITY_NAMESPACE),
     ]
@@ -188,6 +190,7 @@ def make_observer(
         "unbound",
         "lookalike",
         "runner",
+        "runner2",
         "runner_foreign",
         "runner_unbound",
     )
@@ -222,6 +225,7 @@ def make_observer(
         build,
         runner_keys={
             "runner": keys["runner"],
+            "rotated": keys["runner2"],
             "foreign": keys["runner_foreign"],
             "unbound": keys["runner_unbound"],
         },

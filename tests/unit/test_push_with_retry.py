@@ -237,11 +237,11 @@ def test_a_bound_outside_one_to_ten_is_refused_before_any_push(
     assert "PUSH_RETRY_ATTEMPTS" in stderr
 
 
-def _escalation_body(tmp_path: Path, push_outcome: str | None) -> str:
+_PUSH_ESCALATE = "Escalate — the verified round could not be pushed"
 
-    env = _escalation_sandbox(tmp_path)
-    if push_outcome is not None:
-        env["PUSH_OUTCOME"] = push_outcome
+
+def _escalation_body(tmp_path: Path, job: str, outcomes: dict[str, str]) -> str:
+    env = _escalation_sandbox(tmp_path) | outcomes
     values = {
         "github.event.pull_request.number": "771",
         "github.event.pull_request.head.sha": _SHA,
@@ -249,24 +249,25 @@ def _escalation_body(tmp_path: Path, push_outcome: str | None) -> str:
         "github.repository": "o/r",
         "github.run_id": "41809225667",
     }
-    step = _named_step("codex-tests", _ESCALATE)
-    assert step["env"]["PUSH_OUTCOME"] == "${{ steps.push.outcome }}"
+    step = _named_step(job, _ESCALATE if job == "codex-tests" else _PUSH_ESCALATE)
     result = _run_step(_render(step["run"], values), tmp_path, env)
     assert result.returncode == 0, result.stderr
     return (tmp_path / "body").read_text(encoding="utf-8")
 
 
-def test_the_codex_tests_push_goes_through_the_retry_script() -> None:
+def test_the_codex_push_goes_through_the_retry_script() -> None:
+    """#1254: the verified commit id is pushed from codex-push's own clone."""
+    push = _named_step("codex-push", "Push the verified commit")["run"]
 
-    push = _named_step("codex-tests", "Commit and push test additions")["run"]
-
-    ref = '"HEAD:${{ github.event.pull_request.head.ref }}"'
+    ref = '"$COMMIT_SHA:refs/heads/$BRANCH"'
     guarded = (
         "if [ -x scripts/ci/push_with_retry.sh ]; then\n"
-        f"  scripts/ci/push_with_retry.sh origin {ref}\n"
+        f'  push=("$PWD/scripts/ci/push_with_retry.sh" origin {ref})\n'
         "else\n"
-        f"  git push origin {ref}\n"
+        f"  push=(git push origin {ref})\n"
         "fi\n"
+        "cd subject\n"
+        '"${push[@]}"\n'
     )
     assert guarded in push
     assert push.count("git push") == 1
@@ -274,15 +275,23 @@ def test_the_codex_tests_push_goes_through_the_retry_script() -> None:
 
 
 def test_a_failed_push_is_reported_as_after_the_tests_passed(tmp_path: Path) -> None:
-    body = _escalation_body(tmp_path, "failure")
+    body = _escalation_body(tmp_path, "codex-push", {"PUSH_OUTCOME": "failure"})
 
-    assert "codex-tests BLOCKED after the tests passed: pushing the commit" in body
+    assert "codex-push BLOCKED after the tests passed: pushing the commit" in body
+    assert "before the tests ran" not in body
+
+
+def test_a_failed_commit_is_reported_as_after_the_tests_passed(tmp_path: Path) -> None:
+    body = _escalation_body(tmp_path, "codex-tests", {"COMMIT_OUTCOME": "failure"})
+
+    assert "codex-tests BLOCKED after the tests passed: committing the round" in body
     assert "before the tests ran" not in body
 
 
 @pytest.mark.parametrize("outcome", [None, "", "success", "skipped"])
 def test_any_other_pipeline_failure_keeps_its_wording(tmp_path: Path, outcome: str | None) -> None:
-    body = _escalation_body(tmp_path, outcome)
+    outcomes = {} if outcome is None else {"COMMIT_OUTCOME": outcome}
+    body = _escalation_body(tmp_path, "codex-tests", outcomes)
 
     assert "codex-tests BLOCKED before the tests ran" in body
     assert "after the tests passed" not in body

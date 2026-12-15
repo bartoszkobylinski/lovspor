@@ -1,0 +1,30 @@
+{
+  "description": "Apparatus surface after issue #1311: three tools are added, list_forarbeider, get_forarbeider and search_forarbeider, which serve the forarbeider (preparatory works) published into lovverk's forarbeider/ folder, as preparatory material, not enacted law, on the basis of åndsverkloven § 14. The third tool-NAME change since v1: eighteen tools become twenty-one. No existing tool's name, description, input schema or output schema changes, and existing calls answer byte-identically (tests/unit/test_mcp_existing_calls.py). Supersedes tool-surface-v10.json for FUTURE runs; v1-v10 stay committed untouched because the runs that recorded their hashes must remain verifiable (pass --surface-path for a re-check against any of them). A run must not span the change. The surface is corpus-independent but interpreter-dependent: tool descriptions come from docstrings, and CPython 3.13 dedents docstrings at compile time, so the hash is only defined together with the `python` field below. A unit test regenerates this document from the code on every run; changing this file is an explicit apparatus decision, not drift. check_fairness.py reads this document as the expectation the declared tool_config is compared against.",
+  "generated_by": "lovspor.llhb.mcp_surface.tool_surface()/allowed_tools() on branch feat/1311-forarbeider-mcp-tools (issue #1311)",
+  "python": "3.12",
+  "server": "lovverk",
+  "tool_schema_sha256": "02a6846625426612d1b25a221f8803c29effa3e4deb18b3058513d352168a59e",
+  "tools": [
+    "mcp__lovverk__corpus_status",
+    "mcp__lovverk__diff_law_versions",
+    "mcp__lovverk__get_eu_basis",
+    "mcp__lovverk__get_forarbeider",
+    "mcp__lovverk__get_law",
+    "mcp__lovverk__get_law_at",
+    "mcp__lovverk__get_law_history",
+    "mcp__lovverk__get_observation_history",
+    "mcp__lovverk__get_section",
+    "mcp__lovverk__get_temporal_events",
+    "mcp__lovverk__list_forarbeider",
+    "mcp__lovverk__list_law_versions",
+    "mcp__lovverk__list_recent_changes",
+    "mcp__lovverk__list_sections",
+    "mcp__lovverk__search_body",
+    "mcp__lovverk__search_eu_implementations",
+    "mcp__lovverk__search_forarbeider",
+    "mcp__lovverk__search_laws",
+    "mcp__lovverk__semantic_search",
+    "mcp__lovverk__validate_citation",
+    "mcp__lovverk__verify_quote"
+  ]
+}

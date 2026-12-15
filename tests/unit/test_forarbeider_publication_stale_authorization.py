@@ -53,6 +53,9 @@ from tests.unit.test_forarbeider_publication_stop_resume import (
     with_control,
 )
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 T2 = NOW + timedelta(seconds=30)
 
 

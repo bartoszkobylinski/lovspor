@@ -69,6 +69,7 @@ class RefusalReason(StrEnum):
     PLAN_STALE = "plan_stale"
     RENDER_UNSAFE = "render_unsafe"
     DOCUMENT_NOT_RELEASED = "document_not_released"
+    WITHDRAWAL_REFUSED = "withdrawal_refused"
     DOCUMENT_UNKNOWN = "document_unknown"
     CHAPTER_NOT_RELEASED = "chapter_not_released"
     BATCH_EMPTY = "batch_empty"
@@ -95,6 +96,10 @@ class RefusalReason(StrEnum):
     RELEASE_NOT_PUBLISHED = "release_not_published"
     RECEIPT_MISMATCH = "receipt_mismatch"
     LINEAGE_CONFLICT = "lineage_conflict"
+    D10_UNVERIFIED = "d10_unverified"
+    D10_MISMATCH = "d10_mismatch"
+    D10_OUT_OF_SCOPE = "d10_out_of_scope"
+    NOT_PUBLISHABLE = "not_publishable"
 
 
 class ForarbeiderRefusedError(LovsporError):

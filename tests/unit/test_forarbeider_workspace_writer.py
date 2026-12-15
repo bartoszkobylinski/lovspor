@@ -54,6 +54,9 @@ from tests.unit.forarbeider_execution_support import (
 )
 from tests.unit.forarbeider_release_control_support import policy_bytes
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 
 def endpoint(head: str) -> SimulatedGitHub:
     return SimulatedGitHub(head_oid=head, identity=APP, now=NOW)

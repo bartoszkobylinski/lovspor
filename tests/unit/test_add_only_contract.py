@@ -21,13 +21,15 @@ Gates, with what each pins and what it does not:
   historical corpus state, frozen on purpose: G1 does not claim that the live
   corpus still has 5 905 documents, and the pin is not moved to a newer corpus
   head because lovverk moved on. URLs published after it are not covered here.
-* G2 MCP surface: the 18 tool names and each tool's parameter names. Adding
+* G2 MCP surface: the 21 tool names and each tool's parameter names. Adding
   a tool or a parameter fails here too, so an addition is reviewed as one.
-  Names only: parameter types, required fields, defaults and descriptions are
-  pinned by the schema hash of ``benchmarks/llhb/runner/tool-surface-v9.json``
-  (``test_llhb_mcp_surface.py``, compared on the apparatus interpreter only)
-  and by the wire output of existing calls (``test_mcp_existing_calls.py``),
-  not here.
+  The three forarbeider tools (#1311) were added that way.
+  Names only: parameter types, required fields, defaults, descriptions, titles
+  and tool annotations are pinned by the schema hash of
+  ``benchmarks/llhb/runner/tool-surface-v13.json`` (``test_llhb_mcp_surface.py``,
+  compared on the apparatus interpreter only), by the wire output of existing
+  calls (``test_mcp_existing_calls.py``) and, for the read-only annotations, by
+  ``test_mcp_tool_annotations.py``, not here.
 * G3 MCP temporal answers: the wire output of the version and
   ``recorded_at`` calls on a deterministic two-state git corpus. A sample on a
   fixture, not a replay of every document's real history. The 21 existing
@@ -37,6 +39,10 @@ Gates, with what each pins and what it does not:
   the one importer outside them is ``ops_cli.py``, which registers operator
   commands.
 * G5 legal history is off: no setting, no MCP tool, no sync step reaches it.
+  The one named exception is the three read-only forarbeider tools (#1311,
+  ``FORARBEIDER_TOOLS``): they serve the files the operator published into
+  lovverk's ``forarbeider/`` folder (``docs/decisions.md`` §22) and import no
+  research package (G4 holds for ``lovspor.mcp_forarbeider``).
   G4 and G5 catch research wired into serving or sync by accident. They are
   not a standing ban: an owner-approved additive tool, setting or sync step
   lands by a pull request that changes these gates or their goldens, with the
@@ -84,6 +90,7 @@ PRODUCTION_MODULES = (
     "lovspor.mcp",
     "lovspor.mcp_local",
     "lovspor.mcp_contract",
+    "lovspor.mcp_forarbeider",
     "lovspor.sync.orchestrator",
     "lovspor.publish.emit",
     "lovspor.publish.redirects",
@@ -283,9 +290,14 @@ def test_g5_no_setting_turns_legal_history_on() -> None:
     assert [f for f in Settings.model_fields if _HISTORY.search(f)] == []
 
 
+#: Published forarbeider, read from lovverk's ``forarbeider/`` folder: no research module.
+FORARBEIDER_TOOLS = {"list_forarbeider", "get_forarbeider", "search_forarbeider"}
+
+
 def test_g5_no_mcp_tool_serves_legal_history(tmp_path: Path) -> None:
     build_central(tmp_path)
-    assert [name for name in _tools(tmp_path) if _HISTORY.search(name)] == []
+    named = {name for name in _tools(tmp_path) if _HISTORY.search(name)}
+    assert named == FORARBEIDER_TOOLS
 
 
 def test_g5_the_sync_workflow_runs_no_research_command() -> None:

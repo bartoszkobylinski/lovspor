@@ -222,7 +222,7 @@ One owner-signed policy per **source × family** (for example regjeringen.no × 
 As of 2026-11-12, regjeringen.no publishes **no text-reuse terms**. The only reuse page is for images and video (id2715005, updated 27.02.2026) [O, owner-private terms dossier, 2026-11-12].
 
 - `terms_basis: none_identified` requires a signed `terms_search_record`: pages searched with URLs and read dates, the method, the finding, and an expiry no later than the policy's `valid_until` and **at most 30 days by default** (Pilot-1). A longer validity, up to 90 days, needs its own separate owner decision recorded in the policy; it is not implied by signing.
-- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/`) that every current proof reads. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
+- The policy names a **terms locus** (`https://www.regjeringen.no/no/om-nettstedet/id450429/`, approved by the owner on 2026-12-10 after the bare `/no/om-nettstedet/` began answering 301 to it, #1258) that every current proof reads. No redirect is followed: a locus that redirects reads as `unreadable`. A changed locus denies automatic clearance (`terms_locus_changed`) until the owner searches and signs again.
 - The absence of terms is **never** treated as a licence: the rights basis remains the statute, and the record says so.
 
 ### 3.3 Narrow CSP nonce normalization
@@ -370,6 +370,8 @@ The criterion is never redefined, and choosing a different candidate is a new FC
 
 ## 7. Open owner and legal decisions
 
+**Since 2026-12-07** the owner decided the items below as listed in [owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding). That page numbers them differently: item 6 is D4, item 7 is D5, item 8 is D6 and item 9 is D3. Items 1, 6, 8 and 9 are decided. Item 7 is deferred to FC11. Item 10 belongs to a later family gate (D9). The [L] items 2–5 stay **unresolved**: the owner's D10 decision requires a written assessment before public release and clears none of them. The list below is kept as written. The FC10 plan is in [`forarbeider-fc10-roadmap.md`](forarbeider-fc10-roadmap.md).
+
 1. **[D]** Adopt this direction (full corpus, explicit gaps) as ADR-0018 Amendment 2, or as a successor ADR.
 2. **[L]** § 14 first paragraph coverage of each family (Prop. L/LS/S, NOU, Ot.prp., Innst.).
 3. **[L]** The § 24 position of regjeringen.no and stortinget.no as databases, for discovery-scale extraction, given § 24's "§ 14 gjelder tilsvarende".
@@ -391,7 +393,7 @@ The criterion is never redefined, and choosing a different candidate is a new FC
 
 ## 9. Amendment A: policy-driven automatic publication (PROPOSED)
 
-**Status:** PROPOSED. It records the owner's direction of 2026-11-12, stated in session: *manual approval of each document, batch, PR or merge is rejected; human approval is required for source-level policy, legal scope, security trust roots and material policy changes, not routine releases.* Formal approval is pending (decision D11 in [the owner decision gate](forarbeider-owner-decisions.md)).
+**Status:** decided by the owner on 2026-12-07 (D11 confirmed; [owner decisions §9](forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding), ADR-0025); PROPOSED until then. Production GO is a separate owner decision that has not been given. It records the owner's direction of 2026-11-12, stated in session: *manual approval of each document, batch, PR or merge is rejected; human approval is required for source-level policy, legal scope, security trust roots and material policy changes, not routine releases.* Formal approval was pending until 2026-12-07 (decision D11 in [the owner decision gate](forarbeider-owner-decisions.md)).
 
 This amendment replaces §5.3 and the owner-act steps of §2.6 ("Release (owner act)", "Owner commit + merge = publication"). Nothing else in §§1–8 changes. Rights, privacy, provenance and integrity gates are unchanged, and **unresolved content is never published**.
 
@@ -482,6 +484,14 @@ The repository's configured path is part of the expected settings that AR7 verif
 
    Any failure aborts without publishing. A stop or revocation **sets a persistent stop latch**; once set, no step initiates another publication until an owner-signed `resume` record clears it.
 
+   **Exception, FC9 remediation (owner decisions D-A to D-E, 2026-12-09).** A forward-only withdrawal is a distinct remediation operation, not a publication of content. It may pass:
+   - the owner-signed `stop`, only when its single-use owner `RemediationAuthorization` names `owner_stop`;
+   - a latch whose every reason is an owner stop (`owner_stop:`, `active_stop:`), again only with `owner_stop`;
+   - a latch whose every reason is a withheld outcome (`published_authorization_unknown:`, `published_unauthorized:`), only with `withheld_halt`;
+   - the ledger halt `ledger_withheld_unresolved`, only with `withheld_halt`.
+
+   It never passes any other latch reason: an integrity failure, a foreign commit, an unknown outcome, an unverifiable history, a receipt conflict, anything naming a revocation, or the legacy single-file latch. It never passes a revoked credential or an unverifiable control chain either. It clears nothing: the latch, the STOP and the ledger halt stay exactly as they were.
+
 #### Path A: GitHub App (primary)
 
 - **A6. Publish.** Call GraphQL `createCommitOnBranch` on `main`, at once after step 5, with:
@@ -542,7 +552,11 @@ A runner that fails around a publication event may not know whether it happened.
      - path B, `bot_key`: the signature verifies with `ssh-keygen -Y verify` against the bot key in `allowed_signers` (namespace `lovspor-forarbeider-release`), the key valid at the commit's stated time.
 
      A commit of the wrong class, of another App, or with a signature GitHub does not verify, fails integrity;
-   - the tree holds exactly one new `releases/<digest>.json`, whose digest matches the commit message;
+   - the tree holds exactly one new `releases/<digest>.json`, whose digest matches the commit message (a release commit). A **withdrawal commit** (FC9 slice 2) is its own class instead. It holds:
+     - exactly one new `withdrawals/<digest>.json`, named in its message (`forarbeider withdrawal <digest>`);
+     - the bot's signature beside it (`withdrawals/<digest>.sig`) and the owner's instruction signature (`withdrawals/<digest>.instruction.sig`);
+     - only the files its transaction lists, removals included;
+     - its parent at the base.
    - the manifest's own bot signature verifies. **A valid App commit carrying a manifest whose bot signature is invalid fails integrity**;
    - every file the commit changed is listed in the manifest, and no file outside the dataset changed;
    - the manifest names a policy that verifies against the owner key.
@@ -570,7 +584,7 @@ A runner that fails around a publication event may not know whether it happened.
    - **integrity valid, `authorization_unknown` or `unauthorized`:**
      - the commit is recorded as **published**, because it is public, and **never republished**;
      - it is counted against budgets once, and **reported** to the owner with the evidence;
-     - the **stop latch is set**: **unknown authorization halts every subsequent release** until an owner-signed record resolves it (acknowledge, or withdraw forward-only).
+     - the **stop latch is set**: **unknown authorization halts every subsequent release** until a separate owner-signed record resolves it (acknowledge, or a resolution citing a completed forward-only withdrawal as evidence; the withdrawal itself resolves nothing).
 4. Even when the policy is expired or revoked *now*:
    - nothing is republished, re-planned or re-sent on its authority;
    - a policy revoked with a withdrawal-relevant reason makes recovery **report** the affected commit for an owner-signed withdrawal decision (§9.7), which it never performs on its own.
@@ -613,13 +627,13 @@ A runner that fails around a publication event may not know whether it happened.
 
 ### 9.5 Kill switch, budgets, anomalies, notification
 
-- **Kill switch, three independent levels.** Any one stops publication before the next push:
+- **Kill switch, three independent levels.** Any one stops publication before the next push (a remediation withdrawal passes level 2 only as §9.3 step 5 allows, and never levels 1 or 3):
   1. a local stop file in the runner's private workspace, checked before every step;
   2. an owner-signed `stop` record (policy namespace). Revoking the policy has the same effect;
   3. revoking the bot credential on GitHub (immediate, outside the runner).
 
   Resuming needs an owner-signed `resume` record, or a new policy.
-- **Budgets per day and per source:** documents, files, bytes, commits, fetch requests. Budgets are part of the signed policy. Reaching one ends the run cleanly, with no partial batch.
+- **Budgets per day and per source:** documents, files, bytes, commits, fetch requests. Budgets are part of the signed policy. Reaching one ends the run cleanly, with no partial batch. A remediation withdrawal is not counted against them. It is bounded by its own owner authorization (files and bytes) and recorded once, as a `remediation` ledger entry kept apart from settled, consumed and reserved usage. Exhausting the ordinary budget never blocks it, and spending its authorization twice is refused.
 - **Each batch is counted exactly once.** The budget ledger is keyed by the release manifest digest. A batch is counted when its commit is confirmed on the remote: after post-publication verification (§9.3 A7 or B10), or by recovery (§9.3a). A retried, recovered or `UNCHANGED` batch never counts twice. A batch that never reached the remote never counts against publication budgets.
 - Step 5 checks the ledger *plus* the batch about to be published, so a publication never exceeds a budget.
 - **Anomaly detection.** Each item halts the run and notifies. Thresholds are in the policy:
@@ -849,7 +863,7 @@ Limitations:
 
   Production needs every check passed, so it is denied. A simulation may waive exactly those, each listed in `waived`.
 - **Attempt records** (`publication_attempts`). They are append-only and hash-linked, with one folder per transaction. `prepared_to_send` is written and synced **before** the mutation; after it comes exactly one of `published`, `refused` (provably nothing published) or `outcome_unknown`. Retries follow the last record:
-  - after `published`, a retry is `unchanged`;
+  - after `published`, a retry is `unchanged` once recovery's `published_authorized` receipt names the sent commit, and `verification_required` until then (AR7c-10); nothing is sent again either way;
   - after a `prepared_to_send` with nothing following, or after `outcome_unknown`, a retry is `recovery_required`, and nothing is sent blindly.
 
   A STOP, a revocation or an unknown outcome sets the persistent stop latch, which only an AR5 owner resume will clear.
@@ -908,7 +922,7 @@ Limitations:
   They hold no time of their own, so recovering twice writes nothing. A receipt on record is re-derived, and one the remote contradicts is refused (`receipt_conflict`, latch set). Edited, reordered or truncated receipts are refused on read.
 - **Outcomes** (`publication_remote_recovery`):
   - **nothing after the base:** `not_published`. An attempt left `prepared_to_send` or `outcome_unknown` is closed `refused`.
-  - **integrity verified:** the commit is recorded as published, with a receipt and a `published` attempt record. It is never resent; `execute` returns `unchanged` whenever a published receipt exists, even with the attempt records gone. It is counted once, through an idempotent AR3 ledger `commit` settlement that recovery plans and the caller appends.
+  - **integrity verified:** the commit is recorded as published, with a receipt and a `published` attempt record. It is never resent. `execute` returns `unchanged` when a `published_authorized` receipt names the sent commit (or names this transaction, with the attempt records gone), and `verification_required` for any other receipt (AR7c-10). It is counted once, through an idempotent AR3 ledger `commit` settlement that recovery plans and the caller appends.
   - **any authorization but `authorized`:** the latch is set.
   - **integrity failure** (`halted_integrity_failed`, or `halted_foreign_commit` for a commit not naming the transaction), **or any commit after ours:** the latch is set.
 
@@ -1160,7 +1174,7 @@ Owner decisions left open:
   | open, sent | recovery: `published_authorized` | settled | automatic (AR5c) |
   | open, sent | recovery: `not_published` | open, sent; a retried send is safe (the remote's expected head refuses a duplicate) | automatic |
   | open, sent | recovery: authorization unknown, integrity failed, revoked limits, receipt conflict | open, withheld; the latch is set | automatic halt |
-  | open, withheld | an owner decision | not implemented: design below | owner |
+  | open, withheld | an owner decision | not implemented here: design below. M14 slice 1 adds `account_withheld` for an unknown or unauthorized authorization ([ledger v2](forarbeider-ledger-v2.md)) | owner |
   | cancelled, settled | anything | terminal; never reserved again (AR1b) | — |
 
   **"Open, sent" never becomes "cancelled".** After a send begins, an unchanged remote proves nothing: the request may still be in flight, its response may be lost, or its process may have died after the mutation. A timeout, a lapsed lease or a missing answer is never evidence of nonpublication. Such a reservation is resolved by recovery, and a retried send if need be.
@@ -1219,14 +1233,35 @@ Owner decisions left open:
 - **Why exceptional accounting is a design, not code.** Closing a withheld reservation means recording budget consumed by a publication that was not proved authorized. The v1 ledger can say this only as a `commit`, which `verify_ledger` reads as a routine settlement (`settled`). A reader of the ledger alone could not tell an owner exception from a verified, authorized publication. The entry also cannot name the owner instruction: every field is in the canonical bytes, so adding one changes every entry. Revoked limits are worse: each entry binds the limits' digest, so new limits make the whole ledger fail replay (`ledger_limits_mismatch`). **Bounded proposal (ledger schema v2, owner decision):**
   - a `consume` operation, distinct from `commit`, naming the receipt's digest, its classification as recorded, the owner instruction's digest and the basis `owner_exception`. It closes the reservation at the batch's exact usage, and `verify_ledger` reports it apart from settled usage;
   - an owner instruction `account_withheld`, bound like the cancellation to one receipt and one reservation, which neither relabels authorization nor clears a latch;
-  - RESUME unchanged: an unknown or unauthorized receipt still blocks it until a separate owner decision (acknowledge, or withdraw forward-only);
+  - RESUME unchanged: an unknown or unauthorized receipt still blocks it until a separate owner decision (acknowledge, or a resolution citing a completed forward-only withdrawal; the withdrawal alone resolves nothing);
   - ledger succession under new limits: a new ledger whose first entry names the predecessor's head and carries its open reservations over;
   - (no longer needed: the review fix anchors every reserved transaction's attempts on the ledger's witness, which makes every begun send of a shared ledger visible wherever it is cancelled.)
+
+**M14 status (ledger v2), slices 1 and 2.** Owner decision 4 approved the bounded proposal above. Slice 1 (merged, #1216) implements `consume` and `account_withheld`; slice 2 (merged, #1226, `fcbc52cf`) implements ledger succession. M14 is complete. Simulation only; production stays denied. The schema, the replay and migration semantics, the witness-facing contract and the interface M9 needs are in [`forarbeider-ledger-v2.md`](forarbeider-ledger-v2.md).
+- **v1 history is preserved.** v1 entries keep `schema_version: 1` and their exact bytes. A v2 entry (`ConsumeEntry`) fixes its own operation, and a ledger may mix the two schemas. The witness still anchors the `budget_ledger` family as opaque digests.
+- **`consume`** names the receipt's digest, its classification as recorded (`published_authorization_unknown` or `published_unauthorized`), the commit, the owner instruction's digest and the basis `owner_exception`. It closes only an open reservation, at exactly the reserved amounts. `verify_ledger` reports it as `consumed`, apart from `committed`, and every budget sum still counts it: the planner and `release_gates`. Duplicate consumptions, settlement after consumption, consumption after settlement and reservation after consumption are refused.
+- **`publication_withheld.account_withheld`** is the only writer: `record` refuses a `consume`. It verifies the owner-signed `WithheldAccounting` under the workspace and ledger locks and binds it to the repository, ledger, transaction, batch, path, base and identity scope. It proves that the signed receipt is the anchored chain's bound, sole published receipt, with the signed classification and commit, and that the signed reservation and ledger head are current. A crash is completed only by the same instruction, which must still be valid. A pending entry proves nothing: the whole proof runs again, against the witnessed chain before the entry. After expiry the entry stays pending and the ledger fails closed.
+- **A consumed withheld publication halts the whole ledger** (`ledger_withheld_unresolved`): no release from any workspace is reserved or authorized. The latch is workspace-scoped and the ledger is shared, so this keeps §9.3a. The resolving owner decision (acknowledge, or withdraw forward-only) is not designed yet and is the only thing that may lift the halt.
+- **The four facts stay apart.** The receipt and its classification are untouched. The latch stays set and RESUME refuses exactly as before. Nothing is authorized.
+- **Slice 2: succession under new owner-signed limits** (`publication_succession.succeed`, the only writer):
+  - **Seal.** A terminal v2 `seal` in the predecessor names the one successor and the new limits' digest and binds the chain's own limits. After it the predecessor plans nothing and is never verified evidence (`ledger_sealed`), even under its old limits, so it never authorizes spending again.
+  - **Genesis.** The successor's first entry carries exactly what the predecessor's books hold:
+    - open reservations as their original v1 entries, so the digests owner instructions sign are unchanged;
+    - per-day `committed` and `consumed` usage;
+    - closed releases;
+    - unresolved withheld releases, which keep the successor halted (`ledger_withheld_unresolved`).
+
+    Lower new limits are therefore judged against the carried usage. A carried reservation settles, is cancelled or is consumed in the successor.
+  - **Lineage** (`publication_lineage`). Every reader of a successor recomputes its genesis from the predecessor, verified on its witness, recursively. A fork, a tampered genesis, an unsealed predecessor, and a rolled-back or substituted predecessor are refused.
+  - **Crashes.** Every crash boundary between seal, successor scope and genesis leaves a state the witness names, spends nowhere and is completed only by the same succession, to the same bytes. While a seal names the successor, it takes no first entry but its genesis, empty or not, and a pending first entry is never anchored. A pending seal completes at its own time and UTC day, also after midnight. Completing a pending reservation runs the open-reservation and withheld-halt checks, carried state included.
+  - **STOP.** The successor is read on the predecessor's witness, where the owner's control history lives, so a STOP binds it.
+  - **Unchanged:** the witness contract and the M9 interface. No acknowledge, resolution, withdrawal or RESUME change is made.
+- **Remaining:** integrity failures stay withheld (not in the bounded proposal). The owner decision that resolves a withheld release is open. A pending entry stranded by an expired instruction blocks its ledger, succession included. Ledger identity stays runner configuration. Production prerequisite (M9/M15 dependency, not an M14 slice): before production GO the active ledger identity is bound, independently of the runner, to authorized lineage, so a runner-selected fresh ledger can neither reset budgets nor bypass inherited halts. Details: [`forarbeider-ledger-v2.md`](forarbeider-ledger-v2.md) §7.
 
 Limitations and remaining blockers:
 - **Closed by the review fix: a sender on another witness.** Before it, AR5c let a workspace anchor a reserved transaction's attempts on its own witness, so a cancellation on the ledger's witness could not see that sender's `prepared_to_send` (reproduced red: an in-flight send from such a workspace was cancelled). The attempts now live on the ledger's witness; the earlier mitigation (`cancel:ledger_witness_not_workspace_witness`, an owner confirmation of the topology) is removed. Residual: a sender that bypasses `execute` altogether and talks to the remote directly is outside every AR5 control; its publication after a cancellation is never settled and sets the latch (tested).
 - **Trusted, not proved:** the witness. One that drops or forks a family's anchors (AR5a: whoever holds the offline store can roll it back) could hide a `prepared_to_send`; a production witness is AR7.
-- Withheld settlements, revoked limits and ledger succession stay blocked until the owner decides on the v2 design.
+- Withheld settlements, revoked limits and ledger succession stayed blocked until the owner decided on the v2 design (owner decision 4; implemented as M14, see its status above).
 - The decision record lives in the canceller's workspace. The ledger's `cancel` entry does not name the instruction (v1 schema).
 - Not in this PR: a global halt, owner cancellation of a sent reservation, quarantine successors, AR6 and AR7.
 
@@ -1384,7 +1419,7 @@ Remaining gaps, classified:
   - `ar6_release_manifest_signature` is a real check in both modes and is no longer waivable in simulation. On path A it verifies the proposed bytes only, never a commit GitHub has not made; on path B it runs besides, never instead of, the local commit's `bot_signature` check.
   - The evidence seals the signature's digest (`release_manifest_signature_sha256`). `_still_current` verifies the held signature again under the locks and requires it to be the evidence's (`authorization_stale:manifest_signature:<why>`).
   - Any failure denies before `prepared_to_send`, so nothing is recorded as sent and no remote mutation runs.
-- **Recovery** (as AR6a shipped it; since AR6b the signature is read from the commit, below). `manifest_signature_check` verifies the *published* manifest bytes against the runner's record for that manifest digest, at the `prepared_to_send` time (else the remote event's, else recovery's clock). A bot key revoked since fails it, as the path B commit's `signature_class` already does in practice (`ssh-keygen` is given the revocation list, although its docstring says otherwise: #1040, owner decision); the commit is then a halted published anomaly, fail-closed. A signature that fails is `failed`. None held is `unavailable` (`manifest_signature_not_held_ar6b_pending`), and `WAIVABLE_INTEGRITY` is now empty, so neither is ever `integrity_verified`. Such a commit stays a published anomaly (`halted_integrity_failed`, receipted, latch set), never `not_published`; existing receipts are not rewritten.
+- **Recovery** (as AR6a shipped it; since AR6b the signature is read from the commit, below). `manifest_signature_check` verifies the *published* manifest bytes against the runner's record for that manifest digest, at the `prepared_to_send` time (else the remote event's, else recovery's clock). Since #1040, a bot key revoked since does not fail it: the check is cryptographic (`check_historical_signature`), and the untimed revocation leaves the authorization unknown (`published_authorization_unknown`, latched, never attested, settlement withheld); see the #1040 status below. A signature that fails is `failed`. None held is `unavailable` (`manifest_signature_not_held_ar6b_pending`), and `WAIVABLE_INTEGRITY` is now empty, so neither is ever `integrity_verified`. Such a commit stays a published anomaly (`halted_integrity_failed`, receipted, latch set), never `not_published`; existing receipts are not rewritten.
 - **Remaining AR6 dependencies.**
   - **AR6b** (below): publishing the manifest signature with the commit, the bot-signed publication attestation (`lovspor-forarbeider-publication`), and a receipt naming the bot key fingerprint.
   - **Later AR6 / AR8:** the independent auditor that re-verifies every new `main` commit from the remote alone.
@@ -1435,7 +1470,7 @@ Remaining gaps, classified:
 
   Receipts stay immutable, and the budget is settled exactly once, by recovery as before. A missing attestation never becomes integrity-valid independent proof.
 - **Limitations.**
-  - Keys are judged at the time the reader gives. A bot key revoked or expired since fails historical verification: that is #1040's decision, not decided here.
+  - Keys are judged at the time the reader gives, with the full revocation list. A bot key revoked or expired since makes the proof `invalid` (reason `signer_key_revoked` or `signer_key_outside_validity`): fail-closed, never `attested`. #1040 changed recovery's integrity checks only, not the reader.
   - The tag store can withhold. Absence reads as `unattested`, and append-only behaviour on GitHub rests on rulesets AR7 must verify.
   - The policy record is not published, so the reader cannot verify the owner's policy signature (AR8).
   - The reader walks at most 1024 commits back from `main`.
@@ -1445,7 +1480,7 @@ Remaining gaps, classified:
 
 - **Trust contract** (`publication_audit.AuditRequest`, recorded in the report's `scope` and `boundary`):
   - the repository, branch and path come from the expected settings, and the trust root is named by its SHA-256;
-  - the audit time is the time keys are judged at (#1040 stays open);
+  - the audit time is the time keys are judged at, with the full revocation list (#1040 changed recovery only; a key revoked since is still `release_invalid` here, fail-closed);
   - the traversal limit defaults to 1024 commits;
   - the **boundary** is a commit the caller supplies, optionally with the canonical bytes of a prior report that ended there.
 - **The boundary is never trusted** (`boundary.trusted: false`). The audit proves only that the boundary is an ancestor of the observed head.
@@ -1459,8 +1494,10 @@ Remaining gaps, classified:
   - It trusts no receipt, workspace, clone or runner classification.
 - **Per-commit classification:**
   - a merge, or a root, ends the walk;
-  - a commit with no release manifest and no manifest signature is `foreign`;
-  - a commit with either is a release. It is `release_invalid` when any fact fails: signature class, parent and base, file set, message, manifest or manifest signature.
+  - a commit with a release manifest or its signature is a release. It is `release_invalid` when any fact fails: signature class, parent and base, file set, message, manifest or manifest signature. A release that changes `withdrawals.json` or anything under `withdrawals/` is `release_invalid` (`release_touches_withdrawals`): a release never does;
+  - otherwise, a commit with a withdrawal manifest is a withdrawal (FC9 slice 3a, `withdrawal_verify`). It is verified from the commit and the trust root alone, never from a receipt or the runner: path A signature class and one parent; exactly one `withdrawals/<sha256>.json`, named by its digest, canonical, with the instruction's tombstones; the configured publication on the parent; the headline; exactly the manifest's files, the manifest and both signatures, bytes at their digests and removals deleted; the owner's signature on the instruction and the bot's on the manifest, judged at the audit time; a canonical register holding every tombstone of the manifest. Any failure is `withdrawal_invalid`;
+  - anything else is `foreign`.
+- **Register history across the window.** Each verified withdrawal's register must be the previous withdrawal's register in the window plus exactly its own tombstones (`register_not_folded`). The window's oldest withdrawal is checked against itself only. Releases cannot change the register, and any other commit is already an anomaly. So within an audited window, a register and its manifests can no longer be removed or rewritten unnoticed.
 - **Attestation of a valid release:**
   - `attested`;
   - `missing` (no tag; never attested);
@@ -1473,6 +1510,7 @@ Remaining gaps, classified:
   - `anomalies_found` means at least one of:
     - a foreign commit;
     - an invalid release;
+    - an invalid withdrawal, or a register not folded;
     - a missing or invalid attestation;
     - a merge;
     - duplicate or conflicting facts;
@@ -1487,12 +1525,12 @@ Remaining gaps, classified:
     - no boundary;
     - an empty window;
     - a prior report that does not hold.
-  - `verified_window` means **only** that every commit between the observed head and the boundary is a release whose facts and attestation verify, that the boundary was reached, and that the head did not move. It does not prove the history before the boundary, rollback resistance, authorization at publication, the quarantine source's identity (#1037), historical key validity (#1040), tag protection (#1046), the policy's owner signature, budget settlement, or anything about attestation tags of commits off `main`. Each report lists these under `not_verified`.
-- **Report** (`publication-history-audit/1`, canonical JSON with no time of its own beyond the audit time). It holds:
+  - `verified_window` means **only** that every commit between the observed head and the boundary is a release whose facts and attestation verify or a withdrawal whose facts and register history verify, that the boundary was reached, and that the head did not move. It does not prove the history before the boundary, rollback resistance, authorization at publication, the quarantine source's identity (#1037), historical key validity (#1040), tag protection (#1046), the policy's owner signature, budget settlement, or anything about attestation tags of commits off `main`. Each report lists these under `not_verified`.
+- **Report** (`publication-history-audit/2` since FC9 slice 3a, which added the withdrawal classes, facts and counts; a `/1` prior report no longer bounds an audit and reads as `boundary_report_unreadable`; canonical JSON with no time of its own beyond the audit time). It holds:
   - the scope and the trust-root SHA-256;
   - the boundary and its source;
   - the observed and final heads;
-  - every examined commit (newest first) with its classification, attestation state, manifest digest, plan, batch, reasons and the claimed transaction, labelled as a claim;
+  - every examined commit (newest first) with its classification, attestation state, manifest digest, plan, batch, reasons and the claimed transaction, labelled as a claim; for a withdrawal, its manifest and instruction digests, its tombstone ids and the register's digest after it;
   - the counts, the anomalies, the gaps and the verdict.
 
   It never holds document bodies or source content. The same remote, inputs and audit time give the same bytes, so a repeated or restarted audit gives an identical report.
@@ -1543,7 +1581,7 @@ Remaining gaps, classified:
 - **Trust assumptions.**
   - The pin is as monotonic as the authority. Whoever administers the authority repository can change its settings or rewrite the ref outside receive-pack.
   - A caller that passes the newest checkpoint it already trusts (`known`) catches such a rewind (`pin_behind_known`).
-  - The only authority here is a local bare repository (simulation). A production authority would be a GitHub ref whose ruleset forbids force pushes and deletion, with no bypass for the runner's App. It needs its settings verified (the AR7 settings verifier, #1046) and is not implemented.
+  - The only authority here is a local bare repository (simulation). A production authority would be a GitHub ref whose ruleset forbids force pushes and deletion, with no bypass for the runner's App. It needs its settings verified (the AR7 settings verifier, #1046) and is not implemented. Its design (M9-0, accepted 2026-12-09) is in [`forarbeider-m9-witness.md`](forarbeider-m9-witness.md): `bartoszkobylinski/lovspor-witness-pins` with a no-bypass integrity ruleset and a writer ruleset whose sole bypass is the witness App, exact CAS through `createCommitOnBranch` with `expectedHeadOid`, and full correspondence between the pinned log and the anchor store.
   - Keys are judged at the check time (#1040).
   - `ENGINE_TRUST_ROOT_SHA256` stays the immutable digest of the shipped trust root, never a latest-checkpoint pin. The shipped files are unchanged.
 - **Not in this PR:** adopting the checkpoint in any AR5 family, `PublicationSourceBinding` and quarantine chain selection (#1037), ledger v2, GitHub rulesets (#1046), production publication, the AR8 auditor, ADR-0028 and `sync.yml`. Owner approval is needed only for a bootstrap and material trust changes, never per batch.
@@ -2019,8 +2057,402 @@ Remaining gaps, classified:
   - an admin is shown `bypass_actors`, has `current_user_can_bypass: "never"`, and is bound.
 
   Each refusal is told apart from authentication or permission errors by its rule-violation message, beside an unprotected control ref that the same credential changed.
-- **Not run, #1077:** the installation-scope and suspension probes need a test GitHub App. Creating and installing one are owner acts in GitHub's web UI. Their scripts and an exact runbook are ready, and the second disposable repository exists. `runner_identity` keeps naming both as assumptions.
+- **#1077, run once on 2026-12-01 (#1094):** the installation-scope and suspension probes ran against a disposable test App (`metadata: read` only) installed on the two disposable repositories. All eight results are LIVE VERIFIED, among them: the listing without `repository_ids` named exactly the installed repositories, a suspended installation could not mint a token (`403`), and a token minted before the suspension was refused. The installation was restored and checked. `runner_identity` keeps naming both as assumptions: see the AR7c-5 status below.
 - **Contract change, justified by the evidence:** `tag_update_rule_blocks_moving_a_tag_needs_a_disposable_repository_probe` becomes `tag_and_branch_rule_enforcement_was_live_probed_once_on_2026_11_30_not_on_every_run`. `github_enforces_what_its_api_reports` stays: one probe is not per-run enforcement.
+
+**AR7c-5 status: the authorization path reaches the engine's recheck (#1046, #1071, #738).** Simulation only. No reader configuration, runner approval or runner key ships, so in the shipped engine `ar7_repository_settings` stays `unavailable`, and production stays denied.
+
+- **What was missing:**
+  - `authorize` listed `ar7_repository_settings` as `unavailable` without looking. AR7c-3's `recheck` and AR7c-4A's `runner_identity` were reached by nothing on the publication path.
+  - A runner report's `nonce` was bound to nothing. A genuine, fresh report made for one attempt also verified another attempt within the 120 s window. The RED test shows `passed` for a replayed report.
+- **The connection** (`publication_repository_settings.py`):
+  - `AuthorizationInputs.protection` is the caller's offer: the owner-signed protection evidence, the observer's witness log and the runner's signed report. All three are untrusted inputs, judged and never believed.
+  - The check binds the attempt's settings (repository, path, runner App) to the engine-pinned expectation (`trust/github-reader`). A mismatch is `failed`.
+  - It runs `github_recheck.recheck` with the attempt's challenge, `runner_challenge(attempt_id, transaction_id)`. The challenge is a domain-separated SHA-256 the engine derives; no input supplies it. The report's `nonce` must equal it. This is checked after the signature and the key binding, never before.
+  - `verified` gives `passed`. `unsafe` gives `failed`. Anything else, or a refused reader configuration, gives `unavailable` with the verdict's reasons.
+- **Authorization decisions:** none becomes more permissive.
+  - Production: `decide` denies every attempt (`production_execution_disabled`), whatever the checks say.
+  - Simulation: the check was waived before. A `passed` check decides what the waiver decided. A `failed` check now denies a simulation that the waiver let through, so this is stricter.
+  - No offer: the check keeps its old reason, `repository_settings_unverified_ar7_pending`.
+- **Runner key, provisioning and rotation** (unchanged contract, now on the path):
+  - The owner creates the runner's identity key on the runner host. The private key never enters a repository.
+  - Its public key enters the trust root under `runner-app-<App id>`, in the namespace `lovspor-forarbeider-runner-identity`. The trust root is pinned by `ENGINE_TRUST_ROOT_SHA256`, so adding a key is an engine release.
+  - To rotate, add `runner-app-<App id>.<label>`, then list the old key in the trust root's `revoked-keys`. An engine release whose root lists it accepts nothing it signed, including reports signed before. Tests show a revoked key refused and its rotated successor accepted.
+  - A key bound to another App, or to no App, signs nothing for the runner.
+- **#1077 evidence and the contract:** `RUNNER_BEYOND` is unchanged, and so is every verdict that names it.
+  - **Observed once:** the behaviour in #1094 (2026-12-01, one disposable `metadata: read` App, two repositories, a user account). It supports the assumptions; it does not guarantee them.
+  - **Documented by GitHub:** a token minted without `repository_ids` covers "all repositories that the installation was granted access to".
+  - **Still assumed on every run:** that the listing is complete, and how a suspended installation behaves on another occasion, account or plan.
+
+  Removing either assumption would be a contract change that needs its own rationale and review.
+- **Tests:** `test_forarbeider_ar7_repository_settings.py` (32 cases, through the real engine against AR7c-3's TLS fixture). They cover:
+  - absent offer, report, approval and anchor;
+  - the shipped engine;
+  - a forged, tampered, foreign-bound, unbound or revoked signature, and a rotated key;
+  - a report for another attempt or transaction, or with an arbitrary nonce;
+  - a stale or malformed report;
+  - another installation, account, selection, permissions, a suspension, or a wider repository list;
+  - an incomplete paginated listing;
+  - a runner that could not read its installation;
+  - settings for another runner or path;
+  - a concealed change;
+  - GitHub unreachable;
+  - unsafe evidence denying a simulation.
+
+  Besides these:
+  - `test_forarbeider_github_runner_identity.py` adds four challenge cases;
+  - `test_forarbeider_publication_execute.py` adds three through `authorize` and `execute`.
+- **Production blockers** (unchanged by AR7c-5):
+  - **Owner acts:** the reader App and `trust/github-reader` with its pin; the runner's identity key and its `runner-app-<id>` trust-root entry; a reviewed `trust/runner-installation` with its pin.
+  - **Runner:** it learns to produce the report for the attempt's challenge. *(The producer is AR7c-7 and `execute` calls it since AR7c-8, both below; no production runner exists.)*
+  - **Final checks still to wire:** the recheck immediately before the mutation (A6, B9). Only authorization (step 5) is wired. *(Wired by AR7c-6, below.)*
+  - **Other gates:** `ar1_gate_verdict`, FC7b's blockers, the AR5 anchors and `ar7_quarantine_source` in production.
+  - **Path B:** it stays `unknown`, because its publisher is not a GitHub App.
+
+**AR7c-6 status: a new engine recheck immediately before A6 and B9 (#1046, #738).** Simulation only. Production stays denied, and nothing ships that lets it run.
+
+- **What was missing.** AR7c-5 read GitHub at authorization (step 5) only. Protection changed between authorization and the mutation was never read, and a simulation with no offer published, the check waived. The RED test shows `published` for path A with no offer, for an offer the shipped engine cannot read, and for path B.
+- **Where it runs.** One place for both paths: `publication_execute._sent_held`.
+  - It runs after the `prepared_to_send` record (`_prepared`), the anchor, latch and writer-claim checks, `log_held` and `same_source`.
+  - It runs immediately before `_send`, which makes the A6 GraphQL `createCommitOnBranch` post (`publication_path_a.send`) or the B9 `git push` (`publication_path_b.push`).
+  - Nothing reads the network between it and the mutation. Only the sandbox re-proof and, on path A, the re-hash of the clone's files lie between them.
+- **What it is** (`publication_pre_mutation.recheck_before_send`): `publication_repository_settings.judged` called again, never the authorization's result.
+  - The engine mints its own reader token, reads GitHub over its pinned TLS reader with its own clock, and judges the offered signed evidence and the runner's signed report against the owner approval it loads.
+  - It uses the same challenge as at authorization: `runner_challenge(attempt_id, transaction_id)` of this attempt.
+  - The attempt's settings must be the engine-pinned expectation.
+- **Fresh at the mutation itself.** A passed recheck is a read valid for at most `OBSERVATION_FRESH_SECONDS` (120 s). After it the engine still keeps the record (fsync), proves the sandbox, re-hashes the clone and builds the payload and the transport, with no upper bound in time. A RED test on `d4ea20e5` moved the engine clock 121 s inside each of those steps, and A6/B9 still published.
+  - The pass now carries its bound (`Gate`): `checked_at`, and `valid_until`, the earlier of the verdict's `valid_until` (the evidence's window; the engine's own send read is never older, so its window ends no earlier) and, when a runner report was judged, its `ended_at` plus the same 120 s. The bound is kept in the recheck record. No new window is invented.
+  - `publication_pre_mutation.expired_at_send`, called inside `_send` after the payload and transport are built and immediately before `publication_path_a.send` / `publication_path_b.push`, reads `github_recheck._CLOCK` (the clock the read was judged by, never the caller's) and requires `checked_at <= now <= valid_until`, as when the read was judged.
+  - Expired: nothing is posted or pushed; the attempt is recorded `refused` with first reason `pre_mutation_recheck_expired` and the clock and bound; no latch, no `outcome_unknown`, and the next `execute` is a new attempt, read and judged again.
+  - A pass without a bound (no verdict, or a runner report the bound cannot be read from) refuses before the send.
+- **Never waived.** Only `passed` lets the send go ahead. `failed` and `unavailable` refuse, in a simulation too. So the shipped engine (no reader configuration) never sends, and path B, whose runner identity stays `unknown`, never sends.
+- **The refusal.**
+  - Nothing is sent: tests spy on the post and on the push.
+  - The attempt is recorded `refused` through the existing hash-linked `_after`, with first reason `pre_mutation_recheck_refused`, then `ar7_repository_settings:<status>` and the verdict's reasons.
+  - It is never `outcome_unknown`, and it sets no latch. Recovery is not required. A later `execute` is a new attempt, authorized and rechecked again; nothing retries on its own.
+  - Errors after the claim (an attempt already rechecked, an unsafe folder) release the writer claim and raise, as `same_source` does. The head stays `prepared_to_send`, and recovery closes it.
+- **Separate evidence.** Each recheck is kept once in `pre-mutation-rechecks/<attempt_id>.json`, beside, never inside, the authorization evidence in `source-evidence/`. The record holds the check, the verdict, the authorization digest it follows and the time. A second recheck of the same attempt is refused (`corpus_tree_mismatch: attempts`).
+- **Unchanged:**
+  - after a send, `outcome_unknown`, its latch and recovery;
+  - the STOP latch, the workspace lock, the budget reservation check in `_still_current` and the hash-linked attempt records;
+  - A7/B10 after-send verification, which stays audit and recovery and never makes a sent mutation unpublished.
+- **Not closed:**
+  - No read is atomic with the push (TOCTOU). A change after this read and before the mutation is not seen. The freshness guard bounds how old the read is when the post or push starts; time spent inside the transport call itself (connect, upload) is not bounded. Every verdict still names `rules_changed_between_the_send_recheck_and_the_push`.
+  - Bypass-list-only changes stay invisible to the read-only reader. A test shows such a change still passes, and names it.
+  - Repository-list completeness stays an assumption (#1077).
+- **Tests:**
+  - `test_forarbeider_ar7_pre_mutation_gate.py`, 22 cases through the real engine against AR7c-3's TLS fixture. They cover:
+    - a ruleset, deploy-key or runner-installation change after a passing authorization;
+    - a stale engine read, an altered report, a report for another attempt, an arbitrary nonce;
+    - another runner App, path B with and without its own reader pin;
+    - no reader pin, no approval pin, a missing reader key, GitHub unreachable;
+    - one new read per recheck, the kept record, and one recheck per attempt.
+  - `test_forarbeider_pre_mutation_execute.py`, 18 cases through `execute` with spies. They cover:
+    - exactly one recheck after `prepared_to_send` and before the post or push, for this attempt and transaction;
+    - no send after any refusal on either adapter;
+    - sealed evidence of a pass never reused;
+    - production never reaching the gate;
+    - an ambiguous send staying `outcome_unknown`.
+  - `test_forarbeider_pre_mutation_freshness.py`, through `execute` with a held engine clock: a delay in the record's durable write, in path A's payload, in the transport or the remote, and the exact boundary (`valid_until` sends, 1 µs past refuses). Spies count zero posts and pushes when stale.
+  - Earlier tests of other properties of a send ask for the `pre_mutation_recheck_passes` test double (`tests/unit/conftest.py`). It replaces only this gate, in the test that asks for it, with an unbounded pass; the freshness guard still runs, and its tests never ask for the double.
+- **Production blockers:** those of AR7c-5, without the "final checks still to wire" item. Path B can only send once an independently approved identity contract exists.
+
+**AR7c-7 status: the runner produces its own signed report (#1071, #738).** Simulation only. No approval, runner key or reader configuration ships, no workflow calls the producer, and production stays denied.
+
+- **What was missing.** AR7c-4A defined the report and the engine's judgement of it, AR7c-5 bound it to an attempt's challenge, and AR7c-6 rechecks it before the send. No code outside the tests made one.
+  - `capture_report` was called only by test support, with a recorded-shape `read` function.
+  - The signature was a test helper's.
+  - No runner-side transport existed. `GitHubReader` mints only the reader's scope on one repository id.
+  - RED on `cf2b7650`: the end-to-end tests cannot import `github_runner_report`.
+- **The producer** (`github_runner_report.produce_report(attempt_id, transaction_id, credentials)`):
+  - The runner supplies the two ids, which must be 64-hex digests, and its two credentials: the runner App's PEM key and a `Signer` for its runner-identity key.
+  - The producer decides everything else from engine files:
+    - the App, the installation and the repository come from the engine-pinned `trust/runner-installation`;
+    - the nonce is `runner_challenge(attempt_id, transaction_id)`;
+    - the reads are exactly `runner_reads`, each with its token type;
+    - the token scope is `REPORT_SCOPE` with no repository list;
+    - the namespace is `RUNNER_IDENTITY_NAMESPACE`.
+  - It reads through `RunnerClient`, a subclass of AR7c-3's transport client, now `github_transport.AppClient` (extracted from `GitHubReader`, unchanged behaviour). That means verified TLS, no redirect, no unread next page, a fresh `Date` and a JSON body. A grant other than `REPORT_SCOPE`, or a path outside the plan, is refused. The package boundary test now names two importers of the network transport: `github_recheck` and `github_runner_report`.
+  - It builds the existing `RunnerIdentityReport` through `capture_report` and signs `report_bytes` (canonical).
+  - Before returning, it judges the signed report with the engine's own judgement, `github_runner_identity.approved_report`, split out of `_approved` without changing behaviour, over the engine-pinned trust root. Anything but `pass` refuses (`runner_report_refused: ...`, `runner_report_unread: ...`). The engine judges the report again, from scratch, at authorization and before the send.
+  - No approval or unpinned trust root: refused before any request. No verdict, endpoint, permission, App, installation, namespace or principal comes from the caller, and no token is held in or returned with the report.
+- **Finding, fixed (#1129).** A `bot_execution` trust-root entry may hold several bot namespaces. A `runner-app-<id>` key that also held the release or publication namespace was accepted as runner evidence, which made the runner and the bot one identity. RED: `approved_report` returned `pass`. The engine now refuses a runner report from a key whose entry holds any other namespace (`unknown`).
+- **Owner provisioning:** [`docs/forarbeider-ar7-provisioning.md`](../forarbeider-ar7-provisioning.md). It gives exact steps, their order, and rotation for:
+  - the reader App with `trust/github-reader` and its pin;
+  - the runner key and its `runner-app-<id>` entry with `ENGINE_TRUST_ROOT_SHA256`;
+  - `trust/runner-installation` with its pin.
+
+  It keeps code readiness apart from owner approval.
+- **Tests** (`test_forarbeider_ar7c7_runner_report.py`, offline): the runner App on AR7c-3's TLS fixture GitHub beside the engine's reader (`forarbeider_runner_report_support`), with throwaway keys.
+  - **Positive, path A.** The producer's report, never hand-built, verifies under the trust root as `runner-app-<id>`. The authorization check passes, and the pre-mutation recheck passes with a bound of at most `ended_at + 120 s`, which expires on the engine clock. The runner's requests are exactly the mint and the four planned reads.
+  - **Refused:**
+    - replay into another attempt's authorization or pre-mutation recheck, or an invalid attempt id;
+    - another installation, wider installation permissions, another repository, a wider token, a suspension;
+    - another App's key, a missing App key;
+    - a foreign, unbound, observer or revoked signing key, or a key shared with the bot;
+    - a report tampered after signing, or carrying another report's signature;
+    - a missing page, a stale `Date`, a GitHub error, a malformed body, GitHub unreachable;
+    - a report gone stale before authorization;
+    - protection changed, or the approval withdrawn, between authorization and the send;
+    - no approval, no trust-root pin, or the shipped engine.
+  - **Rotation:** a rotated `runner-app-<id>.<label>` key still passes.
+  - **Path B:** blocked with a genuine report.
+- **Unchanged:** AR7c-6's freshness guard and refusal semantics, the append-only attempt and evidence records, the STOP latch and recovery, the TOCTOU limits, and `production_execution_disabled`.
+- **Production blockers:**
+  - the owner acts in the provisioning document;
+  - a reviewed change that calls the producer from the publication runner *(AR7c-8, below, in simulation)*;
+  - the other gates AR7c-5 lists;
+  - path B's own identity contract.
+
+**AR7c-8 status: `execute` makes the runner's report for the attempt it runs (#1071, #738).** Simulation only. `Production` carries no runner credentials, no workflow or command runs `execute`, and production stays denied.
+
+- **What was missing.** Nothing on the publication path called AR7c-7's `produce_report`. An attempt's `ProtectionOffer` held only what its caller put there, and the attempt id is derived inside `execute`, under the workspace lock, so a runner could not reliably answer the challenge of the attempt that would run. RED on `cbe0bfca` (main after #1131, with the tests and the unwired module): 20 of 25 integration tests fail with `Simulation.__new__() got an unexpected keyword argument 'runner'`.
+- **The real entry point.** `publication_execute.execute(request, environment)` is the only way to send. No CLI, workflow or other module calls it today, so there is no production runner process to wire, and none is invented here.
+- **The seam** (`publication_runner_report.with_runner_report`): `execute` calls it under the workspace lock, after `_step` derives the attempt (`attempt_id_of(transaction_id, sequence)`), and before `authorize`.
+  - It takes the attempt id from `_step`, the transaction id from the transaction, and the credentials from `Simulation.runner`. The runner loads them on its own host with `github_runner_report.load_runner_credentials`, which reads a `0600` regular key file.
+  - It calls `produce_report(attempt_id, transaction_id, credentials)` and puts the report in the offer, beside the offered signed evidence and witness anchor. The runner's report replaces any report the caller offered.
+  - The request it returns is the one `execute` goes on with, so authorization (`ar7_repository_settings`) and AR7c-6's recheck before A6 judge the same report, for the same attempt and challenge. Each is a new engine judgement.
+  - **Only the execution path's own report is ever judged by `execute`** (review follow-up). On path A with an offer, a runner report the caller put there is never used:
+    - with credentials, the runner's own report replaces it;
+    - without credentials, it is dropped, keeping the evidence and anchor, so `runner_identity` stays `unknown` and AR7c-6 refuses before A6.
+
+    RED on `f10a2efe`: an authentic report for the exact attempt, placed in the offer with `Simulation.runner=None`, published with one A6 post.
+  - It changes nothing for path B (no runner App) or without an offer (no evidence to pair). `Production` has no `runner` field.
+- **Failure by when it happens:**
+  - **Before authorization** (no approval, no pinned trust root, an unusable key file, another App's key, a foreign, unbound, revoked or shared signing key, an unread page, a suspension): `produce_report` raises out of `execute`. No attempt record, no writer claim, no read by the engine, no post. The attempt id is not consumed.
+  - **After `prepared_to_send`, before A6** (protection changed, GitHub unreachable, the report altered or answering another attempt, or the report or read expired at the boundary): AR7c-6 records `refused` with its reasons (`pre_mutation_recheck_refused` or `pre_mutation_recheck_expired`). No post, no latch, no `outcome_unknown`. The next `execute` is a new attempt with a new id, challenge and report.
+  - **After an ambiguous A6:** `outcome_unknown` and the latch, as before. The next `execute` is `recovery_required`: no new report, no read, no second post.
+- **Tests** (`test_forarbeider_ar7c8_runner_wiring.py`, 28 cases, offline). One engine build holds the execution rig and the AR7 world (`forarbeider_runner_wiring_support`): the union of both trust roots and both witness-log registries, pinned by `monkeypatch`. `judged` is wrapped only to observe it or to change GitHub or the offer at a named checkpoint; the engine's judgement is never replaced, and the `pre_mutation_recheck_passes` double is not used.
+  - **Positive, path A:**
+    - `execute` publishes once (`prepared_to_send`, `published`), with `ar7_repository_settings` `passed`;
+    - the engine judged the same producer-made report at authorization and at the recheck, for `next_attempt_id`'s attempt, with that attempt's challenge;
+    - the runner minted one token.
+  - **New attempt after refusal:** a protection change at the first recheck gives `refused`; the next `execute` has a new attempt id, a new nonce and a second runner read, and publishes; no latch.
+  - **Refused before authorization:** every case in the failure list above, plus a key file others can read and an expired approval.
+  - **Refused at the recheck:** every case in the failure list above.
+  - **Ambiguous:** `outcome_unknown`, then `recovery_required`, one post, one runner read.
+  - **Path B:** with credentials, nothing is read or signed and nothing is pushed.
+  - **Production:** denied, nothing read.
+  - **No credentials:** refused at the recheck, nothing sent, including when the caller supplied a genuine report for the exact attempt (dropped, never judged).
+  - **Credentials and a genuine caller report:** the caller's report is replaced by the producer's own, for the same challenge, and the attempt publishes.
+  - **No offer:** no evidence is invented; refused with `repository_settings_unverified_ar7_pending`, and nothing is read.
+- **Unchanged:**
+  - AR7c-6's recheck and freshness guard, never waived;
+  - the append-only, hash-linked attempt records, the writer claim, the STOP latch and recovery;
+  - `production_execution_disabled`;
+  - the TOCTOU, bypass-list and repository-list-completeness limits.
+- **Production blockers:**
+  - the owner acts in [`docs/forarbeider-ar7-provisioning.md`](../forarbeider-ar7-provisioning.md);
+  - a production runner that loads its credentials and runs `execute`, once production is enabled;
+  - the other gates AR7c-5 lists;
+  - path B's own identity contract.
+
+**AR7c-10 status: a sent transaction is `unchanged` only once A7 verified it (#738).** Simulation only; production stays denied.
+
+- **The defect.** `execute._settled` returned `unchanged` for any transaction whose last attempt was `published`, and for any receipt whose integrity verified. But `published` on an attempt is A6's own judgement (an oid answered and `main` read as it, or a push landed), not A7. A7 is `publication_remote_recovery.recover`: it verifies the commit on the remote, writes the receipt, settles the ledger and makes A8 possible. So a transaction A7 had never verified, or had classified `published_authorization_unknown` or `published_unauthorized`, read as finished. RED on `345540e0` (main after #1138): 12 of 18 tests in `test_forarbeider_ar7c10_published_without_receipt.py` fail with `'unchanged' == 'verification_required'`.
+- **The fix** (`publication_execute._settled`). It returns `unchanged` only when a `published_authorized` receipt for this transaction names a commit the attempts sent, or any such receipt when no attempt record remains. It returns `verification_required` (a new `ExecutionStatus`, `publication_execution_models`) when a commit was sent or a receipt shows a published commit, but nothing authorized verifies it. Otherwise nothing changes: `recovery_required` for `prepared_to_send` or `outcome_unknown`, and a new attempt for anything else.
+- **Invariants:**
+  - `verification_required` sends nothing, writes nothing, never touches the latch or the ledger, and never deletes or rewrites an attempt record;
+  - the `published` attempt record keeps its meaning (A6's), and the verdict stays recovery's: a receipt is never made without reading the remote;
+  - the ledger is settled only by `recover`, for a `published_authorized` receipt; A8 (`attest`) still refuses anything else;
+  - a receipt for another transaction or another commit never stands in for the sent one, and a receipt chain that does not verify refuses (`corpus_tree_mismatch: receipts`).
+- **Tests** (`test_forarbeider_ar7c10_published_without_receipt.py`, 18 cases, paths A and B where both apply): no receipt, repeated, reservation open and no attestation; authorized receipt, settled once, `unchanged` repeatedly; A7 failing midway, then completed; `published_authorization_unknown` and `published_unauthorized` receipts; receipts for another commit or transaction; a tampered chain; `outcome_unknown` and a dangling `prepared_to_send` still `recovery_required`. Seven earlier tests that asserted `unchanged` with no authorized receipt now assert `verification_required`; each still proves one send.
+- **Not changed:** `production_execution_disabled`, `decide`, the AR1, FC7b, AR5 and AR7 gates, recovery, the ledger, attestation, STOP and RESUME. Nothing chains `execute` to `recover`: the caller runs A7.
+
+**AR7c-11 status: production reads STOP and budget from durable state, not the caller (#738; AR7c-9 P0-10).** Production stays denied; this adds evidence, never a passing path.
+
+- **The defect.** `execute` built the production `AuthorizationContext` without the request's workspace or durable ledger. So `stop_latch` read only the adapter's default `latched=False` and passed while the workspace's latch was set, and `budget` replayed `inputs.ledger`, the bytes the caller offers, and passed on them while the durable ledger held no reservation. `authorize` itself already read a workspace it was handed (a durable latch over `latched=False` failed), but production never handed it one. RED on `f6d09972` (main after #1145): 18 of 24 tests in `test_forarbeider_ar7c11_production_stop_budget.py` fail; the six that pass are that already-closed case, a caller claiming a STOP, and four simulation regressions.
+- **The fix.** `publication_execute._context` passes `request.workspace` and `request.ledger` to production; `publication_authorize` reads them:
+  - `stop_latch`: a latch in the workspace, or the adapter's claim of one, fails (`stop_latch_set`); a broken latch chain refuses (`corpus_tree_mismatch: stop_latch`) before anything is recorded. In production, an unset latch is `unavailable` (`stop_latch_unanchored_production_witness_ar7_pending`) and no workspace is `unavailable` (`stop_latch_workspace_missing`): no witness anchors the workspace there, so an absent latch is never read as a RESUME.
+  - `budget`: production replays the durable ledger (`publication_ledger.entries`), never `inputs.ledger`; no durable ledger fails (`ledger:durable_ledger_missing`), an unreadable one fails (`ledger:unreadable`), and another release's open reservation fails (`ledger_settlement_pending`), as in simulation. A reading that would pass is `unavailable` (`budget_ledger_unanchored_production_witness_ar7_pending`): the repository and the head are bound only by the AR5 witness, which production does not have yet.
+- **Trust boundary.** Production's workspace and ledger are paths in the caller's `ExecutionRequest`. Until AR7 provides a production witness they are not authority: they can only deny. Nothing they show makes a check pass.
+- **Not changed:** `production_execution_disabled`, `decide`, the AR1, FC7b, AR5 and AR7 checks (the three `ar5_*` anchors stay `unavailable` in production with their reasons), simulation (the same checks, the same readings), the ledger's accounting and settlement, STOP and RESUME. Production execution writes nothing more than before: its `denied` attempt record, and the latch only for a revoked approval or an owner STOP in force.
+
+**AR7c-12 status: a concrete runner-identity signer (#1071, #738).** Simulation only; production stays denied, and no key is generated, registered or rotated.
+
+- **The gap.** `produce_report` signed through the abstract `github_runner_report.Signer`, and only the test-only `KeySigner` implemented it: no runner host could make a signature. RED on `d9560a0e` (main after #1147): `test_forarbeider_ar7c12_runner_signer.py` cannot import `lovspor.forarbeider.github_runner_signer`, and every `def sign(` in `src/` is a Protocol stub.
+- **The signer** (`github_runner_signer.load_runner_signer`, `RunnerKeySigner`). It writes the armored Ed25519 SSHSIG (OpenSSH `PROTOCOL.sshsig`, SHA-512 message hash) in `lovspor-forarbeider-runner-identity` over the exact report bytes: what `policy_trust.check_signature` already verifies with `ssh-keygen -Y verify`. Ed25519 is deterministic, and the tests prove the signer's bytes equal `ssh-keygen -Y sign`'s for every test key and for empty, binary and 70 KB payloads, and pass `check_signature` and `approved_report` unchanged. There is no new format and no second verifier; verification stays OpenSSH's.
+- **Signing in-process (review findings F1, F2).** The first version ran `ssh-keygen -Y sign -f <key file>` itself. Review found two holes, both reproduced on `b606842d`: (F1) the program was found through the inherited `PATH`, so an `ssh-keygen` placed first on it ran with the key's path and could read the key; (F2) the key was checked, then reopened by name by `ssh-keygen`, so a file swapped in between was the key that signed (only the final envelope check kept that signature from being returned). Passing the checked descriptor to `ssh-keygen` (`/dev/fd/N`) is not portable: `ssh-keygen` opens the key file several times, and on macOS `/dev/fd/N` shares one offset, so the second read fails. The signer therefore starts no process: it signs with `cryptography` (already a core dependency through `pyjwt[crypto]`, the App key's JWT signer) from the bytes read through one checked descriptor. No executable is chosen, so `PATH` plays no part (F1). No pathname is reopened after the check, and the bytes that were checked are the bytes that sign (F2).
+- **Key custody.** The key file comes from the runner's own configuration. Each load and each signature opens it once: the name is `lstat`ed (regular file, not a symlink), opened `O_NOFOLLOW | O_NONBLOCK`, and the open descriptor is `fstat`ed (the same inode, owned by the runner's user, no group or other mode bits). It must be at most 4 KiB and hold one unencrypted OpenSSH Ed25519 private key whose secret is the key its header names; the App's PEM key never qualifies, so the two credentials are separate files. A signature also needs the same inode and the same key as at loading. It signs only in the runner-identity namespace; no agent takes part. Refusals are fixed strings (`runner_signer: ...`). The key bytes and the loaded key live for one call only; none is kept, logged or shown.
+- **Remaining assumptions.** Whoever can write the key file's directory or the file itself as the runner's user can replace the runner's key; the checks make such a replacement fail closed (`key file changed since it was loaded`) but cannot stop it. Directories above the key file are not checked for symlinks; their integrity is the runner host's. Python cannot wipe the key's bytes from memory after the call. `ssh_verify` still finds `ssh-keygen` on `PATH`; that is the verifier's own question, outside this change.
+- **What the engine still decides.** The key's binding to `runner-app-<id>`, revocation, and exclusivity of the namespace (#1129) stay the engine's, at authorization and at the AR7c-6 recheck. The tests run them against the concrete signer: a foreign, unbound, stranger, revoked, publication-shared or bot key is refused before authorization; an altered report or another attempt's challenge is refused at the recheck, with no post.
+- **Integration.** `execute` in simulation with `RunnerCredentials` loaded as a runner host loads them (`load_runner_credentials(app key file, load_runner_signer(signing key file))`) publishes once: one report for the attempt, judged at authorization and at the recheck, one A6 post; a second `execute` posts nothing. Path B stays blocked and production stays denied.
+- **Not changed:** `production_execution_disabled`, `decide`, the AR1, FC7b, AR5 and AR7 gates, the verifier, the report format, credentials, trust pins, Apps, workflows and transports.
+
+**AR7c-13 status: the SSHSIG verifier runs only the system's `ssh-keygen` (#1153).** Production stays denied; nothing else changes.
+
+- **The hole.** `lovspor.ssh_signature.ssh_verify`, the one OpenSSH call behind every `policy_trust.check_signature` (owner policy, bot execution, anchor witness, protection observer, runner identity), ran `"ssh-keygen"` from the inherited `PATH`, with the inherited environment. Reproduced on `db61e17b`: an `ssh-keygen` placed first on `PATH` received the verification argv and printed a forged `Good "<namespace>" signature for <principal> with ED25519 key <fingerprint>` line. `check_signature` then answered `signature_verified` for an altered message, and for a genuine signature over an unrelated message. The fingerprint is public (it is in the trust root), so the forgery needs no secret. The Python checks before the call (envelope, namespace, trust-root entry, role, revocation, validity window) still applied, but the cryptographic verdict was the fake's.
+- **The policy.** `ssh_verify` runs exactly `TRUSTED_SSH_KEYGEN`, `/usr/bin/ssh-keygen`, which is OpenSSH's system location on macOS and on the Ubuntu CI runners. It runs it only if `trusted_executable` holds. Every path is `lstat`ed, so a symlink is refused as itself. The program must be a regular file with an execute bit, owned by root, and not writable by group or others. `/`, `/usr` and `/usr/bin` must each be a real directory, owned by root, and not writable by group or others (a sticky world-writable directory is refused too).
+- **Failure.** There is no search and no fallback. An untrusted or missing program is "cannot run" (`None`), which `check_signature` reports as `signature_unverifiable`, as it already did for a program that could not start or timed out. A Homebrew or user-installed `ssh-keygen` is never used.
+- **Environment.** The program runs with an empty environment, so `PATH`, an agent socket and the locale cannot steer it.
+- **Unchanged.** The argv (only `argv[0]` is now absolute), stdin, timeout, temporary files and output contract are the same, and the trust-root semantics are untouched.
+- **Residual assumptions.** Root, and whoever can write `/usr/bin` as root, decides what `/usr/bin/ssh-keygen` is; the check runs just before the exec, so a swap in that window needs root. A host without `/usr/bin/ssh-keygen` verifies nothing (every signature is `signature_unverifiable`). `crosswalk.approval` had the same `PATH` pattern (#1167); it now runs its `ssh-keygen -Y find-principals` and `verify` through the same policy, via `ssh_signature.run_trusted_ssh_keygen`.
+
+**#1040 status: cryptographic integrity of a past publication versus its authorization.** Production stays denied; no live gate changes.
+
+- **The contradiction.** Recovery's path B `signature_class` was documented as judging a key revoked since "as if not revoked", because a revocation in the trust root carries no time. It emptied `revoked_blobs` but still handed `root.revoked` to `ssh-keygen -Y verify -r`, so a revoked bot key failed integrity (`bot_signature:signature_invalid`). AR6a's recovery `manifest_signature_check` failed it too (`manifest_signature:signer_key_revoked`). Reproduced on `0cac6584` with throwaway keys, on both paths: publish, then recover with a root that revokes the bot key. The result was `integrity_failed` (`ar6_release_manifest_signature`) and `halted_integrity_failed`. The `untimed_key_revocation` authorization verdict was recorded but never decided anything, because integrity is judged first.
+- **Decided semantics** (owner goal for #1040, option (b)):
+  - A mathematically valid historical signature is not made invalid by a later, untimed revocation.
+  - An untimed revocation never establishes authorization. Any revoked key leaves the authorization `authorization_unknown` (`untimed_key_revocation`), so the publication is `published_authorization_unknown`: latched, `not_attestable`, settlement withheld, and `execute` answers `verification_required`.
+  - Live execution still refuses a revoked key.
+- **The primitive.** `policy_trust.check_historical_signature` is `check_signature` on the same root with no revocation, neither `revoked_blobs` nor the `-r` list. The listed key, its role and namespace, its validity window at the publication's time and OpenSSH's verdict still decide. An altered message is still `signature_invalid`, junk is `signature_malformed`, and a stranger, the wrong role, the wrong namespace or a time outside the window are refused.
+- **Where it is used.** Only in recovery's integrity checks of a publication that already happened:
+  - path B `signature_class` (`publication_remote._signature_reasons`, at the commit's stated time);
+  - `manifest_signature_check` (`verify_published_manifest_signature`, at the `prepared_to_send` time).
+
+  Path A's `signature_class` is GitHub's verification and never involved the trust root. A test pins the importers (`publication_remote`, `publication_manifest_signature`) and the single caller of `verify_published_manifest_signature` (`publication_integrity`).
+- **Live gates unchanged.** These keep `check_signature` and refuse a revoked key: the authorization's `ar6_release_manifest_signature`, `_still_current` before the send, path B's `verify_commit`, `_publisher`, the policy and control records, attesting, the runner report, the observer and witness checks. A revoked bot key is still `denied`, latched, with nothing sent, on both paths.
+- **Recovery attestation.** For a publication that is not `published_authorized`, recovery now asks only whether an attestation exists: none is `not_attestable`, one is `invalid` (latched). It no longer re-derives the facts through the reader, which judges keys at recovery's time and would call a publication with a key revoked since an invalid proof when no attestation exists. `published_authorized` is unchanged.
+- **Unchanged and fail-closed.**
+  - The reader (`verify_publication`), `attest` and the AR6c auditor still judge keys at their own time with the full revocation list. A key revoked since is an `invalid` proof or `release_invalid`, never `attested` or `verified_window`.
+  - A receipt is immutable. A key revoked after a `published_authorized` receipt makes its re-derivation differ, so recovery refuses with `receipt_conflict` and sets the latch; the receipt is not rewritten.
+  - A key *expired* since is judged at the publication's time in recovery (as before) and at their own time by the reader and auditor (as before).
+- **Not here:** timed revocations of keys (a signed revocation time that could make a past publication `authorized` or `unauthorized`), and the reader's and auditor's vocabulary for unknown authorization. Both are AR8 questions.
+
+**FC1b and FC2 status (#738, D4; §3.2, §3.3).** Roadmap M5. FC1b compares HTML evidence by its nonce-normalized digest. FC2 adds `terms_basis: none_identified`, with an owner-confirmed terms search and the terms locus.
+
+- **Where it compares:**
+  - `policy_source.source_faults`: the signed terms copy against the terms page a current fetch run read;
+  - `batch_clearance`: a staged chapter's page against the pages the proof run fetched (`PAGE_NOT_FETCHED`).
+- **The rule:** a raw match still matches. Otherwise the two normalized digests must be equal under the current rule (`regjeringen-csp-nonce/1`, FC1a):
+  - on the policy side, the digest is computed only from signed bytes that still hash to the policy's raw digest;
+  - on the chapter side, only from saved page bytes that hash to the staged `source_sha256`;
+  - on the run side, it is **recomputed from the run's verified stored bytes**, never taken from the record (review finding P1). A page whose recorded `normalized_sha256` is not its bytes' refuses the whole proof (`release_record_corrupt: source_proof source_proof_inconsistent: normalized_mismatch`). A chapter page whose stored bytes are missing, not private or not the recorded ones gets no normalized entry, so it can never establish equality. This checks the record's consistency only; it does not prove what regjeringen.no served, and the owner-only staging directory stays the trust boundary.
+- **Fail-closed and unchanged:** any byte change outside the nonce values, or a nonce outside the grammar, still denies (`terms_changed`, `page_not_fetched`). robots.txt is always compared raw. A schema 2 run record has no normalized digest and is compared raw, as before. Pages stay stored and named by their raw digest, and no record schema changes.
+- **FC2, the record.** `TermsSearchRecord`, stored under `terms_searches/` by digest and confirmed by the owner with a typed phrase (`policy terms-search --request`). It holds:
+  - the terms locus and the digest of the owner's locus copy;
+  - the pages searched with their read dates (the locus among them, none read after the search);
+  - the method;
+  - the finding `no_text_reuse_terms_identified`;
+  - `grants_licence: false` and `rights_basis: åndsverkloven § 14`;
+  - an expiry at most 30 days after the search, or up to 90 with a recorded `extended_validity_decision`.
+- **FC2, the policy.** `policy sign-none-identified` writes a schema 2 policy (`terms_basis: none_identified`, `terms_search_sha256`). Its `terms_url` is the search's locus, and its `terms_page` evidence must be the locus copy the search hashed. The search may neither outlive the policy nor be decided after it. Schema 1 (page basis) records serialize byte for byte as before.
+- **FC2, the clearance.** Every evaluation re-reads the search. Faults:
+  - `terms_search_expired` at or after the expiry;
+  - `terms_search_invalid` if the search contradicts the policy;
+  - `terms_locus_changed` when the current proof's locus differs from the signed copy beyond its nonces, or comes from another URL.
+
+  A missing or edited search refuses.
+
+**FC9 status, withdrawal v2, slice 1 of 3 (#738; §3.6, §9.7).** Roadmap M6. Slice 1 prepares one forward-only withdrawal as exact bytes from an owner-signed instruction, and stops withdrawn material from coming back through a later release. Nothing is published: the preparation is pure (`withdrawal_proposal.prepare_withdrawal`), and production stays denied.
+
+- **The instruction** (`WithdrawalInstruction`), an owner record in `lovspor-forarbeider-policy`, with its own record type and domain (`lovspor.forarbeider.withdrawal.v2`).
+  - It names the repository, the document, the published version and the exact bytes of its file as published now (`published_sha256`).
+  - It names the release manifest that published that version, the FC6 manifest and the policy.
+  - It names one or more scopes: `version`, `part` (id and raw page digest), `span` (part, id and text digest) or `attachment` (raw digest). There is no wildcard. A version scope stands alone, a span inside a withdrawn part is refused, and scopes are sorted and unique.
+  - It carries a reason code, never free text, and holds for at most seven days.
+  - A `WithdrawalRevocation`, also owner-signed, revokes it by the digest of its bytes.
+- **Refused** (`withdrawal_refused: <detail>`):
+  - unsigned, forged, tampered, bot-signed or wrong-namespace instructions (`instruction_invalid:<reasons>`);
+  - signed after the check time, expired (`instruction_expired`) or naming another repository (`instruction_foreign`);
+  - revoked (`instruction_revoked`). A revocation that does not verify refuses too (`revocation_invalid`): unverifiable is wrong;
+  - an instruction whose release manifest is missing, not under its own digest or not canonical, or which did not publish this version from this FC6 manifest under this policy (`material_mismatch:release`);
+  - evidence that is missing or does not reproduce (`material_mismatch:evidence`);
+  - a catalogue entry or file other than the one named (`material_mismatch:published`);
+  - a published file that is not exactly the version's rendering with the tombstones already registered (`material_mismatch:rendering`);
+  - a scope naming content the published version lacks, including an annex part, which is never published (`scope_invalid:<scope>`);
+  - a scope another instruction already withdrew (`scope_already_withdrawn`), or a withdrawal only partly present (`partially_applied`).
+- **Tombstones** (`Tombstone`) are deterministic: `tombstone_id` is the digest of the content.
+  - The content keeps the provenance: the version, the release manifest, the FC6 manifest, the policy, the instruction's digest and the file digest before the withdrawal.
+  - It records, by digest only, every span text, part page and attachment the scope covers.
+  - It states `history_erased: false` and `prior_copies: retained_outside_control`.
+- **The proposal** writes the register `withdrawals.json` (every tombstone, only ever growing). It removes the file (version scope) or re-renders it with one fixed marker line per withdrawn part or span and a `withdrawals` count in the front matter. It updates the catalogue entry's digest and size or removes the entry. It writes `INDEX.md`, which lists withdrawn versions and counts tombstones. It writes the withdrawal manifest `withdrawals/<sha256>.json`, which carries the instruction's exact record so a reader holding the trust root can check what was asked against what was done. Every other document's bytes are untouched.
+  - The publication tree grammar admits the two new roles, `register` and `withdrawal_manifest`. `publication_stage.base_files` reads them.
+  - A release proposal never writes them.
+- **Idempotency.** Tombstones are computed from the instruction and the evidence only, so an instruction already in the register is reported `already_withdrawn` and proposes nothing.
+- **No silent reappearance.** A release proposal carries the register unchanged and keeps the index listing it. A batch document matching a tombstone of its document halts the transaction (`prepare:withdrawn_material`). It matches if it is the withdrawn version itself, or if it holds a withdrawn span text, part page or captured attachment, matched by digest so renumbered ids still match. The match is document-scoped and conservative: a version tombstone also blocks later versions that keep any of its text, until an owner decision lifts it. That decision is not designed here.
+- **The register agrees with the manifests** (`withdrawal_register.read_register`). The register is checked against the withdrawal manifests in the same base tree, so a lost or shortened register cannot let withdrawn material back in. A release halts (`prepare:base_tree_inconsistent`) and a withdrawal refuses (`base_tree_inconsistent`) when:
+  - the register is not its canonical bytes (`register_invalid`);
+  - a manifest is not its canonical bytes, does not sit at the path its own digest names, carries an instruction whose canonical digest is not the one it states, or holds a tombstone of another instruction, version, release manifest, FC6 manifest, policy or reason (`manifest_invalid`);
+  - a tombstone is in two manifests, the register holds fewer or more tombstones than the manifests together, or there are manifests without a register or a register without any manifest (`register_inconsistent`).
+  - A tree with neither a register nor a manifest is a genuine pre-withdrawal repository and reads as no withdrawal. This is the consistency of one base tree, not historical authentication. A tree from which the register and every manifest were removed together still reads as never withdrawn; catching that needs the commit history and is slice 3's.
+- **Unchanged in slice 1:** receipts, their authorization classifications and the ledger. A prepared withdrawal reserves no budget, writes no receipt and relabels nothing (slice 2 publishes it, below). The B1b `batch withdraw` of the manual corpus stays as it is.
+**FC9 status, withdrawal v2, slice 2 of 3: controlled withdrawal publication (simulation only).** Owner decisions D-A to D-E (2026-12-09): a withdrawal is a remediation operation, path A only, with production denied. Each layer reuses the release pipeline's components; there is no second publishing or ledger system.
+
+- **Transaction** (`publication_models.WithdrawalTransaction`). It binds:
+  - the instruction digest and its owner signature's digest;
+  - the owner `RemediationAuthorization` digest;
+  - the proposal's files, removals included, and the withdrawal manifest;
+  - the path and the base.
+
+  Its validator refuses any other file: one document (the instruction's), `INDEX.md`, `catalogue.json`, `withdrawals.json` and one new manifest. A release manifest or a second document is refused.
+- **AR4a journal** (`publication_stage`). An operation with no target removes its file. A rollback restores it from staging, and the read-back expects the deletion. A release journal serialises byte-identically.
+- **Preparation** (`withdrawal_publication.prepare_withdrawal_publication`). It runs slice 1 over the clone's base tree, verifies the remediation and its bounds, keeps the owner signature as a create-only private record, and writes the journal. Crash recovery reconstructs or rolls back.
+- **Remediation authorization** (`withdrawal_remediation`). An owner record in the policy namespace. It is single-use and bound to one instruction and to path A. It carries `max_files`, `max_bytes`, a validity of at most 7 days, and the conditions it may pass (`permits_under`: `owner_stop`, `withheld_halt`). To revoke it, the owner revokes its instruction.
+- **Accounting** (`release_ledger_models.RemediationEntry`, `publication_ledger.remediate`). One `remediation` entry per authorization, kept apart from the ordinary books. A second spend is refused (`remediation_authorization_spent`), and an exact retry is `already_applied`. A successor ledger's genesis carries no spends (the M14 format is unchanged), so single use is read across the verified lineage: step 5 and the ledger write both read every predecessor's witnessed chain (`publication_lineage.predecessor_entries`), and an authorization spent before a succession stays spent after it, even when nothing was published. An exact retry (same transaction, instruction and amounts) stays allowed and is `already_applied` from the predecessor's own entry: the successor writes no second entry, so the whole lineage holds one spend per authorization. Any other spend under it is refused. A replay of a published withdrawal is also stopped by the register (`already_withdrawn`).
+- **Step 5** (`withdrawal_authorize.authorize_withdrawal`, decided by the unchanged `decide`):
+  - the prepared journal of exactly this transaction, equal to the one recomputed over the base. Every previous byte string the journal stages is proved against the base commit's own Git tree, never only against the journal's digests;
+  - the instruction with the offered revocations, and its owner signature;
+  - the remediation, its bounds and its single use;
+  - publisher, trust root, remote head, path A identity and repository settings, as for a release;
+  - the bot's AR6 signature on the withdrawal manifest (`lovspor-forarbeider-release`, with its own record type);
+  - the STOP, latch and ledger-halt rules of §9.3 step 5.
+
+  Ordinary publication stays denied: release authorization is unchanged.
+- **Send** (`withdrawal_execute.execute_withdrawal`). In order:
+  1. a re-check under the locks;
+  2. the proposal bytes re-hashed;
+  3. the authorization spent once in the ledger;
+  4. `prepared_to_send`;
+  5. the pre-mutation gate;
+  6. the instruction's and the remediation authorization's `valid_until`, read on the engine clock immediately before the mutation: either one expired refuses the send;
+  7. one `createCommitOnBranch` with `expectedHeadOid` = base: the written files, both signatures, and a deletion per removal.
+
+  A lost response is `outcome_unknown`, latched and never re-sent. The public entry point with evidence in hand (`publish_withdrawal_authorized`) keeps the same rule: a transaction already sent, or with an attempt pending or of unknown outcome, is never sent again. Path B is refused. A withdrawal never clears a latch.
+- **Integrity, receipts and recovery** (`withdrawal_integrity`, `withdrawal_recovery`). The commit class of §9.3a 2a. A key revoked since is judged as for a release (#1040), and the revocation then decides the authorization. Recovery writes one receipt and never re-sends or accounts twice. It halts with the latch on a foreign or invalid commit, and never relabels an earlier receipt. Release recovery passes over a withdrawal commit only when a `published_authorized` withdrawal receipt in the **witnessed** receipt chain names it **and** the commit, re-derived from the remote, is that withdrawal: path A, verified by GitHub for the App, on the manifest's base, changing exactly the manifest's files, the manifest and both signatures, with the bot's signature on the manifest and the owner's on its instruction. The receipt's classification is not proof on its own: recovery settles a crash-pending receipt (AR5b) before reading the chain, and anchoring proves continuity, not authorization. So the budget ledger's witnessed lineage must also hold the `remediation` spend for the receipt's transaction, naming the instruction the commit's manifest carries, and that transaction's witnessed attempts chain must hold a `prepared_to_send` naming this commit's manifest on its parent (the spend binds a transaction, the attempt binds the commit to it). Only the **last** `prepared_to_send` counts, the receipt must name exactly it (attempt id and time), and no record may refuse or deny that attempt. A pending ledger entry or attempt record does not count. Withdrawal recovery closes a `prepared_to_send` the witness never held as `refused` (`recovered_not_sent`) right after settling it, since the send runs only once the witness holds that record. So a late anchor never reads as a send. The witness holds one pending record at a time, so before settling, recovery first keeps this disposition durably beside the chain (`withdrawal_unsent/<record digest>.json`). Every run syncs the mark's directory entries, the folder's in the workspace and the mark's in the folder, before settling: the witness keeps the anchor through a power loss, so the mark must too, also when an earlier interrupted run created it unsynced. A recovery interrupted between settling and closing then closes the attempt on its next run. The mark can only refuse, never admit. Withdrawal recovery's own classification applies the same rule: a commit judged against an attempt that a record refuses or denies is `published_unauthorized` (`attempt_failed`), with the latch set. Without a witness or a ledger, nothing is passed over.
+- **Known limits, carried to slice 3 or a later decision:**
+  - The unsent mark (`withdrawal_unsent/`) is local and not anchored. A targeted removal or restore of the workspace that drops the mark but keeps an attempt the witness already anchored is not detected. This is the limit of any local folder: AR5 anchors heads, not side marks.
+  - Revocation evidence is what the runner is handed: the instruction is re-checked against it at step 5 and again at send, and both checks record the revocation digests. Proving that the set is complete needs an anchored revocation source, which does not exist yet. Production stays denied.
+  - A key revoked after receipting turns a re-run of recovery into `receipt_conflict` with the latch. This fails closed, as for releases.
+  - ~~The auditor classes a withdrawal commit as `foreign_commit`.~~ Closed by slice 3a: the auditor verifies a withdrawal commit and the register's history across its window (AR6c above). Authorization at publication stays runner-only, as for releases.
+- **Remaining, finite:**
+  - **slice 3, independent verification:** B2 reader and auditor checks of a withdrawal commit against its manifest's instruction, the trust root and the register.
+    - The auditor half is slice 3a (AR6c).
+    - The `independently_verified` record is slice 3b (`withdrawal_independent`, verifier `withdrawal-independent/1`). It holds a commit only when the remote facts of 3a hold at the check time **and** slice 1's preparation, re-run on the instruction the commit carries, produces exactly the commit. That re-run is checked as of the instruction's own `signed_at`, over the reader's own base tree at the commit's parent and the reader's own artifacts.
+    - Any offered revocation that verifies and names the instruction refuses (`instruction_revoked`).
+    - A commit that the bot signed and that carries its manifest's bytes exactly, but that the instruction does not produce, is refused (`rederivation_differs:<path>`).
+    - The record states the commit, the base, the manifest and instruction digests, the tombstone ids, the register digest after the commit, `rederived_at` and `verified_at`.
+    - The record claims neither `authorization_at_publication` (runner-only, AR8) nor erasure.
+    - The reader supplies the base tree and the artifacts. Nothing here reads a receipt or the runner's workspace.
+  - **Deferred by owner decision (2026-12-11):** carrying v2 (B1b) withdrawals over as document-scope tombstones. A v2 withdrawal is a manifest member marked `withdrawn` plus unsigned local records (`identity_authenticated=False`), with no instruction, signer, `version_id` or span digests. So it cannot become a v3 tombstone without a new signed record or tombstone schema. No release has happened yet [O], so nothing published needs carrying over; it is designed when the first v2 withdrawal needs it. Until then, `withdrawn_in` does not see a v2 withdrawal.
+  - **Tombstone lift (owner decision 2026-12-11, option A):** a tombstone is lifted by an owner-signed `TombstoneLift` (`lovspor-forarbeider-policy`, domain `lovspor.forarbeider.tombstone-lift.v1`), never by the runner.
+    - The lift names one tombstone, the instruction that wrote it and its document, with a reason (`withdrawn_in_error` | `basis_resolved`). It holds for at most seven days.
+    - It is published as `withdrawals/lifts/<sha256>.json`, with the owner's signature in `withdrawals/lifts/<sha256>.sig`.
+    - The register never removes a tombstone: a lifted one stays listed. A lift only stops that tombstone blocking a later release, and never re-publishes anything by itself.
+    - Slice 3c-2a adds the record and its check (`withdrawal_lift.verify_lift`). The check requires the owner's signature as of the check time, this repository, not expired, and a tombstone in the register for the same document and instruction.
+    - **Slice 3c-2b-i:** a lift and its signature are publication files (roles `tombstone_lift` and `tombstone_lift_signature`), so a base tree holding them is read, not refused. `withdrawal_lift.read_lifts` holds each published lift at the check time, as a live gate. It never uses the historical check that only recovery's integrity may use (#1040), so a key revoked or expired since makes the lift fail, and the base with it: fail-closed. Only `valid_until` is not checked again, since the lift was already published. The base is refused (`lift_invalid:<path>:<reason>`) for a lift that is misnamed, unsigned, not the owner's, foreign, or naming no tombstone in the register. It is also refused for a signature without its lift (`lift_orphan_signature`) or for two lifts of one tombstone (`lift_repeated`).
+    - **Slice 3c-2b-ii (the gate, owner-approved 2026-12-11):** a preparation may be given a `Lifting` (trust root, check time, offered lifts; `release_lifts`).
+      - A tombstone stops halting the release (`prepare:withdrawn_material`) only for a lift that holds. That is either one published in the base tree, or one the owner offers that verifies at the check time; the release then carries the offered lift and its signature as new files.
+      - Without a `Lifting`, nothing is lifted.
+      - An offered lift that does not verify halts the preparation (`prepare:lift_invalid`).
+      - So does a lift that is already published or lifts an already lifted tombstone (`prepare:lift_repeated`), and one that re-admits nothing this release publishes (`prepare:lift_unused`).
+      - `TransactionContent` admits exactly the carried lifts with their signatures beside the documents, index, catalogue and manifest.
+      - The index still counts and lists a lifted tombstone: the register is append-only.
+    - **Slice 3c-2b-iii (send, attestation, audit):**
+      - The path A payload and the path B commit publish every file of the transaction, so a carried lift and its signature are sent with the release. Integrity and recovery compare the commit with the same file list.
+      - `derive_facts`, which both the release attestation and the auditor use, admits exactly the lift files a release lists in its bot-signed manifest. `release_touches_withdrawals` still refuses the register and anything else under `withdrawals/`.
+      - Each carried lift must be added with its signature and be the owner's at the check time, judged live (`lift_invalid:<path>:<reason>`, `lift_not_published:<path>`). A key revoked since makes the release invalid: fail-closed.
+    - **Slice 3c-2b-iv (audit):** each carried lift must name a tombstone of the register at its release's parent. That register is the one written by the nearest older withdrawal in the window, since releases never change it.
+      - A lift naming none is an anomaly (`lift_names_no_tombstone:<commit>`).
+      - With no older withdrawal in the window, the register lies before the boundary. That is a gap (`lift_register_outside_window:<commit>`), never a verified fact.
+      - The report schema is unchanged (`publication-history-audit/2`): only new anomaly and gap strings are added.
+  - **Slice 3 is complete** except 3c-1, which the owner deferred.
+
+**M14 integration contract (for review; not implemented).** A consumed withheld publication halts the shared ledger (`ledger_withheld_unresolved`) until a separate owner-signed resolution (§9.3a). A completed forward-only withdrawal can later be **evidence** for that resolution. It never resolves anything by itself.
+
+- **Four stages, never inferred from one another** (`WithdrawalStage`):
+  - `requested`: an instruction that verifies;
+  - `prepared`: the exact proposal over a stated base, from slice 1;
+  - `published`: the pipeline's withdrawal commit on `main`, with its receipt;
+  - `independently_verified`: a reader other than the runner re-derived the commit from the instruction, the trust root and the base, from slice 3 (3b: `WithdrawalVerification`, cited by its digest).
+- **The minimal evidence a resolution would cite**, each by digest:
+  - the withheld receipt's digest, its classification as recorded and its commit;
+  - the complete set of withdrawal instructions, by digest. One instruction covers one document, so a withheld commit that published several documents needs one per document. Each `release_manifest_sha256` must be the withheld commit's release manifest, and together their scopes must cover every document version that commit published. A partial set is not evidence for that commit;
+  - for each instruction, its withdrawal commit (a fast-forward descendant of the withheld commit) with its manifest digest and receipt;
+  - for each withdrawal commit, the independent verification record, with every tombstone's id and the register digest after the commit.
+  - An attachment tombstone is prepared evidence only. Slice 1 records the attachment's digest and blocks its reappearance in a release; the published tree does not hold attachment bytes as files, so no withdrawal claims that published attachment bytes were removed.
+- **What it would not do:** relabel the withheld receipt's classification (fact B), close or re-open its reservation (fact C, already `consume`d or still open), or clear the latch, STOP or the ledger halt by itself (fact D). Lifting the halt stays a separate owner-signed decision that cites this evidence. Its design, acknowledge, any ledger change and any new RESUME semantics are M14's, after review.
+- **What it never claims:** that withdrawn bytes are gone. Every clone, fork, mirror, cache and earlier commit keeps them.
 
 **Migration:** the manual B1b path stays for exceptions and for the period before AR1–AR8 land. No release has happened yet [O], so nothing published needs migrating.
 
