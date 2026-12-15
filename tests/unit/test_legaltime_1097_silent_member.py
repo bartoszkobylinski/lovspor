@@ -105,6 +105,21 @@ def test_the_problem_counts_from_the_members_publication() -> None:
     assert _problems(amender, PUBLISHED) == (f"{AMENDER}: {SILENT} ({MEMBER})",)
 
 
+@pytest.mark.parametrize("unread", [False, True])
+def test_unknown_publication_makes_silence_known_from_the_start(unread: bool) -> None:
+    text = "§ 1 skal endres slik at «a» blir «b»."
+    amender = _amender((*OWN, _ledd(text))) if unread else _amender(DIRECT)
+    amender = amender.model_copy(
+        update={"header": amender.header.model_copy(update={"published_at": None})}
+    )
+    expected = _owed(text, "I", 2, silence.UNREAD) if unread else f"{AMENDER}: {SILENT} ({MEMBER})"
+    evidence = _evidence(amender)
+    early = date(2021, 7, 1)
+    assert state_at(evidence, events_for(evidence), early).act_level_problems == (expected,)
+    report = build_report(evidence, [early], None, [])
+    assert report["states"][0]["act_level_problems"] == [expected]
+
+
 def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
     evidence = _evidence(_amender(DIRECT))
     state = state_at(evidence, events_for(evidence), date(2022, 7, 1))
