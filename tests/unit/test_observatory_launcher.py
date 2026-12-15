@@ -352,6 +352,20 @@ class TestInstallerRefuses:
         assert f"{engine}/.venv/bin/lovspor does not start" in done.stderr
         assert not launcher.exists()
 
+    def test_the_shadow_ci_check_never_stops_the_install(self, repo: Path, fake_uv: Path) -> None:
+        """P0 shadow: the published-SHA check only logs. Here the engine has no
+        Python to run it, and the pin still lands."""
+        checker = repo / "scripts" / "ci" / "published_sha.py"
+        checker.parent.mkdir(parents=True)
+        checker.write_text("raise SystemExit(1)\n", encoding="utf-8")
+        _git(repo, "add", "scripts")
+        _commit(repo, "checker")
+        _git(repo, "push", "-q", "origin", "main")
+        done, _engine, launcher = _install(repo, fake_uv)
+        assert done.returncode == 0, done.stderr
+        assert "published-sha observatory: check did not run" in done.stderr
+        assert launcher.is_file()
+
     def test_a_commit_not_on_origin_main(self, repo: Path, fake_uv: Path) -> None:
         unpushed = _commit(repo, "local-only")
 

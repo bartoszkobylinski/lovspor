@@ -20,6 +20,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Shadow (P0, not enforced): what CI concluded about the exact release
+      # commit (the tag's). Logs PASS/FAIL/PENDING/MISSING/UNKNOWN and
+      # changes nothing: the build and publish go on whatever it says.
+      - name: Published SHA verdict (shadow)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -x scripts/ci/published_sha.py ]; then
+            python3 scripts/ci/published_sha.py --path release --sha "$(git rev-parse HEAD)" --expected "$GITHUB_SHA"
+          else
+            echo "published-sha release: checker not in this checkout (shadow, skipped)"
+          fi
+
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:

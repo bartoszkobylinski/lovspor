@@ -117,7 +117,10 @@
       "git push origin refs/notes/temporal-attestations"
      ],
      "runs-on": "ubuntu-latest",
-     "scripts": [],
+     "scripts": [
+      "if [ -x scripts/ci/published_sha.py ]; then",
+      "python3 scripts/ci/published_sha.py --path sync --sha \"$(git rev-parse HEAD)\" --expected \"$GITHUB_SHA\""
+     ],
      "secrets": [
       "LOVVERK_DEPLOY_KEY",
       "OPENAI_API_KEY"

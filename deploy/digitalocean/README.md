@@ -169,10 +169,17 @@ Hand-issued `lsp_…` tokens keep working either way — see
 ```bash
 sudo -u lovspor git -C /opt/lovspor/app pull --ff-only
 sudo -u lovspor sh -c 'cd /opt/lovspor/app && /opt/lovspor/.local/bin/uv sync --frozen --no-dev'
+sudo -u lovspor sh -c 'cd /opt/lovspor/app && .venv/bin/python scripts/ci/published_sha.py --path droplet --sha "$(git rev-parse HEAD)"' || true
 sudo bash /opt/lovspor/app/deploy/digitalocean/sync-units.sh || [ $? -eq 3 ]
 sudo systemctl restart lovspor-mcp
 sudo journalctl -u lovspor-mcp -n 40 --no-pager
 ```
+
+The `published_sha.py` line is a shadow check (P0, not enforced). It prints what
+CI concluded about the exact commit the box now runs: `PASS`, `FAIL`, `PENDING`,
+`MISSING` or `UNKNOWN`, with one state per required check. The deploy goes on
+whatever it prints. A verdict other than `PASS` is worth a note in the deploy
+log; nothing reads it automatically yet.
 
 `sync-units.sh` installs every systemd unit this checkout ships (the list
 `provision.sh` installs too), runs `systemctl daemon-reload`, then compares each

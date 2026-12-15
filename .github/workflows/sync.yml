@@ -86,6 +86,20 @@ jobs:
       - name: Checkout lovspor (engine)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Shadow (P0, not enforced): what CI concluded about the exact engine
+      # commit this run executes. Logs PASS/FAIL/PENDING/MISSING/UNKNOWN and
+      # changes nothing: the run publishes from this checkout whatever it says.
+      - name: Published SHA verdict (shadow)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -x scripts/ci/published_sha.py ]; then
+            python3 scripts/ci/published_sha.py --path sync --sha "$(git rev-parse HEAD)" --expected "$GITHUB_SHA"
+          else
+            echo "published-sha sync: checker not in this checkout (shadow, skipped)"
+          fi
+
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
@@ -399,6 +413,19 @@ jobs:
           path: ${{ runner.temp }}/publication-seal/payload
           if-no-files-found: error
           retention-days: 7
+
+      # Shadow (P0): just before publishing, is the engine still the commit the
+      # verdict above was about? Shell only: by now the write key is on disk, so
+      # nothing new runs here. Warns, never stops the push.
+      - name: Engine checkout unchanged before the push (shadow)
+        continue-on-error: true
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ "$head" = "$GITHUB_SHA" ] && git diff --quiet HEAD --; then
+            echo "published-sha sync-before-push: HEAD $head is GITHUB_SHA, tracked files unchanged (shadow)"
+          else
+            echo "::warning::published-sha sync-before-push: HEAD $head, GITHUB_SHA $GITHUB_SHA, or tracked files changed during the run (shadow, not enforced)"
+          fi
 
       - name: Push corpus changes if any
         working-directory: ${{ env.LOVVERK_PATH }}

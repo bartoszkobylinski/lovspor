@@ -68,6 +68,9 @@ The matching GitHub **Environment** `pypi` (**Settings → Environments**) carri
    environment** and, once approved, uploads over OIDC. If the tag and the
    `pyproject.toml` version disagree, the build fails *before* anything can
    publish.
+   Before the build, a shadow step (`scripts/ci/published_sha.py`) logs what CI
+   concluded about the tag's exact commit. It only reports: the release goes on
+   whatever it says. Read it before approving `pypi`.
 4. **Verify:** the package appears at
    [pypi.org/project/lovspor](https://pypi.org/project/lovspor/), and a clean
    `uvx lovspor@<version> mcp --help` resolves it from PyPI.
