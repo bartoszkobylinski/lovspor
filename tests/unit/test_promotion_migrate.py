@@ -668,6 +668,40 @@ def _approved_hash(root: Path) -> str:
 class TestReReadingADocumentTheRunningExtractorReadsOtherwise:
     """#1349, owner decision 2026-12-15: the same bytes read as another text are re-read."""
 
+    def test_preserves_all_observation_evidence_and_uses_the_fresh_approval(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = store(root, html_page(), observed_at=FIRST_SEEN)
+        store(root, html_page(), observed_at=FIRST_SEEN + DAY)
+        with _earlier_engine(monkeypatch, _split_word):
+            _approve(a, tmp_path)
+            result = promote("local", a, corpus)
+            assert result.exit_code == 0, result.output
+            _commit_printed(corpus, result.output)
+        before = _observations(corpus)
+        [old] = before["versions"]
+        assert old["observation_count"] == 2
+        reason = "Teksten er kontrollert med oppdatert uttrekk."
+        approval = approve(a, Decision(reason=reason).write(tmp_path))
+        assert approval.exit_code == 0, approval.output
+
+        result = _migrate_one(corpus)
+
+        assert result.exit_code == 0, result.output
+        after = _observations(corpus)
+        [new] = after["versions"]
+        assert {k: v for k, v in after.items() if k != "versions"} == {
+            k: v for k, v in before.items() if k != "versions"
+        }
+        assert {k: v for k, v in new.items() if k not in {"content_hash", "promotion"}} == {
+            k: v for k, v in old.items() if k not in {"content_hash", "promotion"}
+        }
+        assert new["promotion"]["observations"] == old["promotion"]["observations"]
+        assert new["promotion"]["observations_through"] == old["promotion"]["observations_through"]
+        assert new["promotion"]["reason"] == reason
+        assert new["promotion"]["extractor_version"] == EXTRACTOR_VERSION
+        assert "approval_carried" not in new["promotion"]
+
     def test_one_document_approved_at_the_running_extractor_is_re_read_in_place(
         self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
