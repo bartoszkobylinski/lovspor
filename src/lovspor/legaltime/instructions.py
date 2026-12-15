@@ -308,6 +308,12 @@ def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> 
     return len(nodes)
 
 
+_Context = tuple[str | None, str, tuple[str, ...], str | None]  # act, part, change part, host
+_Text = tuple[str, str | None]  # a paragraph's text, and the intro quoted for it if any
+_Said = tuple[str, str]  # a sentence as classified, and as the member announced it
+_Nodes = tuple[Node, ...]
+
+
 class _Reader:
     """Walks one document's parts; state is the act under amendment."""
 
@@ -511,23 +517,26 @@ class _Reader:
         context = (act, label, change_part, host)
         text, quote = (text, None) if isinstance(text, str) else text
         text, payload = _inline_payload(text, payload)
-        sentences, op_id = _pieces(text), f"{self.document.header.refid}#{tag}.0"
-        head = substitution.head(text, [piece for _, piece, _ in sentences], classify)
-        whole = (head[0], quote or head[0])  # #1331: up to the paragraph's next instruction
-        if self._outside(op_id, whole, context, payload if head[1] == len(sentences) else ()):
-            sentences = sentences[head[1] :]
-        for offset, (tag_offset, sentence, announced) in enumerate(sentences):
-            last = offset == len(sentences) - 1
-            op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
-            self._sentence(op_id, (sentence, quote or announced), context, payload if last else ())
+        self._read(tag, (text, quote), context, payload)
 
-    def _sentence(
-        self,
-        op_id: str,
-        sentence: tuple[str, str],
-        context: tuple[str | None, str, tuple[str, ...], str | None],
-        payload: tuple[Node, ...],
-    ) -> None:
+    def _read(self, tag: str, text: _Text, context: _Context, payload: tuple[Node, ...]) -> None:
+        """Each sentence in turn, each tried once as the head of a #1331 substitution."""
+        sentences, index = _pieces(text[0]), 0
+        pieces = [piece for _, piece, _ in sentences]
+        while index < len(sentences):
+            tag_offset, sentence, announced = sentences[index]
+            op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
+            rest = text[0] if not index else " ".join(pieces[index:])
+            head, end = substitution.head(rest, pieces[index:], _own)
+            last = index + end == len(sentences)
+            if self._outside(op_id, (head, text[1] or head), context, payload if last else ()):
+                index += end
+                continue
+            alone = payload if index == len(sentences) - 1 else ()
+            self._sentence(op_id, (sentence, text[1] or announced), context, alone)
+            index += 1
+
+    def _sentence(self, op_id: str, sentence: _Said, context: _Context, payload: _Nodes) -> None:
         read, quote = sentence  # the sentence as classified, and as the member announced it
         kind, groups = classify(read)
         substitute_in = _SUBSTITUTE_IN.match(read)
@@ -541,32 +550,25 @@ class _Reader:
         elif kind == "unsupported" and _clause_like(read):
             self.clauses.append(read)  # a commencement sentence among instructions
         elif kind == "unsupported" and context[0] is None and not self.unbound:
-            self._outside(op_id, (read, quote), context, payload)  # else prose: no operation
+            return  # prose outside any act's amendment block: not an operation
         else:
             self.operations.append(_operation(op_id, (kind, groups, quote), context, payload))
 
-    def _outside(
-        self,
-        op_id: str,
-        sentence: tuple[str, str],
-        context: tuple[str | None, str, tuple[str, ...], str | None],
-        payload: tuple[Node, ...],
-    ) -> bool:
+    def _outside(self, op_id: str, sentence: _Said, context: _Context, payload: _Nodes) -> bool:
         """#1331: outside a block a substitution instruction is no prose. It is one refused
         operation of no act for the whole instruction, its list inline or its payload: never
         applied, never a neighbour of the renumbering passes. Any other text stays prose."""
         outside = context[0] is None and not self.unbound
-        read = outside and substitution.outside(sentence[0], tuple(node.text for node in payload))
-        if not read:
-            return False
-        terms, scope = read
-        self.operations.append(Operation(
-            id=op_id, kind="unsupported", act=None, address=Address(), instruction=sentence[1],
-            part=context[1], term_old=terms[0], term_new=terms[1], locations=scope,
-            host_section=context[3],
-        ))  # fmt: skip
-        self.items.refuse(op_id)
-        return True
+        read = outside and substitution.fields(sentence, tuple(node.text for node in payload))
+        if read:
+            where = {"id": op_id, "part": context[1], "host_section": context[3]}
+            self.operations.append(Operation.model_validate(read | where | {"address": {}}))
+            self.items.refuse(op_id)
+        return bool(read)
+
+
+def _own(sentence: str) -> bool:  # an instruction or a commencement clause of its own
+    return classify(sentence)[0] != "unsupported" or _clause_like(sentence)
 
 
 _OPENS_PAYLOAD = re.compile(r"lyde(?:\s+slik)?:$")

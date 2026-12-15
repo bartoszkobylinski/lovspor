@@ -8,6 +8,7 @@ is one instruction. Nothing here applies a substitution: the reader refuses ever
 
 import re
 from collections.abc import Callable
+from typing import Any
 
 SUBSTITUTE = re.compile(
     r"^I\s+(?:følgjande|følgende)\s+(?:lovføresegner|bestemmelser|lover|føresegner)\s+"
@@ -59,17 +60,27 @@ def outside(sentence: str, payload: tuple[str, ...]) -> tuple[Terms, str] | None
     return (read[0] if len(read) == 1 else NO_PAIR[0]), scope
 
 
-def head(
-    text: str, pieces: list[str], classify: Callable[[str], tuple[str, object]]
-) -> tuple[str, int]:
+def fields(sentence: tuple[str, str | None], payload: tuple[str, ...]) -> dict[str, Any] | None:
+    """``outside`` as the fields of its refused operation: unsupported, of no act."""
+    read = outside(sentence[0], payload)
+    if read is None:
+        return None
+    (old, new), scope = read
+    return {
+        "kind": "unsupported", "act": None, "instruction": sentence[1] or sentence[0],
+        "term_old": old, "term_new": new, "locations": scope,
+    }  # fmt: skip
+
+
+def head(text: str, pieces: list[str], own: Callable[[str], bool]) -> tuple[str, int]:
     """#1331: the paragraph's first instruction, as (text, sentences it spans).
 
-    It runs from the first sentence to the next sentence that is an instruction of its own, so
-    an inline list of several sentences stays whole and a later instruction keeps its reading.
-    The whole paragraph, as printed, when no later sentence instructs.
+    It runs from the first sentence to the next one that is an instruction, a commencement
+    clause or another intro of its own (#1348), so an inline list of several sentences stays
+    whole and what follows keeps its reading. The whole paragraph, as printed, when none does.
     """
     end = next(
-        (i for i, piece in enumerate(pieces) if i and classify(piece)[0] != "unsupported"),
+        (i for i, piece in enumerate(pieces) if i and (own(piece) or OUTSIDE.match(piece))),
         len(pieces),
     )
     return (text if end == len(pieces) else " ".join(pieces[:end])), end

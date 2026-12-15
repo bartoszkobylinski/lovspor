@@ -382,6 +382,57 @@ def test_a_substitution_after_another_sentence_is_read_too() -> None:
     ]
 
 
+# 3c. #1348: a head citing an act is not re-read cut; two intros are two instructions ------
+
+
+def test_a_head_citing_an_act_is_not_read_again_cut_short() -> None:
+    """#1348 M1: the head names an act (F-b): no operation with a scope cut to `§ 1 første
+    ledd.`; the paragraph reads as on main, a later instruction of its own kept."""
+    text = (
+        "I følgende bestemmelse skal «a» endres til «b»: § 1 første ledd. "
+        "Lov 1. mai 2000 nr. 2 § 3."
+    )
+    assert _new(_law(_p(text))) == []
+    kept = _ops(_law(_p(f"{text} § 9 oppheves.")))
+    assert [(o.id, o.kind) for o in kept] == [(f"{LAW}#1:I:0.2", "repeal_section")]
+
+
+def test_two_intros_in_one_paragraph_are_two_instructions() -> None:
+    """#1348 M2: each intro ends the one before; a third instruction after them is kept."""
+    text = (
+        "I følgende bestemmelse skal «a» endres til «b»: § 1. "
+        "I følgende bestemmelse skal «c» endres til «d»: § 2. § 9 oppheves."
+    )
+    ops = _ops(_law(_p(text)))
+    assert [(o.id, o.kind, o.term_old, o.term_new, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", "unsupported", "a", "b", "§ 1."),
+        (f"{LAW}#1:I:0.1", "unsupported", "c", "d", "§ 2."),
+        (f"{LAW}#1:I:0.2", "repeal_section", None, None, ""),
+    ]
+    assert len({o.id for o in ops}) == len(ops)
+
+
+def test_a_commencement_clause_after_an_inline_list_stays_a_clause() -> None:
+    """Found by the hand mutants of the #1348 fix: the head must end at a clause, too."""
+    clause = "Loven trer i kraft straks."
+    intro = "I følgende bestemmelse skal «a» endres til «b»:"
+    reading = interpret(_law(_p(f"{intro} § 1. {clause}")))
+    assert [o.locations for o in reading.operations] == ["§ 1."]
+    assert clause in reading.clauses
+
+
+def test_a_second_intro_after_a_multi_sentence_scope_starts_its_own() -> None:
+    text = (
+        "I følgende bestemmelse skal «a» endres til «b»: § 1. § 2 tredje ledd. "
+        "I følgende bestemmelse skal «c» endres til «d»: § 4."
+    )
+    ops = _new(_law(_p(text)))
+    assert [(o.term_old, o.locations) for o in ops] == [
+        ("a", "§ 1. § 2 tredje ledd."),
+        ("c", "§ 4."),
+    ]
+
+
 # 4. A refused substitution is nobody's neighbour ------------------------------------------
 
 REPLACED = _p("§ 19 andre punktum skal lyde:") + _l("Ny tekst.")
