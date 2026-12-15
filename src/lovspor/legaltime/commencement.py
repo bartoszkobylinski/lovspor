@@ -18,6 +18,9 @@ from typing import Literal
 
 from pydantic import Field
 
+from lovspor.legaltime.applicability import DecisionBlock as _Block
+from lovspor.legaltime.applicability import applicability
+from lovspor.legaltime.applicability import decision_block as _block
 from lovspor.legaltime.attribution import INTRO
 from lovspor.legaltime.dated_titles import DatedTitle, titles_at
 from lovspor.legaltime.document import Document, Frozen, Node, list_statements
@@ -434,17 +437,9 @@ def _blocks(decision: Document) -> list[tuple[str | None, list[str]]]:
             for sentence in _statements(node):
                 if _DECISION_TITLE.match(sentence) and act_refid(sentence) is not None:
                     blocks.append((sentence, []))
-                elif not _informational(sentence):
+                elif applicability(sentence) is not None or not _informational(sentence):
                     blocks[-1][1].append(sentence)
     return blocks
-
-
-class _Block(Frozen):
-    """One law's share of a decision: its title sentence, its sentences, and whether it is alone."""
-
-    title: str
-    sentences: tuple[str, ...]
-    shared: bool  # the decision has blocks for other laws too
 
 
 def _block_for(decision: Document, law: str) -> _Block | None:
@@ -453,11 +448,11 @@ def _block_for(decision: Document, law: str) -> _Block | None:
     titled = [(title, body) for title, body in blocks if title is not None]
     for title, body in titled:
         if act_refid(title) == law:
-            return _Block(title=title, sentences=tuple(body), shared=len(titled) > 1)
+            return _block(title, body, shared=len(titled) > 1)
     if titled:
         return None  # every titled block is another law's
     body = [sentence for _, sentences in blocks for sentence in sentences]
-    return _Block(title=decision.header.title, sentences=tuple(body), shared=False)
+    return _block(decision.header.title, body, shared=False)
 
 
 def _own_date(decision: Document) -> date | None:
@@ -545,10 +540,12 @@ class _Decision:
         self.title = decision.header.title
         self.block_problem: str | None = None
         block = _block_for(decision, law.header.refid)
+        self.applicability = block.applicability if block else ()
         scopes = _partial_scopes(list(block.sentences), _own_date(decision)) if block else None
         # A block is partial when its title says so, or when every sentence it has is a scope.
         self.partial = block is not None and (bool(_PARTIAL_TITLE.match(self.title))
-            or bool(_PARTIAL_TITLE.match(block.title)) or bool(scopes))  # fmt: skip
+            or bool(_PARTIAL_TITLE.match(block.title)) or bool(scopes)
+            or (bool(block.applicability) and not block.sentences))  # fmt: skip
         self.scopes = scopes if self.partial else None
         raw = decision.header.date_in_force
         self.conditional = not self.partial and bool(_CONDITIONAL.match(raw))
@@ -583,6 +580,8 @@ class _Decision:
         return self._partial_unreadable(law) if self.partial else self._full_unreadable()
 
     def _partial_unreadable(self, law: Document) -> str | None:
+        if self.scopes == [] and self.applicability:
+            return None  # only applicability statements: read, and dating nothing (#171)
         if not self.scopes:
             return "partial decision outside the grammar"
         if not any(_named_in(law, scope) for scope in self.scopes):

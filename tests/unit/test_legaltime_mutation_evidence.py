@@ -184,6 +184,7 @@ def test_commencement_report_is_json_native_and_has_stable_keys():
     assert run._commencement_record(comm) == {
         "default": dated().model_dump(mode="json"),
         "units": [{"unit": "§1", "part": "I", "timing": dated(LATER).model_dump(mode="json")}],
+        "applicability": [],
     }
     report = run.build_report(_evidence(_act(), (), (STAGED,)), [DAY], None, [])
     assert report["commencement"] == run._commencement_record(

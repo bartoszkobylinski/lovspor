@@ -515,7 +515,7 @@ def test_a_partial_read_without_a_single_scope_names_nothing_of_the_act() -> Non
         "x",
         "2022-10-14 14:40",
     )
-    read = SimpleNamespace(scopes=(), unreadable=None, document=decision)
+    read = SimpleNamespace(scopes=(), unreadable=None, document=decision, applicability=())
     fold._partial(read)  # type: ignore[arg-type]
     assert (fold.default.status, fold.default.reason) == ("unresolved", NAMES_NOTHING)
     assert fold.default.proofs[-1].refid == "forskrift/2022-10-14-1741"

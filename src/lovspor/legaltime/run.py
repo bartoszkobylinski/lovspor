@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-41"  # #1213 F-a list items refused (40: #1243, 39: #1268)
+REPLAY_VERSION = "legaltime-replay-45"  # #171 applicability (42-44: #1344, #1104, #1096)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -267,6 +267,14 @@ def _commencement_record(commencement: Commencement) -> dict[str, Any]:
                 "timing": entry.timing.model_dump(mode="json"),
             }
             for entry in commencement.units
+        ],
+        "applicability": [
+            {
+                "unit": fact.unit.describe(),
+                "shape": fact.shape,
+                "proof": fact.proof.model_dump(mode="json"),
+            }
+            for fact in commencement.applicability
         ],
     }
 

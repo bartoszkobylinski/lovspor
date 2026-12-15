@@ -172,4 +172,4 @@ def test_a_dated_insertion_headed_otherwise_is_an_act_level_problem() -> None:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-41"
+    assert run.REPLAY_VERSION == "legaltime-replay-45"

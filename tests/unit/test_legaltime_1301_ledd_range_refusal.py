@@ -127,7 +127,7 @@ def test_a_single_ledd_insertion_still_applies_unchanged(replace: str, renumber:
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-41"
+    assert run.REPLAY_VERSION == "legaltime-replay-45"
 
 
 def test_a_span_of_one_ledd_is_a_single_ledd() -> None:
