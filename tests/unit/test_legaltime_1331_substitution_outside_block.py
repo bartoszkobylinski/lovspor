@@ -313,6 +313,17 @@ def test_an_inline_list_of_several_sentences_is_one_instruction() -> None:
     ]
 
 
+def test_a_payload_of_several_nodes_is_one_instruction_and_stops_at_the_next() -> None:
+    intro = "I følgende bestemmelse skal «a» endres til «b»:"
+    part = _p(intro) + _l("§ 1 første ledd.") + _l("§ 2 annet ledd.")
+    part += _p("§ 3 oppheves.")
+    ops = _ops(_law(part))
+    assert [(o.kind, o.act, o.instruction, o.locations) for o in ops] == [
+        ("unsupported", None, intro, "§ 1 første ledd. § 2 annet ledd."),
+        ("repeal_section", None, "§ 3 oppheves.", ""),
+    ]
+
+
 def test_an_intro_set_as_a_ledd_after_a_list_takes_none_of_its_terms() -> None:
     intro = "I følgende bestemmelse skal «x» endres til «y»: § 5."
     part = _p(LISTS[0][1]) + _l(LISTS[0][2]) + _l(intro) + _l("§ 6.")
