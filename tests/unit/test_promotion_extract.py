@@ -62,7 +62,7 @@ def test_faq_page_content_hash_does_not_depend_on_the_page_tail() -> None:
 
 
 def test_extractor_version_is_fifteen_since_pypdf_6_21_4() -> None:
-    assert EXTRACTOR_VERSION == 15
+    assert EXTRACTOR_VERSION == 16
 
 
 @pytest.mark.parametrize("extract", [extract_regulation, extract_received])
@@ -84,7 +84,7 @@ def test_pdf_holds_record_the_upgraded_extractor_version(
     assert isinstance(result, HeldExtraction), result
     assert result.reason is reason
     assert result.source_form is SourceForm.PDF
-    assert result.extractor_version == 15
+    assert result.extractor_version == 16
 
 
 @pytest.mark.parametrize("extract", [extract_regulation, extract_received])
@@ -103,7 +103,7 @@ def test_encrypted_pdf_is_an_unreadable_hold_with_the_upgraded_version(
     assert isinstance(result, HeldExtraction), result
     assert result.reason is ExtractionHoldReason.UNREADABLE
     assert result.source_form is SourceForm.PDF
-    assert result.extractor_version == 15
+    assert result.extractor_version == 16
     assert "PDF did not parse:" in result.detail
 
 
@@ -117,7 +117,7 @@ def test_received_sources_record_the_upgraded_extractor_version(
     """The shared engine bump applies to the received channel in every form."""
     result = extract_received(payload, content_type)
     assert isinstance(result, ExtractedDocument), result
-    assert result.extractor_version == 15
+    assert result.extractor_version == 16
     assert result.regulation.full_text == "\n".join(REGULATION_LINES)
 
 
@@ -127,7 +127,7 @@ def test_received_sources_record_the_upgraded_extractor_version(
 )
 def test_binary_sources_record_extractor_version_eight(payload: bytes, content_type: str) -> None:
     """The library upgrade changes the engine version recorded on every source form."""
-    assert _extracted(payload, content_type).extractor_version == 15
+    assert _extracted(payload, content_type).extractor_version == 16
 
 
 def test_html_page_extracts_block_body_and_fields() -> None:
