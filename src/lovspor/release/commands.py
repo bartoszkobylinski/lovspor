@@ -690,7 +690,7 @@ def prune_command(
     fragment: _FragmentOption = DEFAULT_FRAGMENT,
     admin: _AdminOption = DEFAULT_ADMIN,
 ) -> None:
-    """Remove what no record names — only on a reconciled host; never R, D, M or previous."""
+    """Remove what no record names, on a reconciled host; never R, D, M, previous, LAST_OBSERVED."""
     plane = _plane(releases, caddyfile, fragment, admin)
     with _refusals():
         report = prune(plane)

@@ -58,7 +58,6 @@ from tests.unit.forarbeider_execution_support import (
     APP,
     LEDGER_ID,
     NOW,
-    WITNESS,
     KeySigner,
     Rig,
     _root,
@@ -76,6 +75,9 @@ from tests.unit.forarbeider_execution_support import (
     write_entry,
 )
 from tests.unit.forarbeider_release_control_support import BOT
+
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
 
 ONE = BudgetUsage(documents=1, files=1, bytes=1, commits=1)
 
@@ -449,10 +451,9 @@ def test_a_held_ledger_lock_refuses_a_second_writer_from_another_workspace(rig: 
 
 def _reserve_in_process(job: tuple[Any, ...]) -> str:
     """One process: reserve one synthetic release, retrying only while the ledger is locked."""
-    root, ledger, witness_dir, witness_key, material, repository, number, start = job
+    root, ledger, witness, material, repository, number, start = job
     policy, offered = material
     limits = verify_limits(LimitsRequest(policy, offered, NOW), root)  # the seal is per process
-    witness = OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
     authority = AnchorAuthority(witness, root, NOW, None, ledger.root)
     while time.time() < start:
         time.sleep(0.001)
@@ -1131,8 +1132,7 @@ def test_concurrent_processes_hold_at_most_one_open_reservation(rig: Rig) -> Non
         (
             rig.root,
             ledger,
-            rig.tmp / "witness",
-            rig.witness_key,
+            rig.witness,
             (rig.inputs.policy.policy, rig.inputs.limits),
             rig.inputs.settings.repository,
             n,
@@ -1260,8 +1260,7 @@ def test_a_cancel_racing_the_publication_never_leaves_a_send_without_a_reservati
             job = (
                 rig.root,
                 rig.ledger,
-                rig.tmp / "witness",
-                rig.witness_key,
+                rig.witness,
                 (rig.inputs.policy.policy, rig.inputs.limits),
                 rig.inputs.settings.repository,
                 cancellation(rig),
@@ -1297,8 +1296,7 @@ def test_a_cancel_between_the_final_check_and_the_send_is_refused(
     job = (
         rig.root,
         rig.ledger,
-        rig.tmp / "witness",
-        rig.witness_key,
+        rig.witness,
         (rig.inputs.policy.policy, rig.inputs.limits),
         rig.inputs.settings.repository,
         cancellation(rig),
@@ -1323,10 +1321,9 @@ def test_a_cancel_between_the_final_check_and_the_send_is_refused(
 
 def _cancel_in_process(job: tuple[Any, ...]) -> tuple[str, float]:
     """One process: one cancel at ``start``, no retry; its outcome and when it was attempted."""
-    root, ledger, witness_dir, witness_key, material, repository, cancel, start = job
+    root, ledger, witness, material, repository, cancel, start = job
     policy, offered = material
     limits = verify_limits(LimitsRequest(policy, offered, NOW), root)  # the seal is per process
-    witness = OfflineAnchorWitness(witness_dir, KeySigner(WITNESS, witness_key))
     authority = AnchorAuthority(witness, root, NOW, None, ledger.root)
     while time.time() < start:
         time.sleep(0.001)

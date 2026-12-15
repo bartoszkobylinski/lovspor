@@ -400,6 +400,7 @@ def test_new_manifest_is_exact(tmp_path: Path) -> None:
     started = manifest.pop("started_at")
     assert manifest == {
         "scope": {"law_ids": [LAW], "lovverk_commit": "a" * 40},
+        "lovtidend_member_selection": "lovtidend-member-selection-1",
         "lovdata": [],
         "stortinget": [],
     }

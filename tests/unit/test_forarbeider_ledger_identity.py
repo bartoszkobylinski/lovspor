@@ -73,6 +73,9 @@ from tests.unit.test_forarbeider_publication_source import (
 from tests.unit.test_forarbeider_quarantine_integration import environment_of
 from tests.unit.test_forarbeider_quarantine_source import FOREIGN_ID, foreign_of
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 #: How AR7b-3 refuses a chain under a ledger id the selected bootstrap does not name.
 NOT_THE_BOOTSTRAPS = "quarantine_ledger_not_the_bootstraps"
 

@@ -31,6 +31,9 @@ from lovspor.forarbeider.witness_checkpoint_models import Checkpoint, parse_boot
 from tests.unit.forarbeider_execution_support import WITNESS, KeySigner, Rig, make_rig
 from tests.unit.test_forarbeider_quarantine_integration import environment_of
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 #: Long enough for an unblocked writer to finish many times over.
 _WAIT = 3.0
 
@@ -102,7 +105,7 @@ def bypass(chosen: Rig, entry: str = "e" * 64, *, move: bool = True) -> Checkpoi
     raw = witness_checkpoint._signed(following, _signer(chosen))
     witness_checkpoint._store_write(_log(chosen), following, raw)
     if move:
-        witness_checkpoint._move(log, raw, verdict.pin_commit, _log(chosen).at)
+        witness_checkpoint._move(_log(chosen), log, raw, verdict.pin_commit)
     return following
 
 
@@ -259,7 +262,7 @@ def test_a_diverging_successor_is_rejected_by_the_authoritys_cas(
         diverging = successor(head, "d" * 64)
         raw = witness_checkpoint._signed(diverging, _signer(rig))
         with pytest.raises(ForarbeiderRefusedError) as raised:
-            witness_checkpoint._move(log, raw, base.pin_commit, _log(rig).at)
+            witness_checkpoint._move(_log(rig), log, raw, base.pin_commit)
         rejected.append(raised.value.detail)
         assert _pinned(rig) == first
 

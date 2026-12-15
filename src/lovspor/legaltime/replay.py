@@ -15,6 +15,7 @@ from typing import Literal
 
 from lxml import etree
 
+from lovspor.legaltime import actwide
 from lovspor.legaltime.baseline import (
     Commencement,
     InForce,
@@ -26,13 +27,24 @@ from lovspor.legaltime.baseline import (
 )
 from lovspor.legaltime.commencement import Event, Timing
 from lovspor.legaltime.document import Document, Frozen, Ledd, Provision, element_text
-from lovspor.legaltime.instructions import Address, Operation, _shift
+from lovspor.legaltime.instructions import Operation, _shift
+from lovspor.legaltime.items import (
+    _insert_item,
+    _remove_item,
+    _sentence_slice,
+    address_problem,
+    edit_item_punktum,
+)
+from lovspor.legaltime.nested_target import nested_target
+from lovspor.legaltime.renumbering import show_refusal, unnamed
 from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
 from lovspor.parsing.xml_normalizer import safe_parser
 
 ProvisionStatus = Literal["replayed", "unresolved"]
 StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
+NO_PAYLOAD = "no payload supplied"  # #1212: a punktum rewrite whose new text was not read
+INCOMPLETE = "incomplete payload: a supplied sentence holds no letter or digit"  # #1220
 _SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
 _LEDD_REF = re.compile(
     rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
@@ -58,6 +70,7 @@ class ProvisionState(Frozen):
     in_force: InForce = "in_force"  # the unit's legal effectiveness at D (Decision 3b)
     effective: date | None = None  # the unit's proven commencement day, when it has one
     ledd_not_in_force: tuple[int, ...] = ()  # ledd dated apart and not yet in force at D
+    unread: int = 0  # material characters of its source text that no ledd holds (#1207)
 
 
 class ReplayState(Frozen):
@@ -82,6 +95,7 @@ _IN_FORCE = UnitState(in_force="in_force", effective=None, flagged=(), problems=
 class _Provision:
     def __init__(self, source: Provision, unit: UnitState = _IN_FORCE) -> None:
         self.label, self.heading, self.ledd = source.label, source.heading, list(source.ledd)
+        self.unread = source.unread  # text outside the ledd stays unread whatever edits the ledd
         self.repealed = False
         self.unit = unit
         self.problems: list[str] = list(unit.problems)
@@ -96,7 +110,22 @@ class _Provision:
             problems=tuple(self.problems), applied=tuple(self.applied), pending=tuple(self.pending),
             in_force=self.unit.in_force, effective=self.unit.effective,
             ledd_not_in_force=tuple(i for i in self.unit.flagged if i <= len(self.ledd)),
+            unread=self.unread,
         )  # fmt: skip
+
+
+def _supplied(op: Operation) -> list[str] | str:
+    """The payload's sentences, or why they cannot replace any text (#1212, #1220).
+
+    ``split_sentences("")`` is ``[""]``, and a sentence of only invisible characters or
+    punctuation (U+200B, U+00AD, ``.``, ``(…)``) would replace a punktum with nothing
+    readable. Every sentence must hold a letter or digit; the split itself is unchanged.
+    """
+    sentences = split_sentences(" ".join(ledd.text for ledd in op.ledd))
+    readable = [any(char.isalnum() for char in sentence) for sentence in sentences]
+    if all(readable):
+        return sentences
+    return INCOMPLETE if any(readable) else NO_PAYLOAD
 
 
 def _ledd_from_text(text: str) -> Ledd:
@@ -108,14 +137,6 @@ def _text_of_xml(fragment: str) -> str:
     return element_text(root)
 
 
-def _sentence_slice(address: Address, count: int) -> tuple[int, int]:
-    """1-based inclusive sentence range an address names; ``siste punktum`` is the last one."""
-    if address.last_punktum:
-        return count, count
-    start = address.punktum or 1
-    return start, address.punktum_end or start
-
-
 class _Working:
     """Mutable provision map; every ``apply_*`` returns a failure reason or None."""
 
@@ -123,6 +144,7 @@ class _Working:
         self, baseline: Document, commencement: Commencement | None = None, at: date | None = None
     ) -> None:
         self.commencement, self.at = commencement, at
+        self.baseline = baseline  # its printed list items locate a nested target (#1192)
         self.order = [p.key for p in baseline.provisions]
         self.map = {
             p.key: _Provision(p, self.unit_state(p.key, p.chapter, (p.part or "",)))
@@ -158,9 +180,10 @@ class _Working:
             return "target provision missing or no replacement text"
         if op.new_provision.key != op.address.section:
             return f"replacement text is headed {op.new_provision.key}, not {op.address.section}"
-        target.heading, target.ledd, target.repealed = (
+        target.heading, target.ledd, target.unread, target.repealed = (
             op.new_provision.heading,
             list(op.new_provision.ledd),
+            op.new_provision.unread,
             False,
         )
         return None
@@ -181,7 +204,7 @@ class _Working:
         target = self._target(op.address.section)
         if target is None:
             return "target provision missing"
-        target.repealed, target.heading, target.ledd = True, "(Opphevet)", []
+        target.repealed, target.heading, target.ledd, target.unread = True, "(Opphevet)", [], 0
         return None
 
     def apply_replace_heading(self, op: Operation) -> str | None:
@@ -253,9 +276,11 @@ class _Working:
         found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if isinstance(supplied, str):  # the target exists; its text stays as it is
+            return supplied
         target, index, sentences = found
         start, end = _sentence_slice(op.address, len(sentences))
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= end <= len(sentences) or len(supplied) != end - start + 1:
             return f"punktum {start}-{end}: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : end] = supplied
@@ -266,9 +291,13 @@ class _Working:
         found = self._sentences(op)
         if isinstance(found, str):
             return found
+        supplied = _supplied(op)
+        if isinstance(supplied, str):  # the target exists; its text stays as it is
+            return supplied
         target, index, sentences = found
+        if op.renumbered is not None and op.renumbered[1] != len(sentences):
+            return unnamed(op.renumbered, len(sentences))
         start, end = _sentence_slice(op.address, len(sentences) + 1)  # may follow the last
-        supplied = split_sentences(" ".join(ledd.text for ledd in op.ledd))
         if not 1 <= start <= len(sentences) + 1 or len(supplied) != end - start + 1:
             return f"punktum {start} insertion: {len(sentences)} existing, {len(supplied)} supplied"
         sentences[start - 1 : start - 1] = supplied
@@ -332,6 +361,34 @@ class _Working:
         target.ledd[index - 1] = Ledd(xml=xml, text=text)
         return None
 
+    def _item_punktum(self, op: Operation) -> str | None:
+        found = address_problem(op.address) or self._ledd_at(op, "item punktum")
+        if isinstance(found, str):
+            return found
+        target, index = found
+        edited = edit_item_punktum(target.ledd[index - 1].xml, op)
+        if isinstance(edited, str):
+            return edited
+        target.ledd[index - 1] = edited
+        return None
+
+    apply_replace_item_punktum = apply_repeal_item_punktum = _item_punktum
+
+    def apply_replace_nested_amendment(self, op: Operation) -> str | None:
+        """#1192: the one ledd a host's list item amends another act with, replaced whole."""
+        target, section = self._target(op.address.section), op.address.section or ""
+        if target is None or target.repealed or len(op.ledd) != 1:
+            return "target provision missing or repealed, or the payload is not one ledd"
+        if target.unit.flagged:
+            return "host provision has ledd dated apart"
+        found = nested_target(self.baseline, section, op.address.item or "", op.instruction)
+        if isinstance(found, str):
+            return f"nested target: {found}"
+        if target.ledd[: len(found)] != list(found):
+            return f"nested target: {section}'s ledd up to the target are not the enacted ones"
+        target.ledd[len(found) - 1] = op.ledd[0]
+        return None
+
     def apply_substitute_term(self, op: Operation) -> str | None:
         places = _locations(op.locations)
         missing = [k for k, _ in places if k not in self.map]
@@ -373,6 +430,9 @@ class _Working:
 
     def apply_unsupported(self, op: Operation) -> str | None:
         return f"unsupported instruction: {op.instruction[:80]}"
+
+    def apply_substitute_term_act(self, op: Operation) -> str | None:
+        return actwide.REFUSAL  # #1196 Stage A: no occurrence is located, so never applied
 
 
 def _locations(text: str) -> list[tuple[str, frozenset[int]]]:
@@ -426,84 +486,6 @@ def _substitute(provision: _Provision, ledd: frozenset[int], terms: tuple[str, s
     return changed
 
 
-_LETTERS = "abcdefghijklmnopqrstuvwxyzæøå"
-# Item edits keep the space between two inline elements; the hashing default would fuse the words.
-_FRAGMENT_PARSER = safe_parser(remove_blank_text=False)
-
-
-def _previous_label(label: str) -> str | None:
-    """The item label before ``label``: ``c`` → ``b``, ``3`` → ``2``; None for the first."""
-    if label.isdigit():
-        return str(int(label) - 1) if int(label) > 1 else None
-    position = _LETTERS.find(label)
-    return _LETTERS[position - 1] if position > 0 else None
-
-
-def _items(root: etree._Element, label: str) -> list[etree._Element]:
-    return [li for li in root.iter("li") if (li.get("data-name") or "").rstrip(".)") == label]
-
-
-def _insert_item(xml: str, label: str, payload: str) -> Ledd | str:
-    """A new ``<li>`` after its predecessor in the ledd's list, in Lovdata's item markup."""
-    root = _ledd_root(xml)
-    if root is None:
-        return "ledd markup does not parse"
-    if _items(root, label):
-        return f"item {label} is already in the ledd"
-    before = _previous_label(label)
-    anchors = _items(root, before) if before else []
-    lists = root.findall(".//ol") + root.findall(".//ul")
-    if before is not None and len(anchors) != 1:
-        return f"item {before}, the one before {label}, is {'not in the ledd' if not anchors else f'in {len(anchors)} places'}"  # noqa: E501
-    if before is None and len(lists) != 1:
-        return f"the ledd carries {len(lists)} lists"
-    new = _item_element(label, payload)
-    if isinstance(new, str):
-        return new
-    if anchors:
-        anchors[0].addnext(new)
-    else:
-        lists[0].insert(0, new)
-    return _ledd_from_root(root)
-
-
-def _item_element(label: str, payload: str) -> etree._Element | str:
-    markup = (
-        f'<li data-name="{label}."><article class="listArticle">'
-        f'<article class="legalP">{payload}</article></article></li>'
-    )
-    try:
-        return etree.fromstring(markup, parser=_FRAGMENT_PARSER)
-    except etree.XMLSyntaxError:
-        return "item payload markup does not parse"
-
-
-def _ledd_root(xml: str) -> etree._Element | None:
-    try:
-        return etree.fromstring(f"<article>{xml}</article>", parser=_FRAGMENT_PARSER)
-    except etree.XMLSyntaxError:
-        return None
-
-
-def _remove_item(xml: str, label: str) -> Ledd | str:
-    root = _ledd_root(xml)
-    if root is None:
-        return "ledd markup does not parse"
-    found = _items(root, label)
-    if len(found) != 1:
-        return f"bokstav {label} matched {len(found)} list items"
-    parent = found[0].getparent()
-    if parent is None:
-        return f"item {label} has no list around it"
-    parent.remove(found[0])
-    return _ledd_from_root(root)
-
-
-def _ledd_from_root(root: etree._Element) -> Ledd:
-    inner = (root.text or "") + "".join(etree.tostring(child, encoding=str) for child in root)
-    return Ledd(xml=inner, text=element_text(root))
-
-
 def _insert_position(order: list[str], key: str) -> int:
     """After the last existing key that sorts before ``key``; at the end when none does."""
     position = 0
@@ -529,9 +511,19 @@ def _named(op: Operation) -> bool:
     return bool(op.address.section or op.destination)
 
 
-def _known_by(timing: Timing, at: date) -> bool:
-    """Uncertainty counts from the day its evidence was known; from the start if unknown."""
-    return timing.known_from is None or timing.known_from <= at
+def _untargeted(op: Operation, working: _Working) -> str | None:
+    """Why an unresolved operation no provision of the state can carry is the act's problem.
+
+    An operation naming no target (#858), or naming a provision the state does not hold
+    (#1230), as the dated path already files when its handler fails. An unresolved insertion
+    creates nothing, so the section it names is missing at D and is one too (#1243).
+    """
+    if not _named(op):
+        return "target unknown"
+    if _targets(op, working):
+        return None
+    named = op.address.section or op.destination or op.locations
+    return f"target {named} not in the state"
 
 
 def _order_key(event: Event) -> tuple[date, datetime, int]:
@@ -547,7 +539,7 @@ def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "
 def _apply(working: _Working, event: Event, act_problems: list[str]) -> str | None:
     op = event.operation
     handler: Callable[[Operation], str | None] = getattr(working, f"apply_{op.kind}")
-    problem = handler(op)
+    problem = op.refusal or handler(op)
     targets = _targets(op, working)
     if problem is None:
         working.done.add(op.id)
@@ -624,14 +616,20 @@ class _Run:
             self.take(event, verdict)
 
     def _unattributed(self, event: Event, verdict: str) -> None:
-        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's."""
-        if verdict == "apply" or (verdict == "unresolved" and _known_by(event.timing, self.at)):
+        """ADR-0020 D7: an operation of unknown act possibly in effect at D may be this act's.
+
+        Unresolved timing counts at every D: known_from records when the uncertainty became
+        knowable, never that the operation had no earlier effect (D9, #1198).
+        """
+        if verdict in ("apply", "unresolved"):
             problem = f"{event.operation.id}: unattributed operation, act unknown ({event.member})"
             reason = f"; commencement {event.timing.reason}" if verdict == "unresolved" else ""
             self.act_problems.append(problem + reason)
 
     def take(self, event: Event, verdict: str) -> None:
         op = event.operation
+        if verdict == "unresolved":  # #1268: may be in effect at D; pending only postpones
+            show_refusal(op, _targets(op, self.working), self.act_problems)
         if verdict == "apply":
             self._apply(event)
         elif verdict == "unresolved":
@@ -639,8 +637,9 @@ class _Run:
             self.unresolved.append((op.id, reason))
             for target in _targets(op, self.working):
                 target.problems.append(f"{op.id}: commencement {reason}")
-            if not _named(op) and _known_by(event.timing, self.at):  # #858: may be in effect at D
-                self.act_problems.append(f"{op.id}: target unknown, commencement {reason}")
+            untargeted = _untargeted(op, self.working)
+            if untargeted:  # #858, #1230, #1198: may be in effect at any D, whatever its known_from
+                self.act_problems.append(f"{op.id}: {untargeted}, commencement {reason}")
         elif verdict == "future":
             self.future.append(op.id)
         else:

@@ -16,17 +16,19 @@
 <p><strong>Verifying.</strong> <code>validate_citation</code> answers whether a citation exists at all, and <code>verify_quote</code> whether a verbatim quote really appears in the provision you attribute it to. These two exist for the most common failure of all: a model quoting words that are not there.</p>
 <p><strong>History.</strong> <code>get_law_history</code>, <code>list_law_versions</code>, <code>get_law_at</code> and <code>diff_law_versions</code> read the corpus's own git history: what the corpus held at the end of a given date, and what differed between two dates. <code>get_temporal_events</code> returns what the source itself states about amendments and commencement. <code>get_observation_history</code> is for local regulations only: which versions were observed on the authority's website, and when — observed, never asserted to be in force.</p>
 <p><strong>EU and EEA.</strong> <code>get_eu_basis</code> gives the CELEX identifiers an act implements; <code>search_eu_implementations</code> goes the other way, from an EU document to Norwegian acts.</p>
+<p><strong>Preparatory works.</strong> <code>list_forarbeider</code>, <code>get_forarbeider</code> and <code>search_forarbeider</code> serve the forarbeider published in the corpus, such as a Prop. L, each with its source page and provenance digests. They are preparatory material, not enacted law, published on the basis of <span data-literal>åndsverkloven § 14</span> with no licence asserted. Only what has been published is there.</p>
 
 <h2>What it will not answer</h2>
 <ul>
   <li><strong>Not legal advice.</strong> The tools show you the text of the law. The interpretation is yours.</li>
   <li><strong>Not the law in force on a date.</strong> The history tools answer what the <em>corpus held</em> at a date — not which provisions were legally in force then. Those are two different questions, and only the first can be answered from here.</li>
-  <li><strong>No case law, preparatory works or circulars.</strong> A rule can be binding and still be absent here. An empty result is not evidence that no such rule exists.</li>
+  <li><strong>No case law or circulars, and preparatory works only as far as they are published (above).</strong> A rule can be binding and still be absent here. An empty result is not evidence that no such rule exists.</li>
   <li><strong>No paraphrase checking.</strong> <code>verify_quote</code> confirms that a verbatim string appears in the provision. Whether a rewording is legally faithful, it cannot answer — for that, read the text yourself.</li>
 </ul>
 
 <h2>The corpus behind it</h2>
 <p>{{ fact("corpus.documents", kind="corpus") }} documents at the last release: Norwegian acts and central regulations currently in force, taken from Lovdata's open data and rendered as Markdown. Browse them here — <a href="/lov/">acts</a> and <a href="/forskrift/">regulations</a>.</p>
+<p>Counts per dataset, update cadence, how far recorded history reaches and what happens to removed acts: <a href="/en/status/#coverage">corpus coverage &amp; freshness</a>.</p>
 <p>The distinction is the source's own: <em>lover</em> are passed by the Storting, <em>sentrale forskrifter</em> are issued under the authority of an act by a ministry or directorate.</p>
 <p>Local regulations are a dataset of their own, <code>lokale-forskrifter</code>: regulations observed on the municipalities' own websites, published on the basis of <span data-literal>åndsverkloven § 14</span> and labelled as observed, not asserted to be in force (<code>asserted: false</code>). The dataset is small and growing. The tools read it only when you ask for it with <code>dataset="lokale-forskrifter"</code>; otherwise they answer from acts and central regulations.</p>
 <p class="muted">Source: Lovdata, licensed under <span data-literal>NLOD 2.0</span>, and every file carries the licence in its own front matter. The corpus is public in <a href="https://github.com/bartoszkobylinski/lovverk">lovverk</a>; the engine that builds it is <a href="https://github.com/bartoszkobylinski/lovspor">lovspor</a>, under <span data-literal>AGPL-3.0</span>.</p>

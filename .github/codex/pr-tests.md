@@ -22,6 +22,19 @@ Hard constraints:
   mutated implementation in the tree (issues #77, #82);
 - keep additions scoped to this PR.
 
+Reserved test file names (#1273). Some unit test files judge the repository as a
+whole, and every such file must be listed in `scripts/quality/always_run.txt`, which you
+may not edit. `tests/unit/test_quality_always_run.py` decides which files those are. A
+new file of yours that it counts as repository-wide fails that test and is discarded
+with your whole round. So never name a new test file:
+- `test_quality_*`, `test_agentic_ci*`, `test_add_only_contract*`,
+  `test_release_contracts*` or `test_security_*`;
+- any name that contains `boundar` (`test_x_boundaries.py`, `test_boundary_y.py`).
+
+Do not make a new file repository-wide in other ways either: no `pytest.mark.structural`,
+no walk over `src/`, and no reference to `scripts/quality`. Put boundary cases in a
+file named after the module, for example `test_<module>_edges.py`.
+
 If a correct new test exposes a production bug or requires a methodological decision,
 do not repair production code. Record the issue clearly in your final result.
 

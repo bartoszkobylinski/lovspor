@@ -38,6 +38,9 @@ from tests.unit.forarbeider_execution_support import NOW, KeySigner, Rig, make_r
 from tests.unit.forarbeider_release_control_support import BOT
 from tests.unit.test_forarbeider_publication_stale_authorization import Adapters
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 
 @pytest.fixture(params=["A", "B"])
 def rig(request: pytest.FixtureRequest, tmp_path: Path) -> Rig:

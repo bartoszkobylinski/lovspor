@@ -181,7 +181,9 @@ def test_a_concealed_ruleset_change_is_seen_by_the_engine_read(world: World) -> 
 def test_no_caller_can_supply_an_observation_clock_token_app_or_endpoint() -> None:
     # The runner's report is a signed publication input like the evidence: judged, never
     # believed. The owner's approval of the runner installation is not a parameter.
-    inputs = ["signed", "anchor", "runner_report"]
+    # The challenge (AR7c-5) is the engine's own digest of the attempt it authorizes; the
+    # publication path derives it, and it only narrows which report counts.
+    inputs = ["signed", "anchor", "runner_report", "challenge"]
     assert list(inspect.signature(recheck).parameters) == inputs
     assert list(inspect.signature(require_rechecked).parameters) == inputs
     assert "send" not in Judging._fields

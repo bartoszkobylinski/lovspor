@@ -1,0 +1,4 @@
+old slots=20: Test run (PR) latency med 64.1 p90 71.5 max 77.9 min | job wait med 0.00 p95 0.0 max 1.0 | peak busy 20 | runner-min 17587
+new slots=20: Test run (PR) latency med 19.6 p90 22.3 max 30.5 min | job wait med 0.00 p95 6.7 max 12.6 | peak busy 20 | runner-min 14306
+old slots=40: Test run (PR) latency med 64.1 p90 71.5 max 77.9 min | job wait med 0.00 p95 0.0 max 0.0 | peak busy 27 | runner-min 17587
+new slots=40: Test run (PR) latency med 19.5 p90 21.5 max 22.4 min | job wait med 0.00 p95 0.0 max 0.0 | peak busy 40 | runner-min 14306

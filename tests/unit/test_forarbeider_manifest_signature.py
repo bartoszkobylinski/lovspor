@@ -58,6 +58,9 @@ from tests.unit.test_forarbeider_publication_stale_authorization import (
     refused,
 )
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 CHECK = "ar6_release_manifest_signature"
 T2 = NOW + timedelta(seconds=30)
 
@@ -293,7 +296,7 @@ def test_a_denied_attempt_retried_once_signed_publishes_exactly_once(rig: Rig) -
     genuine(rig)
 
     assert execute(rig.request(), adapters.at(NOW)).status == "published"
-    assert execute(rig.request(), adapters.at(NOW)).status == "unchanged"
+    assert execute(rig.request(), adapters.at(NOW)).status == "verification_required"
     assert states(rig).count("published") == 1
 
 
@@ -366,8 +369,10 @@ def test_after_publication_the_runners_record_is_no_evidence(rig: Rig, change: s
     assert not publication_attempts.latched(rig.workspace)
 
 
-def test_a_bot_key_revoked_after_publication_never_verifies_the_manifest(rig: Rig) -> None:
-    """Fail-closed: the published anomaly is receipted and halts; it is never never-published."""
+def test_a_bot_key_revoked_after_publication_leaves_authorization_unknown(rig: Rig) -> None:
+    """#1040: the valid manifest signature keeps integrity; the untimed revocation
+    leaves the authorization unknown. Still fail-closed: receipted, latched, never
+    authorized and never never-published."""
     adapters = published(rig)
     root = root_with(rig, revoked=True)
 
@@ -376,7 +381,10 @@ def test_a_bot_key_revoked_after_publication_never_verifies_the_manifest(rig: Ri
     receipt = outcome.receipt
     assert receipt is not None
     (found,) = [c for c in receipt.integrity_checks if c.name == CHECK]
-    assert (found.status, found.reasons) == ("failed", ("manifest_signature:signer_key_revoked",))
-    assert receipt.classification == "halted_integrity_failed"
-    assert outcome.classification != "not_published"
+    assert (found.status, found.reasons) == ("passed", ())
+    assert receipt.integrity == "integrity_verified"
+    assert receipt.authorization == "authorization_unknown"
+    assert "untimed_key_revocation" in receipt.authorization_reasons
+    assert receipt.classification == "published_authorization_unknown"
+    assert outcome.classification not in ("not_published", "published_authorized")
     assert publication_attempts.latched(rig.workspace)

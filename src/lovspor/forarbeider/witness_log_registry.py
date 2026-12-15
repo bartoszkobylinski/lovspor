@@ -64,9 +64,9 @@ from lovspor.forarbeider.witness_checkpoint import (
     current,
 )
 from lovspor.forarbeider.witness_checkpoint_models import (
+    Bootstrap,
     Checkpoint,
     LogBootstrap,
-    LogBootstrapV2,
     log_id_of,
 )
 
@@ -177,7 +177,7 @@ class SelectionVerdict(NamedTuple):
     pinned_consistent: bool
     checkpoint: CheckpointVerdict | None = None
     #: The owner-approved bootstrap, once its signature verified.
-    bootstrap: LogBootstrap | LogBootstrapV2 | None = None
+    bootstrap: Bootstrap | None = None
 
 
 class SelectedCheckpoint(NamedTuple):
@@ -204,9 +204,7 @@ class _Choice(NamedTuple):
     registry_sha256: str | None = None
 
 
-def _choice(
-    witnessing: Witnessing, bootstrap: LogBootstrap | LogBootstrapV2, log_id: str
-) -> _Choice:
+def _choice(witnessing: Witnessing, bootstrap: Bootstrap, log_id: str) -> _Choice:
     """Whether the engine's reviewed registry selects exactly this log."""
     try:
         registry = load_log_registry()
@@ -288,13 +286,13 @@ def require_selected(witnessing: Witnessing) -> SelectedCheckpoint:
 
 
 def _selected_of(
-    bootstrap: LogBootstrap | LogBootstrapV2,
+    bootstrap: Bootstrap,
     pinned: tuple[str, str, Checkpoint],
     history: tuple[Checkpoint, ...],
 ) -> SelectedCheckpoint:
     """The selected log, with what its bootstrap's own version approves (AR7b-3)."""
     log_id, registry, checkpoint = pinned
-    ledger = bootstrap.quarantine_ledger_id if isinstance(bootstrap, LogBootstrapV2) else None
+    ledger = None if isinstance(bootstrap, LogBootstrap) else bootstrap.quarantine_ledger_id
     return SelectedCheckpoint(
         log_id,
         registry,

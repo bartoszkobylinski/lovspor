@@ -52,6 +52,9 @@ from tests.unit.forarbeider_execution_support import (
 )
 from tests.unit.forarbeider_release_control_support import control, digest, signed_by
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 WAIT = 20.0
 LATER = NOW + timedelta(minutes=1)
 
@@ -533,7 +536,7 @@ def test_a_stop_racing_a_send_is_refused_then_recorded_and_denies_after(
 
     assert result[0].status == "published"
     assert record_stop(stopping, NOW).status == "stop_recorded"
-    assert execute(stopping, sim(github)).status == "unchanged"
+    assert execute(stopping, sim(github)).status == "verification_required"
     assert len(github.calls) == 1
 
 

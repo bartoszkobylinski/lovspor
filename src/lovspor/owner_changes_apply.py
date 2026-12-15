@@ -20,7 +20,9 @@ from pathlib import Path
 from lovspor.errors import LovsporError
 from lovspor.owner_changes import Pin
 
-SCOPE = "lokale-forskrifter/"
+# The corpus folders the maintainer writes by hand: the local regulations
+# (ADR-0016) and the forarbeider (#1311, owner decision 2026-12-12, #1312).
+SCOPES = ("lokale-forskrifter/", "forarbeider/")
 _MODES = frozenset({"100644", "000000"})
 
 
@@ -74,8 +76,8 @@ def _checked_base(repo: Path, pin: Pin) -> str:
 
 def scope_violations(repo: Path, base: str, tip: str) -> list[str]:
     """Each change in ``base..tip``, per commit and as a whole, that leaves the scope:
-    a path outside ``lokale-forskrifter/``, a path component starting with a dot,
-    or a mode other than a regular non-executable file."""
+    a path outside ``lokale-forskrifter/`` and ``forarbeider/``, a path component
+    starting with a dot, or a mode other than a regular non-executable file."""
     commits = _git(repo, "rev-list", "--reverse", f"{base}..{tip}").split()
     ranges = [(f"{commit}^", commit) for commit in commits] + [(base, tip)]
     found: list[str] = []
@@ -118,8 +120,8 @@ def changed_since_pin(repo: Path, applied: Sequence[Applied]) -> list[str]:
 
 
 def _scope_problem(modes: tuple[str, str], path: str) -> str | None:
-    if not path.startswith(SCOPE):
-        return f"{path}: outside {SCOPE}"
+    if not path.startswith(SCOPES):
+        return f"{path}: outside {' and '.join(SCOPES)}"
     if any(part.startswith(".") for part in path.split("/")):
         return f"{path}: path component starts with a dot"
     if not set(modes) <= _MODES:

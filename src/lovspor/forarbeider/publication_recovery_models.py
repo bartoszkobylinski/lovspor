@@ -41,6 +41,10 @@ IntegrityName = Literal[
     "files",
     "manifest",
     "ar6_release_manifest_signature",
+    # FC9 slice 2 (L5): the withdrawal commit class's own checks; a release never has them.
+    "withdrawal_manifest",
+    "ar6_withdrawal_manifest_signature",
+    "instruction_signature",
 ]
 #: Integrity checks a simulation may waive: none since AR6a verifies the manifest signature.
 WAIVABLE_INTEGRITY: Final[frozenset[str]] = frozenset()

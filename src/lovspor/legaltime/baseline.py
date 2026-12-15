@@ -38,7 +38,7 @@ from lovspor.legaltime.commencement import (
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.instructions import Operation
 from lovspor.legaltime.scopes import _RESERVATION, _STRAKS, Scope
-from lovspor.legaltime.text import parse_date, split_sentences
+from lovspor.legaltime.text import names_date, parse_date, split_sentences
 from lovspor.legaltime.units import Unit
 
 INSTRUMENT_UNDATED = "commencement instrument's own commencement is not proven"
@@ -178,8 +178,11 @@ def _statement(event: Event, sentence: str) -> _Statement | None:
     if proof is None:
         return None
     known = event.published_at.date() if event.published_at else None
-    explicit = parse_date(_CITED.sub("", sentence))
-    when = event.timing.effective if _STRAKS.search(sentence) and explicit is None else explicit
+    stated = _CITED.sub("", sentence)
+    explicit = parse_date(stated)
+    when = (
+        event.timing.effective if _STRAKS.search(sentence) and not names_date(stated) else explicit
+    )
     problem = None if when is not None else "commencement statement without a readable date"
     if event.timing.status != "dated":
         when, problem = None, INSTRUMENT_UNDATED
@@ -232,8 +235,11 @@ def _part_only(scope: Scope) -> bool:
     section of that part, and no unit of the act. Whose part — the act's own or the amending
     law's — the sentence does not say, so the fold cannot place it on any unit. ``Scope._one_kind``
     keeps a part apart from ``whole``, ``remainder`` and ``own_sections``; only ``units`` can
-    narrow it."""
-    return scope.part is not None and not scope.units
+    narrow it. A whole scope less parts (#861) names parts the same way: whose, it does not say.
+    An act-named item (#1086) narrows its part to another act's sections, which no unit of the
+    act being commenced holds."""
+    named = scope.act_name is not None or bool(scope.excluded_parts)
+    return named or (scope.part is not None and not scope.units)
 
 
 class _Fold:

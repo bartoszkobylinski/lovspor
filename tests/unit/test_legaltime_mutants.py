@@ -9,7 +9,6 @@ reads the messages), not decoration.
 import io
 import json
 import tarfile
-import tempfile
 from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -19,7 +18,7 @@ import typer
 from lxml import etree
 from pytest_httpx import HTTPXMock
 
-from lovspor.legaltime import commencement, instructions, replay, run, scopes, verify
+from lovspor.legaltime import commencement, instructions, items, replay, run, scopes, verify
 from lovspor.legaltime.archive import (
     INDEX_VERSION,
     _cached_index,
@@ -120,6 +119,7 @@ def test_operation_record_has_exactly_these_keys_and_values() -> None:
         "change_part": [],
         "host_section": None,
         "absorbed_by": None,
+        "refusal": None,
         "payload": {"provision": "§2a", "ledd": 0},
     }
     bare = _op("renumber", Address())
@@ -158,22 +158,22 @@ def test_member_record_has_exactly_these_keys_and_counts_unattributed_only_for_a
     assert run._member_record(unsupported, "amending")["published_at"] is None
 
 
-def test_members_roles_in_order() -> None:
+def test_members_roles_in_order(tmp_path: Path) -> None:
     archive = load("enacting.xml")
-    evidence = collect_fixture()
+    evidence = collect_fixture(tmp_path)
     roles = [m["role"] for m in run._members(evidence)]
     assert roles == ["enacting", "amending", "decision", "decision"]
     assert run._members(evidence)[0]["member"] != archive.member
 
 
-def collect_fixture(tmp: Path | None = None) -> object:
-    base = Path(tempfile.mkdtemp()) if tmp is None else tmp
-    archive = make_archive(base / "lovtidend-avd1-2001-2025.tar.bz2")
+def collect_fixture(tmp: Path) -> object:
+    """The test's own ``tmp_path``: a ``mkdtemp()`` here was left behind on every run."""
+    archive = make_archive(tmp / "lovtidend-avd1-2001-2025.tar.bz2")
     return collect(ACT, [archive])
 
 
-def test_event_state_and_archive_records_are_exact() -> None:
-    evidence = collect_fixture()
+def test_event_state_and_archive_records_are_exact(tmp_path: Path) -> None:
+    evidence = collect_fixture(tmp_path)
     events = run.events_for(evidence)
     first = run._event_record(events[0])
     assert set(first) == {"law", "member", "published_at", "operation", "timing"}
@@ -218,7 +218,7 @@ def test_build_report_pins_oracle_sorted_inputs_and_json_mode(tmp_path: Path) ->
     report = run.build_report(evidence, [date(2023, 1, 1)], oracle, [first, second])
     assert [p["filename"] for p in report["inputs"]] == [second.name, first.name]
     assert report["oracle"] == {"member": "nl/x.xml", "sha256": oracle.sha256}
-    assert report["replay_version"] == "legaltime-replay-10"
+    assert report["replay_version"] == "legaltime-replay-43"
     assert report["verification"][0]["at"] == "2023-01-01"
     assert isinstance(report["verification"][0]["counts"], dict)
     json.dumps(report)
@@ -382,7 +382,8 @@ def test_node_kinds_and_classes() -> None:
     classed = _node(etree.fromstring('<p class="gazettenote">N</p>'))
     assert classed.css_class == "gazettenote" and classed.kind == "other"
     paragraph = _node(etree.fromstring('<article class="defaultP">P</article>'))
-    assert paragraph == Node(kind="paragraph", css_class="defaultP", text="P")
+    read = Ledd(xml="P", text="P")  # #1197: a paragraph carries its whole reading as a ledd
+    assert paragraph == Node(kind="paragraph", css_class="defaultP", text="P", as_ledd=read)
 
 
 def test_part_uses_h2_or_h3_and_ledd_continuation_drops_the_tail() -> None:
@@ -638,9 +639,9 @@ def test_replace_words_capitalisation_and_markup() -> None:
     )
     assert replay._ledd_numbers("andre til femte") == [2, 3, 4, 5]
     assert replay._ledd_numbers("andre til femte og sjette") == [2, 5, 6]
-    assert replay._sentence_slice(Address(), 3) == (1, 1)
-    assert replay._sentence_slice(Address(last_punktum=True), 3) == (3, 3)
-    assert replay._sentence_slice(Address(punktum=2, punktum_end=3), 5) == (2, 3)
+    assert items._sentence_slice(Address(), 3) == (1, 1)
+    assert items._sentence_slice(Address(last_punktum=True), 3) == (3, 3)
+    assert items._sentence_slice(Address(punktum=2, punktum_end=3), 5) == (2, 3)
     assert replay._insert_position(["§1", "§2", "§3"], "§2") == 1
     assert replay._insert_position(["§5"], "§1") == 0
     assert (
@@ -1031,9 +1032,9 @@ def test_move_destination_at_the_end_and_insert_section_without_key() -> None:
 ENACTED_TEXT_FIRST = "Loven gjelder prøving av fylkesmannen. Den gjelder også retting."
 
 
-def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not_stop_early() -> (
-    None
-):
+def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not_stop_early(
+    tmp_path: Path,
+) -> None:
     body = (
         '<html><body><header><dl><dd class="refid">lov/2020-01-01-1</dd></dl></header><main>'
         '<section class="section"><h2>I</h2><article class="defaultP">§ 1 skal lyde:</article>'
@@ -1044,7 +1045,7 @@ def test_unattributed_operations_are_counted_for_amenders_only_and_events_do_not
     assert run._unattributed(document) == 1
     assert run._member_record(document, "amending")["unattributed_operations"] == 1
     assert run._member_record(document, "decision")["unattributed_operations"] == 0
-    evidence = collect_fixture()
+    evidence = collect_fixture(tmp_path)
     assert len(run.events_for(evidence)) == 5
     state = _run([_event(_op("repeal_section", Address(section="§9")))])
     assert run._state_record(state)["unresolved"] == [["x#I:0.0", "target provision missing"]]

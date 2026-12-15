@@ -12,10 +12,14 @@ running extractor and, when the text is byte-identical — same identity, same
 * ``evidence/<slug>.json``: written when the document has none (promoted
   before the sidecar existed, #577); an existing sidecar is left as it is.
 
-The Markdown is never written. A text the running extractor reads otherwise
-is a new version and is refused, pointing to ``backfill``/``local``; so is a
-rendering that would change though the text does not, because a migration
-never rewrites a document.
+The Markdown is never written, except by a re-read. A text the running
+extractor reads otherwise from the same source bytes is not a new version of
+the regulation: in a run over every document it is refused
+(:class:`ReadsAnotherTextError`), and run for that one document, after the
+owner approved the new text at the running extractor, it is re-read in place
+(:mod:`.migrate_reread`, owner decision 2026-12-15, #1349). A rendering that
+would change though the text does not is refused: a migration never rewrites
+a document for that.
 
 Earlier versions move with the current one, because the observation refresh
 and the backfill read every version against the running extractor
@@ -64,10 +68,12 @@ from lovspor.promotion.identity import mint_identity
 from lovspor.promotion.intervals import reproduction
 from lovspor.promotion.models import (
     Authority,
+    ExtractedDocument,
     ExtractionResult,
     HeldExtraction,
     HeldIdentity,
     LocalDocument,
+    MintedIdentity,
     ObservedSource,
     ReceivedSource,
 )
@@ -86,8 +92,13 @@ from lovspor.promotion.writer import (
 
 MIGRATION_SUBJECT = "migration(lokal-forskrift): {authority_id}/{slug} extractor v{old}→v{new}"
 MIGRATION_BATCH_SUBJECT = "migration(lokal-forskrift): {count} documents to extractor v{new}"
+REREAD_SUBJECT = "migration(lokal-forskrift): re-read {authority_id}/{slug} extractor v{old}→v{new}"
 
 _KLASS_VERSION = re.compile(r'klass_version: ("(?:[^"\\]|\\.)*")')
+
+
+class ReadsAnotherTextError(PromotionRefusedError):
+    """The running extractor reads the document's source bytes as another text (#1349)."""
 
 
 class Published(BaseModel):
@@ -124,6 +135,7 @@ class Migration(BaseModel):
     approval: HumanDecision
     approvals: tuple[VersionApproval, ...]
     files: dict[str, str]
+    reread: bool = False
 
     @property
     def carried(self) -> tuple[VersionApproval, ...]:
@@ -132,7 +144,8 @@ class Migration(BaseModel):
 
     @property
     def commit_subject(self) -> str:
-        return MIGRATION_SUBJECT.format(
+        template = REREAD_SUBJECT if self.reread else MIGRATION_SUBJECT
+        return template.format(
             authority_id=self.record.authority_id,
             slug=self.record.slug,
             old=self.from_version,
@@ -308,17 +321,12 @@ def same_text(
     corpus: CorpusCheckout, document: Published, extracted: ExtractionResult, authority: Authority
 ) -> Prepared:
     """``document``'s version as re-extracted, refused unless it is the same id and text."""
-    if isinstance(extracted, HeldExtraction):
-        msg = f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} holds its source "
-        raise PromotionRefusedError(msg + f"({extracted.reason.value}: {extracted.detail})")
-    identity = mint_identity(extracted.regulation, authority, corpus.central_ref_ids())
-    if isinstance(identity, HeldIdentity) or identity.doc_id != document.doc_id:
-        msg = f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} names its text otherwise"
-        raise PromotionRefusedError(msg)
+    regulation = extracted_document(document, extracted)
+    identity = same_identity(corpus, document, regulation, authority)
     _refuse_new_text(document, identity.content_hash)
     return Prepared(
         identity=identity,
-        extracted=extracted,
+        extracted=regulation,
         slug=document.record.slug,
         version=document.record.version,
         unchanged=True,
@@ -326,15 +334,37 @@ def same_text(
     )
 
 
+def extracted_document(document: Published, extracted: ExtractionResult) -> ExtractedDocument:
+    """The running extractor's reading of ``document``'s source, refused when it holds it."""
+    if isinstance(extracted, HeldExtraction):
+        msg = f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} holds its source "
+        raise PromotionRefusedError(msg + f"({extracted.reason.value}: {extracted.detail})")
+    return extracted
+
+
+def same_identity(
+    corpus: CorpusCheckout, document: Published, regulation: ExtractedDocument, authority: Authority
+) -> MintedIdentity:
+    """The identity the reading mints, refused unless it names ``document``."""
+    identity = mint_identity(regulation.regulation, authority, corpus.central_ref_ids())
+    if isinstance(identity, HeldIdentity) or identity.doc_id != document.doc_id:
+        msg = f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} names its text otherwise"
+        raise PromotionRefusedError(msg)
+    return identity
+
+
 def _refuse_new_text(document: Published, content_hash: str) -> None:
     if content_hash == document.record.content_hash:
         return
+    record = document.record
     msg = (
         f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} reads another text (content_hash "
-        f"{document.record.content_hash[:12]}… → {content_hash[:12]}…). That is a new version, "
-        "not a migration: approve it and run `lovspor promote backfill` (or `promote local`)"
+        f"{record.content_hash[:12]}… → {content_hash[:12]}…) from the same source. That is "
+        "not a new version of the regulation (#1349): read it with `lovspor promote preview`, "
+        "approve it, then re-read this document alone with `lovspor promote migrate "
+        f"--authority {record.authority_id} --slug {record.slug}`"
     )
-    raise PromotionRefusedError(msg)
+    raise ReadsAnotherTextError(msg)
 
 
 def _published_source(document: Published) -> ObservedSource:

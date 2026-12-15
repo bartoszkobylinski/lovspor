@@ -206,7 +206,7 @@ Local layout:
 | Security lint | ruff `S` rules + `bandit` | Overlap is fine; bandit runs via `uvx` |
 | Types | `mypy` strict mode | Wired into CI + the fast gate (pre-commit stage); see §9d |
 | Tests | `pytest` + `pytest-httpx` + `pytest-cov` | Transport mocked only; logic never mocked |
-| Mutation | `mutmut == 3.8.0` | Function-scoped per-PR runs; see §9 and §9c |
+| Mutation | `mutmut == 3.10.0` | Function-scoped per-PR runs; see §9 and §9c |
 | Hooks | `pre-commit` | Transport only (§9d): pre-commit stage runs `scripts/quality/verify-fast.sh` (gitleaks, conflict markers, ruff, format, mypy, equivalents register, ratchets, boundaries, release contracts); pre-push stage runs `scripts/quality/verify-deep.sh` (fast gate + fail-closed security scan + the push's unit tests, #864) |
 | Build | `hatchling` | Default modern backend |
 | HTTP | `httpx` (sync) | Simple and enough for sequential downloads |
@@ -249,6 +249,15 @@ out of `mutmut.__main__.Config.get()` / `.reset()` into
 (`mutmut/utils/safe_setproctitle.py`); `tests/unit/test_agentic_ci_scripts.py`
 follows. The names `scripts/ci/mutation_survivors.py` imports from
 `mutmut.__main__` are still re-exported there.
+
+Bumped to 3.10.0 on 2026-12-14 (replacing dependabot #758). Every internal this
+repo imports (`mutmut.__main__`, `mutmut.configuration`, `mutmut.stats`,
+`mutmut.utils.file_utils`, `mutmut.mutation.*`) still resolves, and the
+mutmut-dependent unit tests pass unchanged. 3.9/3.10 stop generating some
+equivalent mutants (case changes inside `\x`/`\u`/`\N{}` escapes, a number
+mutant of an infinite float literal), so the first nightly run after the bump may
+drop register entries without a test change: that is the new mutator set, not a
+kill.
 
 ## 9a. Mutation testing baseline expectations
 
@@ -341,6 +350,8 @@ The suite was ~99% of the commit's cost, which defeats an agent's edit → gate 
 - `verify-fast.sh` runs the gitleaks staged scan, the conflict-marker check (`scripts/quality/check_conflict_markers.sh`, the same script fast-ci runs), `ruff check`, `ruff format --check`, `mypy src/`, the mutation-equivalents register check (`scripts/ci/mutation_to_json.py --check-equivalents`, §9a), the size and complexity ratchets (`scripts/quality/check_ratchets.py`), the architecture boundaries (`scripts/quality/check_boundaries.py`, §9g) and the release contracts (§9h). It runs from any cwd without hooks installed, runs every check even after one fails, ends with one `FAIL <check>: <last output line> (exit N)` line per failure, and exits non-zero if any failed. A new fast check is one line in that script.
 - `verify-deep.sh` runs `verify-fast.sh`, then `uv run pytest tests/unit/ -q -m "not network"` (since #864 the push's scope through `scripts/quality/run_suite.py`, next bullet; a test gated on a live third-party credential reports the operator's key, not the change — #359), and does not start the suite when the fast gate failed. Re-running the fast gate at push costs about a second and still catches a commit made before the hooks were installed.
 - **Since 2026-11-10 (issue #864) the push stage runs the push's scope, not the whole suite.** Observed that day on the 8-core dev Mac that also hosts the self-hosted runners: load averages 11.86 12.98 15.59, three deep gates running at once (`pytest tests/unit/ -q -m "not network"`, ~19k tests, one process each) — one at 01:03:02 elapsed for 15:47 CPU (43% of a core), one at 28:29 for 10:35 (53%); a deep gate normally takes ~15–20 min. The suite re-ran what CI already runs on every PR on GitHub-hosted runners. The owner decided the same day: the unit step became `scripts/quality/run_suite.py`, which takes the changed paths (`git diff --name-only <base>...<head>`, base = pre-commit's from-ref, or `git merge-base HEAD origin/main` when it is absent or all zeros) and runs the unit test files they reach through the static import graph of `src/lovspor` and `tests/unit` (`scripts/quality/unit_scope.py`). The whole suite runs on a change to `pyproject.toml`, `uv.lock`, a conftest, a non-`test_*.py` file under `tests/`, `scripts/quality/` or `.pre-commit-config.yaml`, on an unparsable source file, on a Python change no unit test reaches, when git fails, and with `VERIFY_DEEP_FULL=1`. Every run takes one of two machine-wide slots (`flock` on `~/.cache/lovspor/suite-slots/`, `LOVSPOR_SUITE_SLOTS` overrides) and runs under `nice -n 10`, never `taskpolicy -b`: background QoS pins a process to the efficiency cores on Apple Silicon even when the performance cores are idle (measured the same day: a full run at 4:44 CPU in 30 min, `PRI 4`). CI is unchanged and authoritative.
+- **Since 2026-12-06 (owner decision D8) a push that reaches everything leaves the whole suite to CI.** Measured that day on the dev Mac: whole-suite serial deep-gate runs of 75–110 min under contention. Pushes waited 63 min for a slot, and one hung run held a slot for 2 h 31 min (#1156). The same suite takes ~13 min in CI's shards, and CI runs it on every such change anyway: fast-ci runs the whole unit suite on shared-infrastructure and `.github/` changes, and the required `test (3.x)` before merge. Of the options put to the owner (A: keep, B: `-n 2` in the slot, C: hand the whole suite to CI), the owner chose C. `run_suite.py` now runs, for a whole-suite scope, the changed unit test files plus `scripts/quality/always_run.txt` (the repository-wide tests, D10) and says so. `VERIFY_DEEP_FULL=1` still runs the whole suite locally. A broken test is found in CI ~15–20 min after the push instead of before it, and merge is still blocked until the whole suite is green.
+- **Since 2026-12-06 (issue #1156) a deep-gate run is bounded and its slot is visible.** Observed that day: one session's full-scope run had held a slot for 2 h 31 min at ~14 % CPU (likely a hung test), a second held the other slot, and a third push waited 63 min with nothing saying why. `run_suite.py` now runs pytest in its own session, so it can be stopped as a group, and passes its output on as it arrives. It stops the group when the run prints nothing for `LOVSPOR_SUITE_IDLE_SECONDS` (default 1200 s; the longest unit test takes ~30 s) or passes `LOVSPOR_SUITE_TIMEOUT_SECONDS` in all (default 14400 s, a backstop). The push then fails with a message saying so, and the slot is free. A plain 90-min wall-clock limit was tried first and rejected on evidence: on its own push it stopped a whole-suite serial run that was still printing. Each slot carries a holder record (pid, start, worktree, scope), removed on release. A waiting push prints the holders at once and every 60 s, and calls a record whose process is gone stale. The gate never stops a process it did not start.
 - Under the hook, pre-commit stashes unstaged changes, so the commit stage checks what is being committed; run by hand, the script checks the working tree.
 - Hook and script cannot drift because the config holds no check to drift. Two test files pin that: `tests/unit/test_quality_hook_config.py` has pre-commit itself resolve which script each stage reaches, and `tests/unit/test_quality_fast_gate.py` runs both scripts against stub tools.
 - **The fast gate mirrors fast-ci (issue #558).** `--check-equivalents` ran only in fast-ci, so PR #554 passed both local gates and then failed fast-ci on two stale register entries — a full CI cycle the local gate exists to save. `tests/unit/test_quality_fast_gate.py` (`TestFastCiParity`) reads the fast-ci job from `.github/workflows/pr-pipeline.yml` and fails on any `run:` step that `verify-fast.sh` does not run by the same command, unless the test lists it with a reason: `Sync dependencies` is CI-only (runner provisioning; `uv run` syncs locally), and the security scan (~2 s, §9f) and the unit suite (~260 s) are push-time, asserted to be checks in `verify-deep.sh`. A listed step that is renamed, removed or moved into the fast gate fails the test too. The conflict-marker step moved into `scripts/quality/check_conflict_markers.sh` so fast-ci and the fast gate run one script. Measured 2026-10-06 on one machine shared with other jobs: `--check-equivalents` alone 0.13 s warm (0.18 s first), the conflict-marker script 0.08 s; the whole gate 3.83–4.86 s warm before and 4.54–6.59 s after (five runs each — the spread is machine noise larger than the ~0.2 s the two checks add).
@@ -1001,6 +1012,32 @@ approval at the running extractor wins over an older one: nothing is carried.
   approval stamps `approval_carried` from that carry (PR #601 fix: backfill first wrote such a
   version as if reviewed at the running extractor).
 
+**Extractor 16 (2026-12-14): pypdf 6.21.4 -> 7.3.1, fontTools 4.67.0 -> 4.69.1.**
+Measured before the bump with `promote migrate --dry-run` against the lovverk checkout:
+28 of the 29 published local documents read byte-identically under 16; the dry run
+refuses none of them. One reads another text: `lk-5059-4d485d1816b3` (Orkland, feie-
+og tilsynsgebyr, an observed PDF), where pypdf 7 joins words pypdf 6 split
+(`sannsyn ligheten`, `op pstå`, `el ler`) and drops the space before commas. The note
+first said it was a new version for the owner's approval and `promote backfill`; that was
+wrong. `backfill` refuses a version not extracted at the running extractor, and `local`
+refuses a version first observed no later than the current one, so no command could
+write it (#1349).
+
+**Re-reading the same source bytes (owner decision 2026-12-15, #1349).** When the
+running extractor reads a promoted document's archived bytes as another text, that is
+neither a new version (nothing was amended; the bytes were observed once) nor a
+migration of the same text. The owner reads the new text with `promote preview`, approves
+it at the running extractor, and `promote migrate --authority … --slug …` re-reads the
+document in place: same version number, provenance and observations; new text,
+`content_hash`, Markdown, evidence sidecar, manifest record and audit. This narrows ADR-0016
+4e ("a migration never rewrites a document") for this one case. It is allowed only for one
+named document (never inside a run over every document), only on a fresh approval of
+exactly the new text, and only for a document with one promoted version. The commit,
+`migration(lokal-forskrift): re-read …`, is no history event. Rejected: a version 2 first
+observed at version 1's instant, which would show an amendment that never happened, and
+leaving the document at the old extractor, which freezes it, since `observe` and
+`backfill` refuse it from then on.
+
 ## 20. A received Lovdata print is split by its own structure (decided 2026-10-28)
 
 **Context.** Checking PR #635 against Røros's answer (43 documents at the time, 45
@@ -1154,6 +1191,31 @@ follows is unattributed. Fully numbered canonical citations bind as before. Of t
 128 date-only operations in the eight acts' amenders, 77 header-proven are retained and 51 are now
 unattributed (none was ever a coverage-act event). Unattributed 175 → 326 (96 → 147 distinct),
 act-level 570 → 720; events, applied operations and every verdict are unchanged; proven stays 0.
+
+## 22. Forarbeider: the simple publication path (decided 2026-12-12, #1311)
+
+**Status:** decided by the owner on 2026-12-12 ([#1311](https://github.com/bartoszkobylinski/lovspor/issues/1311)). Supersedes, for the publication path only, the integrity ceremony that ADR-0025 (lovspor-notebook) and the owner decisions of 2026-12-07 ([forarbeider owner decisions §9](proposals/forarbeider-owner-decisions.md#9-owner-decisions-of-2026-12-07-binding)) required before any forarbeid could be published. ADR-0025's content decisions stay. The ADR register lives in lovspor-notebook; this entry is the record in this repository until the owner files the notebook ADR.
+
+**Context.** The FC10 plan made the first publication depend on a ceremony: owner-signed policies and trust root (D6), automatic publication under signed limits (D11), the budget ledger, witness and pins (AR5, AR7, M9, M14), path A/B execution, the bot's attestation and the independent auditor (AR6), GitHub App and runner identity (AR7c), and a 1/day limit. None of it changes what is published; it guards how. A year of work produced no published file.
+
+**Decision.**
+
+1. Forarbeider are published into a `forarbeider/` folder of the lovverk corpus repository, next to `lokale-forskrifter/`, on the same pattern as local regulations (ADR-0016): published on the basis of åndsverkloven § 14, never under NLOD; the engine writes the files and **the operator commits** them; the engine never commits or pushes.
+2. The content depth stays, and every publication must pass it: the D10 legal assessment, signed by the owner and bound by digest to the FC7 v2 decision and, by scope, to the exact document version; per-span rights and authorship decisions (FC5 A1, FC7 v2 / A2); privacy minimisation (only spans are rendered, and every one with silent privacy detectors); provenance (source page digests, manifest, decision and D10 digests in the front matter); source completeness (FC6 source axis `source_complete`).
+3. Paused, kept in code and tests, not deleted: D6 multi-key policy signing and the policy trust root; D11 automatic publication; the AR1–AR3 release contracts, inventory, plan, quarantine and limits; the AR4 publication proposal, preparation and path A/B execution; AR5 anchors and the budget ledger (incl. M14 ledger v2); AR6 manifest signatures, attestation and the auditor; AR7 pins, GitHub protection checks, GitHub App and runner identity; the M9 witness; FC9 withdrawal v2 authorization and execution; the 1/day limit.
+4. **Re-enable trigger:** a new written owner decision. Nothing re-enables the ceremony automatically, and files published on this path are not retro-attested by it.
+
+**Consequences.**
+
+- `lovspor ops forarbeider-publish` (`src/lovspor/forarbeider/simple_publish*.py`, `simple_d10.py`) takes one staged document directory, the owner-signed D10 record (A3, #1257) with any revocation records, and a lovverk checkout; it rebuilds the manifest and the FC7 v2 decision from the raw evidence, refuses anything incomplete, out of the D10 scope, bound to another assessment, with a privacy hit or not allowed by FC7 v2, and writes `forarbeider/documents/<document_id>.md`. The D10 record is verified with A3's `check_legal_assessment` and the D10 parts of `authorization_gate_v2` (record revocations, policy binding, coverage), never its `authorized` flag, against the engine-pinned trust root, which holds the owner's key since #1318.
+- lovverk `main` is sealed (`LOVVERK_SEAL_REQUIRED`), so the operator's commit reaches it through a pinned owner change ([owner-changes.md](owner-changes.md)), which admits `forarbeider/` since [#1315](https://github.com/bartoszkobylinski/lovspor/pull/1315) (closing [#1312](https://github.com/bartoszkobylinski/lovspor/issues/1312)).
+- The sync never writes, stages or deletes `forarbeider/` (`tests/integration/test_sync_keeps_forarbeider.py`).
+- Integrity rests on Git history and the owner's account, as for `lokale-forskrifter/`; no witness or auditor detects a rewritten file.
+- **Historical label (owner decision 2026-12-13).** A forarbeid to an act later repealed carries the label "Historisk dokument: Forarbeid til endringer i en lov som senere er opphevet (<act>, opphevet <dd.mm.yyyy>).", rendered after the notices from the structured front matter fields `historical_repealed_act` and `historical_repealed_on`; `normative: false` and the notices are unchanged. The facts are staged as `historical.json` beside `historical-source` (`simple_historical.py`), and the publish refuses a marking for another version, a source with another digest or one that does not name the act and the repeal date, or a cited D10 condition in another D10 text than the one the signed record binds (`assessment_text_sha256`). The record has no structured field for the condition, so a D10 that requires the label cannot be enforced from the record: a document staged without a marking gets none. The front matter carries `d10_assessment_text_sha256` (the D10 text digest the record binds) in place of the former `d10_assessment_sha256`, which repeated `d10_record_sha256`.
+- **Attachments as references (owner decision B, 2026-12-14, [#1311](https://github.com/bartoszkobylinski/lovspor/issues/1311#issuecomment-7709440202)).** A forarbeid with attachments is no longer refused as a whole: the main text is published, and each attachment is listed as a reference only (number, title, link to regjeringen.no), never its content. FC7 v2 allows a captured attachment as `attachment:reference` (`reference_only`) whatever the policy's attachment rules, so a D10 never has to cover it (`legal_assessment._coverage`); an uncaptured, unsupported or conflicting capture, an embedded figure and every other allowed attachment are still refused. `simple_publish` reads the references from the raw pages (`attachment_references.py`: numbered in reading order, the title the first link's text, `Vedlegg <n>` when it has none) and `render_published` lists them in front matter `attachments` and in a `## Vedlegg` list after the main text; a link outside `https://www.regjeringen.no/` is refused. A document without attachments renders byte-identically to before. The rettebrev half of decision B (publish the corrected version, marked as corrected) is not implemented yet: an `edition` reference still blocks under policy rules.
+- MCP read tools (owner decision 2026-12-13, [#1320](https://github.com/bartoszkobylinski/lovspor/pull/1320)): the owner approves `list_forarbeider`, `get_forarbeider` and `search_forarbeider` (`src/lovspor/mcp_forarbeider.py`) and the ADD-ONLY changes they need: the G2 tool-list golden gains the three tools, G5 admits exactly `FORARBEIDER_TOOLS` instead of banning every tool name with "forarbeid", and G4 still holds (the module imports nothing from `lovspor.forarbeider`). The LLHB apparatus surface moves from v10 to v11 (18 to 21 tools); every existing tool and every earlier surface file (`benchmarks/llhb/runner/tool-surface-v1.json` to `-v10.json`) is kept, and no benchmark run may span the change.
+- **Ot.prp. (owner decision 2026-12-14, [#1311](https://github.com/bartoszkobylinski/lovspor/issues/1311#issuecomment-7711005366)).** The first family-scope D10 covers law proposals: `prop-l`, `prop-ls` and `otprp`, the pre-2009 Ot.prp. The engine reads it from the slug `otprp-nr-<n>-<yyyy>-<yyyy>-` and the reference `Ot.prp. nr. <n> (<yyyy>-<yyyy>)` with a hyphen, the only shapes seen (Ot.prp. nr. 28 (2002-2003), id171771). Two old-document differences are handled: the chapter list is read in chapter-number order, because the source lists the bill before the tilråding while its paging runs in number order; and a content owner that differs from `DC.Creator` (a later ministry) leaves `ministry` unstated instead of refusing the page. A Prop. L or LS is still refused for both. The bill chapter's lettered items (`p.K-LOVBOKST` holding `div.K-PKT-LOVBOKST`) are extracted as `unsupported_structure` and `malformed_markup` gaps, so such a document is not `source_complete` and the simple path refuses it until the extractor supports that markup.
+- Open follow-up: [#1322](https://github.com/bartoszkobylinski/lovspor/issues/1322), enforcing the historical label before unattended publication; the owner accepted the limitation for the manually reviewed first Prop. 9 L publication only (2026-12-13), with no new D10 schema now.
 
 ## How to use this document
 

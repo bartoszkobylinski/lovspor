@@ -191,6 +191,16 @@ def test_a_key_outside_the_trust_root_is_invalid(keys: dict[str, Key], root: Tru
     assert (signature.signature_verified, signature.principal) == (False, None)
 
 
+def test_an_empty_trust_root_refuses_every_signature(keys: dict[str, Key], tmp_path: Path) -> None:
+    """Since #1311 the shipped root always lists the owner key; only a root a
+    test builds itself can still be empty of entries."""
+    empty = trust_root(tmp_path, [])
+    verdict = verify(full_request(policy(), keys["owner"]), empty)
+
+    assert reasons(verdict.policy_approval) == {"trust_root_has_no_signer"}
+    assert verdict.status == "invalid"
+
+
 def test_another_trust_root_does_not_trust_the_owner_key(
     keys: dict[str, Key], tmp_path: Path
 ) -> None:
@@ -237,21 +247,46 @@ def test_a_bot_signature_in_its_own_namespace_never_verifies_as_policy(
     assert signature.namespace == RELEASE_NAMESPACE
 
 
-def test_the_shipped_trust_root_is_pinned_and_lists_no_key() -> None:
+#: The owner's policy key, registered under #1311. A second key, another principal,
+#: role, namespace or window, or one changed byte of the key turns this red.
+OWNER_LINE = (
+    'owner namespaces="lovspor-forarbeider-policy",'
+    'valid-after="20261212000000Z",valid-before="20271212000000Z" '
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAh2WNup25qui90oW9B+cnmGuKtvQ/pzkG+w+XUSx3ld"
+)
+OWNER_FINGERPRINT = "SHA256:l3AAjkI1h81F3hZBzn7XVRqvxpNJ3HnBtAQpKv4keIk"
+
+
+def _entries(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.strip() and not line.startswith("#")]
+
+
+def test_the_shipped_trust_root_is_pinned_and_lists_only_the_owner_key() -> None:
     shipped = load_trust_root()
     signers = (TRUST_DIRECTORY / SIGNERS_FILE).read_text("ascii").splitlines()
     revoked = (TRUST_DIRECTORY / REVOKED_FILE).read_text("ascii").splitlines()
 
     assert shipped.sha256 == ENGINE_TRUST_ROOT_SHA256
     assert shipped.origin == "engine_pinned"
-    assert shipped.entries == ()
-    assert all(not line.strip() or line.startswith("#") for line in signers + revoked)
+    assert _entries(signers) == [OWNER_LINE]
+    assert _entries(revoked) == []
+    [entry] = shipped.entries
+    assert (entry.principal, entry.role, entry.fingerprint) == (
+        "owner",
+        "owner_policy",
+        OWNER_FINGERPRINT,
+    )
+    assert entry.namespaces == frozenset({"lovspor-forarbeider-policy"})
+    assert (entry.valid_after.isoformat(), entry.valid_before.isoformat()) == (
+        "2026-12-12T00:00:00+00:00",
+        "2027-12-12T00:00:00+00:00",
+    )
 
 
-def test_the_shipped_trust_root_refuses_every_signature(keys: dict[str, Key]) -> None:
+def test_the_shipped_trust_root_refuses_any_other_key(keys: dict[str, Key]) -> None:
     verdict = verify(full_request(policy(), keys["owner"]), load_trust_root())
 
-    assert reasons(verdict.policy_approval) == {"trust_root_has_no_signer"}
+    assert reasons(verdict.policy_approval) == {"signer_not_in_trust_root"}
     assert verdict.trust_root_origin == "engine_pinned"
     assert "trust_root_not_engine_pinned" not in verdict.blockers
     assert verdict.status == "invalid"
@@ -705,7 +740,7 @@ def test_only_the_trust_root_runs_ssh_keygen() -> None:
         for path in source.rglob("*.py")
         if "lovspor.ssh_signature" in path.read_text(encoding="utf-8")
     }
-    assert importers == {"forarbeider/policy_trust.py"}
+    assert importers == {"forarbeider/policy_trust.py", "crosswalk/approval.py"}
 
 
 @pytest.mark.parametrize("signed_at", [SIGNED_AT, CHECKED_AT])

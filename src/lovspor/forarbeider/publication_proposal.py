@@ -19,6 +19,13 @@ documents, the catalogue and index with them, and the release manifest named
 by its own digest. A version already catalogued, a release already present, a
 base tree whose documents are not exactly its catalogue's, or rendered counts
 over the plan's caps halt the transaction (:class:`HaltError`).
+
+FC9: the base tree's tombstone register (``withdrawals.json``) is carried
+unchanged and the index keeps listing it. A batch document whose content
+matches a tombstone of its document (the withdrawn version itself, or a
+withdrawn span text, part page or attachment, by digest) halts the
+transaction (``prepare:withdrawn_material``): withdrawn material never comes
+back silently, whatever new ingestion produced it.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -50,6 +57,7 @@ from lovspor.forarbeider.publication_models import (
 )
 from lovspor.forarbeider.publication_render import catalogue_bytes, render_index, render_version
 from lovspor.forarbeider.release_attribution import StageFailure
+from lovspor.forarbeider.release_lifts import Lifting, Lifts, lifts_for
 from lovspor.forarbeider.release_plan import Row
 from lovspor.forarbeider.release_plan_models import PlannedBatch, PlannedDocument, ReleasePlan
 from lovspor.forarbeider.release_quarantine_models import GlobalCategory, GlobalFailure
@@ -61,6 +69,8 @@ from lovspor.forarbeider.version_models import (
     canonical_text,
 )
 from lovspor.forarbeider.version_release_models import PolicyReference, digest_of
+from lovspor.forarbeider.withdrawal_models import TombstoneRegister
+from lovspor.forarbeider.withdrawal_register import read_register, withdrawn_in
 
 
 class HaltError(Exception):
@@ -86,6 +96,7 @@ class Rendered(NamedTuple):
     row: Row
     extraction: DocumentExtraction
     payload: bytes
+    manifest: VersionManifest
 
 
 class Evaluation(NamedTuple):
@@ -101,6 +112,8 @@ class Target(NamedTuple):
     batch: PlannedBatch
     path: Literal["A", "B"]
     base_commit: str
+    #: FC9 slice 3c: the trust root, the check time and the owner's offered lifts.
+    lifting: Lifting | None = None
 
 
 def _artifact(artifacts: Mapping[str, bytes], key: str | None) -> bytes:
@@ -199,7 +212,7 @@ def _one(planned: PlannedDocument, row: Row, artifacts: Mapping[str, bytes]) -> 
         payload = render_version(extraction, manifest.version_id, policy)
     except ForarbeiderRefusedError as error:
         raise _LocalError("render_failed") from error
-    return Rendered(planned, row, extraction, payload)
+    return Rendered(planned, row, extraction, payload, manifest)
 
 
 def _failure(row: Row, code: str) -> StageFailure:
@@ -349,14 +362,50 @@ def _manifest_file(
     return canonical_text(manifest).encode()
 
 
+def base_register(base: Mapping[str, bytes]) -> TombstoneRegister | None:
+    """The base tree's tombstone register, or ``None``.
+
+    Raises:
+        HaltError: ``base_tree_inconsistent`` for a register that is not canonical.
+    """
+    try:
+        return read_register(base)
+    except ForarbeiderRefusedError as error:
+        raise HaltError("base_tree_inconsistent", "repository") from error
+
+
+def _require_not_withdrawn(
+    rendered: Sequence[Rendered], register: TombstoneRegister | None, lifts: Lifts
+) -> None:
+    """Halt on material a tombstone holds unless a lift holds for it; a lift never idles."""
+    used: set[str] = set()
+    for item in rendered:
+        found = {t.tombstone_id for t in withdrawn_in(register, item.extraction, item.manifest)}
+        if found - lifts.lifted:
+            raise HaltError("withdrawn_material", "policy", item.planned.document_id)
+        used |= found & lifts.offered
+    if lifts.offered - used:
+        raise HaltError("lift_unused", "policy")
+
+
+def _lifts(target: Target, base: Mapping[str, bytes], register: TombstoneRegister | None) -> Lifts:
+    found = lifts_for(target.lifting, base, register)
+    if isinstance(found, str):
+        raise HaltError(found, "policy" if found.startswith("lift_") else "repository")
+    return found
+
+
 def _payloads(
     target: Target, rendered: Sequence[Rendered], base: Mapping[str, bytes]
 ) -> dict[str, bytes]:
+    register = base_register(base)
+    lifts = _lifts(target, base, register)
+    _require_not_withdrawn(rendered, register, lifts)
     catalogue = _new_catalogue(base_catalogue(base), rendered, target.batch.batch_id)
     payloads = {document_file(item.planned.document_id): item.payload for item in rendered}
     payloads[CATALOGUE_FILE] = catalogue_bytes(catalogue)
-    payloads[INDEX_FILE] = render_index(catalogue)
-    return payloads
+    payloads[INDEX_FILE] = render_index(catalogue, register)
+    return payloads | lifts.files
 
 
 def _sources(rendered: Sequence[Rendered]) -> tuple[str, ...]:
@@ -369,7 +418,8 @@ def propose(
     """The transaction and every proposed byte string, by path, over ``base``.
 
     Raises:
-        HaltError: the base tree, an already published version or release, or the caps.
+        HaltError: the base tree, an already published version or release, withdrawn
+            material, or the caps.
     """
     payloads = _payloads(target, rendered, base)
     documents = tuple(_publication(item, base) for item in sorted(rendered, key=_id))

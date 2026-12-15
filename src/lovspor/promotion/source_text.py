@@ -75,8 +75,8 @@ from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.promotion.anchors import anchor_lines, is_contents_entry
 from lovspor.promotion.models import SourceForm
 
-PDF_LIBRARY_VERSION = "6.21.4"
-FONT_LIBRARY_VERSION = "4.67.0"
+PDF_LIBRARY_VERSION = "7.3.1"
+FONT_LIBRARY_VERSION = "4.69.1"
 MAX_DOCX_PART_BYTES = 20 * 1024 * 1024
 
 _DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

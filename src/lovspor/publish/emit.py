@@ -25,6 +25,7 @@ from lovspor.publish.companion import (
     document_companion,
     provision_companion,
 )
+from lovspor.publish.coverage import coverage_block
 from lovspor.publish.html import LinkResolver
 from lovspor.publish.inventory import (
     DocumentPlan,
@@ -64,7 +65,10 @@ def emit_site(corpus: Path, sha: str, out: Path) -> None:
     _write(out / "robots.txt", robots_txt())
     _write(out / "redirect-map.json", redirect_map_json(redirect_map))
     _write(out / "redirects.caddy", caddy_snippet(redirect_map))
-    _write(out / "site-manifest.json", _site_manifest_bytes(corpus, sha, inventory))
+    _write(
+        out / "site-manifest.json",
+        _site_manifest_bytes(corpus, sha, inventory, coverage_block(corpus, sha, snapshot)),
+    )
 
 
 def _emit_document(
@@ -211,7 +215,9 @@ def _parse_revision_log(stdout: str) -> dict[str, SourceRevision]:
     return revisions
 
 
-def _site_manifest_bytes(corpus: Path, sha: str, inventory: PublishInventory) -> bytes:
+def _site_manifest_bytes(
+    corpus: Path, sha: str, inventory: PublishInventory, coverage: dict[str, object]
+) -> bytes:
     manifest = {
         "corpus_commit": sha,
         "corpus_commit_time": _committer_time(corpus, sha),
@@ -227,6 +233,7 @@ def _site_manifest_bytes(corpus: Path, sha: str, inventory: PublishInventory) ->
             for plan in inventory.documents
             if plan.duplicate_pids
         ],
+        "coverage": coverage,
     }
     return companion_json_bytes(manifest)
 

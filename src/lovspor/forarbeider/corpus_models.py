@@ -57,7 +57,7 @@ MANIFEST_PATH = f"{DATASET_ROOT}/manifest.json"
 INDEX_PATH = f"{DATASET_ROOT}/INDEX.md"
 RENDERER_VERSION = 1
 _SCHEMA_V2 = 2
-DOCUMENT_PATH = re.compile(r"forarbeider/\d{4}-\d{4}/prop-ls?/[1-9]\d{0,11}\.md")
+DOCUMENT_PATH = re.compile(r"forarbeider/\d{4}-\d{4}/(?:prop-ls?|otprp)/[1-9]\d{0,11}\.md")
 
 _Digest = Annotated[str, Field(pattern=SHA256)]
 _Text = Annotated[str, Field(pattern=r"\S")]
