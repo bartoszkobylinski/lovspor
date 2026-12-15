@@ -77,8 +77,8 @@ class StatedPlacement(Frozen):
     """Where an inserted provision's stamps came from, when ``instructions._placed`` set them.
 
     ``chapter_from`` names the text the chapter stamp was read from; ``title`` is the last
-    chapter title printed before the provision, read or not. A plain insertion has none:
-    its stamps are ``_enclosing``'s reading of the member that carries it (ADR-0023 B4a).
+    chapter title printed before the provision, read or not. A plain insertion has none, and
+    no stamps either: the member's own sections around it are not the affected act's (#935).
     """
 
     sentence: str
@@ -104,8 +104,8 @@ class Provision(Frozen):
     ledd: tuple[Ledd, ...]
     notes: tuple[str, ...] = ()
     unread: int = 0  # the article's material characters, whitespace aside, no ledd holds (#1207)
-    chapter: str | None = None  # the enclosing chapter section's data-name (``kap16``)
-    part: str | None = None  # the enclosing top-level part's data-name (``del1``)
+    chapter: str | None = None  # the own act's enclosing chapter data-name (``kap16``), or stated
+    part: str | None = None  # the own act's enclosing part data-name (``del1``), or stated
     enclosures: tuple[Enclosure, ...] = ()  # every section/article ancestor, nearest first
 
 
@@ -286,9 +286,14 @@ def _notes(article: etree._Element) -> tuple[str, ...]:
     )
 
 
-def _provision(article: etree._Element) -> Provision:
+def _provision(article: etree._Element, own: bool = True) -> Provision:
+    """``own``: the article belongs to the member's act, so its enclosing sections are that act's.
+
+    A ``futureLegalArticle`` is text for another act (#935): the member's ``kapN``/``delN``
+    around it are the amending member's own structure, kept raw in ``enclosures`` only.
+    """
     key = article.get("data-name") or ""
-    chapter, part = _enclosing(article)
+    chapter, part = _enclosing(article) if own else (None, None)
     values = [e for e in article.iter("span") if _css(e) == "legalArticleValue"]
     titles = [e for e in article.iter("span") if _css(e) == "legalArticleTitle"]
     ledd = _ledd_of(article)
@@ -333,7 +338,9 @@ def _in_change(nodes: list[Node], change: etree._Element) -> list[Node]:
 def _node(element: etree._Element) -> Node:
     css = _css(element)
     if css == "futureLegalArticle":
-        return Node(kind="provision", css_class=css, text="", provision=_provision(element))
+        return Node(
+            kind="provision", css_class=css, text="", provision=_provision(element, own=False)
+        )
     if css in _LEDD_CLASSES:
         return Node(kind="ledd", css_class=css, text=element_text(element), ledd=_ledd(element))
     if css == "futuretitle":
