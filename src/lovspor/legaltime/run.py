@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-41"  # #1213 F-a list items refused (40: #1243, 39: #1268)
+REPLAY_VERSION = "legaltime-replay-43"  # #861 plural "blir nye" (42: #1344, 41: #1213)
 
 
 def _stamp(value: datetime | None) -> str | None:

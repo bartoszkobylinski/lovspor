@@ -118,8 +118,10 @@ def test_the_new_second_punktum_goes_in_and_the_old_ones_move_up_nothing_lost() 
     [
         "Nåværende annet til tredje punktum blir tredje til nytt fjerde punktum.",
         "§ 1 nåværende annet og tredje punktum blir tredje og nytt fjerde punktum.",
+        # lov/2004-12-17-94 I:6.0 (§ 224): plural "nye" reads like "nytt" (#861)
+        "Nåværende annet og tredje punktum blir nye tredje og fjerde punktum.",
     ],
-    ids=["til-range", "section-named"],
+    ids=["til-range", "section-named", "nye"],
 )
 def test_other_wordings_of_the_same_shift_insert_too(renumber: str) -> None:
     ops = _ops(_bvl(renumber))
@@ -268,7 +270,7 @@ def test_a_replacement_with_no_renumbering_after_it_is_still_a_replacement() -> 
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-41"
+    assert run.REPLAY_VERSION == "legaltime-replay-43"
 
 
 # 4. #1279: a sentence the grammar cannot read fails closed -----------------------------------
@@ -284,8 +286,6 @@ UNREAD = "a renumbering the replay cannot read follows: the replaced punktum may
 @pytest.mark.parametrize(
     "renumber",
     [
-        # lov/2004-12-17-94 I:6.0 (§ 224): plural "nye"
-        "Nåværende annet og tredje punktum blir nye tredje og fjerde punktum.",
         # lov/2009-06-19-39 I:34.0: "Någjeldende"
         "Någjeldende annet punktum blir nytt tredje punktum.",
         # lov/2010-02-19-5 (§ 14): section and ledd before "nåværende"
@@ -319,7 +319,7 @@ UNREAD = "a renumbering the replay cannot read follows: the replaced punktum may
         "§ 1 annet ledd nåværende annet punktum blir nytt tredje punktum.",
     ],
     ids=[
-        "nye", "naagjeldende", "section-ledd-first", "section-ledd-after", "comma", "to-ledd",
+        "naagjeldende", "section-ledd-first", "section-ledd-after", "comma", "to-ledd",
         "vert", "later-punktum", "digits", "new-section", "ledd-into-punktum",
         "other-head-names-this", "flyttes", "compound", "no-number", "other-ledd",
     ],
@@ -388,7 +388,7 @@ def test_a_verb_that_moves_nothing_keeps_the_replacement(word: str) -> None:
 
 def test_an_unread_sentence_after_a_replaced_last_punktum_refuses_it() -> None:
     replace = "§ 1 første ledd siste punktum skal lyde:"
-    ops = _ops(_bvl("Nåværende fjerde og femte punktum blir nye femte og sjette punktum.", replace))
+    ops = _ops(_bvl("Någjeldende fjerde og femte punktum blir femte og sjette punktum.", replace))
     assert ops[0].refusal == UNREAD
 
 
@@ -459,7 +459,7 @@ def test_an_unread_sentence_behind_a_ledd_renumbering_refuses_the_replacement() 
     parts = _part(
         "I", _instruction(REPLACE), _text(NEW),
         _instruction("Nåværende annet ledd blir tredje ledd."),
-        _instruction("Nåværende annet punktum blir nye tredje punktum."),
+        _instruction("Någjeldende annet punktum blir nytt tredje punktum."),
     )  # fmt: skip
     assert _ops(parts)[0].refusal == UNREAD
 
@@ -470,7 +470,7 @@ def test_an_unread_sentence_after_a_proven_insertion_refuses_it() -> None:
         _instruction(REPLACE),
         _text(NEW),
         _instruction(BVL),
-        _instruction("Nåværende annet punktum blir nye tredje punktum."),
+        _instruction("Någjeldende annet punktum blir nytt tredje punktum."),
     )
     ops = _ops(parts)
     assert ops[0].refusal == UNREAD
