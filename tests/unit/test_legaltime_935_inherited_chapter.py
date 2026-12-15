@@ -21,6 +21,7 @@ from lovspor.legaltime.document import Document, Ledd, parse_document
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.replay import _unit_gate, _Working
 from lovspor.legaltime.run import _events_of, chapter_map
+from lovspor.legaltime.text import chapter_in_range
 from lovspor.legaltime.units import UNPLACED, Unit, inserted_chapter, inserted_where, relation
 
 ACT = "lov/2005-05-20-28"
@@ -408,3 +409,19 @@ def test_a_ledd_date_does_not_resolve_the_unplaced_whole_section() -> None:
     state = unit_state(commencement, "§5a", inserted_where(_one(PLAIN)), AT)
     assert (state.in_force, state.effective) == ("unresolved", None)
     assert state.problems == (f"commencement {UNPLACED_CHAPTER}",)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "chapter", "expected"),
+    [
+        ("Nye kapitler 21 til 23 skal lyde:", "kap21", True),
+        ("Nye kapitler 21 til 23 skal lyde:", "kap24", False),
+        ("Nye kapitler 21A til 23 skal lyde:", "kap22", False),
+        ("Nye kapitler 21 til 23A skal lyde:", "kap22", False),
+        ("Nye kapitler 21 til 23 skal lyde:", "kap22a", False),
+    ],
+)
+def test_chapter_range_requires_numeric_endpoints_and_chapter(
+    sentence: str, chapter: str, expected: bool
+) -> None:
+    assert chapter_in_range(sentence, chapter) is expected
