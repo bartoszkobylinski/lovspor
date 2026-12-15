@@ -22,7 +22,7 @@ from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-41"  # #1213 F-a list items refused (40: #1243, 39: #1268)
+REPLAY_VERSION = "legaltime-replay-44"  # #169 reserved unit dated apart (42: #1331, 41: #1213)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -100,8 +100,13 @@ def unattributed_for(evidence: Evidence) -> list[Event]:
 
 
 def commencement_for(evidence: Evidence, events: list[Event]) -> Commencement:
-    """The act's commencement per unit, from its header, its decisions and other instruments."""
-    return baseline_commencement(evidence.baseline, decisions_for(evidence), events)
+    """The act's commencement per unit, from its header, its decisions and other instruments.
+
+    No replayed section text is passed (#169 guard (i)): nothing in the engine proves a
+    section's text across a renumbering yet (ADR-0023 unwired), so a reservation the
+    announcements write is only ever named (rule D), never applied (rule B).
+    """
+    return baseline_commencement(evidence.baseline, decisions_for(evidence), events, texts=())
 
 
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
