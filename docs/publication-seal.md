@@ -89,10 +89,12 @@ Two jobs in `sync.yml`.
 
 | Step | Does |
 | --- | --- |
+| Published SHA verdict (shadow) | Right after the engine checkout: `scripts/ci/published_sha.py` logs what CI concluded about this exact commit (`PASS`/`FAIL`/`PENDING`/`MISSING`/`UNKNOWN`, one state per required check). `continue-on-error`, changes nothing (P0, shadow). |
 | Fetch publication seal tags | Fetches `refs/tags/sync/*` after the clone and the notes fetch. |
 | Verify starting head seal | With `LOVVERK_SEAL_REQUIRED` = `true`, the head the run starts from must carry a verifying seal, or the job stops before any corpus work. Otherwise, once `ops/publication-signers` holds a key, a failure is a `::warning::`. |
 | Compose publication seal | After the audit: `lovspor publication-seal compose` writes the unsigned tag object for HEAD. Fails if HEAD has no attestation note or the note has no entry for HEAD. Writes nothing (`already-sealed <tag>`) when any `sync/*` tag on HEAD verifies against `ops/publication-signers`: a sealed head is never sealed again. |
 | Upload publication seal payload | Hands the unsigned object to the `seal` job as an artifact; `seal_state`, `seal_tag` and `head` are job outputs. |
+| Engine checkout unchanged before the push (shadow) | Shell only (the write key is on disk by then): warns if HEAD is no longer `GITHUB_SHA` or tracked files changed during the run. Never stops the push. |
 | Push corpus changes if any | Unchanged: notes, then `main`. |
 
 **`seal` job** (fresh runner, `environment: lovverk-seal`, `contents: read`,

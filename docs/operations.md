@@ -2426,7 +2426,9 @@ deploy/launchd/install-observatory-engine.sh --commit <merged-sha> # pin a given
 It refuses a commit that is not on `origin/main` and an engine with local changes. It runs
 `uv sync --frozen`, checks that `lovspor` starts, and reinstalls the launcher from the pinned
 commit. It never touches launchd: a pin move needs no reload and takes effect at the next
-start. Do not `kickstart -k` to deploy, because that kills a running sweep.
+start. Do not `kickstart -k` to deploy, because that kills a running sweep. It also logs
+what CI concluded about the pinned commit (`scripts/ci/published_sha.py`, shadow): the pin
+stands whatever the verdict.
 
 `deploy/launchd/no.lovspor.observatory.nightly.plist` is a template. Replace every
 `__PLACEHOLDER__`, then:

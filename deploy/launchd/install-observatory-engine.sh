@@ -91,6 +91,14 @@ echo "engine: worktree locked"
 (cd "$engine" && uv sync --frozen)
 "$engine/.venv/bin/lovspor" --help >/dev/null || die "$engine/.venv/bin/lovspor does not start"
 
+# Shadow (P0, not enforced): what CI concluded about the pinned commit. It only
+# logs; the pin stands whatever it says. Skipped when this checkout predates it.
+checker="$repo/scripts/ci/published_sha.py"
+if [ -f "$checker" ]; then
+  "$engine/.venv/bin/python" "$checker" --path observatory \
+    --sha "$(git -C "$engine" rev-parse HEAD)" --expected "$sha" || echo "published-sha observatory: check did not run" >&2
+fi
+
 mkdir -p "$(dirname "$launcher")"
 install -m 755 "$engine/$LAUNCHER_SOURCE" "$launcher"
 echo "launcher: installed $launcher from $sha"
