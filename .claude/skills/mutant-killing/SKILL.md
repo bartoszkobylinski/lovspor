@@ -115,8 +115,9 @@ survive either. A test does not settle it; say so in the pull request body.
   claimed key whether it was found killed.
 - The pull request body repeats the `Kills-mutant:` lines (other sessions read them
   there), and lists what was left alone and why.
-- `scripts/quality/verify-fast.sh`, `/security-check`, commit, push, draft pull request,
-  ready when done. A pull request made only of tests gets no author round (#986).
+- `scripts/quality/verify-fast.sh`, `/security-check`, commit, push, then a pull request
+  opened ready when the round is finished at the first push (a draft only for an
+  unfinished one, marked ready when done). A pull request made only of tests gets no author round (#986).
 
 ## After the night
 
