@@ -6,10 +6,14 @@ promoted from a received text, from the innsyn workspace that
 ``LOVSPOR_INNSYN_DIR`` names, :mod:`.migrate_received`). Where the text
 is byte-identical and the owner's standing approval names it at the running
 extractor, only the version metadata moves (and a missing evidence sidecar is
-written); the Markdown never does. Each migrated document is recorded in the
-decision log (``migrated``), and the command prints the commit to make,
-``migration(lokal-forskrift): …``. A ``migration:`` commit touches no
-document's Markdown, so the history derivation sees no event in it.
+written); the Markdown does not. A document whose source the running
+extractor reads as another text is refused in a run over every document; run
+for that one document, after the owner approved the new text, it is re-read
+in place (:mod:`.migrate_reread`, #1349). Each migrated document is recorded
+in the decision log (``migrated``), and the command prints the commit to
+make, ``migration(lokal-forskrift): …``. The history derivation sees no event
+in it: a migration touches no Markdown, and a re-read's commit
+(``migration(lokal-forskrift): re-read …``) is read as none.
 
 ``--dry-run`` prints the diff the run would write and writes and records
 nothing. A refused document is reported on its own line and the exit status
@@ -39,6 +43,7 @@ from lovspor.promotion.migrate import (
     Migration,
     MigrationInputs,
     Published,
+    ReadsAnotherTextError,
     migration_files,
     plan_migration,
     planned_diff,
@@ -47,6 +52,7 @@ from lovspor.promotion.migrate import (
     subject,
 )
 from lovspor.promotion.migrate_received import ReceivedSubject, plan_received_migration
+from lovspor.promotion.migrate_reread import plan_reread
 from lovspor.promotion.received_commands import _workspace
 from lovspor.promotion.received_refresh import is_received
 from lovspor.promotion.withdraw import locate_document
@@ -75,12 +81,8 @@ class Outcome:
 
 def migrate_impl(request: MigrateRequest, now: datetime) -> None:
     """Migrate the selected documents to the running extractor. Never commits."""
-    root = _root()
-    workspace = _optional_workspace()
-    forbidden = [engine_root(), root.path, *([workspace.path] if workspace else [])]
-    corpus = CorpusCheckout(request.corpus, forbidden)
-    inputs = MigrationInputs(root, DecisionLog(root), corpus, now)
-    outcome = _plan_all(inputs, workspace, _selected(corpus, request))
+    inputs, outcome = _planned(request, now)
+    corpus = inputs.corpus
     for doc_id, reason in outcome.refusals.items():
         typer.echo(f"Refused: {doc_id}: {reason}", err=True)
     if not outcome.migrations:
@@ -95,6 +97,17 @@ def migrate_impl(request: MigrateRequest, now: datetime) -> None:
         _write(inputs, outcome.migrations, now)
     if outcome.refusals:
         raise typer.Exit(1)
+
+
+def _planned(request: MigrateRequest, now: datetime) -> tuple[MigrationInputs, Outcome]:
+    """The run's inputs, and what it decided for each selected document."""
+    root = _root()
+    workspace = _optional_workspace()
+    forbidden = [engine_root(), root.path, *([workspace.path] if workspace else [])]
+    corpus = CorpusCheckout(request.corpus, forbidden)
+    inputs = MigrationInputs(root, DecisionLog(root), corpus, now)
+    planning = _Planning(inputs, workspace, single=request.authority_id is not None)
+    return inputs, _plan_all(planning, _selected(corpus, request))
 
 
 def _selected(corpus: CorpusCheckout, request: MigrateRequest) -> list[tuple[str, LocalRecord]]:
@@ -113,33 +126,42 @@ def _optional_workspace() -> InnsynWorkspace | None:
     return _workspace() if os.environ.get(ENV_INNSYN_DIR, "").strip() else None
 
 
-def _plan_all(
-    inputs: MigrationInputs,
-    workspace: InnsynWorkspace | None,
-    selected: list[tuple[str, LocalRecord]],
-) -> Outcome:
+@dataclass(frozen=True)
+class _Planning:
+    """What planning reads: the run's inputs, the innsyn workspace, and whether one document."""
+
+    inputs: MigrationInputs
+    workspace: InnsynWorkspace | None
+    single: bool
+
+
+def _plan_all(planning: _Planning, selected: list[tuple[str, LocalRecord]]) -> Outcome:
     outcome = Outcome(migrations=[], refusals={})
     for doc_id, record in selected:
         try:
-            document = published(inputs.corpus, doc_id, record)
+            document = published(planning.inputs.corpus, doc_id, record)
             if document.is_current():
                 typer.echo(f"{doc_id}: already at extractor v{EXTRACTOR_VERSION}")
                 continue
-            outcome.migrations.append(_plan_one(inputs, workspace, document))
+            outcome.migrations.append(_plan_one(planning, document))
         except PromotionError as exc:
             outcome.refusals[doc_id] = str(exc)
     return outcome
 
 
-def _plan_one(
-    inputs: MigrationInputs, workspace: InnsynWorkspace | None, document: Published
-) -> Migration:
+def _plan_one(planning: _Planning, document: Published) -> Migration:
     """The document's migration, read from the channel its rendering names."""
+    inputs = planning.inputs
     if is_received(document):
-        return plan_received_migration(ReceivedSubject(inputs, workspace, document))
+        return plan_received_migration(ReceivedSubject(inputs, planning.workspace, document))
     klass = published_klass_version(document)
     authority = _authority(inputs.root, document.record.authority_id, klass)
-    return plan_migration(inputs, document, authority)
+    try:
+        return plan_migration(inputs, document, authority)
+    except ReadsAnotherTextError:
+        if not planning.single:
+            raise
+        return plan_reread(inputs, document, authority)
 
 
 def _write(inputs: MigrationInputs, migrations: list[Migration], now: datetime) -> None:
@@ -151,14 +173,24 @@ def _write(inputs: MigrationInputs, migrations: list[Migration], now: datetime) 
             record = carried.carried_record(migration.doc_id, migration.from_version, now)
             inputs.decisions.record_carry(record)
         inputs.decisions.record_outcome(_record(migration, written, commit_subject, now))
-        typer.echo(
-            f"{migration.doc_id}: migrated extractor v{migration.from_version} "
-            f"-> v{EXTRACTOR_VERSION}; the Markdown is unchanged"
-        )
+        typer.echo(_migrated_line(migration))
         _echo_carried(migration)
     for path in written:
         typer.echo(f"wrote {path}")
     _echo_commit(inputs.corpus, commit_subject)
+
+
+def _migrated_line(migration: Migration) -> str:
+    moved = (
+        f"{migration.doc_id}: migrated extractor v{migration.from_version} -> v{EXTRACTOR_VERSION}"
+    )
+    if not migration.reread:
+        return f"{moved}; the Markdown is unchanged"
+    return (
+        f"{moved}; re-read: version {migration.record.version} now reads content_hash "
+        f"{migration.record.content_hash[:12]}…, approved "
+        f"{utc_text(migration.approval.decided_at)}; the Markdown is rewritten"
+    )
 
 
 def _echo_carried(migration: Migration) -> None:
@@ -202,6 +234,6 @@ def migrate(
         bool, typer.Option("--dry-run", help="Print the diff it would write; write nothing.")
     ] = False,
 ) -> None:
-    """Move promoted documents to the running extractor, Markdown untouched. Never commits."""
+    """Move promoted documents to the running extractor; re-read one alone. Never commits."""
     request = MigrateRequest(corpus, authority, slug, dry_run)
     _refusing(lambda: migrate_impl(request, datetime.now(UTC)))

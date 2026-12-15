@@ -1798,6 +1798,33 @@ version and its blobs), then the same two `migrate` runs:
 uv run lovspor promote approve --authority 3118 --artifact <sha256> --decision decision-3118.json
 ```
 
+A document whose source the new extractor reads as **another text** (`extractor
+v<new> reads another text … from the same source`: pypdf 7 joining words pypdf 6
+split, #1349) is not a new version of the regulation, and `backfill` and `local`
+cannot write it: the bytes were observed once, so there is no later version to
+append. It is re-read in place, alone, after the owner reads and approves the new
+text (owner decision 2026-12-15, `docs/decisions.md` §19):
+
+```bash
+uv run lovspor promote preview --authority 5059 --artifact <sha256> \
+  --corpus /absolute/path/to/lovverk --klass-version <klass_version>
+uv run lovspor promote approve --authority 5059 --artifact <sha256> --decision decision-5059.json
+uv run lovspor promote migrate --corpus /absolute/path/to/lovverk \
+  --authority 5059 --slug <slug> --dry-run
+uv run lovspor promote migrate --corpus /absolute/path/to/lovverk --authority 5059 --slug <slug>
+git -C /absolute/path/to/lovverk add -- lokale-forskrifter
+git -C /absolute/path/to/lovverk commit -m 'migration(lokal-forskrift): re-read 5059/<slug> extractor v<old>→v<new>'
+```
+
+`preview` names the document `version: 2`; the re-read keeps `version: 1`, with
+the same provenance and observations. It rewrites the Markdown, the record's
+`content_hash`, the observations entry (its `content_hash`, and an audit carrying
+the fresh approval), the evidence sidecar and the manifest record, and records a
+`migrated` entry whose `content_hash` is the new text's. A run over every document
+never re-reads: it refuses the document and names the one-document command. Only a
+document with one promoted version is re-read. The history derivation reads the
+`re-read` commit as no event: the regulation did not change.
+
 A document promoted from a received text (`basis: "received"`, #643) names
 its source by `innsyn_request` and `source_sha256`, not by a URL, so
 `migrate` re-reads it from the innsyn workspace `LOVSPOR_INNSYN_DIR` names —
