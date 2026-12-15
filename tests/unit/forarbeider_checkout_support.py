@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.quiet_git import template_env
+
 TRUSTED_URL = "https://github.com/bartoszkobylinski/lovverk.git"
 BRANCH = "forarbeider/batch-2100-04-10"
 _ROOT_MANIFEST = {"documents": {}, "generated_at": None, "version": 1}
@@ -38,7 +40,7 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
         capture_output=True,
         text=True,
         check=check,
-        env={**env, **_HERMETIC},
+        env={**env, **_HERMETIC, **template_env()},
     )
     return done.stdout
 

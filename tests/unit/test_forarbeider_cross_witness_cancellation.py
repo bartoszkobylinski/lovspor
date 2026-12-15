@@ -64,7 +64,11 @@ from tests.unit.test_forarbeider_reservation_cancellation import (
     unchanged_ledger,
 )
 
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = [
+    pytest.mark.filterwarnings("ignore::DeprecationWarning"),
+    pytest.mark.usefixtures("pre_mutation_recheck_passes"),
+]
 
 
 @pytest.fixture(params=["A", "B"])

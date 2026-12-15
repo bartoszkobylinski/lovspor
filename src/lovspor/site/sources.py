@@ -33,6 +33,7 @@ from lovspor.site.capabilities import (
     ProcessRecord,
     TransportRecord,
 )
+from lovspor.site.coverage import ManifestCoverage, corpus_coverage_facts, schedule_facts
 from lovspor.site.facts import (
     CAPABILITIES_ARTIFACT,
     DESCRIPTOR_PREFIX,
@@ -69,6 +70,8 @@ class CorpusManifest(BaseModel):
     corpus_commit_time: str
     engine_version: str
     documents: Annotated[int, Field(ge=0)]
+    #: Absent in a manifest emitted before #1237: every coverage fact is then unknown.
+    coverage: ManifestCoverage | None = None
 
 
 class BuildArtifacts(BaseModel):
@@ -86,6 +89,8 @@ class BuildArtifacts(BaseModel):
     #: ``src/lovspor/site/routes.py`` as the checkout holds it: the client
     #: registry the walk dates on ``/connect/`` are read from (#648).
     registry_bytes: bytes | None = None
+    #: The schedule files at ``lovspor_commit`` that exist, by path (#1237).
+    schedules: dict[str, bytes] = Field(default_factory=dict)
 
     @property
     def manifest_sha256(self) -> str:
@@ -104,6 +109,11 @@ class BuildArtifacts(BaseModel):
             return ()
         return ((REGISTRY_ARTIFACT, hashlib.sha256(self.registry_bytes).hexdigest()),)
 
+    def _schedule_hashes(self) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            (path, hashlib.sha256(data).hexdigest()) for path, data in self.schedules.items()
+        )
+
     def artifact_hashes(self) -> tuple[tuple[str, str], ...]:
         """``(id, sha256)`` per consumed artifact, sorted by id.
 
@@ -118,6 +128,7 @@ class BuildArtifacts(BaseModel):
                     (CAPABILITIES_ARTIFACT, self.capability_sha256),
                     (self.descriptor_artifact, self.descriptor.schema_sha256),
                     *self._registry_hash(),
+                    *self._schedule_hashes(),
                     *benchmark,
                 )
             )
@@ -291,7 +302,9 @@ def fact_registry(artifacts: BuildArtifacts) -> FactRegistry:
     return FactRegistry(
         sources=(
             *_corpus_facts(artifacts),
+            *corpus_coverage_facts(artifacts.manifest.coverage),
             *_code_facts(artifacts),
+            *schedule_facts(artifacts.schedules),
             *_client_facts(artifacts),
             *(() if publication is None else publication.facts),
             *_state_facts(artifacts.document),

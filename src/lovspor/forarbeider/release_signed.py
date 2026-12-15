@@ -15,7 +15,9 @@ On top of FC7b's checks, a record verified here must also:
 Nothing here trusts a status a caller sends; every outcome is recomputed.
 """
 
+from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from hashlib import sha256
 from typing import NamedTuple, Protocol
 
@@ -61,14 +63,29 @@ def verify_owner_record(
     root: TrustRoot, offered: SignedRecord, spec: RecordSpec, at: datetime
 ) -> OwnerCheck:
     """Whether ``offered`` is a canonical ``spec`` record the owner signed, as of ``at``."""
+    return owner_record_checked(offered, spec, at, partial(check_signature, root))
+
+
+def owner_record_checked(
+    offered: SignedRecord,
+    spec: RecordSpec,
+    at: datetime,
+    verify: Callable[[SignedBytes, str, datetime], SignatureCheck],
+) -> OwnerCheck:
+    """:func:`verify_owner_record` with the signature check given.
+
+    Every live gate uses :func:`verify_owner_record` (``check_signature``); only
+    recovery's integrity of a publication that already happened passes the
+    historical check (#1040).
+    """
     record, refusal = parsed(spec.model, offered.record)
     if record is None:
         return OwnerCheck("invalid", (refusal,))
     if offered.signature is None:
         return OwnerCheck("missing", ("signature_missing",))
     stamped: _Stamped = record  # type: ignore[assignment]
-    found = check_signature(
-        root, SignedBytes(offered.record, offered.signature), spec.namespace, stamped.signed_at
+    found = verify(
+        SignedBytes(offered.record, offered.signature), spec.namespace, stamped.signed_at
     )
     reasons = _refusals(found, record, at)
     if reasons:

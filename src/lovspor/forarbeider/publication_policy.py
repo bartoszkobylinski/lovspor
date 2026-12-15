@@ -21,6 +21,14 @@ Some limits hold for every policy, whatever its author writes:
 - the source must be ``source_complete`` and attachment discovery verified.
 
 Policies are named by the SHA-256 of their canonical bytes.
+
+Schema 2 (:class:`PublicationPolicyV2`, #1257 A2) may accept FC5's
+``official_document_authorship``, but only for ``official_text``, only on the
+legal basis ``aandsverkloven_14_1``, and only when the policy names the digest
+of the D10 assessment it rests on (``legal_assessment_sha256``). The policy
+names the assessment, never the reverse (the acyclic digest graph of
+``docs/proposals/forarbeider-official-authorship-evidence.md`` §3.7). Schema 1
+keeps its exact bytes and can never accept that evidence.
 """
 
 from datetime import date
@@ -82,17 +90,32 @@ class PolicyProvenance(_Frozen):
     basis: tuple[_Text, ...] = Field(min_length=1)
 
 
-class PublicationPolicy(_Frozen):
-    """A proposed policy for one source and its families; never an authorization."""
+class RightsRuleV2(RightsRule):
+    """A schema 2 rule: authorship evidence only for official text, on its stated legal basis."""
 
-    schema_version: Literal[1] = 1
+    legal_basis: Literal["aandsverkloven_14_1"] | None = None
+
+    @model_validator(mode="after")
+    def _authorship_on_its_basis(self) -> Self:
+        accepts = Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP in self.accepted_evidence
+        if accepts and self.rights_class is not RightsClass.OFFICIAL_TEXT:
+            raise ValueError("official_document_authorship is evidence for official_text only")
+        if accepts != (self.legal_basis is not None):
+            raise ValueError(
+                "official_document_authorship rests on legal_basis aandsverkloven_14_1"
+            )
+        return self
+
+
+class _PolicyBase(_Frozen):
+    """The fields and checks both schemas share."""
+
     record_type: Literal["forarbeider_publication_policy"] = "forarbeider_publication_policy"
     policy_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
     policy_version: int = Field(ge=1)
     status: Literal["proposed"] = "proposed"
     source_provider: Literal["regjeringen.no"] = "regjeringen.no"
     document_types: tuple[DocumentType, ...] = Field(min_length=1)
-    rights_rules: tuple[RightsRule, ...]
     attachment_rules: tuple[AttachmentRule, ...]
     privacy: Literal["no_detector_hit_required"] = "no_detector_hit_required"
     unknown_rights: Literal["unresolved"] = "unresolved"
@@ -100,6 +123,7 @@ class PublicationPolicy(_Frozen):
     requires_source_complete: Literal[True] = True
     requires_verified_attachment_discovery: Literal[True] = True
     provenance: PolicyProvenance
+    rights_rules: tuple[RightsRule, ...]
 
     @model_validator(mode="after")
     def _each_once(self) -> Self:
@@ -112,11 +136,42 @@ class PublicationPolicy(_Frozen):
         return self
 
 
-def policy_text(policy: PublicationPolicy) -> str:
+class PublicationPolicy(_PolicyBase):
+    """A proposed policy for one source and its families; never an authorization."""
+
+    schema_version: Literal[1] = 1
+
+    @model_validator(mode="after")
+    def _no_authorship_evidence(self) -> Self:
+        if any(_accepts_authorship(rule) for rule in self.rights_rules):
+            raise ValueError("official_document_authorship needs a schema 2 policy")
+        return self
+
+
+class PublicationPolicyV2(_PolicyBase):
+    """Schema 2: may accept authorship evidence, resting on a named D10 assessment."""
+
+    schema_version: Literal[2] = 2
+    rights_rules: tuple[RightsRuleV2, ...]
+    legal_assessment_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
+
+    @model_validator(mode="after")
+    def _authorship_names_its_assessment(self) -> Self:
+        uses = any(_accepts_authorship(rule) for rule in self.rights_rules)
+        if uses and self.legal_assessment_sha256 is None:
+            raise ValueError("official_document_authorship needs legal_assessment_sha256")
+        return self
+
+
+def _accepts_authorship(rule: RightsRule) -> bool:
+    return Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP in rule.accepted_evidence
+
+
+def policy_text(policy: PublicationPolicy | PublicationPolicyV2) -> str:
     return canonical_text(policy)
 
 
-def policy_digest(policy: PublicationPolicy) -> str:
+def policy_digest(policy: PublicationPolicy | PublicationPolicyV2) -> str:
     """The policy's name: the SHA-256 of its canonical bytes."""
     return text_digest(policy_text(policy))
 
@@ -128,8 +183,21 @@ def parse_policy(raw: bytes) -> PublicationPolicy:
         ForarbeiderRefusedError: ``schema_invalid``: another shape, an extra
             field (an approval, a signature, a flag), or other bytes.
     """
+    return _parsed(raw, PublicationPolicy)
+
+
+def parse_policy_v2(raw: bytes) -> PublicationPolicyV2:
+    """The schema 2 policy in ``raw``, which must be its canonical bytes and nothing more.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` for anything else, schema 1 included.
+    """
+    return _parsed(raw, PublicationPolicyV2)
+
+
+def _parsed[P: (PublicationPolicy, PublicationPolicyV2)](raw: bytes, model: type[P]) -> P:
     try:
-        policy = PublicationPolicy.model_validate(_loaded(raw))
+        policy = model.model_validate(_loaded(raw))
     except (ValidationError, ForarbeiderRefusedError) as error:
         raise ForarbeiderRefusedError(RefusalReason.SCHEMA_INVALID, "policy") from error
     if policy_text(policy).encode() != raw:

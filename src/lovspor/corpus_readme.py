@@ -93,7 +93,11 @@ class DatasetStatus(BaseModel):
 
     directory: str
     current: int
+    #: Tombstoned records: gone from the source, kept in the manifest (#1237).
+    removed: int
     generated_on: date | None
+    #: The manifest's own ``generated_at``, in full, for the site's coverage block.
+    generated_at: datetime | None
 
 
 class AuthorityCount(BaseModel):
@@ -114,11 +118,25 @@ class CorpusStatus(BaseModel):
     authorities: tuple[AuthorityCount, ...]
 
 
+LOCAL_MANIFEST = f"{_LOCAL_DATASET}/{_MANIFEST}"
+
+
 def read_status(repo: Path) -> CorpusStatus:
     """The corpus status of the checkout at ``repo``; the local part only if it has the dataset."""
-    central = _read_view(repo / _MANIFEST)
-    local_path = repo / _LOCAL_DATASET / _MANIFEST
-    local = _read_view(local_path) if local_path.is_file() else None
+    central_path, local_path = repo / _MANIFEST, repo / LOCAL_MANIFEST
+    central = _read_view(_read_bytes(central_path), str(central_path))
+    if not local_path.is_file():
+        return _status(central, None)
+    return _status(central, _read_view(_read_bytes(local_path), str(local_path)))
+
+
+def status_from_manifests(central: bytes, local: bytes | None) -> CorpusStatus:
+    """The same counts from manifest bytes: a pinned commit's, for the site (#1237)."""
+    local_view = None if local is None else _read_view(local, LOCAL_MANIFEST)
+    return _status(_read_view(central, _MANIFEST), local_view)
+
+
+def _status(central: _ManifestView, local: _ManifestView | None) -> CorpusStatus:
     return CorpusStatus(
         central=tuple(_dataset(central, directory, name) for directory, name in _CENTRAL),
         local=None if local is None else _dataset(local, f"{_LOCAL_DATASET}/", _LOCAL_DATASET),
@@ -126,22 +144,34 @@ def read_status(repo: Path) -> CorpusStatus:
     )
 
 
-def _read_view(path: Path) -> _ManifestView:
+def _read_bytes(path: Path) -> bytes:
     try:
-        return _ManifestView.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError) as exc:
+        return path.read_bytes()
+    except OSError as exc:
         msg = f"{path} does not read as a manifest: {exc}"
         raise ParseError(msg) from exc
 
 
+def _read_view(data: bytes, name: str) -> _ManifestView:
+    try:
+        return _ManifestView.model_validate_json(data)
+    except ValidationError as exc:
+        msg = f"{name} does not read as a manifest: {exc}"
+        raise ParseError(msg) from exc
+
+
 def _dataset(view: _ManifestView, directory: str, source_dataset: str) -> DatasetStatus:
-    current = sum(
-        1
-        for entry in view.documents.values()
-        if entry.status == "current" and entry.source_dataset == source_dataset
+    statuses = Counter(
+        entry.status for entry in view.documents.values() if entry.source_dataset == source_dataset
     )
     generated = None if view.generated_at is None else view.generated_at.date()
-    return DatasetStatus(directory=directory, current=current, generated_on=generated)
+    return DatasetStatus(
+        directory=directory,
+        current=statuses["current"],
+        removed=statuses["removed"],
+        generated_on=generated,
+        generated_at=view.generated_at,
+    )
 
 
 def _authorities(view: _ManifestView) -> tuple[AuthorityCount, ...]:

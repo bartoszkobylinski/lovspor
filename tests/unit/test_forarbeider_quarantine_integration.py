@@ -124,6 +124,9 @@ from tests.unit.test_forarbeider_quarantine_succession import (
 from tests.unit.test_forarbeider_quarantine_succession import Rig as ChainRig
 from tests.unit.test_forarbeider_release_quarantine import render_failure, request_of
 
+#: AR7c-6: these tests need a send; the pre-mutation recheck is the gate file's subject.
+pytestmark = pytest.mark.usefixtures("pre_mutation_recheck_passes")
+
 #: The execution rig's quarantine chain: beside its budget ledger, one per ledger id.
 CHAIN_ID = "synthetic-quarantine"
 

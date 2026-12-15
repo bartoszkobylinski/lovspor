@@ -53,6 +53,8 @@ from lovspor.forarbeider.version_models import canonical_text
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 _LATCH = "stop-latch.json"
 LATCH_FOLDER = "stop-latch"
+#: What :func:`latch_reasons` reports for the AR4b-1 single-file latch.
+LEGACY_LATCH_REASON = "legacy_single_file_latch"
 _LOCK = "workspace.lock"
 _LOCK_OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
 
@@ -208,6 +210,21 @@ def latched(workspace: Path) -> bool:
     good: it predates the auditable transitions and nothing clears it.
     """
     return os.path.lexists(workspace / _LATCH) or effective_latch(workspace) is not None
+
+
+def latch_reasons(workspace: Path) -> tuple[str, ...]:
+    """The reasons of the latch in force, read only; empty when none is (FC9 slice 2).
+
+    The AR4b-1 single-file latch carries no reasons of the current chain: it
+    reads as :data:`LEGACY_LATCH_REASON`, which no allow-list may hold.
+
+    Raises:
+        ForarbeiderRefusedError: ``corpus_tree_mismatch: stop_latch``.
+    """
+    if os.path.lexists(workspace / _LATCH):
+        return (LEGACY_LATCH_REASON,)
+    current = effective_latch(workspace)
+    return () if current is None else current.reasons
 
 
 def latch_head(workspace: Path) -> tuple[int, str | None]:

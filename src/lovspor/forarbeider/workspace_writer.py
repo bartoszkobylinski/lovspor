@@ -54,21 +54,21 @@ from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.workspace_writer_models import LEASE, SEND_MARGIN, WriterEvent
 
 if TYPE_CHECKING:
-    from lovspor.forarbeider.publication_execute import ExecutionRequest
+    from lovspor.forarbeider.publication_anchors import AnchoredRequest
 
 
 def _refused(why: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.RELEASE_NOT_ELIGIBLE, f"workspace_writer:{why}")
 
 
-def _held(request: "ExecutionRequest") -> tuple[AnchorAuthority, str]:
+def _held(request: "AnchoredRequest") -> tuple[AnchorAuthority, str]:
     authority = publication_anchors.authority_of(request)
     if authority is None:
         raise _refused("anchor_authority_missing")
     return authority, publication_anchors.scope_of(request)
 
 
-def _query(request: "ExecutionRequest", scope: str) -> AnchorQuery:
+def _query(request: "AnchoredRequest", scope: str) -> AnchorQuery:
     return publication_anchors.workspace_query(
         request.inputs, request.workspace, "workspace_writer", scope
     )
@@ -81,7 +81,7 @@ def _anchored(query: AnchorQuery, authority: AnchorAuthority) -> AnchorVerdict:
         raise _refused(error.detail) from error
 
 
-def _settled(request: "ExecutionRequest", authority: AnchorAuthority, scope: str) -> None:
+def _settled(request: "AnchoredRequest", authority: AnchorAuthority, scope: str) -> None:
     """The chain is exactly the anchored one; this chain's own pending record is anchored first."""
     query = _query(request, scope)
     verdict = verify(query, authority)
@@ -101,7 +101,7 @@ def _free(newest: WriterEvent | None, now: datetime) -> None:
         raise _refused("claim_held")
 
 
-def claim(request: "ExecutionRequest", attempt_id: str, now: datetime) -> WriterEvent:
+def claim(request: "AnchoredRequest", attempt_id: str, now: datetime) -> WriterEvent:
     """Claim the identity's one writer slot for this attempt, anchored before anything is sent.
 
     Raises:
@@ -131,7 +131,7 @@ def claim(request: "ExecutionRequest", attempt_id: str, now: datetime) -> Writer
     return event
 
 
-def require_idle(request: "ExecutionRequest", now: datetime) -> None:
+def require_idle(request: "AnchoredRequest", now: datetime) -> None:
     """AR5d-3: no writer of the identity can be live at ``now``.
 
     The chain must be exactly the anchored one (a pending record is not
@@ -150,7 +150,7 @@ def require_idle(request: "ExecutionRequest", now: datetime) -> None:
     _free(workspace_writer_models.head(request.workspace)[2], now)
 
 
-def require_current(request: "ExecutionRequest", held: WriterEvent, now: datetime) -> None:
+def require_current(request: "AnchoredRequest", held: WriterEvent, now: datetime) -> None:
     """Right before the send: ``held`` is still the anchored head, with lease enough to send.
 
     Raises:
@@ -166,7 +166,7 @@ def require_current(request: "ExecutionRequest", held: WriterEvent, now: datetim
         raise _refused("lease_expiring")
 
 
-def _ended(request: "ExecutionRequest", held: WriterEvent, now: datetime) -> WriterEvent:
+def _ended(request: "AnchoredRequest", held: WriterEvent, now: datetime) -> WriterEvent:
     sequence, previous, _ = workspace_writer_models.head(request.workspace)
     return WriterEvent.model_validate(
         held.model_dump()
@@ -180,7 +180,7 @@ def _ended(request: "ExecutionRequest", held: WriterEvent, now: datetime) -> Wri
     )
 
 
-def release(request: "ExecutionRequest", held: WriterEvent, now: datetime) -> bool:
+def release(request: "AnchoredRequest", held: WriterEvent, now: datetime) -> bool:
     """End ``held`` if it is still the anchored head; ``False`` when that cannot be done now.
 
     A release that is appended but not anchored is completed by the next

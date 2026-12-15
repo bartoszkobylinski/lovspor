@@ -592,6 +592,27 @@ def test_every_job_holding_the_lovverk_write_key_runs_in_an_environment() -> Non
     assert holders == {"sync": "lovverk-sync", "seal": "lovverk-seal"}, holders
 
 
+def test_a_dispatch_waits_for_owner_approval_and_the_schedule_does_not() -> None:
+    # The key environments carry no required reviewer so the nightly schedule
+    # runs unattended; every other event passes a secretless approval gate first.
+    jobs = _workflow()["jobs"]
+    gate = jobs["dispatch_approval"]
+
+    assert gate["if"] == "github.event_name != 'schedule'"
+    assert gate["environment"] == "lovverk-dispatch-approval"
+    assert gate["permissions"] == {}
+    assert "secrets." not in json.dumps(gate)
+    assert all("uses" not in step for step in gate["steps"])
+    assert jobs["sync"]["needs"] == "dispatch_approval"
+    assert jobs["sync"]["if"] == (
+        "${{ !cancelled() && (github.event_name == 'schedule' "
+        "|| needs.dispatch_approval.result == 'success') }}"
+    )
+    # The seal job runs only after the sync job, so it inherits the gate.
+    assert jobs["seal"]["needs"] == "sync"
+    assert set(_workflow()[True]) == {"schedule", "workflow_dispatch"}
+
+
 def test_the_seal_job_runs_no_engine_code_in_a_protected_environment() -> None:
     job = _seal_job()
     lines = "\n".join(str(step.get("run", "")) for step in job["steps"])

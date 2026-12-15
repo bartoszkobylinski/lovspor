@@ -49,6 +49,10 @@ dependencies = [
     # (Sprint 12 item 3); we verify them against its JWKS in workos_auth.py. The
     # [crypto] extra pulls cryptography, which PyJWT needs for RS256.
     "pyjwt[crypto]>=2.15.0",
+    # The runner's runner-identity signer (AR7c-12, forarbeider.github_runner_signer)
+    # signs its Ed25519 SSHSIG in-process. Already installed through pyjwt[crypto];
+    # declared because we import it directly. Floor: the version locked and tested.
+    "cryptography>=50.0.0",
     # anyio.to_thread offloads the blocking JWKS/JWT verification off the event
     # loop. Already a transitive mcp dep; declared because we import it directly.
     "anyio>=4.0.0",
@@ -63,13 +67,13 @@ dependencies = [
     # reads one glyph differently would mint a new version of every PDF-sourced
     # regulation. A bump is a deliberate extractor_version change, and
     # tests/unit/test_promotion_extract.py fails until EXTRACTOR_VERSION says so.
-    "pypdf==6.21.4",
+    "pypdf==7.3.1",
     # pypdf reads the encoding of an embedded CFF (Type1C) font with no
     # ToUnicode map through fontTools, and without it extracts that font's text
     # as control characters (issue #573). Pinned exactly for the same reason as
     # pypdf: it decides the extracted text, so a bump is a deliberate
     # extractor_version change (tests/unit/test_promotion_source_text.py).
-    "fonttools==4.67.0",
+    "fonttools==4.69.1",
     # The MCP server validates every tool call against its listed input schema
     # (lovspor.mcp_contract, issue #570). Already a transitive mcp dep (its
     # low-level server imports it); declared because we import it directly.
@@ -109,7 +113,7 @@ dev = [
     "pytest-httpx>=0.32.0",
     "ruff>=0.7.0",
     "mypy>=1.13.0",
-    "mutmut==3.8.0",
+    "mutmut==3.10.0",
     "pre-commit>=4.0.0",
     "lxml-stubs>=0.5.1",
     "hypothesis>=6.115.0",
@@ -219,6 +223,14 @@ disallow_untyped_defs = false
 # ---------- Pytest ----------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Every run cleans up after itself. pytest's default keeps every test's tmp_path
+# from the last 3 sessions: on the dev Mac, where many sessions run, that grew
+# to 6 GB in pytest-of-<user> (measured 2026-12-06; ~46 MB per 99 tests, so
+# ~12 GB for one whole-suite session). Only a failed test's directory is kept,
+# for debugging, and only from the latest session.
+# tests/unit/test_temp_cleanup.py guards this.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 addopts = [
     "-ra",
     "--strict-markers",

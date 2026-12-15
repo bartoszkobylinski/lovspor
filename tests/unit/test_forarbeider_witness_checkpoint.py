@@ -484,7 +484,7 @@ def test_an_authority_lost_after_the_store_write_leaves_a_pending_checkpoint(
 ) -> None:
     world.advance(1)
     tip = world.tip()
-    monkeypatch.setattr(witness_checkpoint.git_checkpoint, "advance", lambda *_: "unknown")
+    monkeypatch.setattr(git_checkpoint, "advance", lambda *_: "unknown")
 
     refused(lambda: world.advance(2), "checkpoint_authority_unavailable")
     monkeypatch.undo()
@@ -573,7 +573,8 @@ def test_the_pin_moves_only_from_the_commit_the_writer_verified(
 
 
 @pytest.mark.structural
-def test_only_the_checkpoint_module_imports_the_checkpoint_git() -> None:
+def test_only_the_local_pin_authority_imports_the_checkpoint_git() -> None:
+    """M9-1: the checkpoint logic reaches Git only through the pin seam's local adapter."""
     source = Path(lovspor.__file__).parent
     importers = set()
     for path in source.rglob("*.py"):
@@ -586,7 +587,7 @@ def test_only_the_checkpoint_module_imports_the_checkpoint_git() -> None:
                 names += [alias.name for alias in node.names]
             if any(name.split(".")[:2] == ["lovspor", "git_checkpoint"] for name in names):
                 importers.add(path.relative_to(source).as_posix())
-    assert importers == {"forarbeider/witness_checkpoint.py"}
+    assert importers == {"forarbeider/pin_authority.py"}
 
 
 @pytest.mark.parametrize(

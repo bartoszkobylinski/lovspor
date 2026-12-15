@@ -29,7 +29,12 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>__LOVSPOR_BIN__</string>
+        <!-- The launcher, installed outside every git worktree by
+             deploy/launchd/install-observatory-engine.sh, never the engine's
+             own .venv/bin/lovspor: when the engine checkout is deleted the
+             launcher still runs, says so on stderr and pings /fail, where a
+             missing program is an EX_CONFIG launchd swallows (issue #1222). -->
+        <string>__LAUNCHER__</string>
         <string>observatory</string>
         <string>nightly</string>
         <string>--catch-up</string>
@@ -42,6 +47,11 @@
              observed material somewhere it does not belong (ADR-0010 §5). -->
         <key>LOVSPOR_OBSERVATORY_ROOT</key>
         <string>__OBSERVATORY_ROOT__</string>
+
+        <!-- The pinned engine checkout the launcher hands over to: a locked,
+             detached worktree on a merged main commit (issue #1222). -->
+        <key>LOVSPOR_OBSERVATORY_ENGINE</key>
+        <string>__ENGINE_DIR__</string>
 
         <!-- The outbound half of the dead-man switch. Unset means no switch is
              armed, and the sweep says so on stderr rather than passing

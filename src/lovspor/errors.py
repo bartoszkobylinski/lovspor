@@ -156,6 +156,19 @@ class LocalScopeError(LovsporError):
     """
 
 
+class ForarbeiderCorpusError(CorpusNotFoundError):
+    """A published forarbeid that is not in the corpus, or whose file is not its contracted shape.
+
+    A subclass so every tool keeps reporting it as a corpus error. A file
+    whose front matter does not state the åndsverkloven § 14 basis and its
+    provenance digests is never served as if it did (#1311).
+    """
+
+
+class ForarbeiderRequestError(LovsporError):
+    """A forarbeider tool call whose argument cannot name what it asks for (#1311)."""
+
+
 class ObservedAtError(LovsporError):
     """An ``observed_at`` value that is not an observation instant (ADR-0016 2, 5).
 

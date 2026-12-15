@@ -1,0 +1,109 @@
+===== 7b28f66f test (3.14) 2026-12-03 v1 MISSED v2 MISSED
+ changed: docs/research/legal-time-replay-861-commencement-lists-2026-11-30.md src/lovspor/legaltime/archive.py src/lovspor/legaltime/commencement.py src/lovspor/legaltime/run.py src/lovspor/legaltime/scopes.py src/lovspor/legaltime/titles.py tests/unit/test_legaltime_1086_d6_conditions.py tests/unit/test_legaltime_1134_amended_act_titles.py tests/unit/test_legaltime_861_act_named_lists.py tests/unit/test_l
+ all failed files in job: ['tests/unit/test_sync_cache_integration.py']
+  FAILED tests/unit/test_sync_cache_integration.py::test_cached_sync_publishes_the_same_corpus_bytes_as_an_uncached_one - AssertionError: lover/history/by-id/lov-1.json
+   E   AssertionError: lover/history/by-id/lov-1.json
+   E   assert b'{\n  "doc_i...sion": 1\n}\n' == b'{\n  "doc_i...sion": 1\n}\n'
+   E     At index 91 diff: b'4' != b'3'
+   E     Full diff:
+   E       (b'{\n  "doc_id": "lov-1",\n  "events": [\n    {\n      "commit": "<id>",\n '
+   E     -  b'     "date": "2026-12-03",\n      "from_path": null,\n      "lines_added":'
+===== b36bc4a4 test (3.12) 2026-11-21 v1 MISSED v2 MISSED
+ changed: docs/data-model.md src/lovspor/history.py src/lovspor/identity/history.py src/lovspor/sync/orchestrator.py tests/unit/test_identity_slug_displacement.py
+ all failed files in job: ['tests/unit/test_verify_lovverk_key_workflow.py']
+  FAILED tests/unit/test_verify_lovverk_key_workflow.py::test_fingerprint_check_rejects_the_wrong_key[True] - assert (141 == 0) is True
+   E   assert (141 == 0) is True
+   E    +  where 141 = CompletedProcess(args=['bash', '-c', 'set -euo pipefail\nactual=$(ssh-keygen -y -f ~/.ssh/lovverk_deploy_key | ssh-key...  echo "::error::The job was not handed deploy key 170454523."\n  exit 1\nfi\n'
+===== 0d41d8f0 test (3.14) 2026-11-03 v1 MISSED v2 MISSED
+ changed: docs/crosswalk-producer.md src/lovspor/crosswalk/commands.py src/lovspor/crosswalk/manifest.py tests/unit/test_crosswalk_manifest.py tests/unit/test_crosswalk_manifest_provenance.py tests/unit/test_crosswalk_publication.py
+ all failed files in job: ['tests/unit/test_crosswalk_calendar.py']
+  FAILED tests/unit/test_crosswalk_calendar.py::test_evidence_retrieved_at_must_be_a_calendar_instant[2026-11-02T24:00:00Z] - assert False
+  FAILED tests/unit/test_crosswalk_calendar.py::test_archive_pin_stamps_must_be_calendar_instants[retrieved_at-2026-11-02T24:00:00Z] - assert False
+   E   assert False
+   E    +  where False = any(<generator object test_evidence_retrieved_at_must_be_a_calendar_instant.<locals>.<genexpr> at 0x7f8181ddf100>)
+   E   assert False
+   E    +  where False = any(<generator object test_archive_pin_stamps_must_be_calendar_instants.<locals>.<genexpr> at 0x7f8181d0f5a0>)
+   E   assert False
+   E    +  where False = any(<generator object test_archive_pin_stamps_must_be_calendar_instants.<locals>.<genexpr> at 0x7f8181d0fbc0>)
+===== 957b490a test (3.14) 2026-11-03 v1 MISSED v2 MISSED
+ changed: docs/crosswalk-producer.md src/lovspor/crosswalk/commands.py src/lovspor/crosswalk/manifest.py tests/unit/test_crosswalk_manifest.py tests/unit/test_crosswalk_manifest_provenance.py tests/unit/test_crosswalk_publication.py
+ all failed files in job: ['tests/unit/test_crosswalk_calendar.py']
+  FAILED tests/unit/test_crosswalk_calendar.py::test_evidence_retrieved_at_must_be_a_calendar_instant[2026-11-02T24:00:00Z] - assert False
+  FAILED tests/unit/test_crosswalk_calendar.py::test_archive_pin_stamps_must_be_calendar_instants[retrieved_at-2026-11-02T24:00:00Z] - assert False
+   E   assert False
+   E    +  where False = any(<generator object test_evidence_retrieved_at_must_be_a_calendar_instant.<locals>.<genexpr> at 0x7fafca673c60>)
+   E   assert False
+   E    +  where False = any(<generator object test_archive_pin_stamps_must_be_calendar_instants.<locals>.<genexpr> at 0x7fafca6d65e0>)
+   E   assert False
+   E    +  where False = any(<generator object test_archive_pin_stamps_must_be_calendar_instants.<locals>.<genexpr> at 0x7fafca6d6c00>)
+===== c5229dc4 test (3.12) 2026-10-14 v1 MISSED v2 MISSED
+ changed: docs/research/legislative-crosswalk-pilot-2026-10-14.md src/lovspor/legislative_crosswalk.py tests/unit/test_legislative_crosswalk.py
+ all failed files in job: ['tests/unit/test_quality_ratchets.py']
+  FAILED tests/unit/test_quality_ratchets.py::TestTheCheckedInTree::test_the_checked_in_baseline_matches_src - AssertionError: FAIL ratchet function-lines: src/lovspor/legislative_crosswalk.py:114 resolve_case_page 36 > 20
+   E   AssertionError: FAIL ratchet function-lines: src/lovspor/legislative_crosswalk.py:114 resolve_case_page 36 > 20
+   E     FAIL ratchet function-params: src/lovspor/legislative_crosswalk.py:114 resolve_case_page 6 > 4
+   E     ratchet: 2 failure(s); rules and definitions: scripts/quality/check_ratchets.py
+   E   assert 1 == 0
+===== d4bc16fb fast-ci 2026-12-02 v1 MISSED v2 MISSED
+ changed: src/lovspor/legaltime/run.py src/lovspor/legaltime/scopes.py tests/unit/test_legaltime_1119_whole_with_exceptions_tail.py tests/unit/test_legaltime_mutants.py
+ all failed files in job: ['tests/unit/test_capture_add_only_baseline.py']
+  FAILED tests/unit/test_capture_add_only_baseline.py::test_capture_uses_pinned_commit_and_leaves_corpus_untouched - assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E   assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E     Omitting 33 identical items, use -vv to show
+   E     Right contains 1 more item:
+   E     {PosixPath('.git/objects/maintenance.lock'): b''}
+   E     Full diff:
+   E       {
+===== b08ea657 fast-ci 2026-12-02 v1 full v2 MISSED
+ changed: src/lovspor/crosswalk/besl_o.py src/lovspor/crosswalk/cache.py src/lovspor/crosswalk/capture.py src/lovspor/crosswalk/commands.py src/lovspor/legislative_chain.py src/lovspor/stortinget_besl_o.py tests/unit/crosswalk_besl_o_support.py tests/unit/test_crosswalk_besl_o_listing_proposals.py tests/unit/test_crosswalk_capture_besl_o.py tests/unit/test_crosswalk_innst_o_opt_in.py tests/unit/test_stortin
+ all failed files in job: ['tests/unit/test_capture_add_only_baseline.py']
+  FAILED tests/unit/test_capture_add_only_baseline.py::test_capture_uses_pinned_commit_and_leaves_corpus_untouched - assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E   assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E     Omitting 33 identical items, use -vv to show
+   E     Right contains 1 more item:
+   E     {PosixPath('.git/objects/maintenance.lock'): b''}
+   E     Full diff:
+   E       {
+===== c927c767 fast-ci 2026-12-01 v1 MISSED v2 MISSED
+ changed: docs/research/legal-time-replay-move-part-2026-12-01.md src/lovspor/legaltime/attribution.py src/lovspor/legaltime/document.py src/lovspor/legaltime/instructions.py src/lovspor/legaltime/move_part.py src/lovspor/legaltime/run.py tests/unit/test_legaltime_move_part.py tests/unit/test_legaltime_mutants.py
+ all failed files in job: ['tests/unit/test_capture_add_only_baseline.py']
+  FAILED tests/unit/test_capture_add_only_baseline.py::test_capture_uses_pinned_commit_and_leaves_corpus_untouched - assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E   assert {PosixPath('....tory.\n", ...} == {PosixPath('....tory.\n", ...}
+   E     Omitting 33 identical items, use -vv to show
+   E     Right contains 1 more item:
+   E     {PosixPath('.git/objects/maintenance.lock'): b''}
+   E     Full diff:
+   E       {
+===== 7bf1ff39 fast-ci 2026-11-23 v1 full v2 MISSED
+ changed: docs/proposals/forarbeider-full-corpus-architecture.md src/lovspor/forarbeider/control_plane_anchor.py src/lovspor/forarbeider/control_plane_anchor_models.py src/lovspor/forarbeider/publication_anchors.py src/lovspor/forarbeider/publication_execute.py src/lovspor/forarbeider/publication_remote_recovery.py src/lovspor/forarbeider/workspace_identity.py tests/unit/forarbeider_execution_support.py tes
+ all failed files in job: ['tests/unit/test_received_migration_survivors.py']
+  FAILED tests/unit/test_received_migration_survivors.py::test_migration_refuses_a_corpus_inside_the_innsyn_workspace - shutil.Error: [('/tmp/pytest-of-runner/pytest-0/popen-gw3/test_migration_refuses_a_corpu0/lovverk/.git/objects/maintenance.lock', '/tmp/pytest-of-runner/pytest-0/popen-gw3/test_migra
+   E   shutil.Error: [('/tmp/pytest-of-runner/pytest-0/popen-gw3/test_migration_refuses_a_corpu0/lovverk/.git/objects/maintenance.lock', '/tmp/pytest-of-runner/pytest-0/popen-gw3/test_migration_refuses_a_corpu0/innsyn/corpu
+===== b7331cf0 fast-ci 2026-11-22 v1 MISSED v2 MISSED
+ changed: tests/unit/test_identity_report_header.py
+ all failed files in job: ['tests/unit/test_received_migration_survivors.py']
+  FAILED tests/unit/test_received_migration_survivors.py::test_migration_refuses_a_corpus_inside_the_innsyn_workspace - shutil.Error: [('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_migration_refuses_a_corpu0/lovverk/.git/objects/maintenance.lock', '/tmp/pytest-of-runner/pytest-0/popen-gw2/test_migra
+   E   shutil.Error: [('/tmp/pytest-of-runner/pytest-0/popen-gw2/test_migration_refuses_a_corpu0/lovverk/.git/objects/maintenance.lock', '/tmp/pytest-of-runner/pytest-0/popen-gw2/test_migration_refuses_a_corpu0/innsyn/corpu
+===== b3bbc07b fast-ci 2026-11-22 v1 MISSED v2 MISSED
+ changed: tests/unit/test_forarbeider_release_lock.py
+ all failed files in job: ['tests/unit/test_forarbeider_control_plane_anchor.py']
+  FAILED tests/unit/test_forarbeider_control_plane_anchor.py::test_forked_workspaces_racing_for_one_anchor_leave_one_winner - AssertionError: assert 'refused:anchor:diverged' in {'refused:anchor:local_rolled_back', 'refused:anchor_head_moved'}
+   E   AssertionError: assert 'refused:anchor:diverged' in {'refused:anchor:local_rolled_back', 'refused:anchor_head_moved'}
+===== cc887f5d fast-ci 2026-11-20 v1 full v2 MISSED
+ changed: docs/proposals/forarbeider-full-corpus-architecture.md src/lovspor/forarbeider/publication_clone.py src/lovspor/forarbeider/publication_models.py src/lovspor/forarbeider/publication_prepare.py src/lovspor/forarbeider/publication_proposal.py src/lovspor/forarbeider/publication_render.py src/lovspor/forarbeider/publication_stage.py src/lovspor/git_prepare.py tests/unit/forarbeider_publication_suppor
+ all failed files in job: ['tests/unit/test_verify_lovverk_key_workflow.py']
+  FAILED tests/unit/test_verify_lovverk_key_workflow.py::test_fingerprint_check_rejects_the_wrong_key[True] - assert (141 == 0) is True
+   E   assert (141 == 0) is True
+   E    +  where 141 = CompletedProcess(args=['bash', '-c', 'set -euo pipefail\nactual=$(ssh-keygen -y -f ~/.ssh/lovverk_deploy_key | ssh-key...  echo "::error::The job was not handed deploy key 170454523."\n  exit 1\nfi\n'
+===== c07da614 fast-ci 2026-11-20 v1 MISSED v2 MISSED
+ changed: ops/publication-signers tests/unit/test_publication_seal.py
+ all failed files in job: ['tests/unit/test_verify_lovverk_key_workflow.py']
+  FAILED tests/unit/test_verify_lovverk_key_workflow.py::test_fingerprint_check_rejects_the_wrong_key[True] - assert (141 == 0) is True
+   E   assert (141 == 0) is True
+   E    +  where 141 = CompletedProcess(args=['bash', '-c', 'set -euo pipefail\nactual=$(ssh-keygen -y -f ~/.ssh/lovverk_deploy_key | ssh-key...  echo "::error::The job was not handed deploy key 170454523."\n  exit 1\nfi\n'
+===== f2dc4b7c fast-ci 2026-11-11 v1 full v2 MISSED
+ changed: docs/decisions.md docs/research/data/legal-time-attribution-audit-2026-11-11-872.json docs/research/data/legal-time-coverage-2026-11-11-872.json docs/research/data/legal-time-replay-2026-11-06-arveloven.json docs/research/data/legal-time-replay-2026-11-06-personopplysningsloven.json docs/research/data/legal-time-replay-2026-11-06-sivilombudsloven.json docs/research/data/legal-time-replay-2026-11-0
+ all failed files in job: ['tests/unit/test_mutmut_pr_script.py']
+  FAILED tests/unit/test_mutmut_pr_script.py::TestBudgetKillBeforeFirstTally::test_budget_verdict_starts_after_spinner_line - assert (b'collecting stats\r\n' + b'mutation budget exceeded: after 20s') in b"mutation scope: 1 changed file(s) relative to base\nscoped to 1 mutation target(s)\nbudget: 0s fo
+   E   assert (b'collecting stats\r\n' + b'mutation budget exceeded: after 20s') in b"mutation scope: 1 changed file(s) relative to base\nscoped to 1 mutation target(s)\nbudget: 0s for mutmut's setup + 20s x 1 changed file(
+   E    +  where b"mutation scope: 1 changed file(s) relative to base\nscoped to 1 mutation target(s)\nbudget: 0s for mutmut's setup + 20s x 1 changed file(s) = 20s\ncollecting stats\r" = CompletedProcess(args=['bash', 'scr

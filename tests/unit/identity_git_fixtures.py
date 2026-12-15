@@ -8,6 +8,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from tests.quiet_git import template_env
+
 _ENV = {
     "GIT_AUTHOR_NAME": "Test",
     "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -29,7 +31,7 @@ def git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        env=_ENV,
+        env={**_ENV, **template_env()},
     )
     return result.stdout.strip()
 

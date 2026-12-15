@@ -63,3 +63,14 @@ def test_a_received_front_matter_re_render_is_no_event(subject: str) -> None:
 
 def test_another_local_migration_subject_is_still_an_event() -> None:
     assert _event_type("migration(lokal-forskrift): re-rendered 0301/x") == "added"
+
+
+def test_a_re_read_of_the_same_source_bytes_is_no_event() -> None:
+    """#1349: a newer extractor reading the same bytes is not a change of the regulation."""
+    assert (
+        _event_type("migration(lokal-forskrift): re-read 5059/feiegebyr extractor v15→v16") is None
+    )
+
+
+def test_a_subject_that_only_starts_like_a_re_read_is_still_an_event() -> None:
+    assert _event_type("migration(lokal-forskrift): re-reading 5059/feiegebyr") == "added"

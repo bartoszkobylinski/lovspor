@@ -16,7 +16,7 @@ from lovspor.legaltime.commencement import (
 )
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.scopes import Scope, _scopes_of
+from lovspor.legaltime.scopes import UNATTRIBUTED, Scope, _scopes_of
 
 LAW = "lov/2020-12-18-999"
 
@@ -341,7 +341,10 @@ def test_the_remainder_covers_what_no_other_scope_of_the_decision_covers() -> No
     )
     timings = _by_part(law, _delt(body))
     assert timings[("I", "§1")].effective == date(2021, 7, 1)
-    assert timings[("II", "§5")].effective == date(2021, 10, 1)
+    # ADR-0020 D6 (#1086 review round 2): part II's intro cites the 1967 act without a number,
+    # so § 5 is attributed to no act and the remainder does not reach it. An attributed
+    # operation is dated by this wording in test_legaltime_1086_d6_conditions.
+    assert (timings[("II", "§5")].effective, timings[("II", "§5")].reason) == (None, UNATTRIBUTED)
     alone = _by_part(law, _delt("Loven for øvrig trer i kraft 1. oktober 2021."))
     assert {t.reason for t in alone.values()} == {"partial decision outside the grammar"}
 

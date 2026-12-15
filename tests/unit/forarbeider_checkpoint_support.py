@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from lovspor import git_checkpoint
 from lovspor.forarbeider import witness_checkpoint
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
@@ -41,6 +42,7 @@ from lovspor.forarbeider.witness_checkpoint_models import (
     SignedCheckpoint,
     checkpoint_bytes,
 )
+from tests.quiet_git import template_env
 from tests.unit.forarbeider_authorization_support import (
     BOT_NAMESPACES,
     CHECKED_AT,
@@ -68,6 +70,7 @@ def key_fingerprint(key: Key) -> str:
 def git(directory: Path, *argv: str) -> str:
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
+        **template_env(),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_AUTHOR_NAME": "t",
@@ -260,7 +263,7 @@ def _crash_in_child(world: World, n: int) -> None:
     def crash(*_: object, **__: object) -> str:
         os._exit(17)
 
-    witness_checkpoint.git_checkpoint.advance = crash  # type: ignore[assignment]
+    git_checkpoint.advance = crash  # type: ignore[assignment]
     world.advance(n)
 
 

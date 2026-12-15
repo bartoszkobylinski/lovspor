@@ -20,6 +20,7 @@ from lovspor.promotion.decisions import DecisionLog, MigratedRecord, WithdrawalR
 from lovspor.promotion.extract import EXTRACTOR_VERSION
 from lovspor.promotion.migrate import (
     MigrationInputs,
+    ReadsAnotherTextError,
     _front_matter,
     _primary_url,
     _published_source,
@@ -205,12 +206,15 @@ def test_reread_returns_the_unchanged_published_document(state):
 def test_text_change_refusal_names_both_hashes_and_next_command(state):
     _, document, _ = state
     new_hash = "0123456789abcdef" * 4
-    with pytest.raises(PromotionRefusedError) as error:
+    record = document.record
+    with pytest.raises(ReadsAnotherTextError) as error:
         _refuse_new_text(document, new_hash)
     assert str(error.value) == (
         f"{document.doc_id}: extractor v{EXTRACTOR_VERSION} reads another text (content_hash "
-        f"{document.record.content_hash[:12]}… → {new_hash[:12]}…). That is a new version, "
-        "not a migration: approve it and run `lovspor promote backfill` (or `promote local`)"
+        f"{record.content_hash[:12]}… → {new_hash[:12]}…) from the same source. That is "
+        "not a new version of the regulation (#1349): read it with `lovspor promote preview`, "
+        "approve it, then re-read this document alone with `lovspor promote migrate "
+        f"--authority {record.authority_id} --slug {record.slug}`"
     )
 
 

@@ -50,6 +50,7 @@ from lovspor.forarbeider.publication_clone import (
     work_directory,
 )
 from lovspor.forarbeider.publication_models import (
+    AnyTransaction,
     PreparationHalt,
     PreparationJournal,
     PublicationTransaction,
@@ -64,6 +65,7 @@ from lovspor.forarbeider.publication_proposal import (
 )
 from lovspor.forarbeider.release_attribution import StageFailure
 from lovspor.forarbeider.release_contract_models import PlanEvidence
+from lovspor.forarbeider.release_lifts import Lifting
 from lovspor.forarbeider.release_lock import recovered_lock, release_lock
 from lovspor.forarbeider.release_plan import Row
 from lovspor.forarbeider.release_plan_models import PlannedBatch, PlannedDocument, ReleasePlan
@@ -86,6 +88,8 @@ class PreparationRequest(NamedTuple):
     artifacts: Mapping[str, bytes]
     path: Literal["A", "B"]
     base_commit: str
+    #: FC9 slice 3c: the trust root, check time and offered lifts; ``None`` lifts nothing.
+    lifting: Lifting | None = None
 
 
 class PreparationOutcome(NamedTuple):
@@ -173,7 +177,9 @@ def _checked(request: PreparationRequest) -> _Checked:
     documents = tuple(
         (by_id[key], _document(by_id[key], rows, quarantined)) for key in batch.document_ids
     )
-    return _Checked(Target(plan, batch, request.path, request.base_commit), documents)
+    return _Checked(
+        Target(plan, batch, request.path, request.base_commit, request.lifting), documents
+    )
 
 
 # --- outcomes ------------------------------------------------------------------------------
@@ -312,8 +318,11 @@ def _abandoned(clone: Path, detail: str) -> PreparationOutcome:
 # --- recovery ------------------------------------------------------------------------------
 
 
-def recover_preparation(clone: Path, expected: PublicationTransaction | None) -> RecoveryOutcome:
+def recover_preparation(clone: Path, expected: AnyTransaction | None) -> RecoveryOutcome:
     """Reconstruct and verify the exact proposal, or roll it back; never publish.
+
+    A withdrawal transaction (FC9 slice 2) recovers the same way: a rollback
+    restores a removed file from its staged previous bytes.
 
     Raises:
         ForarbeiderRefusedError: ``corpus_locked`` while a live preparation holds
@@ -349,7 +358,7 @@ def require_head(clone: Path, journal: PreparationJournal) -> bool:
     return True
 
 
-def _matches(journal: PreparationJournal, expected: PublicationTransaction | None) -> bool:
+def _matches(journal: PreparationJournal, expected: AnyTransaction | None) -> bool:
     return journal.state in _RECONSTRUCTIBLE and expected == journal.transaction
 
 

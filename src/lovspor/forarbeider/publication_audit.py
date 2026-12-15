@@ -47,9 +47,10 @@ latch or settle a budget.
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from hashlib import sha256
+from itertools import pairwise
 from typing import Final, NamedTuple
 
 from pydantic import ValidationError
@@ -79,6 +80,13 @@ from lovspor.forarbeider.publication_execute import Simulation
 from lovspor.forarbeider.publication_models import RELEASE_FILE, RELEASE_SIGNATURE_FILE
 from lovspor.forarbeider.publication_remote import RemoteCommit
 from lovspor.forarbeider.version_models import canonical_text
+from lovspor.forarbeider.withdrawal_lift import carried_tombstones
+from lovspor.forarbeider.withdrawal_verify import (
+    WithdrawalFacts,
+    folded,
+    is_withdrawal,
+    withdrawal_facts,
+)
 
 #: The most commits one audit examines before it calls its coverage incomplete.
 AUDIT_LIMIT: Final = REACH_LIMIT
@@ -107,6 +115,10 @@ class _Walk(NamedTuple):
     commits: tuple[AuditedCommit, ...]
     reached: bool
     gaps: tuple[str, ...]
+    #: The verified withdrawals of the window, newest first (FC9 slice 3).
+    withdrawals: tuple[WithdrawalFacts, ...] = ()
+    #: Each valid release that carries lifts, newest first, with the tombstones it lifts (3c).
+    lifts: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class _Frame(NamedTuple):
@@ -231,20 +243,38 @@ def _rewritten(frame: _Frame, request: AuditRequest, walk: _Walk) -> tuple[str, 
 # --- the walk ---------------------------------------------------------------------------------
 
 
+class _Seen(NamedTuple):
+    commits: list[AuditedCommit]
+    withdrawals: list[WithdrawalFacts]
+    lifts: list[tuple[str, tuple[str, ...]]]
+
+    def walk(self, reached: bool, gaps: tuple[str, ...]) -> _Walk:
+        found = (tuple(self.commits), reached, gaps)
+        return _Walk(*found, tuple(self.withdrawals), tuple(self.lifts))
+
+    def add(
+        self, commit: RemoteCommit, examined: AuditedCommit, facts: WithdrawalFacts | None
+    ) -> None:
+        self.commits.append(examined)
+        self.withdrawals.extend([facts] if facts is not None else [])
+        carried = carried_tombstones(commit.files) if examined.classification == "release" else ()
+        self.lifts.extend([(commit.oid, carried)] if carried else [])
+
+
 def _walk(source: AuditSource, request: AuditRequest, observed: str, at: datetime) -> _Walk:
-    found: list[AuditedCommit] = []
+    seen = _Seen([], [], [])
     oid = observed
     while oid != request.boundary:
-        if len(found) == request.limit:
-            return _Walk(tuple(found), False, ("traversal_limit_reached",))
+        if len(seen.commits) == request.limit:
+            return seen.walk(False, ("traversal_limit_reached",))
         commit = _read(lambda oid=oid: source.commit(oid))  # type: ignore[misc]
         if commit is None:
-            return _Walk(tuple(found), False, (f"commit_unreadable:{oid}",))
-        found.append(_examine(source, commit, request.expected, at))
+            return seen.walk(False, (f"commit_unreadable:{oid}",))
+        seen.add(commit, *_examine(source, commit, request.expected, at))
         if len(commit.parents) != 1:
-            return _Walk(tuple(found), False, ())
+            return seen.walk(False, ())
         oid = commit.parents[0]
-    return _Walk(tuple(found), True, ())
+    return seen.walk(True, ())
 
 
 def _is_release(commit: RemoteCommit) -> bool:
@@ -256,21 +286,40 @@ def _is_release(commit: RemoteCommit) -> bool:
 
 def _examine(
     source: AuditSource, commit: RemoteCommit, expected: Expected, at: datetime
-) -> AuditedCommit:
+) -> tuple[AuditedCommit, WithdrawalFacts | None]:
     shape = {"commit": commit.oid, "parents": commit.parents, "attestation": "not_applicable"}
     if len(commit.parents) != 1:
         kind = "merge" if commit.parents else "root"
-        return AuditedCommit.model_validate(shape | {"classification": kind})
+        return AuditedCommit.model_validate(shape | {"classification": kind}), None
     if not _is_release(commit):
-        reasons = tuple(f"commit_signature:{r}" for r in commit.signature_reasons)
-        return AuditedCommit.model_validate(
-            shape | {"classification": "foreign", "reasons": reasons}
-        )
+        return _not_a_release(shape, commit, expected, at)
     facts, reasons = derive_facts(commit, expected, at)
     if facts is None:
         invalid = {"classification": "release_invalid", "reasons": reasons}
-        return AuditedCommit.model_validate(shape | invalid)
-    return _attested(source, facts, expected, at)
+        return AuditedCommit.model_validate(shape | invalid), None
+    return _attested(source, facts, expected, at), None
+
+
+def _not_a_release(
+    shape: Mapping[str, object], commit: RemoteCommit, expected: Expected, at: datetime
+) -> tuple[AuditedCommit, WithdrawalFacts | None]:
+    """A withdrawal, verified from the commit alone (FC9 slice 3), or a foreign commit."""
+    if not is_withdrawal(commit):
+        reasons = tuple(f"commit_signature:{r}" for r in commit.signature_reasons)
+        foreign = {"classification": "foreign", "reasons": reasons}
+        return AuditedCommit.model_validate({**shape, **foreign}), None
+    facts, reasons = withdrawal_facts(commit, expected, at)
+    if facts is None:
+        invalid = {"classification": "withdrawal_invalid", "reasons": reasons}
+        return AuditedCommit.model_validate({**shape, **invalid}), None
+    verified = {
+        "classification": "withdrawal",
+        "withdrawal_manifest_sha256": facts.manifest_sha256,
+        "instruction_sha256": facts.instruction_sha256,
+        "tombstone_ids": facts.tombstone_ids,
+        "register_sha256": facts.register_sha256,
+    }
+    return AuditedCommit.model_validate({**shape, **verified}), facts
 
 
 def _attested(
@@ -315,6 +364,7 @@ def _with(
 
 _ANOMALY: Final = {
     ("release_invalid", "not_applicable"): "release_invalid",
+    ("withdrawal_invalid", "not_applicable"): "withdrawal_invalid",
     ("foreign", "not_applicable"): "foreign_commit",
     ("merge", "not_applicable"): "merge_commit",
     ("release", "missing"): "attestation_missing",
@@ -353,6 +403,34 @@ def _duplicates(commits: tuple[AuditedCommit, ...]) -> list[str]:
     ]
 
 
+def _unfolded(withdrawals: tuple[WithdrawalFacts, ...]) -> list[str]:
+    """Each withdrawal whose register is not the previous one's plus its own tombstones.
+
+    ``withdrawals`` is newest first; the window's oldest is checked against
+    itself only, since its parent's register lies before the boundary.
+    """
+    pairs = pairwise(withdrawals)
+    return [f"register_not_folded:{new.commit}" for new, old in pairs if not folded(old, new)]
+
+
+def _unlisted_lifts(walk: _Walk) -> tuple[list[str], list[str]]:
+    """Each carried lift must name a tombstone of the register at its release's parent.
+
+    That register is the one the nearest older withdrawal of the window wrote
+    (releases never change it). With none in the window it lies before the
+    boundary: a gap, never a verified fact. Returns the anomalies and the gaps.
+    """
+    order = {item.commit: index for index, item in enumerate(walk.commits)}
+    anomalies, gaps = [], []
+    for commit, lifted in walk.lifts:
+        older = [w for w in walk.withdrawals if order[w.commit] > order[commit]]
+        if not older:
+            gaps.append(f"lift_register_outside_window:{commit}")
+        elif not set(lifted) <= older[0].register_ids:
+            anomalies.append(f"lift_names_no_tombstone:{commit}")
+    return anomalies, gaps
+
+
 def _boundary_gaps(frame: _Frame, walk: _Walk) -> list[str]:
     if frame.source == "none":
         return list(frame.gaps)
@@ -375,6 +453,8 @@ def _counts(commits: tuple[AuditedCommit, ...]) -> AuditCounts:
         invalid_attestations=states["invalid"],
         unverifiable_attestations=states["unverifiable"],
         invalid_releases=kinds["release_invalid"],
+        withdrawals=kinds["withdrawal"],
+        invalid_withdrawals=kinds["withdrawal_invalid"],
         foreign=kinds["foreign"],
         merges=kinds["merge"],
     )
@@ -402,8 +482,10 @@ def _report(
     frame: _Frame, heads: tuple[str | None, str | None], walk: _Walk, rewritten: tuple[str, ...]
 ) -> AuditReport:
     anomalies, commit_gaps = _commit_findings(walk.commits)
-    anomalies += [*_duplicates(walk.commits), *rewritten]
-    gaps = [*commit_gaps, *walk.gaps, *_boundary_gaps(frame, walk)]
+    lift_anomalies, lift_gaps = _unlisted_lifts(walk)
+    anomalies += [*_duplicates(walk.commits), *_unfolded(walk.withdrawals), *rewritten]
+    anomalies += lift_anomalies
+    gaps = [*commit_gaps, *walk.gaps, *_boundary_gaps(frame, walk), *lift_gaps]
     return AuditReport(
         scope=frame.scope,
         boundary=_boundary(frame, walk),

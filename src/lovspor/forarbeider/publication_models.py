@@ -19,11 +19,13 @@ publication path, against one base commit of ``lovverk-forarbeider``:
   same id and any change gives another.
 
 **The publication tree** of ``lovverk-forarbeider`` (§9.7) admits exactly
-four kinds of file, by grammar (:func:`publication_path`): a document
+six kinds of file, by grammar (:func:`publication_path`): a document
 ``documents/regjeringen-<id>.md``, ``INDEX.md``, the membership list
-``catalogue.json`` and one release manifest ``releases/<sha256>.json`` per
-batch, named by the digest of its own bytes. A preparation that would touch
-any other path is refused.
+``catalogue.json``, one release manifest ``releases/<sha256>.json`` per
+batch, named by the digest of its own bytes, and, for FC9 withdrawal v2, the
+tombstone register ``withdrawals.json`` and one withdrawal manifest
+``withdrawals/<sha256>.json`` per withdrawal. A release proposal never writes
+the last two. A preparation that would touch any other path is refused.
 
 **The manifest's signature** (AR6b) is published beside it as
 ``releases/<sha256>.sig`` (:data:`RELEASE_SIGNATURE_FILE`), the exact AR6a
@@ -39,12 +41,23 @@ exist yet, is listed in ``unavailable_checks`` and never reported as passed;
 the release-wide blockers the plan carried (the unanchored head, D10, D11)
 are carried on unchanged.
 
+**A withdrawal transaction** (:class:`WithdrawalTransaction`, FC9 slice 2) is
+the other kind the journal carries: one owner-instructed, owner-remediated
+withdrawal over one base, path A only. It lists the withdrawal manifest, the
+index, the catalogue, the register and the one document it rewrites or
+removes (``sha256`` ``None``), and nothing else, so no release can be
+disguised as a withdrawal. Its companions ``withdrawals/<sha256>.sig`` and
+``withdrawals/<sha256>.instruction.sig`` are, like ``releases/<sha256>.sig``,
+added at send and never proposed.
+
 **The journal** (:class:`PreparationJournal`) records one preparation's
 state, the transaction and the operations derived from it; it can describe
 no other change, so a journal edited on disk is refused rather than followed.
+A release journal's bytes are exactly what they were before withdrawals.
 """
 
 import re
+from collections.abc import Iterable
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -60,6 +73,18 @@ CATALOGUE_FILE: Final = "catalogue.json"
 DOCUMENT_FILE: Final = re.compile(r"documents/regjeringen-[1-9]\d{0,11}\.md")
 RELEASE_FILE: Final = re.compile(r"releases/[0-9a-f]{64}\.json")
 RELEASE_SIGNATURE_FILE: Final = re.compile(r"releases/[0-9a-f]{64}\.sig")
+#: FC9: the register of every tombstone, and one manifest per withdrawal (§3.6, §9.7).
+REGISTER_FILE: Final = "withdrawals.json"
+WITHDRAWAL_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.json")
+#: FC9 slice 2: the bot's signature on a withdrawal manifest and the owner's on its
+#: instruction; like ``releases/*.sig`` they are added at send, never proposed.
+WITHDRAWAL_SIGNATURE_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.sig")
+INSTRUCTION_SIGNATURE_FILE: Final = re.compile(r"withdrawals/[0-9a-f]{64}\.instruction\.sig")
+#: FC9 slice 3c: the owner's lift of one tombstone, named by its digest, and the owner's
+#: signature on it. Both are publication files: a lift is only read with its signature.
+LIFT_FILE: Final = re.compile(r"withdrawals/lifts/[0-9a-f]{64}\.json")
+LIFT_SIGNATURE_FILE: Final = re.compile(r"withdrawals/lifts/[0-9a-f]{64}\.sig")
+WITHDRAWAL_TRANSACTION_VERSION: Final = "withdrawal-transaction/1"
 #: Checks a preparation cannot make, and the slice that will; never reported as passed.
 UNAVAILABLE_CHECKS: Final = (
     "ar4b_publication_authorization_not_implemented",
@@ -71,7 +96,16 @@ UNAVAILABLE_CHECKS: Final = (
 )
 
 CommitId = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-FileRole = Literal["document", "index", "catalogue", "release_manifest"]
+FileRole = Literal[
+    "document",
+    "index",
+    "catalogue",
+    "release_manifest",
+    "register",
+    "withdrawal_manifest",
+    "tombstone_lift",
+    "tombstone_lift_signature",
+]
 PreparationState = Literal[
     "staging",
     "staged",
@@ -94,22 +128,40 @@ FORWARD: Final[tuple[PreparationState, ...]] = (
 )
 
 
+_FIXED: Final[dict[str, FileRole]] = {
+    INDEX_FILE: "index",
+    CATALOGUE_FILE: "catalogue",
+    REGISTER_FILE: "register",
+}
+_PATTERNED: Final[tuple[tuple[re.Pattern[str], FileRole], ...]] = (
+    (DOCUMENT_FILE, "document"),
+    (RELEASE_FILE, "release_manifest"),
+    (WITHDRAWAL_FILE, "withdrawal_manifest"),
+    (LIFT_FILE, "tombstone_lift"),
+    (LIFT_SIGNATURE_FILE, "tombstone_lift_signature"),
+)
+
+
 def role_of(path: str) -> FileRole | None:
     """The role ``path`` has in the publication tree, ``None`` outside it."""
-    if path == INDEX_FILE:
-        return "index"
-    if path == CATALOGUE_FILE:
-        return "catalogue"
-    if DOCUMENT_FILE.fullmatch(path):
-        return "document"
-    if RELEASE_FILE.fullmatch(path):
-        return "release_manifest"
-    return None
+    if path in _FIXED:
+        return _FIXED[path]
+    return next((role for pattern, role in _PATTERNED if pattern.fullmatch(path)), None)
 
 
 def release_signature_path(manifest_sha256: str) -> str:
     """The published companion holding the bot's signature on the manifest with this digest."""
     return f"releases/{manifest_sha256}.sig"
+
+
+def withdrawal_signature_path(manifest_sha256: str) -> str:
+    """The published companion holding the bot's signature on this withdrawal manifest."""
+    return f"withdrawals/{manifest_sha256}.sig"
+
+
+def instruction_signature_path(manifest_sha256: str) -> str:
+    """The published companion holding the owner's signature on the manifest's instruction."""
+    return f"withdrawals/{manifest_sha256}.instruction.sig"
 
 
 def publication_path(path: str) -> bool:
@@ -168,6 +220,26 @@ class ProposedFile(Frozen):
     def _in_the_tree(self) -> Self:
         if role_of(self.path) != self.role:
             raise ValueError("a proposed file is a publication file of its role")
+        return self
+
+
+class WithdrawalFile(Frozen):
+    """One file a withdrawal writes or removes; ``sha256`` is ``None`` for a removal."""
+
+    path: NonBlank
+    role: FileRole
+    sha256: Digest | None
+    size_bytes: int | None = Field(ge=1)
+    previous_sha256: Digest | None
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if role_of(self.path) != self.role or self.role == "release_manifest":
+            raise ValueError("a withdrawal file is a publication file, never a release manifest")
+        if (self.sha256 is None) != (self.size_bytes is None):
+            raise ValueError("a written file has a digest and a size, a removal neither")
+        if self.sha256 is None and (self.role != "document" or self.previous_sha256 is None):
+            raise ValueError("only an existing document file is removed")
         return self
 
 
@@ -324,14 +396,24 @@ class TransactionContent(Frozen):
         return self
 
 
+def _carried_lifts(paths: Iterable[str]) -> set[str]:
+    """FC9 slice 3c: every lift a release carries, with its signature beside it."""
+    lifts = {path for path in paths if LIFT_FILE.fullmatch(path)}
+    return lifts | {path.removesuffix(".json") + ".sig" for path in lifts}
+
+
 def _require_files_cover(content: TransactionContent) -> None:
     by_path = {item.path: item for item in content.files}
-    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path}
+    carried = _carried_lifts(by_path)
+    wanted = {INDEX_FILE, CATALOGUE_FILE, content.release_manifest_path, *carried}
     wanted |= {item.path for item in content.documents}
     if set(by_path) != wanted:
         raise ValueError(
-            "files are exactly the documents, the index, the catalogue and the manifest"
+            "files are exactly the documents, the index, the catalogue, the manifest"
+            " and each carried lift with its signature"
         )
+    if any(by_path[path].previous_sha256 is not None for path in carried):
+        raise ValueError("a carried lift is new")
     for item in content.documents:
         found = by_path[item.path]
         if (found.sha256, found.size_bytes, found.previous_sha256) != (
@@ -363,20 +445,122 @@ def transaction_of(content: TransactionContent) -> PublicationTransaction:
     return PublicationTransaction(transaction_id=digest_of(content), content=content)
 
 
+# --- the withdrawal transaction (FC9 slice 2) ----------------------------------------------
+
+
+class RemediationCounts(Frozen):
+    """A withdrawal as written: its files (removals included) and the bytes it writes."""
+
+    files: int = Field(ge=1)
+    bytes: int = Field(ge=0)
+
+
+def remediation_counts_of(files: tuple[WithdrawalFile, ...]) -> RemediationCounts:
+    return RemediationCounts(files=len(files), bytes=sum(item.size_bytes or 0 for item in files))
+
+
+#: The roles a withdrawal transaction holds, exactly one file each.
+_WITHDRAWAL_ROLES: Final[tuple[FileRole, ...]] = (
+    "catalogue",
+    "document",
+    "index",
+    "register",
+    "withdrawal_manifest",
+)
+
+
+class WithdrawalTransactionContent(Frozen):
+    """Everything a withdrawal transaction binds; ``transaction_id`` is its digest."""
+
+    transaction_version: Literal["withdrawal-transaction/1"] = WITHDRAWAL_TRANSACTION_VERSION
+    operation: Literal["withdrawal"] = "withdrawal"
+    repository: Literal["bartoszkobylinski/lovverk-forarbeider"] = REPOSITORY
+    branch: Literal["main"] = "main"
+    publication: Publication
+    document_id: str = Field(pattern=r"^regjeringen-[1-9]\d{0,11}$")
+    instruction_sha256: Digest
+    instruction_signature_sha256: Digest
+    remediation_sha256: Digest
+    withdrawal_manifest_path: NonBlank
+    withdrawal_manifest_sha256: Digest
+    files: tuple[WithdrawalFile, ...]
+    counts: RemediationCounts
+    authorized: Literal[False] = False
+    published: Literal[False] = False
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        paths = [item.path for item in self.files]
+        if paths != sorted(set(paths)):
+            raise ValueError("files are sorted by path, once each")
+        manifest = f"withdrawals/{self.withdrawal_manifest_sha256}.json"
+        if self.withdrawal_manifest_path != manifest:
+            raise ValueError("the withdrawal manifest is named by its own digest")
+        if self.counts != remediation_counts_of(self.files):
+            raise ValueError("counts follow from the files")
+        _require_withdrawal_files(self)
+        return self
+
+
+def _require_withdrawal_files(content: WithdrawalTransactionContent) -> None:
+    """No addition disguised as a withdrawal: one file per role, the manifest new, one document."""
+    if tuple(sorted(item.role for item in content.files)) != _WITHDRAWAL_ROLES:
+        raise ValueError(
+            "files are exactly one document, the index, the catalogue, the register"
+            " and the withdrawal manifest"
+        )
+    by_role = {item.role: item for item in content.files}
+    manifest = by_role["withdrawal_manifest"]
+    if (manifest.path, manifest.sha256, manifest.previous_sha256) != (
+        content.withdrawal_manifest_path,
+        content.withdrawal_manifest_sha256,
+        None,
+    ):
+        raise ValueError("the manifest file is the named manifest, and new")
+    if by_role["document"].path != document_file(content.document_id):
+        raise ValueError("the document file is the withdrawn document's")
+
+
+class WithdrawalTransaction(Frozen):
+    """One prepared, unauthorized, unpublished withdrawal; its id is its content's digest."""
+
+    schema_version: Literal[1] = 1
+    record_type: Literal["forarbeider_withdrawal_transaction"] = (
+        "forarbeider_withdrawal_transaction"
+    )
+    transaction_id: Digest
+    content: WithdrawalTransactionContent
+
+    @model_validator(mode="after")
+    def _identified(self) -> Self:
+        if self.transaction_id != digest_of(self.content):
+            raise ValueError("transaction_id is the digest of the content")
+        return self
+
+
+#: Either kind of prepared transaction, told apart by ``record_type``.
+AnyTransaction = PublicationTransaction | WithdrawalTransaction
+
+
 # --- the journal ---------------------------------------------------------------------------
 
 
 class JournalOperation(Frozen):
-    """Make ``path`` hold ``sha256``; ``previous_sha256`` is what it held (``None``: absent)."""
+    """Make ``path`` hold ``sha256``; ``previous_sha256`` is what it held (``None``: absent).
+
+    ``sha256`` ``None`` makes ``path`` absent: a withdrawal's removal, only of a file there was.
+    """
 
     path: NonBlank
-    sha256: Digest
+    sha256: Digest | None
     previous_sha256: Digest | None
 
     @model_validator(mode="after")
     def _in_the_tree(self) -> Self:
         if not publication_path(self.path):
             raise ValueError("an operation names a publication file only")
+        if self.sha256 is None and self.previous_sha256 is None:
+            raise ValueError("only a file that was there is removed")
         return self
 
 
@@ -385,12 +569,17 @@ _PHASE: Final[dict[FileRole, int]] = {
     "index": 1,
     "catalogue": 1,
     "release_manifest": 2,
+    "register": 1,
+    "withdrawal_manifest": 2,
+    "tombstone_lift": 2,
+    "tombstone_lift_signature": 2,
 }
 
 
-def operations_of(transaction: PublicationTransaction) -> tuple[JournalOperation, ...]:
+def operations_of(transaction: AnyTransaction) -> tuple[JournalOperation, ...]:
     """Documents, then the index and catalogue, then the manifest: the only order there is."""
-    ordered = sorted(transaction.content.files, key=lambda item: (_PHASE[item.role], item.path))
+    files: tuple[ProposedFile | WithdrawalFile, ...] = transaction.content.files
+    ordered = sorted(files, key=lambda item: (_PHASE[item.role], item.path))
     return tuple(
         JournalOperation(path=item.path, sha256=item.sha256, previous_sha256=item.previous_sha256)
         for item in ordered
@@ -410,7 +599,7 @@ class PreparationJournal(Frozen):
     schema_version: Literal[1] = 1
     record_type: Literal["forarbeider_publication_journal"] = "forarbeider_publication_journal"
     state: PreparationState
-    transaction: PublicationTransaction
+    transaction: Annotated[AnyTransaction, Field(discriminator="record_type")]
     operations: tuple[JournalOperation, ...]
 
     @model_validator(mode="after")

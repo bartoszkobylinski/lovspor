@@ -480,7 +480,7 @@ def _ledger(evidence: ReleaseEvidence, ledger: LedgerEvidence, batch: BatchSize)
     found = []
     if ledger.limits_sha256 not in (None, limits.limits_sha256):
         found.append("ledger_limits_mismatch")
-    if ledger.release_state in ("settled", "cancelled"):
+    if ledger.release_state in ("settled", "cancelled", "consumed"):
         found.append("release_already_settled")
     held = ledger.release_reserved
     if held is not None and (held.documents, held.files, held.bytes) != (
@@ -490,7 +490,8 @@ def _ledger(evidence: ReleaseEvidence, ledger: LedgerEvidence, batch: BatchSize)
     ):
         found.append("reservation_contradicts_batch")
     if limits.constraints is not None and ledger.committed and ledger.reserved:
-        planned = _planned(ledger.committed, ledger.reserved, None if held else batch)
+        spent = _spent(ledger.committed, ledger.consumed)
+        planned = _planned(spent, ledger.reserved, None if held else batch)
         found += _budgets(planned, limits.constraints)
     return found
 
@@ -506,6 +507,18 @@ def _batch(batch: BatchSize, limits: ReleaseConstraints | None) -> list[str]:
         for name, amount, hard, field in caps
         if amount > min(hard, getattr(limits, field, hard))
     ]
+
+
+def _spent(committed: BudgetUsage, consumed: BudgetUsage | None) -> BudgetUsage:
+    """Settled usage plus usage an owner exception consumed (M14): both count against the day."""
+    if consumed is None:
+        return committed
+    return BudgetUsage(
+        documents=committed.documents + consumed.documents,
+        files=committed.files + consumed.files,
+        bytes=committed.bytes + consumed.bytes,
+        commits=committed.commits + consumed.commits,
+    )
 
 
 def _planned(committed: BudgetUsage, reserved: BudgetUsage, batch: BatchSize | None) -> BudgetUsage:

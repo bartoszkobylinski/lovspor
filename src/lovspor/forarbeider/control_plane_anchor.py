@@ -69,7 +69,12 @@ from lovspor.forarbeider.control_plane_anchor_models import (
     anchor_digest,
 )
 from lovspor.forarbeider.control_plane_chains import LocalChain, workspace_chain
-from lovspor.forarbeider.control_plane_witness import UNAVAILABLE, AnchorKey, AnchorWitness
+from lovspor.forarbeider.control_plane_witness import (
+    UNAVAILABLE,
+    AnchorKey,
+    AnchorWitness,
+    WitnessRefusedError,
+)
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.policy_trust import (
     ANCHOR_NAMESPACE,
@@ -244,13 +249,17 @@ def _compare(query: AnchorQuery, chain: list[ControlPlaneAnchor]) -> AnchorVerdi
     return _verdict("unanchored_tail", query, latest)
 
 
-def _stored(query: AnchorQuery, authority: AnchorAuthority) -> tuple[bytes, ...] | None:
+def _stored(
+    query: AnchorQuery, authority: AnchorAuthority
+) -> tuple[bytes, ...] | WitnessRefusedError:
     try:
         return authority.witness.history(AnchorKey(*query[:3]))
+    except WitnessRefusedError as error:
+        return error
     except ForarbeiderRefusedError as error:
         if error.detail != UNAVAILABLE:
             raise
-        return None
+        return WitnessRefusedError("store_unavailable", UNAVAILABLE)
 
 
 def _witnessed(
@@ -261,8 +270,8 @@ def _witnessed(
     if not _independent(authority):
         return _verdict("store_not_independent", query, None)
     stored = _stored(query, authority)
-    if stored is None:
-        return AnchorVerdict("store_unavailable", (UNAVAILABLE,), None, count)
+    if isinstance(stored, WitnessRefusedError):
+        return AnchorVerdict(stored.status, (stored.why,), None, count)
     chain = _chain(stored, query, authority)
     if isinstance(chain, str):
         return AnchorVerdict("anchor_invalid", (chain,), None, count)
@@ -331,7 +340,7 @@ def legacy_evidence(query: AnchorQuery, authority: AnchorAuthority) -> bool:
         return False
     legacy = query._replace(scope=LEGACY_SCOPE)
     stored = _stored(legacy, authority)
-    chain = None if stored is None else _chain(stored, legacy, authority)
+    chain = None if isinstance(stored, WitnessRefusedError) else _chain(stored, legacy, authority)
     if not isinstance(chain, list):
         return True
     return any(anchor.head_sha256 == query.local.digests[-1] for anchor in chain)

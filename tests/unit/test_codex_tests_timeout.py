@@ -272,13 +272,16 @@ def test_a_missing_junit_report_is_never_a_pass(tmp_path: Path) -> None:
 # --- the workflow ----------------------------------------------------------
 
 
-def test_the_verdict_lane_runs_the_same_suite_as_fast_ci_in_parallel() -> None:
-    """Same scope as fast-ci's required `Unit tests` step, under the same xdist
-    it was proven parallel-safe with; only the junit report is added."""
+def test_the_verdict_lane_runs_the_whole_unit_suite_in_parallel() -> None:
+    """The whole unit suite, under the xdist fast-ci also runs with; only the
+    junit report is added. fast-ci itself runs the change's scope
+    (scripts/ci/unit_targets.py) and `test (3.x)` the whole suite, but the
+    verdict lane judges the agent's tests against every unit test, so its scope
+    stays whole (docs/ci-performance.md)."""
     fast = _step("fast-ci", "Unit tests")["run"]
     codex = _step("codex-tests", "Run tests on Codex additions")["run"]
 
-    assert fast.strip() == "uv run pytest tests/unit/ -n auto"
+    assert 'uv run pytest "${targets[@]}" -n auto' in fast
     assert "scripts/ci/codex_suite.sh" in codex
     assert "tests/unit/ -n auto" in codex
     assert '--junitxml="$RUNNER_TEMP/codex-junit.xml"' in codex
