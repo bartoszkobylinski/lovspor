@@ -361,6 +361,18 @@ def test_a_later_instruction_in_the_same_paragraph_is_kept() -> None:
     ]
 
 
+def test_multi_sentence_scope_before_a_later_instruction_is_preserved() -> None:
+    """Proposed by the Codex round on 99c2d58d (run 49438036509), which this head failed."""
+    text = (
+        "I følgende bestemmelse skal ordet «a» endres til «b»: § 1. § 2 tredje ledd. § 3 oppheves."
+    )
+    ops = _ops(_law(_p(text)))
+    assert [(o.kind, o.locations) for o in ops] == [
+        ("unsupported", "§ 1. § 2 tredje ledd."),
+        ("repeal_section", ""),
+    ]
+
+
 def test_a_substitution_after_another_sentence_is_read_too() -> None:
     text = "§ 3 oppheves. I følgende bestemmelse skal ordet «a» endres til «b»: § 1."
     ops = _ops(_law(_p(text)))

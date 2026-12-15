@@ -7,6 +7,7 @@ is one instruction. Nothing here applies a substitution: the reader refuses ever
 """
 
 import re
+from collections.abc import Callable
 
 SUBSTITUTE = re.compile(
     r"^I\s+(?:følgjande|følgende)\s+(?:lovføresegner|bestemmelser|lover|føresegner)\s+"
@@ -56,3 +57,19 @@ def outside(sentence: str, payload: tuple[str, ...]) -> tuple[Terms, str] | None
         return None
     read = pairs(match)
     return (read[0] if len(read) == 1 else NO_PAIR[0]), scope
+
+
+def head(
+    text: str, pieces: list[str], classify: Callable[[str], tuple[str, object]]
+) -> tuple[str, int]:
+    """#1331: the paragraph's first instruction, as (text, sentences it spans).
+
+    It runs from the first sentence to the next sentence that is an instruction of its own, so
+    an inline list of several sentences stays whole and a later instruction keeps its reading.
+    The whole paragraph, as printed, when no later sentence instructs.
+    """
+    end = next(
+        (i for i, piece in enumerate(pieces) if i and classify(piece)[0] != "unsupported"),
+        len(pieces),
+    )
+    return (text if end == len(pieces) else " ".join(pieces[:end])), end

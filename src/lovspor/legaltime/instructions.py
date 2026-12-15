@@ -512,9 +512,10 @@ class _Reader:
         text, quote = (text, None) if isinstance(text, str) else text
         text, payload = _inline_payload(text, payload)
         sentences, op_id = _pieces(text), f"{self.document.header.refid}#{tag}.0"
-        rest_unread = all(classify(piece)[0] == "unsupported" for _, piece, _ in sentences[1:])
-        if rest_unread and self._outside(op_id, (text, quote or text), context, payload):
-            return  # #1331: one instruction whole, unless a later sentence is one of its own
+        head = substitution.head(text, [piece for _, piece, _ in sentences], classify)
+        whole = (head[0], quote or head[0])  # #1331: up to the paragraph's next instruction
+        if self._outside(op_id, whole, context, payload if head[1] == len(sentences) else ()):
+            sentences = sentences[head[1] :]
         for offset, (tag_offset, sentence, announced) in enumerate(sentences):
             last = offset == len(sentences) - 1
             op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
