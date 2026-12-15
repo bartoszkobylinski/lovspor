@@ -34,6 +34,7 @@ from lovspor.forarbeider.corpus_models import (
     ManifestDocumentV2,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.models import ForarbeidRecord
 from lovspor.forarbeider.release_models import destination_of, digest, document_of
 
@@ -48,7 +49,6 @@ _UNSAFE_CHARACTER = re.compile(
     "[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
 _DEEPEST = 6
-_TYPE_LABELS = {"prop-l": "L", "prop-ls": "LS"}
 _EN_DASH = "\u2013"
 #: Non-ASCII stays as written: a JSON string is a YAML double-quoted scalar either way.
 _SCALAR: dict[str, Any] = {"ensure_ascii": False}
@@ -136,8 +136,7 @@ def _coverage(rendering: Rendering) -> str:
 
 
 def reference(metadata: ForarbeidRecord) -> str:
-    session = metadata.session.replace("-", _EN_DASH)
-    return f"Prop. {metadata.proposition_number} {_TYPE_LABELS[metadata.document_type]} ({session})"
+    return citation(metadata.document_type, metadata.session, metadata.proposition_number)
 
 
 def _identity_fields(metadata: ForarbeidRecord) -> list[tuple[str, object]]:
@@ -340,13 +339,11 @@ def _index_line(member: ManifestDocument | ManifestDocumentV2) -> str:
         if member.coverage == "every_listed_chapter"
         else "partial curated excerpt"
     )
-    label = (
-        f"Prop. {member.document.proposition_number} {_TYPE_LABELS[member.document.document_type]}"
-    )
-    session = member.document.session.replace("-", _EN_DASH)
+    document = member.document
+    label = citation(document.document_type, document.session, document.proposition_number)
     target = member.path.removeprefix("forarbeider/")
     title = _inline(_line(member.title, "title"))
-    return f"- [{label} ({session}): {title}]({target}): chapters {numbers} of {listed} ({scope})"
+    return f"- [{label}: {title}]({target}): chapters {numbers} of {listed} ({scope})"
 
 
 def render_index(manifest: ForarbeiderManifest | ForarbeiderManifestV2) -> str:

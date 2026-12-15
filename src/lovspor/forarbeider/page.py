@@ -116,7 +116,7 @@ def read_proposition(payload: bytes, source_url: str) -> PropositionFacts:
     return PropositionFacts(
         locator=locator,
         title=_title(root, locator),
-        ministry=_ministry(root),
+        ministry=_ministry(root, locator),
         chapters=chapters,
     )
 
@@ -235,10 +235,20 @@ def stated_ministries(payload: bytes) -> tuple[str | None, str | None]:
     return owner or None, _meta(root, "name", "DC.Creator") or None
 
 
-def _ministry(root: html.HtmlElement) -> str | None:
+def _ministry(root: html.HtmlElement, locator: SourceLocator) -> str | None:
+    """The one ministry the page states; on an Ot.prp. two of them state none (#1311).
+
+    Ot.prp. nr. 28 (2002-2003) states ``DC.Creator`` "Kommunal- og
+    regionaldepartementet" and the content owner "Arbeids- og
+    inkluderingsdepartementet": an old document's owner can be a later
+    ministry, so neither is taken for the issuer. A Prop. L or LS stating two
+    is refused.
+    """
     owner = _one((link.text_content() for link in root.xpath(_OWNERS)), "content-owner")
     creator = _meta(root, "name", "DC.Creator")
     if owner and creator and owner != creator:
+        if locator.reference.document_type == "otprp":
+            return None
         raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, "ministry")
     return owner or creator or None
 
@@ -250,9 +260,21 @@ def _chapters(root: html.HtmlElement, parent: SourceLocator) -> tuple[Chapter, .
     links = lists[0].xpath("./li/a") if lists else []
     if not links:
         raise ForarbeiderRefusedError(RefusalReason.CHAPTER_NAVIGATION_MISSING, "chapter list")
-    chapters = tuple(_chapter(link, parent) for link in links)
+    chapters = _source_order(tuple(_chapter(link, parent) for link in links), parent)
     _require_sequence(chapters)
     return chapters
+
+
+def _source_order(chapters: tuple[Chapter, ...], parent: SourceLocator) -> tuple[Chapter, ...]:
+    """An Ot.prp. list's order is not its reading order; its chapter numbers are (#1311).
+
+    Ot.prp. nr. 28 (2002-2003) lists ``?ch=21``, the bill, before ``?ch=20``,
+    the tilråding, while the paging links of ch. 20 and 21 run 20 to 21. A
+    Prop. L or LS list is still read in the order the source gives it.
+    """
+    if parent.reference.document_type != "otprp":
+        return chapters
+    return tuple(sorted(chapters, key=lambda chapter: chapter.chapter_number))
 
 
 def _chapter(link: html.HtmlElement, parent: SourceLocator) -> Chapter:

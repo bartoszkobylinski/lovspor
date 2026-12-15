@@ -13,3 +13,7 @@ class LegalTimeDocumentError(LegalTimeError):
 
 class LegalTimeInputError(LegalTimeError):
     """A pinned input (archive, member, oracle) is missing or does not verify."""
+
+
+class LegalTimeReadingError(LegalTimeError):
+    """A reading's operations lost their identity in a pass: the member is not read (#1335)."""

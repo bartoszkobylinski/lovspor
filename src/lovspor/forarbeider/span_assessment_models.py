@@ -29,6 +29,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lovspor.forarbeider.document_classify import PrivacyCandidate, RightsCandidate
+from lovspor.forarbeider.identity import DocumentType
 
 ASSESSMENT_VERSION = "span-assessment/1"
 ASSESSMENT_VERSION_V2 = "span-assessment/2"
@@ -115,7 +116,7 @@ class EntryAssessment(_Frozen):
 class DocumentAuthorship(_Frozen):
     """What the page bytes prove about who issued the document (schema 2 only)."""
 
-    family: Literal["prop-l", "prop-ls"]
+    family: DocumentType
     source_provider: Literal["regjeringen.no"] = "regjeringen.no"
     ministry: _Text
     proved_by: tuple[Literal["content_owner"], Literal["dc_creator"]] = (
