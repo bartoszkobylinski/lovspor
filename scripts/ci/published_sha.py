@@ -120,6 +120,8 @@ def required_contexts(api: str, token: str | None) -> list[Required]:
         raise GitHubUnreadableError(f"ruleset answer not understood: {error!r}") from error
     if not found:
         raise GitHubUnreadableError(f"no required status checks on {BRANCH}")
+    if not all(isinstance(r.context, str) and r.context for r in found):
+        raise GitHubUnreadableError("ruleset answer not understood: a context is not a name")
     return [r for r in found if r.context not in NOT_RUN_ON_PUSH]
 
 

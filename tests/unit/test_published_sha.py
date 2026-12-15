@@ -230,6 +230,18 @@ class TestUnreadable:
         routes[f"{page2}&page=2"] = {"check_runs": _green()}
         assert _ask(api)["verdict"] == "PASS"
 
+    @pytest.mark.parametrize("context", [[], None, "", 7])
+    def test_a_required_check_without_a_name_is_unknown(self, github: Any, context: Any) -> None:
+        api, routes = github
+        _serve(routes, _green())
+        checks = [{"context": context, "integration_id": ACTIONS}]
+        routes["/repos/bartoszkobylinski/lovspor/rules/branches/main"] = [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": checks}}
+        ]
+        report = _ask(api)
+        assert report["verdict"] == "UNKNOWN"
+        assert "not understood" in report["reason"]
+
     def test_a_refused_token_is_retried_without_one(self, github: Any) -> None:
         api, routes = github
         _serve(routes, _green())
