@@ -820,6 +820,51 @@ def test_test_workflow_still_runs_on_pushes_to_main_only() -> None:
     assert _triggers("test.yml")["push"] == {"branches": ["main"]}
 
 
+_PR_ONLY = "github.event_name == 'pull_request'"
+
+
+def test_fast_ci_runs_its_unit_tests_on_pull_requests_only() -> None:
+    """On a push to main, fast-ci's unit scope repeated tests that test.yml runs in
+    full on the same commit: 1 304 runner-minutes over 101 merges (2026-12-04 to
+    12-15, median 14.4 min a merge). The post-merge check keeps lint, types and
+    the scans; the merge's tests are test.yml's."""
+    step = _named_step(_steps("pr-pipeline.yml", "fast-ci"), "Unit tests")
+
+    assert step["if"] == _PR_ONLY
+    assert step["env"]["PRE_COMMIT_FROM_REF"] == "${{ github.event.pull_request.base.sha }}"
+
+
+def test_test_workflow_runs_the_whole_suite_on_every_push_to_main() -> None:
+    """What lets fast-ci skip its unit tests on a push to main: test.yml runs on
+    that same commit, never cancelled or filtered by path; neither its shards nor
+    its verdict job is skipped on a push, nor any shard step by event; every shard
+    collects the whole suite with no filter; and a 3.12 leg (fast-ci's interpreter)
+    collects from a root that holds tests/unit. If any of these changes, the
+    merge's unit tests must come back to fast-ci (review of the change)."""
+    workflow = _workflow("test.yml")
+    push = _triggers("test.yml")["push"]
+    shard = workflow["jobs"]["test-shard"]
+    verdict = workflow["jobs"]["test"]
+    legs = {leg["python-version"] for leg in shard["strategy"]["matrix"]["include"]}
+    fast_ci_python = _workflow("pr-pipeline.yml")["jobs"]["fast-ci"]["env"]["UV_PYTHON"]
+    pyproject = (_WORKFLOWS.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    collect = _named_step(shard["steps"], "Plan the shards")["run"]
+
+    assert push == {"branches": ["main"]}
+    assert "concurrency" not in workflow
+    assert "concurrency" not in shard
+    assert str(shard["if"]).strip().startswith("github.event_name != 'pull_request' ||")
+    assert "github.event_name != 'pull_request' ||" in str(verdict["if"])
+    assert not [step for step in shard["steps"] if "event_name" in str(step.get("if", ""))]
+    assert re.search(
+        r"^\s*uv run pytest --collect-only -q -p no:cacheprovider > \"\$OUT/collected.txt\"$",
+        collect,
+        re.MULTILINE,
+    )
+    assert fast_ci_python in legs
+    assert 'testpaths = ["tests"]' in pyproject
+
+
 def test_test_workflow_never_assumes_the_base_is_main() -> None:
     """A stacked PR's base is a feature branch, so a job condition or a
     concurrency group keyed on the base's name or ref would skip or collide
