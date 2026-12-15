@@ -511,10 +511,10 @@ class _Reader:
         context = (act, label, change_part, host)
         text, quote = (text, None) if isinstance(text, str) else text
         text, payload = _inline_payload(text, payload)
-        op_id = f"{self.document.header.refid}#{tag}.0"  # #1331: read whole, before sentences
-        if self._outside(op_id, (text, quote or text), context, payload):
-            return
-        sentences = _pieces(text)
+        sentences, op_id = _pieces(text), f"{self.document.header.refid}#{tag}.0"
+        rest_unread = all(classify(piece)[0] == "unsupported" for _, piece, _ in sentences[1:])
+        if rest_unread and self._outside(op_id, (text, quote or text), context, payload):
+            return  # #1331: one instruction whole, unless a later sentence is one of its own
         for offset, (tag_offset, sentence, announced) in enumerate(sentences):
             last = offset == len(sentences) - 1
             op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
@@ -540,7 +540,7 @@ class _Reader:
         elif kind == "unsupported" and _clause_like(read):
             self.clauses.append(read)  # a commencement sentence among instructions
         elif kind == "unsupported" and context[0] is None and not self.unbound:
-            return  # prose outside any act's amendment block: not an operation
+            self._outside(op_id, (read, quote), context, payload)  # else prose: no operation
         else:
             self.operations.append(_operation(op_id, (kind, groups, quote), context, payload))
 

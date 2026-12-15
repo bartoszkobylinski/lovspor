@@ -351,6 +351,25 @@ def test_a_scope_naming_no_section_is_left_to_1335() -> None:
     assert _ops(_law(_p(intro))) == []
 
 
+def test_a_later_instruction_in_the_same_paragraph_is_kept() -> None:
+    """Review of 3a4a3b19 (H1): read whole, the paragraph swallowed `§ 3 oppheves.`."""
+    text = "I følgende bestemmelse skal ordet «a» endres til «b»: § 1. § 3 oppheves."
+    ops = _ops(_law(_p(text)))
+    assert [(o.id, o.kind, o.act, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", "unsupported", None, "§ 1."),
+        (f"{LAW}#1:I:0.1", "repeal_section", None, ""),
+    ]
+
+
+def test_a_substitution_after_another_sentence_is_read_too() -> None:
+    text = "§ 3 oppheves. I følgende bestemmelse skal ordet «a» endres til «b»: § 1."
+    ops = _ops(_law(_p(text)))
+    assert [(o.id, o.kind, o.term_old, o.locations) for o in ops] == [
+        (f"{LAW}#1:I:0.0", "repeal_section", None, ""),
+        (f"{LAW}#1:I:0.1", "unsupported", "a", "§ 1."),
+    ]
+
+
 # 4. A refused substitution is nobody's neighbour ------------------------------------------
 
 REPLACED = _p("§ 19 andre punktum skal lyde:") + _l("Ny tekst.")
