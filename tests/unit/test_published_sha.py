@@ -308,13 +308,16 @@ def _shadow(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
 class TestWiring:
     """Shadow mode: every call logs and none can stop or redirect a publication."""
 
-    @pytest.mark.parametrize(("workflow", "job"), [("sync.yml", "sync"), ("release.yml", "build")])
+    @pytest.mark.parametrize(
+        ("workflow", "job", "expected"),
+        [("sync.yml", "sync", "$ENGINE_SHA"), ("release.yml", "build", "$GITHUB_SHA")],
+    )
     def test_each_path_asks_about_its_checkout_and_never_blocks(
-        self, workflow: str, job: str
+        self, workflow: str, job: str, expected: str
     ) -> None:
         (step,) = _shadow(_steps(workflow, job))
         assert step["continue-on-error"] is True
-        assert '--sha "$(git rev-parse HEAD)" --expected "$GITHUB_SHA"' in step["run"]
+        assert f'--sha "$(git rev-parse HEAD)" --expected "{expected}"' in step["run"]
         assert set(step["env"]) == {"GH_TOKEN"}
 
     def test_sync_asks_before_the_write_key_and_rechecks_in_shell_before_the_push(
