@@ -61,6 +61,7 @@ from lovspor.forarbeider.policy_authorization import (
 )
 from lovspor.forarbeider.policy_authorization_models import RecordCheck
 from lovspor.forarbeider.policy_evaluation import (
+    REFERENCE_RULE,
     PolicyDecisionV2,
     decision_text,
     evaluate_policy_v2,
@@ -310,8 +311,10 @@ def _coverage(
         found.append("legal_assessment_family_not_covered")
     found += _version_reasons(record, decision)
     found += _class_reasons(evidence, record, decision)
-    # The scope names no attachment kind, so an allowed attachment is never covered.
-    kinds = sorted({a.kind for a in decision.attachments if a.decision == "allow"})
+    # The scope names no attachment kind, so an allowed attachment is never covered; one
+    # published only as a reference (#1311 decision B) has no content to cover.
+    published = (a for a in decision.attachments if a.rule != REFERENCE_RULE)
+    kinds = sorted({a.kind for a in published if a.decision == "allow"})
     found += [f"legal_assessment_attachment_not_covered:{kind}" for kind in kinds]
     return tuple(found)
 

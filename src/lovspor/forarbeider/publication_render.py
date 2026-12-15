@@ -5,7 +5,8 @@ only from the spans the bound FC7 decision allows: AR4a refuses before
 rendering when any span is not ``allow`` (``publication_prepare``), so what
 reaches this module is publishable by the policy's own decision. Annex parts
 are never rendered (the rights note says so in every file), nor is anything
-the extraction recorded as a gap. No clock: the same extraction, selection
+the extraction recorded as a gap. An attachment is listed by number, title
+and link only (#1311 decision B), never rendered. No clock: the same extraction, selection
 and policy give the same bytes.
 
 Text is the source's, so it is escaped exactly as the manual corpus renderer
@@ -27,6 +28,9 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 
+from pydantic import TypeAdapter, ValidationError
+
+from lovspor.forarbeider.attachment_references import AttachmentReference
 from lovspor.forarbeider.corpus_render import NOT_LAW, _inline, _line, _unsafe, _url
 from lovspor.forarbeider.document_models import DocumentExtraction, Part, Span
 from lovspor.forarbeider.identity import citation
@@ -53,6 +57,9 @@ HISTORICAL_LABEL = (
 )
 _ACT = re.compile(r"LOV-\d{4}-\d{2}-\d{2}-\d{1,4}")
 _DEEPEST = 6
+_ATTACHMENTS = TypeAdapter(tuple[AttachmentReference, ...])
+#: An attachment is linked only on regjeringen.no, by a path that cannot end the autolink.
+_ATTACHMENT_URL = re.compile(r"https://www\.regjeringen\.no/[A-Za-z0-9._~%/-]+")
 
 
 def _scalar(value: object) -> str:
@@ -172,14 +179,37 @@ def render_published(
     to the front matter; a key equal to a fixed field is ignored, so it can
     never replace the basis, the licence or the identity of the document.
     With ``historical_repealed_act`` and ``historical_repealed_on`` among them,
-    the historical label is rendered from those two, after the notices.
+    the historical label is rendered from those two, after the notices. With
+    ``attachments`` (#1311 decision B), a ``Vedlegg`` list follows the main text:
+    each attachment's number, title (``Vedlegg <number>`` when it has none) and
+    link, never its content. Without either, the bytes are those of a release.
 
     Raises:
         ForarbeiderRefusedError: ``render_unsafe`` for text or a URL it cannot render
-            safely, or a historical field it cannot fill the label from.
+            safely, a historical field it cannot fill the label from, or an
+            attachment list it cannot read.
     """
     front = _front_matter(extraction, version_id, policy, provenance)
-    return _document(extraction, front, {}, _historical(provenance))
+    body = _document(extraction, front, {}, _historical(provenance))
+    return body + _vedlegg(provenance.get("attachments", ()))
+
+
+def _vedlegg(given: object) -> bytes:
+    try:
+        references = _ATTACHMENTS.validate_python(given)
+    except ValidationError as error:
+        raise _unsafe("attachments") from error
+    if not references:
+        return b""
+    lines = ["", "## Vedlegg", "", *(_attachment(item) for item in references)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _attachment(item: AttachmentReference) -> str:
+    if _ATTACHMENT_URL.fullmatch(item.url) is None:
+        raise _unsafe("attachment_url")
+    title = f"Vedlegg {item.number}" if item.title is None else item.title
+    return f"{item.number}. [{_inline(_line(title, 'attachment_title'))}](<{item.url}>)"
 
 
 def _historical(fields: Mapping[str, object]) -> list[str]:
