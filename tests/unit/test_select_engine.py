@@ -253,6 +253,79 @@ class TestFailClosed:
         assert exit_info.value.code == 2
 
 
+class TestHistory:
+    def test_a_passing_commit_beyond_twenty_is_not_selected(
+        self, history: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo, (_head, _mid, old) = history
+        for i in range(18):
+            _git(
+                repo,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                f"extra {i}",
+            )
+        head = _git(repo, "rev-parse", "HEAD")
+        shas = _git(repo, "rev-list", "--first-parent", head).splitlines()
+        assert len(shas) == 21 and shas[-1] == old
+        monkeypatch.setattr(
+            select_engine,
+            "judge",
+            lambda _api, sha, _token: select_engine.published_sha.Report(
+                path="select", sha=sha, verdict="PASS" if sha == old else "FAIL", on_main=True
+            ),
+        )
+        assert _choose("http://localhost", repo, head) == (1, "")
+
+    def test_a_passing_merge_side_commit_is_not_selected(
+        self, history: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo, (head, mid, old) = history  # noqa: RUF059
+        _git(repo, "checkout", "-qb", "side", mid)
+        _git(
+            repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "side commit",
+        )
+        side = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "checkout", "-q", "main")
+        _git(
+            repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "merge",
+            "--no-ff",
+            "-qm",
+            "merge side",
+            "side",
+        )
+        merge = _git(repo, "rev-parse", "HEAD")
+        monkeypatch.setattr(
+            select_engine,
+            "judge",
+            lambda _api, sha, _token: select_engine.published_sha.Report(
+                path="select",
+                sha=sha,
+                verdict="PASS" if sha in (side, old) else "FAIL",
+                on_main=True,
+            ),
+        )
+        assert _choose("http://localhost", repo, merge) == (0, f"sha={old}\nfallback=true\n")
+
+
 def _sync() -> dict[str, Any]:
     text = (_ROOT / ".github" / "workflows" / "sync.yml").read_text(encoding="utf-8")
     return dict(yaml.safe_load(text)["jobs"])
