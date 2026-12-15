@@ -395,29 +395,6 @@ class TestRefusals:
 
         assert "standing decision is hold" in refused.output
 
-    def test_a_text_the_running_extractor_reads_differently_is_a_new_version(
-        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        a = store(root, html_page())
-
-        def dropped_last_line(lines: tuple[str, ...]) -> object:
-            return reader(lines[:-1])
-
-        reader = extract.read_regulation
-        with _earlier_engine(monkeypatch, dropped_last_line):
-            _approve(a, tmp_path)
-            _commit_printed(corpus, promote("local", a, corpus).output)
-        _approve(a, tmp_path)
-        before, log_before = tree(corpus), _log(root)
-
-        result = _migrate_one(corpus)
-
-        assert result.exit_code == 1
-        assert "new version" in result.output
-        assert "promote backfill" in result.output
-        assert tree(corpus) == before
-        assert _log(root) == log_before
-
     def test_without_an_approval_at_the_running_extractor_identical_bytes_carry(
         self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -664,3 +641,180 @@ class TestTheMigratedStateIsReachableThroughSupportedInterfacesOnly:
         history = invoke("promote", "history", "--corpus", str(corpus))
         assert history.exit_code == 0, history.output
         assert "History is current" in history.output
+
+
+def _split_word(lines: tuple[str, ...]) -> object:
+    """The earlier engine's reading: a word split in two, as pypdf 6 split them (#1349)."""
+    return _READER(tuple(line.replace("miljømessig", "miljø messig") for line in lines))
+
+
+_READER = extract.read_regulation
+
+
+def _read_otherwise(root: Path, corpus: Path, tmp_path: Path, mp: pytest.MonkeyPatch) -> str:
+    """One capture the earlier engine promoted as a text the running engine reads otherwise."""
+    return _promoted_once(root, corpus, tmp_path, mp, _split_word)
+
+
+def _changed(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
+    return sorted(path for path in after if after[path] != before.get(path))
+
+
+def _approved_hash(root: Path) -> str:
+    decisions = [json.loads(line) for line in _log(root).decode().splitlines()]
+    return str([d for d in decisions if d["kind"] == "decision"][-1]["content_hash"])
+
+
+class TestReReadingADocumentTheRunningExtractorReadsOtherwise:
+    """#1349, owner decision 2026-12-15: the same bytes read as another text are re-read."""
+
+    def test_one_document_approved_at_the_running_extractor_is_re_read_in_place(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = _read_otherwise(root, corpus, tmp_path, monkeypatch)
+        record_before, observations_before = _record(corpus), _observations(corpus)
+        _approve(a, tmp_path)
+        before = tree(corpus)
+
+        result = _migrate_one(corpus)
+
+        assert result.exit_code == 0, result.output
+        new_hash = _approved_hash(root)
+        assert new_hash != record_before["content_hash"]
+        slug = record_before["slug"]
+        assert _changed(before, tree(corpus)) == sorted(
+            [
+                f"{LOCAL}/manifest.json",
+                f"{LOCAL}/{AUTHORITY}/{slug}.md",
+                f"{LOCAL}/{AUTHORITY}/evidence/{slug}.json",
+                f"{LOCAL}/{AUTHORITY}/observations/{slug}.json",
+            ]
+        )
+        assert _record(corpus) == {
+            **record_before,
+            "extractor_version": EXTRACTOR_VERSION,
+            "content_hash": new_hash,
+        }
+        markdown = (corpus / str(record_before["markdown_path"])).read_text(encoding="utf-8")
+        assert "miljømessig" in markdown
+        assert "miljø messig" not in markdown
+        assert "version: 1\n" in markdown
+        assert f'content_hash: "{new_hash}"' in markdown
+        [entry] = _observations(corpus)["versions"]  # type: ignore[misc]
+        [entry_before] = observations_before["versions"]  # type: ignore[misc]
+        assert entry["content_hash"] == new_hash
+        assert entry["observed_at_first"] == entry_before["observed_at_first"]
+        assert entry["promotion"]["extractor_version"] == EXTRACTOR_VERSION
+        assert "approval_carried" not in entry["promotion"]
+        evidence = corpus / LOCAL / AUTHORITY / "evidence" / f"{slug}.json"
+        assert json.loads(evidence.read_text(encoding="utf-8"))["content_hash"] == new_hash
+        assert "re-read: version 1 now reads content_hash" in result.output
+        assert "the Markdown is rewritten" in result.output
+
+    def test_records_the_re_read_in_the_decision_log(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = _read_otherwise(root, corpus, tmp_path, monkeypatch)
+        _approve(a, tmp_path)
+        slug = _record(corpus)["slug"]
+        log_before = _log(root)
+
+        result = _migrate_one(corpus)
+
+        assert result.exit_code == 0, result.output
+        [line] = _log(root)[len(log_before) :].decode().splitlines()
+        record = json.loads(line)
+        assert record["kind"] == "migrated"
+        assert record["content_hash"] == _approved_hash(root)
+        assert record["to_extractor_version"] == EXTRACTOR_VERSION
+        assert record["commit_subject"] == (
+            f"migration(lokal-forskrift): re-read {AUTHORITY}/{slug} "
+            f"extractor v{OLD}→v{EXTRACTOR_VERSION}"
+        )
+        assert f"{LOCAL}/{AUTHORITY}/{slug}.md" in record["written"]
+
+    def test_the_re_read_state_is_reached_by_commands_and_is_no_history_event(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = _read_otherwise(root, corpus, tmp_path, monkeypatch)
+        stuck = promote("local", a, corpus)
+        assert stuck.exit_code == 1
+        _approve(a, tmp_path)
+
+        subject = _commit_printed(corpus, _migrate_one(corpus).output)
+
+        assert subject.startswith("migration(lokal-forskrift): re-read ")
+        again = _migrate_one(corpus)
+        assert again.exit_code == 0, again.output
+        assert f"already at extractor v{EXTRACTOR_VERSION}" in again.output
+        observed = invoke("promote", "observe", "--corpus", str(corpus))
+        assert observed.exit_code == 0, observed.output
+        assert "skipped" not in observed.output
+        unchanged = promote("local", a, corpus)
+        assert unchanged.exit_code == 0, unchanged.output
+        assert "Unchanged" in unchanged.output
+        derived = invoke("promote", "history", "--corpus", str(corpus))
+        assert derived.exit_code == 0, derived.output
+        [history] = (corpus / LOCAL / AUTHORITY / "history").glob("*.json")
+        events = json.loads(history.read_text(encoding="utf-8"))["events"]
+        assert [event["type"] for event in events] == ["added"]
+
+    def test_a_dry_run_shows_the_rewritten_markdown_and_writes_nothing(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = _read_otherwise(root, corpus, tmp_path, monkeypatch)
+        _approve(a, tmp_path)
+        before, log_before = tree(corpus), _log(root)
+
+        result = _migrate_one(corpus, "--dry-run")
+
+        assert result.exit_code == 0, result.output
+        assert "-Forskriften skal sikre en miljø messig" in result.output
+        assert "+Forskriften skal sikre en miljømessig" in result.output
+        assert "Dry run: nothing written, nothing recorded" in result.output
+        assert tree(corpus) == before
+        assert _log(root) == log_before
+
+    def test_a_run_over_every_document_refuses_it_and_names_the_one_document_run(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = _read_otherwise(root, corpus, tmp_path, monkeypatch)
+        _approve(a, tmp_path)
+        record = _record(corpus)
+        before, log_before = tree(corpus), _log(root)
+
+        result = _migrate(corpus)
+
+        assert result.exit_code == 1
+        assert "reads another text" in result.output
+        assert "not a new version of the regulation" in result.output
+        assert f"--authority {AUTHORITY} --slug {record['slug']}" in result.output
+        assert "promote backfill" not in result.output
+        assert tree(corpus) == before
+        assert _log(root) == log_before
+
+    def test_without_the_owner_approving_the_new_text_it_is_refused(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _read_otherwise(root, corpus, tmp_path, monkeypatch)
+
+        refused = _refused_untouched(root, corpus)
+
+        assert "reads another text, and the owner has not approved it" in refused.output
+        assert "lovspor promote preview" in refused.output
+
+    def test_a_document_with_more_than_one_version_is_refused(
+        self, root: Path, corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = store(root, html_page(), observed_at=FIRST_SEEN)
+        b = store(root, html_page(CHANGED), observed_at=FIRST_SEEN + 2 * DAY)
+        with _earlier_engine(monkeypatch, _split_word):
+            _approve(a, tmp_path)
+            _approve(b, tmp_path)
+            _backfill_all(corpus, a)
+        assert _record(corpus)["version"] == 2
+        _reapprove((a, b), tmp_path)
+
+        refused = _refused_untouched(root, corpus)
+
+        assert "only a document with one promoted version is re-read" in refused.output

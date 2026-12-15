@@ -1017,8 +1017,26 @@ Measured before the bump with `promote migrate --dry-run` against the lovverk ch
 28 of the 29 published local documents read byte-identically under 16; the dry run
 refuses none of them. One reads another text: `lk-5059-4d485d1816b3` (Orkland, feie-
 og tilsynsgebyr, an observed PDF), where pypdf 7 joins words pypdf 6 split
-(`sannsyn ligheten`, `op pstå`, `el ler`) and drops the space before commas. That is a
-new version, not a migration: it waits for the owner's approval and `promote backfill`.
+(`sannsyn ligheten`, `op pstå`, `el ler`) and drops the space before commas. The note
+first said it was a new version for the owner's approval and `promote backfill`; that was
+wrong. `backfill` refuses a version not extracted at the running extractor, and `local`
+refuses a version first observed no later than the current one, so no command could
+write it (#1349).
+
+**Re-reading the same source bytes (owner decision 2026-12-15, #1349).** When the
+running extractor reads a promoted document's archived bytes as another text, that is
+neither a new version (nothing was amended; the bytes were observed once) nor a
+migration of the same text. The owner reads the new text with `promote preview`, approves
+it at the running extractor, and `promote migrate --authority … --slug …` re-reads the
+document in place: same version number, provenance and observations; new text,
+`content_hash`, Markdown, evidence sidecar, manifest record and audit. This narrows ADR-0016
+4e ("a migration never rewrites a document") for this one case. It is allowed only for one
+named document (never inside a run over every document), only on a fresh approval of
+exactly the new text, and only for a document with one promoted version. The commit,
+`migration(lokal-forskrift): re-read …`, is no history event. Rejected: a version 2 first
+observed at version 1's instant, which would show an amendment that never happened, and
+leaving the document at the old extractor, which freezes it, since `observe` and
+`backfill` refuse it from then on.
 
 ## 20. A received Lovdata print is split by its own structure (decided 2026-10-28)
 
