@@ -613,7 +613,7 @@ def test_a_dispatch_waits_for_owner_approval_and_the_schedule_does_not() -> None
     assert jobs["sync"]["needs"] == ["dispatch_approval", "select_engine"]
     assert jobs["sync"]["if"] == (
         "${{ !cancelled() && needs.select_engine.result == 'success' && "
-        "(github.event_name == 'schedule' "
+        "needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' "
         "|| needs.dispatch_approval.result == 'success') }}"
     )
     # The seal job runs only after the sync job, so it inherits the gate.

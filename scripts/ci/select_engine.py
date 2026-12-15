@@ -7,7 +7,7 @@ interpreters. Over 34 nights from 2026-11-12 the head was PASS 25 times,
 PENDING 8 times (a merge shortly before the sync) and FAIL once.
 
 So, starting from the commit the run was triggered on (`--head`):
-1. If the head is PENDING, wait up to 30 minutes for its checks to finish.
+1. If the head is PENDING or MISSING, wait up to 30 minutes for its checks.
 2. If the head is PASS and on `main`, run it.
 3. Otherwise, walk `main`'s first-parent history back (at most 20 commits) and
    run the newest commit that is PASS and on `main`.
@@ -52,10 +52,14 @@ def judge(api: str, sha: str, token: str | None) -> published_sha.Report:
 
 
 def judge_head(api: str, head: str, token: str | None, sleep: Callable[[float], None]) -> bool:
-    """The head's verdict, waiting while it is PENDING: True only for PASS on main."""
+    """The head's verdict, waiting while it may still change: True only for PASS on main.
+
+    MISSING is waited for too: a merge seconds before the run has no check runs
+    yet. A head main does not hold is never waited for.
+    """
     report = judge(api, head, token)
     for _ in range(WAIT_SECONDS // POLL_SECONDS):
-        if report.verdict != "PENDING":
+        if report.verdict not in ("PENDING", "MISSING") or report.on_main is False:
             break
         sleep(POLL_SECONDS)
         report = judge(api, head, token)

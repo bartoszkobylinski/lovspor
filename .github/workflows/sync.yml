@@ -66,7 +66,8 @@ jobs:
     needs: dispatch_approval
     if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Up to 30 minutes waiting for a head's checks, then the walk back.
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -88,13 +89,13 @@ jobs:
           if [ -x scripts/ci/select_engine.py ]; then
             python3 scripts/ci/select_engine.py --head "$GITHUB_SHA"
           else
-            echo "engine: chooser not in this checkout; running $GITHUB_SHA as before"
-            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "fallback=false" >> "$GITHUB_OUTPUT"
+            # Fail closed: without the chooser nothing says which engine CI passed.
+            echo "::error::engine: scripts/ci/select_engine.py is missing or not executable; not syncing"
+            exit 1
           fi
 
       - name: Report a night with no engine to run
-        if: failure()
+        if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -123,7 +124,7 @@ jobs:
     # `!cancelled()` lets the job run when `dispatch_approval` was skipped (the
     # schedule); otherwise only an approved, successful gate admits it. It runs
     # only the engine select_engine chose.
-    if: ${{ !cancelled() && needs.select_engine.result == 'success' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
+    if: ${{ !cancelled() && needs.select_engine.result == 'success' && needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
     runs-on: ubuntu-latest
     # Holds the lovverk write key. With this environment restricted to `main`
     # and the key stored as its secret instead of a repository secret, a run
@@ -150,6 +151,12 @@ jobs:
       LOVSPOR_DATA_DIR: ${{ github.workspace }}/../lovspor-data
       LOVSPOR_OUTPUT_REPO_PATH: ${{ github.workspace }}/../lovverk
     steps:
+      # An empty ref would make actions/checkout take the event's ref: code
+      # nobody judged. Only a full SHA goes on.
+      - name: Refuse anything but a chosen commit
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::engine: chosen SHA '$ENGINE_SHA' is not a commit"; exit 1; }
+
       - name: Checkout lovspor (engine)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

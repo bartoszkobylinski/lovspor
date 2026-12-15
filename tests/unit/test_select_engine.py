@@ -199,6 +199,34 @@ class TestWaiting:
         assert slept == []
 
 
+class TestWaitingEdges:
+    def test_a_head_with_no_check_runs_yet_is_waited_for(self, github: Any, history: Any) -> None:
+        api, routes = github
+        repo, (head, mid, _old) = history
+        routes[f"{REPO}/commits/{head}/check-runs?filter=all&per_page=100&page=1"] = {
+            "check_runs": []
+        }
+        routes[f"{REPO}/compare/{head}...main"] = {"status": "ahead"}
+        _set(routes, mid, "success")
+        slept: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            _set(routes, head, "success")
+
+        assert _choose(api, repo, head, sleep) == (0, f"sha={head}\nfallback=false\n")
+        assert slept == [60]
+
+    def test_a_head_main_does_not_hold_is_not_waited_for(self, github: Any, history: Any) -> None:
+        api, routes = github
+        repo, (head, mid, _old) = history
+        _set(routes, head, None, main="diverged")
+        _set(routes, mid, "success")
+        slept: list[float] = []
+        assert _choose(api, repo, head, slept.append)[1] == f"sha={mid}\nfallback=true\n"
+        assert slept == []
+
+
 class TestFailClosed:
     def test_no_passing_commit_chooses_nothing(self, github: Any, history: Any) -> None:
         api, routes = github
@@ -236,7 +264,7 @@ class TestWiring:
         sync = jobs["sync"]
         assert "select_engine" in sync["needs"]
         assert "needs.select_engine.result == 'success'" in sync["if"]
-        checkout = sync["steps"][0]
+        checkout = sync["steps"][1]
         assert checkout["name"] == "Checkout lovspor (engine)"
         assert checkout["with"]["ref"] == "${{ needs.select_engine.outputs.sha }}"
         assert sync["env"]["ENGINE_SHA"] == "${{ needs.select_engine.outputs.sha }}"
@@ -246,6 +274,27 @@ class TestWiring:
         assert "environment" not in job
         assert job["permissions"] == {"contents": "read", "issues": "write"}
         assert "secrets." not in json.dumps(job)
+
+    def test_a_missing_chooser_stops_the_night_instead_of_running_the_head(self) -> None:
+        steps = _sync()["select_engine"]["steps"]
+        choose = next(step for step in steps if step.get("id") == "choose")["run"]
+        fallback = choose.split("else", 1)[1]
+        assert "exit 1" in fallback
+        assert "GITHUB_OUTPUT" not in fallback
+
+    def test_only_a_full_sha_reaches_the_engine_checkout(self) -> None:
+        sync = _sync()["sync"]
+        assert "needs.select_engine.outputs.sha != ''" in sync["if"]
+        guard, checkout = sync["steps"][0], sync["steps"][1]
+        assert "^[0-9a-f]{40}$" in guard["run"] and "exit 1" in guard["run"]
+        assert checkout["name"] == "Checkout lovspor (engine)"
+
+    def test_a_cancelled_or_failed_choice_files_the_issue(self) -> None:
+        steps = _sync()["select_engine"]["steps"]
+        report = next(
+            step for step in steps if step["name"] == "Report a night with no engine to run"
+        )
+        assert report["if"] == "failure() || cancelled()"
 
     def test_the_engine_identity_recorded_is_the_chosen_commit(self) -> None:
         text = json.dumps(_sync()["sync"])

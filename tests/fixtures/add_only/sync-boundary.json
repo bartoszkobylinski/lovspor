@@ -119,6 +119,7 @@
      "pushes": [],
      "runs-on": "ubuntu-latest",
      "scripts": [
+      "echo \"::error::engine: scripts/ci/select_engine.py is missing or not executable; not syncing\"",
       "if [ -x scripts/ci/select_engine.py ]; then",
       "python3 scripts/ci/select_engine.py --head \"$GITHUB_SHA\""
      ],
@@ -139,7 +140,7 @@
      ],
      "container": null,
      "environment": "lovverk-sync",
-     "if": "${{ !cancelled() && needs.select_engine.result == 'success' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
+     "if": "${{ !cancelled() && needs.select_engine.result == 'success' && needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
      "matrix": null,
      "needs": [
       "dispatch_approval",
