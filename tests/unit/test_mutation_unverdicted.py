@@ -97,6 +97,12 @@ def _run(tmp_path: Path, raw: str, **files: str) -> dict[str, object]:
     return json.loads(out.read_text())  # type: ignore[no-any-return]
 
 
+def test_result_identifies_mutmut_version(tmp_path: Path) -> None:
+    result = _run(tmp_path, _raw_log())
+
+    assert result["tool"] == "mutmut 3.10.0 (function-scoped via scripts/mutmut-pr.sh)"
+
+
 def test_the_detail_files_name_each_bucket_with_file_symbol_and_diff(tmp_path: Path) -> None:
     result = _run(
         tmp_path,

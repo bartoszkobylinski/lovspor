@@ -349,7 +349,7 @@ Since the tiered pipeline the wrapper runs in the nightly lane (above); its rule
 unchanged. Wherever the text below says "PR" or "gate", read "the nightly range" and "the
 nightly verdict".
 
-`scripts/mutmut-pr.sh <base-sha>` runs mutmut 3.8.0 for functions changed by the PR.
+`scripts/mutmut-pr.sh <base-sha>` runs mutmut 3.10.0 for functions changed by the PR.
 The script rebuilds the shadow tree for each run, then uses mutmut's warm baseline and
 parallel workers. Mutants are judged by `tests/unit/` only
 (`pytest_add_cli_args_test_selection` in `pyproject.toml`): mutmut's stats pass records which

@@ -29,7 +29,7 @@ fix this file.
 
 ## What gets mutated
 
-One mutmut 3.8.0 run, scoped to **functions**, not files:
+One mutmut 3.10.0 run, scoped to **functions**, not files:
 
 - `mutation_scope.py` maps the PR's changed post-image lines (`base...HEAD`,
   `--diff-filter=ACMR`, `src/lovspor/**/*.py`) to their enclosing functions and emits
@@ -161,7 +161,7 @@ Gate reasons in `mutation-result.json`, in the order `mutation_to_json.py` check
 
 ## Tool version
 
-- mutmut **3.8.0**, pinned at `pyproject.toml:84`. The 3.x migration landed (issue #91),
+- mutmut **3.10.0**, pinned at `pyproject.toml:116`. The 3.x migration landed (issue #91),
   so the old "2.5.1 pinned / no PEP 695 / `UP047` disabled" rules are gone: `UP047` is
   not in the ruff ignore list.
 - PEP 695 generics now exist in `src/` (`temporal.py` `_relabel`, `temporal_events.py`

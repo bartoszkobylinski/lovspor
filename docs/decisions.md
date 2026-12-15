@@ -206,7 +206,7 @@ Local layout:
 | Security lint | ruff `S` rules + `bandit` | Overlap is fine; bandit runs via `uvx` |
 | Types | `mypy` strict mode | Wired into CI + the fast gate (pre-commit stage); see §9d |
 | Tests | `pytest` + `pytest-httpx` + `pytest-cov` | Transport mocked only; logic never mocked |
-| Mutation | `mutmut == 3.8.0` | Function-scoped per-PR runs; see §9 and §9c |
+| Mutation | `mutmut == 3.10.0` | Function-scoped per-PR runs; see §9 and §9c |
 | Hooks | `pre-commit` | Transport only (§9d): pre-commit stage runs `scripts/quality/verify-fast.sh` (gitleaks, conflict markers, ruff, format, mypy, equivalents register, ratchets, boundaries, release contracts); pre-push stage runs `scripts/quality/verify-deep.sh` (fast gate + fail-closed security scan + the push's unit tests, #864) |
 | Build | `hatchling` | Default modern backend |
 | HTTP | `httpx` (sync) | Simple and enough for sequential downloads |
@@ -249,6 +249,15 @@ out of `mutmut.__main__.Config.get()` / `.reset()` into
 (`mutmut/utils/safe_setproctitle.py`); `tests/unit/test_agentic_ci_scripts.py`
 follows. The names `scripts/ci/mutation_survivors.py` imports from
 `mutmut.__main__` are still re-exported there.
+
+Bumped to 3.10.0 on 2026-12-14 (replacing dependabot #758). Every internal this
+repo imports (`mutmut.__main__`, `mutmut.configuration`, `mutmut.stats`,
+`mutmut.utils.file_utils`, `mutmut.mutation.*`) still resolves, and the
+mutmut-dependent unit tests pass unchanged. 3.9/3.10 stop generating some
+equivalent mutants (case changes inside `\x`/`\u`/`\N{}` escapes, a number
+mutant of an infinite float literal), so the first nightly run after the bump may
+drop register entries without a test change: that is the new mutator set, not a
+kill.
 
 ## 9a. Mutation testing baseline expectations
 
