@@ -340,8 +340,11 @@ Equivalent mutants are **not** removed by rewriting `src/`. A provably equivalen
 read `src/` as text or AST and cannot kill a mutant) are deselected inside mutmut only, by
 `-m "not structural"` in `pytest_add_cli_args`.
 
-PRs are opened as **draft** and marked ready when the implementation is done: a draft gets
-fast-ci only, marking it ready starts the one independent author round.
+A PR whose implementation is done before its first push is opened **ready**: `opened` on a
+non-draft starts the one independent author round, as `ready_for_review` does. A **draft**
+is for unfinished work only: it gets fast-ci only, and marking it ready starts the round.
+Opening finished work as a draft buys nothing: the draft's fast-ci is repeated by the ready
+run, which waits behind it (PR #1351: three fast-ci runs, one of them only the draft's).
 
 ## Mutation policy: the wrapper (`scripts/mutmut-pr.sh`)
 

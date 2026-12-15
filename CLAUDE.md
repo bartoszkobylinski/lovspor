@@ -55,9 +55,14 @@ Before every push: `scripts/quality/verify-deep.sh` — green (the fast gate, th
 - Never commit to `main` directly. The single exception is the bootstrap commit `chore: initialize repository`.
 
 ### PR workflow (mandatory)
-1. Push the branch and open the PR as a **draft** (`gh pr create --draft`), fill the PR
-   template. A draft gets fast-ci only (lint, types, the diff's unit tests). Mark it ready
-   (`gh pr ready`) when the implementation is done.
+1. Push the branch and open the PR, filling the PR template. When the implementation is
+   done before the first push and the local gates pass (verify-fast, `/security-check`,
+   verify-deep on push), open it **ready** (`gh pr create`): the author round starts on
+   `opened` exactly as on `ready_for_review`. Open a **draft** (`gh pr create --draft`)
+   only for unfinished work, when more pushes are expected: a draft gets fast-ci only
+   (lint, types, the diff's unit tests), and `gh pr ready` marks it ready once done.
+   A finished change does not go through draft: the draft's fast-ci is a run the ready
+   one repeats, and the ready run queues behind it.
 2. From ready, **GitHub Actions owns the handoff** (`docs/agentic-ci.md`): fast-ci, the
    sharded Test matrix (the whole suite on 3.12/3.13/3.14), and ONE round of an independent Codex test author on the
    self-hosted runner run automatically. A PR that changes nothing outside `tests/` gets no
