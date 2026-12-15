@@ -89,7 +89,8 @@ Later pushes to a ready PR (synchronize, the author's own push included)
   └─ fast-ci, Test, mutation, ready — no new author round.
 
 Merge (owner) → push to main
-  └─ fast-ci and Test on the merged commit (post-merge check: combined breakage of two green PRs)
+  └─ fast-ci (no unit tests: Test runs them) and Test on the merged commit
+     (post-merge check: combined breakage of two green PRs)
 
 Nightly, 00:30 Europe/Oslo, dispatched by launchd on the Mac mini (not `schedule:`), 210 min budget
   └─ nightly-mutation (ubuntu, no LLM): scripts/mutmut-pr.sh over

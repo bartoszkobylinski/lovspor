@@ -167,7 +167,7 @@ Files are assigned to shards by LPT over the per-file seconds of the `nocov-n4-3
 | **draft** | every push to a draft | fast-ci: lint, format, mypy, security scan, registers, policy checks, and the unit tests the diff reaches (`unit_targets.py`, the deep gate's own `unit_scope.py` rules) | — |
 | **blocking PR** | `opened` / `ready_for_review` / `synchronize` on a non-draft | fast-ci as above; `test (3.12)` = 4 shards + coverage ≥ 90 + LLHB hash; `test (3.13)`, `test (3.14)` = 3 shards each; publish determinism; security audit; `mutation` (trivial) | ruleset: fast-ci, test (3.x), mutation |
 | **agent round** | once per PR, on ready | codex-author (Mac mini, unchanged), codex-tests (whole unit suite, unchanged), ready | process |
-| **post-merge** | push to `main` | fast-ci over `before..after`, test (3.x) shards, determinism, audit | — |
+| **post-merge** | push to `main` | fast-ci over `before..after` (its unit tests dropped on this event since §22), test (3.x) shards, determinism, audit | — |
 | **nightly** | 00:30 Oslo, launchd | mutation lane (unchanged) | — |
 | **release** | `release: published` | release.yml (unchanged) | — |
 
@@ -582,7 +582,7 @@ This is a model over real runs, not a post-merge measurement. It does not count 
 | **draft PR** | every push | fast-ci: lint, types, security, policy; the diff's unit scope (D10, always-run list; the whole unit suite on `.github/` or shared-infrastructure changes) | — |
 | **blocking PR** | `ready_for_review`, `opened` non-draft, `synchronize` on ready, base change (`edited` with `changes.base`) | fast-ci; `test (3.12/3.13/3.14)`: whole suite in file shards, fail-closed gate, coverage ≥ 90 on 3.12; publish determinism; security audit; `mutation` (trivial) | ruleset |
 | **agent round** | once per PR, on ready | codex-author on the Mac mini; codex-tests on hosted runners (D6, #1165: the whole unit suite in four verified shards, with an in-job whole-suite fallback) | process (`ready`) |
-| **post-merge** | push to `main` | fast-ci and the sharded Test matrix, in full (D4 deferred: no verdict reuse) | — |
+| **post-merge** | push to `main` | fast-ci without its `Unit tests` step (§22), and the sharded Test matrix, in full (D4 deferred: no verdict reuse) | — |
 | **nightly** | 00:30 Oslo via launchd | mutation lane (unchanged) | — |
 | **release** | `release: published` | release workflow (unchanged) | — |
 
@@ -737,3 +737,30 @@ Owner request 2026-12-07: study the cost, accounting for documentation that is a
   - Skip the Codex author as for tests-only PRs, with a guard for a PR that gains code after it is marked ready.
   
   Whether `test (3.13)` may be green on that reduced run is the owner's decision.
+
+## 22. Post-merge: fast-ci's unit tests left to test.yml (2026-12-15)
+
+On a push to `main`, fast-ci's `Unit tests` step ran the merge's unit scope (`before..after`)
+while test.yml ran the whole suite on the same commit, 3.12 included. Every test the step
+selected is one test.yml's 3.12 shards run too, on the same commit and lockfile, with the same
+pytest options, so the step repeated a subset. The two jobs' environments are not identical:
+the shards install 3.12 with `uv python install`, fast-ci takes the runner's 3.12, and fast-ci
+checks out the full history while the shards check out one commit. No test reads the
+repository's own history (every git test builds its own repository under `tmp_path`), and a
+pull request still runs both jobs, so neither environment goes untested.
+
+- Measured, 102 post-merge runs from 2026-12-04 to 2026-12-15 (jobs API): one never started
+  (`startup_failure`). In the other 101 the step took a median of 14.4 min, 1 304
+  runner-minutes in all (the 99 green ones: median 14.1 min, p90 about 21 min).
+- In 2 of the 101 the step failed. On `3fc89392` test (3.x) failed on all three interpreters too.
+  On `db61e17b` test (3.x) passed: `test_capture_add_only_baseline.py` failed in fast-ci only
+  (git refused a non-ASCII file name), an environment difference between the two jobs, not a
+  defect of the merge.
+- The step now runs on pull requests only. On a push to `main` fast-ci keeps lint, types, the
+  scans and the policy checks.
+- This is not D4: no verdict is reused. test.yml still runs every test on every interpreter on
+  every merge. `test_test_workflow_runs_the_whole_suite_on_every_push_to_main` pins what the skip
+  relies on: test.yml on every push to `main`, uncancelled and unfiltered by path; its shard and
+  verdict jobs, and every shard step, not skipped by event; the whole collection with no filter;
+  a 3.12 leg; collection from `tests`. If any of them changes, the step has to come back.
+- Rollback: drop the step's `if`.
