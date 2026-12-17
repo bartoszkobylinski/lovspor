@@ -24,7 +24,7 @@ from lovspor.legaltime.silence import Silence, blanket, silences
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-48"  # #935 only its source places an insertion (47: #1097)
+REPLAY_VERSION = "legaltime-replay-49"  # #1106 amended amendment owed (48: #935, 47: #1097)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -108,7 +108,7 @@ def commencement_for(evidence: Evidence, events: list[Event]) -> Commencement:
 
 def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
     """ADR-0020 D7 (#1097): what members listing the act owe it when not read for it."""
-    return silences(evidence.act, evidence.amenders, every)
+    return silences(evidence.act, evidence.amenders, every, evidence.baseline.header.title)
 
 
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:

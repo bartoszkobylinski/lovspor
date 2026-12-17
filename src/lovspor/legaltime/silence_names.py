@@ -24,6 +24,11 @@ _VERB = re.compile(
 )
 _OPENS_PAYLOAD = re.compile(r"\blyde(?:\s+slik)?:")
 _QUOTED = re.compile(r"«[^«»]*»")
+AMENDS_AMENDMENT = re.compile(
+    r"\bendringen\s+(?:i|av)\s+lov\b|\boppheves\s+endringen\b|\bopphevast\s+endringa\b"
+    r"|\bdel\s+\w+\s+om\s+endring\w*\s+i\s+lov\b|\bi\s+lov\s+[^:]*?\bom\s+endring\w*\s+i\b",
+    re.I,
+)  # the wording of an amendment of an earlier amendment
 
 
 def _instructs(sentence: str) -> bool:
@@ -40,10 +45,16 @@ def shaped(text: str) -> bool:
     return _HEADER_LIST.match(text) is None and instruction(text)
 
 
+def unquoted(text: str) -> str:
+    """``text`` without its quoted terms."""
+    return _QUOTED.sub("", text)
+
+
 def mentions(text: str) -> set[str]:
     """The acts ``text`` names outside quoted terms, numbered or by date alone."""
-    bare = _QUOTED.sub("", text)
-    return {refid for m in ACT_CITATION.finditer(bare) if (refid := act_refid(m.group(0)))}
+    return {
+        refid for m in ACT_CITATION.finditer(unquoted(text)) if (refid := act_refid(m.group(0)))
+    }
 
 
 def names(cited: set[str], act: str) -> bool:
