@@ -466,4 +466,4 @@ def test_an_item_keeps_every_other_problem() -> None:
 
 @pytest.mark.parametrize("version", [run.REPLAY_VERSION])
 def test_the_replay_version_names_this_change(version: str) -> None:
-    assert version == "legaltime-replay-47"
+    assert version == "legaltime-replay-48"
