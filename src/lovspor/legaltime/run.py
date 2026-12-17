@@ -20,10 +20,11 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
+from lovspor.legaltime.silence import Silence, blanket, silences
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-46"  # #935 only its source places an insertion (41: #1213)
+REPLAY_VERSION = "legaltime-replay-48"  # #935 only its source places an insertion (47: #1097)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -105,9 +106,15 @@ def commencement_for(evidence: Evidence, events: list[Event]) -> Commencement:
     return baseline_commencement(evidence.baseline, decisions_for(evidence), events)
 
 
+def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
+    """ADR-0020 D7 (#1097): what members listing the act owe it when not read for it."""
+    return silences(evidence.act, evidence.amenders, every)
+
+
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
     every = [*events, *unattributed_for(evidence)]
-    return replay(evidence.baseline, commencement_for(evidence, events), every, at)
+    state = replay(evidence.baseline, commencement_for(evidence, events), every, at)
+    return blanket(state, silences_for(evidence, every))
 
 
 def _operation_record(op: Operation) -> dict[str, Any]:
@@ -232,6 +239,15 @@ def _sources(evidence: Evidence) -> dict[str, Any]:
     }
 
 
+def _states(
+    evidence: Evidence, commencement: Commencement, every: list[Event], dates: list[date]
+) -> list[ReplayState]:
+    owed = silences_for(evidence, every)
+    return [
+        blanket(replay(evidence.baseline, commencement, every, at), owed) for at in sorted(dates)
+    ]
+
+
 def build_report(
     evidence: Evidence, dates: list[date], oracle: Document | None, archives: list[Path]
 ) -> dict[str, Any]:
@@ -239,7 +255,7 @@ def build_report(
     events, unattributed = events_for(evidence), unattributed_for(evidence)
     commencement = commencement_for(evidence, events)
     every = [*events, *unattributed]
-    states = [replay(evidence.baseline, commencement, every, at) for at in sorted(dates)]
+    states = _states(evidence, commencement, every, dates)
     report: dict[str, Any] = {
         "replay_version": REPLAY_VERSION,
         "act": evidence.act,
