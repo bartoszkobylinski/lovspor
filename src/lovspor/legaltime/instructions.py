@@ -18,10 +18,15 @@ from lovspor.legaltime import (
     nested_target,
     payload_list,
     renumbering,
+    substitution,
 )
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.moved import addressed as moved_addressed
+from lovspor.legaltime.substitution import NO_PAIR as _NO_PAIR
+from lovspor.legaltime.substitution import SUBSTITUTE as _SUBSTITUTE
+from lovspor.legaltime.substitution import Terms as _Terms
+from lovspor.legaltime.substitution import pairs as _pairs
 from lovspor.legaltime.text import (
     ORDINAL_ALT,
     ORDINALS,
@@ -91,12 +96,6 @@ _INTRO_ONLY = re.compile(
 )
 _MULTI_REPEAL = re.compile(rf"^{_SECS}\s+{_REPEAL}$")
 _INLINE_REPEAL = re.compile(r"^(?:oppheves|opphevast)\s+(?P<target>§.*?)\.?$")
-_SUBSTITUTE = re.compile(
-    r"^I\s+(?:følgjande|følgende)\s+(?:lovføresegner|bestemmelser|lover|føresegner)\s+"
-    r"(?:vert|skal|blir)\s+(?:ordet|ordene|orda|uttrykket|uttrykka)?\s*«(?P<old>[^»]+)»"
-    r"(?:\s+og\s+«(?P<old2>[^»]+)»)?\s+(?:endra|endres|endrast)\s+til\s+(?:henholdsvis\s+)?"
-    r"«(?P<new>[^»]+)»(?:\s+og\s+«(?P<new2>[^»]+)»)?:$"
-)
 _LIST_HEAD = re.compile(f"{_SUBSTITUTE.pattern}|{actwide.HEAD.pattern}")  # a list's intro
 _SUBSTITUTE_IN = re.compile(
     r"^(?:Ordet|Ordene|Orda|Uttrykket|Uttrykka)\s+«(?P<old>[^»]+)»\s+(?:skal\s+)?(?:endres|endrast|vert\s+endra|blir\s+endra)\s+til\s+"
@@ -269,16 +268,6 @@ def _addressed_act(change_part: tuple[str, ...]) -> str | None:
     return acts.pop() if len(acts) == 1 and next(iter(acts)).startswith("lov/") else None
 
 
-def _pairs(match: re.Match[str]) -> tuple[tuple[str, str], ...]:
-    """``«a» og «b» … henholdsvis «c» og «d»`` is two substitutions, in order."""
-    old, new, old2, new2 = match.group("old", "new", "old2", "new2")
-    if old2 is None and new2 is None:
-        return ((old, new),)
-    if old2 is None or new2 is None:
-        return ()  # one side lists a pair, the other does not: not a substitution we read
-    return ((old, new), (old2, new2))
-
-
 def _instruction_like(node: Node) -> bool:
     """Older members carry instructions as ``legalP``; recognise them by grammar."""
     if node.kind == "paragraph":
@@ -317,6 +306,12 @@ def _next_instruction(nodes: list[Node], start: int, act: str | None = None) -> 
         if _instruction_like(node) or closes or node.host_section != host:
             return default_payload.extend(nodes, (start, index), act, (classify, _clause_like))
     return len(nodes)
+
+
+_Context = tuple[str | None, str, tuple[str, ...], str | None]  # act, part, change part, host
+_Text = tuple[str, str | None]  # a paragraph's text, and the intro quoted for it if any
+_Said = tuple[str, str]  # a sentence as classified, and as the member announced it
+_Nodes = tuple[Node, ...]
 
 
 class _Reader:
@@ -478,14 +473,16 @@ class _Reader:
 
         One ``unsupported`` operation per pair: never applied, so no text is replaced, and an
         act-level problem wherever it may be in effect (ADR-0020 D7). Outside any amendment
-        block it is prose, as ``_sentence`` reads it; a list naming acts is #1213 F-b's.
+        block it is of no act (#1331); a list naming acts is #1213 F-b's. There, terms
+        ``_pairs`` cannot read give one operation naming none (#1331).
         """
+        if substitution.OUTSIDE.match(node.text):  # an intro, not an item: it ends the list
+            self.items.run = None
         if not self.items.readable() or "§" not in node.text:
             return
-        if self.act is None and not self.unbound:
-            return
-        act = self._block_act(node.change_part)
-        for offset, terms in enumerate(self.substitution or ()):
+        act = self._block_act(node.change_part)  # outside a block: of no act (#1331)
+        outside = self.act is None  # no proven act: in a proven block unread pairs as before
+        for offset, terms in enumerate(self.substitution or (_NO_PAIR if outside else ())):
             where = (part[0], f"{part[1]}:{index}.{offset}", node.host_section)
             op = self._substitute(where, act, node.text, terms)
             self.operations.append(op.model_copy(update={"kind": "unsupported"}))
@@ -497,7 +494,7 @@ class _Reader:
         return self.act if listed and _addressed_act(change_part) == self.act else None
 
     def _substitute(
-        self, where: tuple[str, str, str | None], act: str | None, text: str, terms: tuple[str, str]
+        self, where: tuple[str, str, str | None], act: str | None, text: str, terms: _Terms
     ) -> Operation:
         label, tag, host = where
         op_id = tag if "#" in tag else f"{self.document.header.refid}#{tag}"
@@ -520,19 +517,26 @@ class _Reader:
         context = (act, label, change_part, host)
         text, quote = (text, None) if isinstance(text, str) else text
         text, payload = _inline_payload(text, payload)
-        sentences = _pieces(text)
-        for offset, (tag_offset, sentence, announced) in enumerate(sentences):
-            last = offset == len(sentences) - 1
-            op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
-            self._sentence(op_id, (sentence, quote or announced), context, payload if last else ())
+        self._read(tag, (text, quote), context, payload)
 
-    def _sentence(
-        self,
-        op_id: str,
-        sentence: tuple[str, str],
-        context: tuple[str | None, str, tuple[str, ...], str | None],
-        payload: tuple[Node, ...],
-    ) -> None:
+    def _read(self, tag: str, text: _Text, context: _Context, payload: tuple[Node, ...]) -> None:
+        """Each sentence in turn, each tried once as the head of a #1331 substitution."""
+        sentences, index = _pieces(text[0]), 0
+        pieces = [piece for _, piece, _ in sentences]
+        while index < len(sentences):
+            tag_offset, sentence, announced = sentences[index]
+            op_id = f"{self.document.header.refid}#{tag}.{tag_offset}"
+            rest = text[0] if not index else " ".join(pieces[index:])
+            head, end = substitution.head(rest, pieces[index:], _own)
+            last = index + end == len(sentences)
+            if self._outside(op_id, (head, text[1] or head), context, payload if last else ()):
+                index += end
+                continue
+            alone = payload if index == len(sentences) - 1 else ()
+            self._sentence(op_id, (sentence, text[1] or announced), context, alone)
+            index += 1
+
+    def _sentence(self, op_id: str, sentence: _Said, context: _Context, payload: _Nodes) -> None:
         read, quote = sentence  # the sentence as classified, and as the member announced it
         kind, groups = classify(read)
         substitute_in = _SUBSTITUTE_IN.match(read)
@@ -549,6 +553,22 @@ class _Reader:
             return  # prose outside any act's amendment block: not an operation
         else:
             self.operations.append(_operation(op_id, (kind, groups, quote), context, payload))
+
+    def _outside(self, op_id: str, sentence: _Said, context: _Context, payload: _Nodes) -> bool:
+        """#1331: outside a block a substitution instruction is no prose. It is one refused
+        operation of no act for the whole instruction, its list inline or its payload: never
+        applied, never a neighbour of the renumbering passes. Any other text stays prose."""
+        outside = context[0] is None and not self.unbound
+        read = outside and substitution.fields(sentence, tuple(node.text for node in payload))
+        if read:
+            where = {"id": op_id, "part": context[1], "host_section": context[3]}
+            self.operations.append(Operation.model_validate(read | where | {"address": {}}))
+            self.items.refuse(op_id)
+        return bool(read)
+
+
+def _own(sentence: str) -> bool:  # an instruction or a commencement clause of its own
+    return classify(sentence)[0] != "unsupported" or _clause_like(sentence)
 
 
 _OPENS_PAYLOAD = re.compile(r"lyde(?:\s+slik)?:$")
