@@ -10,12 +10,13 @@ from datetime import date
 
 import pytest
 
+from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.commencement import Decisions, Event, baseline_timing, resolve_timings
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
 from lovspor.legaltime.lapsed import lapse
 from lovspor.legaltime.replay import ReplayState, replay
-from lovspor.legaltime.run import _event_record
+from lovspor.legaltime.run import _event_record, build_report, events_for, state_at
 from lovspor.legaltime.sunset import commencing, lapses, sunset
 from tests.unit.test_legaltime_baseline import ACT, _act, _decision
 
@@ -158,3 +159,43 @@ def test_a_sunset_not_read_whole_leaves_the_law_unresolved(sentence: str) -> Non
 )
 def test_the_parts_a_sunset_names(sentence: str, parts: set[str]) -> None:
     assert sunset(_law(), sentence) == dict.fromkeys(parts, END)
+
+
+def test_report_and_state_at_owe_lapsed_provisions_on_the_sunset_day() -> None:
+    decision = _decision("forskrift/2022-06-10-994", TITLE, "2022-06-15", BODY, "2022-06-10 14:50")
+    evidence = Evidence(
+        act=ACT,
+        archives=(),
+        baseline=_act(date_in_force="2022-01-01"),
+        amenders=(_law(),),
+        decisions=(decision,),
+    )
+    events = events_for(evidence)
+    assert {event.lapses for event in events} == {END}
+    assert _status(state_at(evidence, events, LAST_DAY))["§2-7"] == "replayed"
+    assert _status(state_at(evidence, events, END))["§2-7"] == "unresolved"
+
+    report = build_report(evidence, [END, LAST_DAY], None, [])
+    assert {event["lapses"] for event in report["events"]} == {"2023-07-01"}
+    assert [state["at"] for state in report["states"]] == ["2023-06-30", "2023-07-01"]
+    statuses = [
+        {provision["key"]: provision["status"] for provision in state["provisions"]}
+        for state in report["states"]
+    ]
+    assert [status["§2-7"] for status in statuses] == ["replayed", "unresolved"]
+
+
+def test_lapsed_substitution_owes_each_target_and_missing_target_to_the_act() -> None:
+    event = _events(_law())[0]
+    operation = event.operation.model_copy(
+        update={"kind": "substitute_term", "locations": "§ 2-1, § 15-7 og § 99"}
+    )
+    event = event.model_copy(update={"operation": operation})
+    base = _act(date_in_force="2022-01-01")
+    bare = replay(base, baseline_timing(base, ()), [], END)
+    result = lapse(bare, [event])
+
+    assert _status(result) == {"§2-1": "unresolved", "§15-7": "unresolved"}
+    assert len(result.act_level_problems) == 1
+    assert operation.id in result.act_level_problems[0]
+    assert all(operation.id in p.problems[-1] for p in result.provisions)
