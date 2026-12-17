@@ -44,16 +44,17 @@ from lovspor.forarbeider.withdrawal_models import (
     TombstoneRegister,
     VersionScope,
 )
+from lovspor.status_labels import (
+    AMENDED_ACT_REPEALED,
+    NEW_ACT_REPEALED,
+    NOT_ADOPTED,
+    quoted,
+)
 
 RENDERER = "publication-render/1"
 RIGHTS = (
     "> Published on the basis of åndsverkloven § 14; no licence is asserted."
     " Annexes, figures, images, tables and footnotes are never included."
-)
-#: #1311, owner decision 2026-12-13: filled from the front matter's structured fields.
-HISTORICAL_LABEL = (
-    "Historisk dokument: Forarbeid til endringer i en lov som senere er opphevet"
-    " ({act}, opphevet {on})."
 )
 _ACT = re.compile(r"LOV-\d{4}-\d{2}-\d{2}-\d{1,4}")
 _DEEPEST = 6
@@ -179,7 +180,9 @@ def render_published(
     to the front matter; a key equal to a fixed field is ignored, so it can
     never replace the basis, the licence or the identity of the document.
     With ``historical_repealed_act`` and ``historical_repealed_on`` among them,
-    the historical label is rendered from those two, after the notices. With
+    the historical label is rendered from those two, after the notices; with
+    ``historical_proposal`` ``new_act`` it is the new act's label, and
+    ``historical_outcome`` ``not_adopted`` alone gives the not-adopted label. With
     ``attachments`` (#1311 decision B), a ``Vedlegg`` list follows the main text:
     each attachment's number, title (``Vedlegg <number>`` when it has none) and
     link, never its content. Without either, the bytes are those of a release.
@@ -213,17 +216,29 @@ def _attachment(item: AttachmentReference) -> str:
 
 
 def _historical(fields: Mapping[str, object]) -> list[str]:
-    act = fields.get("historical_repealed_act")
-    on = fields.get("historical_repealed_on")
-    if act is None and on is None:
-        return []
+    outcome = fields.get("historical_outcome")
+    repeal = [
+        fields.get(f"historical_{key}") for key in ("repealed_act", "repealed_on", "proposal")
+    ]
+    if outcome is not None:
+        if outcome != "not_adopted" or repeal != [None, None, None]:
+            raise _unsafe("historical")
+        return ["", quoted(NOT_ADOPTED)]
+    return [] if repeal == [None, None, None] else ["", quoted(_repealed(*repeal))]
+
+
+def _repealed(act: object, on: object, proposal: object) -> str:
+    """The repeal label, for the amended act or (``new_act``) the act the proposal created."""
+    if proposal not in (None, "new_act"):
+        raise _unsafe("historical")
     if not isinstance(act, str) or _ACT.fullmatch(act) is None or not isinstance(on, str):
         raise _unsafe("historical")
     try:
         day = date.fromisoformat(on)
     except ValueError as error:
         raise _unsafe("historical") from error
-    return ["", "> " + HISTORICAL_LABEL.format(act=act, on=day.strftime("%d.%m.%Y"))]
+    template = AMENDED_ACT_REPEALED if proposal is None else NEW_ACT_REPEALED
+    return template.format(act=act, on=day.strftime("%d.%m.%Y"))
 
 
 def _document(

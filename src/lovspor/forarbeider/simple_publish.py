@@ -41,6 +41,7 @@ from lovspor.forarbeider.attachment_references import AttachmentReference, attac
 from lovspor.forarbeider.document_extract import SourcePage, extract_document
 from lovspor.forarbeider.document_models import DocumentExtraction, text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.policy_evaluation import (
     PolicyDecisionV2,
     decision_text,
@@ -49,7 +50,7 @@ from lovspor.forarbeider.policy_evaluation import (
 from lovspor.forarbeider.publication_policy import parse_policy_v2
 from lovspor.forarbeider.publication_render import render_published
 from lovspor.forarbeider.simple_historical import (
-    HistoricalMarking,
+    Marking,
     MarkingSubject,
     checked_marking,
     historical_fields,
@@ -130,7 +131,7 @@ class Publishable(NamedTuple):
     manifest: VersionManifest
     decision: PolicyDecisionV2
     binding: D10Binding
-    historical: HistoricalMarking | None = None
+    historical: Marking | None = None
     references: tuple[AttachmentReference, ...] = ()
 
 
@@ -154,8 +155,8 @@ def check_publishable(
     request = D10Request(record_sha256, evidence, staged.policy, decision)
     binding = verified_binding(verifier, request)
     _require_bound(decision, binding)
-    marking = _marking(staged, decision, binding)
     extraction = extract_document(evidence.pages)
+    marking = _marking(staged, extraction, manifest.version_id, binding)
     references = attachment_references(evidence, extraction, decision)
     return Publishable(extraction, manifest, decision, binding, marking, references)
 
@@ -220,12 +221,13 @@ def _require_source_complete(manifest: VersionManifest) -> None:
 
 
 def _marking(
-    staged: StagedDocument, decision: PolicyDecisionV2, binding: D10Binding
-) -> HistoricalMarking | None:
+    staged: StagedDocument, extraction: DocumentExtraction, version_id: str, binding: D10Binding
+) -> Marking | None:
     if staged.historical is None:
         return None
+    named = citation(extraction.document_type, extraction.session, extraction.proposition_number)
     subject = MarkingSubject(
-        decision.document_id, decision.version_id, binding.assessment_text_sha256
+        extraction.document_id, version_id, named, binding.assessment_text_sha256
     )
     return checked_marking(staged.historical, subject)
 

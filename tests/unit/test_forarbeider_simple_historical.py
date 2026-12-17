@@ -12,9 +12,12 @@ from typing import Any
 import pytest
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.publication_render import HISTORICAL_LABEL, render_published
+from lovspor.forarbeider.publication_render import render_published
 from lovspor.forarbeider.simple_historical import (
     HistoricalMarking,
+    Marking,
+    NewActMarking,
+    NotAdoptedMarking,
     historical_fields,
     marking_text,
     parse_marking,
@@ -22,6 +25,7 @@ from lovspor.forarbeider.simple_historical import (
 from lovspor.forarbeider.simple_publish import check_publishable, render
 from lovspor.forarbeider.version_manifest import build_version_manifest
 from lovspor.forarbeider.version_release_models import PolicyReference
+from lovspor.status_labels import AMENDED_ACT_REPEALED
 from tests.unit.test_forarbeider_simple_publish import (
     DOCUMENT,
     RECORD,
@@ -44,6 +48,11 @@ LABEL = (
 )
 
 
+REPEAL = {"historical_repealed_act": "LOV-1999-01-01-9", "historical_repealed_on": "2025-09-15"}
+STATEMENT = "Regjeringen trekker forslaget tilbake."
+OUTCOME = f"Om Prop. 901 L (2099-2100): {STATEMENT}\n"
+
+
 def marking(**changes: Any) -> HistoricalMarking:
     fields: dict[str, Any] = {
         "document_id": DOCUMENT,
@@ -63,7 +72,7 @@ def marking(**changes: Any) -> HistoricalMarking:
     return HistoricalMarking.model_validate({**fields, **changes})
 
 
-def with_marking(given: HistoricalMarking, support: bytes = SUPPORT) -> Any:
+def with_marking(given: Marking, support: bytes = SUPPORT) -> Any:
     return staged(SOURCE)._replace(historical=(marking_text(given).encode(), support))
 
 
@@ -102,7 +111,7 @@ def test_the_label_follows_the_rights_notice_and_leaves_the_banner_as_it_was() -
 
 
 def test_the_label_is_the_template_filled_from_the_fields() -> None:
-    assert "> " + HISTORICAL_LABEL.format(act="LOV-1999-01-01-9", on="15.09.2025") == LABEL
+    assert "> " + AMENDED_ACT_REPEALED.format(act="LOV-1999-01-01-9", on="15.09.2025") == LABEL
 
 
 def test_a_source_with_another_digest_is_refused() -> None:
@@ -155,9 +164,58 @@ def test_the_renderer_refuses_a_label_it_cannot_fill_safely() -> None:
         {"historical_repealed_act": "LOV-1\n# x", "historical_repealed_on": "2025-09-15"},
         {"historical_repealed_act": "LOV-1999-01-01-9", "historical_repealed_on": "15.09.2025"},
         {"historical_repealed_act": "LOV-1999-01-01-9"},
+        {"historical_proposal": "new_act"},
+        {**REPEAL, "historical_proposal": "other"},
+        {"historical_outcome": "adopted"},
+        {**REPEAL, "historical_outcome": "not_adopted"},
     ):
         with pytest.raises(ForarbeiderRefusedError, match="render_unsafe"):
             render_published(checked.extraction, "a" * 64, policy, fields)
+
+
+def test_a_new_act_later_repealed_gets_its_own_label() -> None:
+    given = NewActMarking.model_validate(marking().model_dump(exclude={"record_type"}))
+    text = render(check_publishable(with_marking(given), RECORD, fake(binding(SOURCE)))).decode()
+    assert 'historical_proposal: "new_act"' in text
+    assert (
+        "\n> Historisk dokument: Forarbeid til en lov som senere er opphevet"
+        " (LOV-1999-01-01-9, opphevet 15.09.2025).\n\n# "
+    ) in text
+    assert "endringer i en lov som" not in text
+
+
+def test_a_new_act_marking_needs_the_same_support_as_an_amended_act() -> None:
+    other = SUPPORT.replace(b"1999-01-01-9", b"1999-01-01-8")
+    fields = marking(supporting_source=_source(other)).model_dump(exclude={"record_type"})
+    given = with_marking(NewActMarking.model_validate(fields), other)
+    refused(RefusalReason.NOT_PUBLISHABLE, "historical_source_content", given)
+
+
+@pytest.mark.parametrize("dash", ["-", "\N{EN DASH}"])
+def test_a_proposal_not_adopted_gets_its_label(dash: str) -> None:
+    given = not_adopted(OUTCOME.replace("2099-2100", f"2099{dash}2100"))
+    text = render(check_publishable(given, RECORD, fake(binding(SOURCE)))).decode()
+    assert "\n> Forslaget ble ikke vedtatt\n\n# " in text
+    assert 'historical_outcome: "not_adopted"' in text
+    assert "historical_repealed" not in text
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        OUTCOME.replace("Prop. 901 L", "Prop. 902 L"),
+        OUTCOME.replace(STATEMENT, "Stortinget vedtok forslaget."),
+    ],
+)
+def test_a_source_not_saying_that_this_proposal_failed_is_refused(source: str) -> None:
+    refused(RefusalReason.NOT_PUBLISHABLE, "historical_source_content", not_adopted(source))
+
+
+def not_adopted(source: str) -> Any:
+    raw = source.encode()
+    kept = marking().model_dump(exclude={"record_type", "repealed_act", "repealed_on"})
+    fields = {**kept, "statement": STATEMENT, "supporting_source": _source(raw)}
+    return with_marking(NotAdoptedMarking.model_validate(fields), raw)
 
 
 def _source(raw: bytes) -> dict[str, str]:
