@@ -19,6 +19,7 @@ from lovspor.legaltime.document import Document
 from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.lapsed import lapse
+from lovspor.legaltime.later import floored
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.silence import Silence, blanket, silences
@@ -26,7 +27,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-50"  # #1116 a temporary law's sunset (49: #1106)
+REPLAY_VERSION = "legaltime-replay-51"  # 7b proven later commencement (50: #1116)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -53,6 +54,7 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
     result = interpret(amender)
     regions = nesting(amender, result)  # #893: an item's date is its host's, not this law's
     timings = resolve_timings(amender, regions.clauses, result.operations, decisions)
+    timings = floored(amender, (regions.clauses, result.operations), decisions, timings)  # 7b
     timings = nested_timings(regions, timings, decisions)
     ends = lapses(amender, regions.clauses, result.operations)  # #1116
     return [
