@@ -411,3 +411,22 @@ def test_a_title_merely_containing_endringslov_in_a_word_is_not_pure() -> None:
     titled = "Lov om endringslovgivningens virkning for utlendingsloven"
     other = _law(INTERMEDIATE, "lti/2022/nl-20220429-026.xml", (ACT,), INSERTS, title=titled)
     assert _state(other, _later(DIRECT, (_p(REPEAL), _ledd("Ny tekst."))))[0] == ()
+
+
+def test_a_node_citing_the_act_in_its_address_is_owed() -> None:
+    text = "I lov 20. april 2018 nr. 8 om grensetilsyn skal § 8 om lov 15. mai 2008 nr. 35 lyde:"
+    ties = chain(ACT, TITLE, (PASSING,), [])
+    assert ties.owes(text, {UNRELATED})
+
+
+def test_an_intro_does_not_govern_a_source_in_a_later_part() -> None:
+    later = _later(
+        DIRECT,
+        (_p(NAMING_INTRO), _p(OWN_SUB), _ledd("Ny tekst.")),
+        (_p(ORDINARY_INTRO), _p("§ 9 skal lyde:"), _ledd("Ny tekst.")),
+        changes=(ACT, UNRELATED),
+    )
+    assert _state(PASSING, later)[0] == (
+        _owed(NAMING_INTRO, "II", 0, CHAINED),
+        _owed(OWN_SUB, "II", 1, CHAINED),
+    )
