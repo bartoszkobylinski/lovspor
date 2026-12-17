@@ -20,6 +20,7 @@ from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
 from lovspor.legaltime.lapsed import lapse
 from lovspor.legaltime.later import floored
+from lovspor.legaltime.localized import localize
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.silence import Silence, blanket, silences
@@ -27,7 +28,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-51"  # 7b proven later commencement (50: #1116)
+REPLAY_VERSION = "legaltime-replay-52"  # ADR-0020 7c one new provision (51: 7b, 50: #1116)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -117,7 +118,7 @@ def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
     every = [*events, *unattributed_for(evidence)]
     state = replay(evidence.baseline, commencement_for(evidence, events), every, at)
-    return blanket(lapse(state, every), silences_for(evidence, every))
+    return blanket(localize(lapse(state, every), every), silences_for(evidence, every))
 
 
 def _operation_record(op: Operation) -> dict[str, Any]:
@@ -248,7 +249,9 @@ def _states(
 ) -> list[ReplayState]:
     owed = silences_for(evidence, every)
     return [
-        blanket(lapse(replay(evidence.baseline, commencement, every, at), every), owed)
+        blanket(
+            localize(lapse(replay(evidence.baseline, commencement, every, at), every), every), owed
+        )
         for at in sorted(dates)
     ]
 
