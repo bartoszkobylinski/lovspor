@@ -603,9 +603,17 @@ def test_a_dispatch_waits_for_owner_approval_and_the_schedule_does_not() -> None
     assert gate["permissions"] == {}
     assert "secrets." not in json.dumps(gate)
     assert all("uses" not in step for step in gate["steps"])
-    assert jobs["sync"]["needs"] == "dispatch_approval"
-    assert jobs["sync"]["if"] == (
+    # select_engine chooses the engine commit (P0, E2); both it and the sync
+    # job that holds the key stay behind the same gate.
+    assert jobs["select_engine"]["needs"] == "dispatch_approval"
+    assert jobs["select_engine"]["if"] == (
         "${{ !cancelled() && (github.event_name == 'schedule' "
+        "|| needs.dispatch_approval.result == 'success') }}"
+    )
+    assert jobs["sync"]["needs"] == ["dispatch_approval", "select_engine"]
+    assert jobs["sync"]["if"] == (
+        "${{ !cancelled() && needs.select_engine.result == 'success' && "
+        "needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' "
         "|| needs.dispatch_approval.result == 'success') }}"
     )
     # The seal job runs only after the sync job, so it inherits the gate.

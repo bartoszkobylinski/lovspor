@@ -85,16 +85,18 @@ Consumers fetch the tags explicitly:
 
 Two jobs in `sync.yml`.
 
+**`select_engine` job** (no environment, no secret, reads only): chooses the engine commit the `sync` job runs (`scripts/ci/select_engine.py`). The commit the run was triggered on when CI passed it, waiting up to 30 minutes while its checks still run; else the newest commit on `main`'s first-parent history (20 at most) that CI passed, so that night's laws are published by the last engine CI passed. None passing, or GitHub unreadable: the sync does not run and an issue "Nightly sync: no engine commit CI passed" says so. The `sync` job checks out exactly that commit (`ENGINE_SHA`) and records it as the run's engine (`--run`). The `seal` job keeps signing with the scripts and signers of the triggering commit.
+
 **`sync` job** (engine code, no seal key, no new secret):
 
 | Step | Does |
 | --- | --- |
-| Published SHA verdict (shadow) | Right after the engine checkout: `scripts/ci/published_sha.py` logs what CI concluded about this exact commit (`PASS`/`FAIL`/`PENDING`/`MISSING`/`UNKNOWN`, one state per required check). `continue-on-error`, changes nothing (P0, shadow). |
+| Published SHA verdict (shadow) | Right after the engine checkout: `scripts/ci/published_sha.py` logs what CI concluded about the commit the checkout holds, against `ENGINE_SHA`. `continue-on-error`: a log line, the choice was made by `select_engine`. |
 | Fetch publication seal tags | Fetches `refs/tags/sync/*` after the clone and the notes fetch. |
 | Verify starting head seal | With `LOVVERK_SEAL_REQUIRED` = `true`, the head the run starts from must carry a verifying seal, or the job stops before any corpus work. Otherwise, once `ops/publication-signers` holds a key, a failure is a `::warning::`. |
 | Compose publication seal | After the audit: `lovspor publication-seal compose` writes the unsigned tag object for HEAD. Fails if HEAD has no attestation note or the note has no entry for HEAD. Writes nothing (`already-sealed <tag>`) when any `sync/*` tag on HEAD verifies against `ops/publication-signers`: a sealed head is never sealed again. |
 | Upload publication seal payload | Hands the unsigned object to the `seal` job as an artifact; `seal_state`, `seal_tag` and `head` are job outputs. |
-| Engine checkout unchanged before the push (shadow) | Shell only (the write key is on disk by then): warns if HEAD is no longer `GITHUB_SHA` or tracked files changed during the run. Never stops the push. |
+| Engine checkout unchanged before the push (shadow) | Shell only (the write key is on disk by then): warns if HEAD is no longer `ENGINE_SHA` or tracked files changed during the run. Never stops the push. |
 | Push corpus changes if any | Unchanged: notes, then `main`. |
 
 **`seal` job** (fresh runner, `environment: lovverk-seal`, `contents: read`,

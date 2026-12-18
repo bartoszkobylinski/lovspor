@@ -55,11 +55,76 @@ jobs:
       - name: Owner approved this dispatch
         run: echo "Approved ${GITHUB_EVENT_NAME} run on ${GITHUB_REF}"
 
-  sync:
+  # P0 (E2): which engine commit the sync runs. The head the run was
+  # triggered on when CI passed it (waiting up to 30 minutes while its checks
+  # are still running), else the newest commit on main's first-parent history
+  # that CI passed. The laws are still published that night, by the last engine
+  # CI passed. No passing commit in 20, or GitHub unreadable: nothing is chosen,
+  # the sync does not run, and an issue says so (scripts/ci/select_engine.py).
+  # No environment, no secret: it only reads.
+  select_engine:
     needs: dispatch_approval
-    # `!cancelled()` lets the job run when `dispatch_approval` was skipped (the
-    # schedule); otherwise only an approved, successful gate admits it.
     if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
+    runs-on: ubuntu-latest
+    # Up to 30 minutes waiting for a head's checks, then the walk back.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      sha: ${{ steps.choose.outputs.sha }}
+      fallback: ${{ steps.choose.outputs.fallback }}
+    steps:
+      - name: Checkout lovspor (history to choose from)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      - name: Choose the engine commit
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -x scripts/ci/select_engine.py ]; then
+            python3 scripts/ci/select_engine.py --head "$GITHUB_SHA"
+          else
+            # Fail closed: without the chooser nothing says which engine CI passed.
+            echo "::error::engine: scripts/ci/select_engine.py is missing or not executable; not syncing"
+            exit 1
+          fi
+
+      - name: Report a night with no engine to run
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly sync: no engine commit CI passed"
+          printf '%s\n' \
+            "The sync did not run. Run: ${RUN_URL}" \
+            "" \
+            "No commit among the last 20 on main's first-parent history from \`${GITHUB_SHA}\`" \
+            "has every required check green, or GitHub could not be read. The step log names the" \
+            "verdict of each commit. Fix main (or re-run when GitHub answers); the next night" \
+            "chooses again." \
+            > select-alert.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file select-alert.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file select-alert.md
+          fi
+
+  sync:
+    needs: [dispatch_approval, select_engine]
+    # `!cancelled()` lets the job run when `dispatch_approval` was skipped (the
+    # schedule); otherwise only an approved, successful gate admits it. It runs
+    # only the engine select_engine chose.
+    if: ${{ !cancelled() && needs.select_engine.result == 'success' && needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
     runs-on: ubuntu-latest
     # Holds the lovverk write key. With this environment restricted to `main`
     # and the key stored as its secret instead of a repository secret, a run
@@ -79,23 +144,33 @@ jobs:
       head: ${{ steps.seal_compose.outputs.head }}
       published: ${{ steps.published.outputs.published }}
     env:
+      # The engine commit this job runs (select_engine): GITHUB_SHA, or the
+      # newest commit CI passed when GITHUB_SHA has no passing CI.
+      ENGINE_SHA: ${{ needs.select_engine.outputs.sha }}
       LOVVERK_PATH: ${{ github.workspace }}/../lovverk
       LOVSPOR_DATA_DIR: ${{ github.workspace }}/../lovspor-data
       LOVSPOR_OUTPUT_REPO_PATH: ${{ github.workspace }}/../lovverk
     steps:
+      # An empty ref would make actions/checkout take the event's ref: code
+      # nobody judged. Only a full SHA goes on.
+      - name: Refuse anything but a chosen commit
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::engine: chosen SHA '$ENGINE_SHA' is not a commit"; exit 1; }
+
       - name: Checkout lovspor (engine)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select_engine.outputs.sha }}
 
-      # Shadow (P0, not enforced): what CI concluded about the exact engine
-      # commit this run executes. Logs PASS/FAIL/PENDING/MISSING/UNKNOWN and
-      # changes nothing: the run publishes from this checkout whatever it says.
+      # What CI concluded about the commit this checkout actually holds, against
+      # the one select_engine chose. A log line: the choice was made above.
       - name: Published SHA verdict (shadow)
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -x scripts/ci/published_sha.py ]; then
-            python3 scripts/ci/published_sha.py --path sync --sha "$(git rev-parse HEAD)" --expected "$GITHUB_SHA"
+            python3 scripts/ci/published_sha.py --path sync --sha "$(git rev-parse HEAD)" --expected "$ENGINE_SHA"
           else
             echo "published-sha sync: checker not in this checkout (shadow, skipped)"
           fi
@@ -286,7 +361,7 @@ jobs:
         run: >-
           uv run --no-dev lovspor ops owner-changes apply --corpus-path "$LOVVERK_PATH"
           --file ops/lovverk-owner-changes --report "$RUNNER_TEMP/owner-changes.json"
-          --run "$GITHUB_SHA:$GITHUB_RUN_ID"
+          --run "$ENGINE_SHA:$GITHUB_RUN_ID"
 
       # Clears embedding_hash on documents whose sidecar holds fewer vectors
       # than the current chunker would write, so the sync below rebuilds them.
@@ -421,10 +496,10 @@ jobs:
         continue-on-error: true
         run: |
           head="$(git rev-parse HEAD)"
-          if [ "$head" = "$GITHUB_SHA" ] && git diff --quiet HEAD --; then
-            echo "published-sha sync-before-push: HEAD $head is GITHUB_SHA, tracked files unchanged (shadow)"
+          if [ "$head" = "$ENGINE_SHA" ] && git diff --quiet HEAD --; then
+            echo "published-sha sync-before-push: HEAD $head is the chosen engine, tracked files unchanged"
           else
-            echo "::warning::published-sha sync-before-push: HEAD $head, GITHUB_SHA $GITHUB_SHA, or tracked files changed during the run (shadow, not enforced)"
+            echo "::warning::published-sha sync-before-push: HEAD $head, chosen $ENGINE_SHA, or tracked files changed during the run"
           fi
 
       - name: Push corpus changes if any

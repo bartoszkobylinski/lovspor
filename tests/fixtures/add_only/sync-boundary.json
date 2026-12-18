@@ -97,6 +97,36 @@
       "LOVVERK_SEAL_REQUIRED"
      ]
     },
+    "select_engine": {
+     "actions": [
+      "actions/checkout"
+     ],
+     "checkouts": [
+      {
+       "fetch-depth": 50,
+       "persist-credentials": false
+      }
+     ],
+     "container": null,
+     "environment": null,
+     "if": "${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
+     "matrix": null,
+     "needs": "dispatch_approval",
+     "permissions": {
+      "contents": "read",
+      "issues": "write"
+     },
+     "pushes": [],
+     "runs-on": "ubuntu-latest",
+     "scripts": [
+      "echo \"::error::engine: scripts/ci/select_engine.py is missing or not executable; not syncing\"",
+      "if [ -x scripts/ci/select_engine.py ]; then",
+      "python3 scripts/ci/select_engine.py --head \"$GITHUB_SHA\""
+     ],
+     "secrets": [],
+     "uses": null,
+     "variables": []
+    },
     "sync": {
      "actions": [
       "actions/checkout",
@@ -104,13 +134,18 @@
       "astral-sh/setup-uv"
      ],
      "checkouts": [
-      {}
+      {
+       "ref": "${{ needs.select_engine.outputs.sha }}"
+      }
      ],
      "container": null,
      "environment": "lovverk-sync",
-     "if": "${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
+     "if": "${{ !cancelled() && needs.select_engine.result == 'success' && needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}",
      "matrix": null,
-     "needs": "dispatch_approval",
+     "needs": [
+      "dispatch_approval",
+      "select_engine"
+     ],
      "permissions": null,
      "pushes": [
       "git push origin main",
@@ -119,7 +154,7 @@
      "runs-on": "ubuntu-latest",
      "scripts": [
       "if [ -x scripts/ci/published_sha.py ]; then",
-      "python3 scripts/ci/published_sha.py --path sync --sha \"$(git rev-parse HEAD)\" --expected \"$GITHUB_SHA\""
+      "python3 scripts/ci/published_sha.py --path sync --sha \"$(git rev-parse HEAD)\" --expected \"$ENGINE_SHA\""
      ],
      "secrets": [
       "LOVVERK_DEPLOY_KEY",
