@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <henvisning>Prop. 9 L (2024-2025), Innst. 78 L (2024-2025), Lovvedtak 28 (2024-2025)</henvisning>
+  <id>100678</id>
+  <komite>
+    <id>ENERGI</id>
+    <navn>Energi- og miljøkomiteen</navn>
+  </komite>
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <eksport_id i:nil="true" />
+      <lenke_tekst>Prop. 9 L (2024-2025)</lenke_tekst>
+      <lenke_url>http://www.regjeringen.no/id/PRP202420250009000DDDEPIS</lenke_url>
+      <type>regjering</type>
+      <undertype>proposisjon</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-11-12</eksport_id>
+      <lenke_tekst>Stortingsreferat 12.11.2024</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-11-12/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>inns-202425-078l</eksport_id>
+      <lenke_tekst>Innst. 78 L (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2024-2025/inns-202425-078l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-12-13</eksport_id>
+      <lenke_tekst>Stortingsreferat 13.12.2024</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-12-13/9</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>vedtak-202425-028</eksport_id>
+      <lenke_tekst>Lovvedtak 28 (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Lovvedtak/2024-2025/vedtak-202425-028/</lenke_url>
+      <type>lovvedtak</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-12-13</eksport_id>
+      <lenke_tekst>Stortingsreferat 13.12.2024</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-12-13/voteringer#131224-9</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-12-16</eksport_id>
+      <lenke_tekst>Stortingsreferat 16.12.2024</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-12-16/18</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_sesjon>2024-2025</sak_sesjon>
+  <vedtakstekst>Vedtak i samsvar med innstillingen med avvik/tillegg</vedtakstekst>
+</detaljert_sak>
