@@ -10,9 +10,11 @@ from the scripts' own control flow rather than from reading their text.
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -430,3 +432,34 @@ class TestFastCiParity:
     @pytest.mark.parametrize(("name", "command"), sorted(PUSH_TIME.items()))
     def test_a_push_time_step_runs_in_the_deep_gate(self, name: str, command: str) -> None:
         assert command in _gate_checks(DEEP), name
+
+
+@pytest.mark.parametrize("fd", [1, 2], ids=["stdout", "stderr"])
+def test_gate_clears_nonblocking_output_fds(tmp_path: Path, fd: int) -> None:
+    """A hook's stdout/stderr can be a non-blocking pipe (issue #1293).
+
+    A large write must wait for the reader instead of failing with EAGAIN.
+    """
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    stream = "sys.stdout" if fd == 1 else "sys.stderr"
+    command = (
+        f'source "$1"; python3 -c "import sys; {stream}.write(\'x\' * 1048576); {stream}.flush()"'
+    )
+    kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kwargs["stdout" if fd == 1 else "stderr"] = write_fd
+    proc = subprocess.Popen(
+        ["bash", "-c", command, "_", str(FAST.parent / "gate.sh")],
+        **kwargs,
+    )
+    os.close(write_fd)
+    time.sleep(0.2)
+    chunks = []
+    while True:
+        chunk = os.read(read_fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    os.close(read_fd)
+    assert proc.wait(timeout=10) == 0
+    assert sum(len(chunk) for chunk in chunks) == 1048576
