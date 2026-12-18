@@ -19,6 +19,7 @@ from lovspor.legaltime import (
     payload_list,
     renumbering,
 )
+from lovspor.legaltime.actwide_decision import ActwideDecision
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.moved import addressed as moved_addressed
@@ -170,6 +171,7 @@ class Operation(Frozen):
     refusal: str | None = None  # #1098: why a later sentence forbids applying it as read
     renumbered: tuple[int, int] | None = None  # #1098: the old punktum span proving an insertion
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
+    actwide: ActwideDecision | None = None  # #1196 B: substitute_term_act's decision at one D
 
 
 class Interpretation(Frozen):
