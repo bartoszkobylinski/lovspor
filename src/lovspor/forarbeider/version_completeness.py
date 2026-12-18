@@ -57,6 +57,9 @@ _ATTACHMENT_REASONS = {
     AttachmentState.NOT_CAPTURED: ("attachment_not_captured", Effect.INCOMPLETE),
     AttachmentState.CONFLICTING: ("attachment_capture_conflicting", Effect.UNKNOWN),
     AttachmentState.UNSUPPORTED: ("attachment_unsupported", Effect.INCOMPLETE),
+    # An Innst. L vedlegg the XML states is in the PDF only (#1373). One the XML
+    # carries inline is in the captured body; its document gap is its reason.
+    AttachmentState.CONTENT_NOT_IN_CORPUS: ("attachment_content_not_in_corpus", Effect.INCOMPLETE),
 }
 _RIGHTS_GAPS = {
     RightsCandidate.QUOTATION_REQUIRES_ASSESSMENT: "rights_unresolved",

@@ -117,6 +117,15 @@ def _numbered(ident: str, gaps: list[Gap]) -> tuple[Gap, ...]:
     )
 
 
+def innstilling_root(payload: bytes) -> etree._Element:
+    """The root of a complete ``Innstilling`` in ``payload``, read as the extractor reads it.
+
+    Raises:
+        ForarbeiderRefusedError: as :func:`extract_innstilling` for the same bytes.
+    """
+    return _parsed(payload)
+
+
 def _parsed(payload: bytes) -> etree._Element:
     """The root of a complete ``Innstilling``; a DOCTYPE is refused before parsing."""
     if b"<!DOCTYPE" in payload.upper():
