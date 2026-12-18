@@ -534,6 +534,8 @@ def _order_key(event: Event) -> tuple[date, datetime, int]:
 def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "unresolved"]:
     if event.timing.status == "dated" and event.timing.effective is not None:
         return "apply" if event.timing.effective <= at else "future"
+    if event.timing.not_before is not None and at < event.timing.not_before:
+        return "future"  # ADR-0020 7b: every day it may take is later than D
     return "pending" if event.timing.status == "pending" else "unresolved"
 
 
