@@ -326,8 +326,23 @@ def test_a_marked_document_without_a_known_label_is_never_served(
     listing = dataset.list_forarbeider()
     assert [row["document_id"] for row in listing["documents"]] == [SECOND]
     assert "no known status label" in listing["unreadable"][0]["reason"]
+    search = dataset.search_forarbeider("kapittel 2")
+    assert [hit["document_id"] for hit in search["results"]] == [SECOND]
+    assert search["unreadable"] == listing["unreadable"]
     with pytest.raises(ForarbeiderCorpusError, match="no known status label"):
         dataset.get_forarbeider(FIRST)
+
+
+def test_a_label_quoted_only_in_a_part_does_not_make_a_marked_document_servable(
+    tmp_path: Path,
+) -> None:
+    payload = published_with(MARKED).decode().replace(f"> {LABEL}\n", "")
+    payload = payload.replace("Tekst i kapittel 2.", f"> {LABEL}")
+    write(tmp_path, FIRST, payload.encode())
+    dataset = ForarbeiderDataset(tmp_path)
+    assert dataset.list_forarbeider()["documents"] == []
+    with pytest.raises(ForarbeiderCorpusError, match="no known status label"):
+        dataset.get_forarbeider(FIRST, 2)
 
 
 def test_every_answer_tells_the_client_to_repeat_the_label(tmp_path: Path) -> None:
