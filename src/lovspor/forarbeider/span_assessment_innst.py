@@ -1,0 +1,347 @@
+"""FC5 for an Innst. L: the committee's own text, read from the Storting's XML (#1373).
+
+A Prop. L has one author, the ministry, so FC5 reads "X mener ..." there as
+another party's view (:mod:`lovspor.forarbeider.span_assessment`). An Innst.
+L is the recommendation of a Storting committee (or the presidentskap), and
+its remarks record which members hold which view: "Komiteens flertall,
+medlemmene fra A og B, mener ..." is the committee's own text, not a report
+of someone else's (owner-approved D10 draft for ``innst-l``, Q1, Q2, C3). This
+path is chosen by the extraction's extractor (``stortinget-innst/1``), never
+by reading the text, and it leaves the Prop. L path and its bytes untouched.
+
+Who issued the document (:func:`committee_authorship`, rule
+:data:`AUTHORSHIP_RULE_COMMITTEE`): the front matter's ``Doktit`` reads
+"Innstilling til Stortinget fra <x>komiteen" or "... fra Stortingets
+presidentskap", the front part is titled by it, and the ``Ingress`` (the
+document's title) opens "Innstilling fra" the very same body. Anything else
+gives ``None``, and then no span is the committee's.
+
+Rights per span, by fixed rules in this order (:data:`COMMITTEE_SPAN_RULES`):
+
+1. a part whose markup or boundary is unproved, or a document whose committee
+   is not proved: ``unknown``;
+2. a third-party marker (©, copyright, a photo credit): ``third_party_work``;
+3. law text of a draft decision (inside ``VedtakTilLov``): ``statute_text``;
+4. a ``Sitat``: introduced by a colon-ended paragraph naming a hearing
+   submission, ``third_party_work``; any other, ``unknown`` (its origin is
+   not proved);
+5. a paragraph opening a quotation just after a colon-ended paragraph: that
+   paragraph naming a hearing submission, ``third_party_work``; naming a
+   committee proposal or decision ("fremmer følgende forslag:"), rule 7;
+   naming a writer ("skriver:", "uttalte:") or anything else, ``unknown``.
+   An opened quotation that is not closed carries its class to the paragraphs
+   after it until the closing mark;
+6. a quotation of 40 characters or more inside a paragraph: with a hearing
+   term, ``third_party_work``; with a verb introducing a source's words
+   ("skriver", "uttaler", ...), ``unknown``;
+7. everything else, the front matter, headings, every remark whatever its
+   speaker words, the summary of the proposition, minority proposals, their
+   ``Fra`` and the tilråding: ``official_text`` / ``committee_authorship``.
+
+Speaker words are never resolved or rewritten, and no rule depends on which
+party speaks: they stay in the span text exactly as the source writes them.
+A gap is always ``unknown``. Privacy is screened as for Prop. L.
+
+Nothing is fetched, written, cleared or published here.
+"""
+
+import re
+from collections.abc import Iterator
+from typing import NamedTuple
+
+from lovspor.forarbeider.document_classify import EntryLabel, classify_document
+from lovspor.forarbeider.document_models import (
+    DocumentExtraction,
+    Gap,
+    GapCode,
+    Part,
+    Span,
+    text_digest,
+)
+from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.span_assessment_models import (
+    AUTHORSHIP_RULE_COMMITTEE,
+    DocumentAuthorship,
+    EntryAssessment,
+    Evidence,
+    RightsClass,
+)
+from lovspor.forarbeider.span_privacy import screen, screen_gap
+from lovspor.forarbeider.stortinget_extract import INNST_EXTRACTOR_VERSION
+
+#: The span rules of this module; a change to them is the D10 re-assessment trigger R5.
+COMMITTEE_SPAN_RULES = "stortinget-committee-spans/1"
+
+_BODY = r"(?P<body>[a-zæøå-]+komiteen|Stortingets presidentskap)"
+_DOKTIT = re.compile(rf"Innstilling til Stortinget fra {_BODY}")
+_INGRESS = re.compile(rf"Innstilling fra {_BODY} om \S")
+_UNPROVED = frozenset(
+    {
+        GapCode.MALFORMED_MARKUP,
+        GapCode.BOUNDARY_UNCONFIRMED,
+        GapCode.COVERAGE_MISMATCH,
+        GapCode.HIDDEN_CONTENT,
+    }
+)
+_MARKER = re.compile(
+    r"©|\bcopyright\b|gjengitt med tillatelse|\bfoto:|\billustrasjon:", re.IGNORECASE
+)
+#: A hearing submission or a statement at the committee's hearing; not the ministry's
+#: consultation paper (``høringsnotat``), which is government text.
+_HEARING = re.compile(
+    r"høringsinstans|høringsuttalels|høringsinnspill|høringssvar|høringsbrev|innspillsnotat"
+    r"|\bhøring(?:en|ene|er)?\b",
+    re.IGNORECASE,
+)
+#: Verbs that introduce someone's own words.
+_WRITER = re.compile(
+    r"\b(?:skriver|skrev|skrevet|uttaler|uttalte|uttalt|sier|sa|heter det|het det|anfører"
+    r"|anførte|påpeker|påpekte)\b",
+    re.IGNORECASE,
+)
+#: The committee's (or a fraction's) own proposal or decision, introduced by a colon.
+_PROPOSAL = re.compile(r"\b(?:forslag|vedtak)\s*:$", re.IGNORECASE)
+_LONG_QUOTE = re.compile('«[^»]{40,}»|\u201c[^\u201d]{40,}\u201d|"[^"]{40,}"')
+_OPENING = ("«", "\u201c", '"')
+_CLOSING = ("»", "\u201d")
+
+_Verdict = tuple[RightsClass, Evidence, tuple[str, ...], tuple[str, ...]]
+
+
+class InnstillingAssessment(NamedTuple):
+    """The FC5 reading of one Innst. L: its rules, its proved committee, every entry."""
+
+    rules: str
+    authorship: DocumentAuthorship | None
+    entries: tuple[EntryAssessment, ...]
+
+
+def committee_authorship(extraction: DocumentExtraction) -> DocumentAuthorship | None:
+    """The committee both ``Doktit`` and ``Ingress`` name; ``None`` when they do not agree."""
+    if extraction.extractor_version != INNST_EXTRACTOR_VERSION or not extraction.parts:
+        return None
+    front = extraction.parts[0]
+    stated = [e.text for e in front.entries if isinstance(e, Span) and e.locator == "Doktit[1]"]
+    if len(stated) != 1 or front.title != stated[0]:
+        return None
+    doktit, ingress = _DOKTIT.fullmatch(stated[0]), _INGRESS.match(extraction.title)
+    if doktit is None or ingress is None or doktit["body"] != ingress["body"]:
+        return None
+    return DocumentAuthorship(
+        family="innst-l",
+        source_provider="data.stortinget.no",
+        committee=doktit["body"],
+        proved_by=("doktit", "ingress"),
+        rule=AUTHORSHIP_RULE_COMMITTEE,
+    )
+
+
+def assess_innstilling(extraction: DocumentExtraction) -> InnstillingAssessment:
+    """Every entry of an Innst. L extraction, assessed by :data:`COMMITTEE_SPAN_RULES`.
+
+    Raises:
+        ForarbeiderRefusedError: ``unsupported_document_type`` for an extraction
+            not read from the Storting's XML.
+    """
+    if extraction.extractor_version != INNST_EXTRACTOR_VERSION:
+        raise ForarbeiderRefusedError(
+            RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, extraction.extractor_version
+        )
+    authorship = committee_authorship(extraction)
+    labels = {label.entry_id: label for label in classify_document(extraction).entries}
+    entries = [*_parts(extraction, labels, authorship is not None)]
+    entries += [_gap(gap, None, labels[gap.id]) for gap in extraction.gaps]
+    return InnstillingAssessment(COMMITTEE_SPAN_RULES, authorship, tuple(entries))
+
+
+def _parts(
+    extraction: DocumentExtraction, labels: dict[str, EntryLabel], authored: bool
+) -> Iterator[EntryAssessment]:
+    for number, part in enumerate(extraction.parts):
+        reading = _Reading(part, authored, front=number == 0)
+        for entry in part.entries:
+            if isinstance(entry, Gap):
+                reading.passed(entry)
+                yield _gap(entry, part, labels[entry.id])
+            else:
+                yield _span(entry, reading, labels[entry.id])
+
+
+def _span(span: Span, reading: "_Reading", label: EntryLabel) -> EntryAssessment:
+    rights, evidence, reasons, sources = reading.verdict(span)
+    privacy, privacy_reasons = screen(
+        span.text, quoted=span.quote_group is not None, unproved=reading.unproved
+    )
+    return EntryAssessment(
+        entry_id=span.id,
+        entry="span",
+        part_id=reading.part.id,
+        source_sha256=reading.part.source_sha256,
+        text_sha256=span.text_sha256,
+        rights=rights,
+        evidence=evidence,
+        rights_reasons=reasons,
+        evidence_entries=sources,
+        privacy=privacy,
+        privacy_reasons=privacy_reasons,
+        candidate_rights=label.rights,
+        candidate_privacy=label.privacy,
+    )
+
+
+def _gap(gap: Gap, part: Part | None, label: EntryLabel) -> EntryAssessment:
+    privacy, reasons = screen_gap(gap.text, gap.code.value)
+    return EntryAssessment(
+        entry_id=gap.id,
+        entry="gap",
+        part_id=part.id if part else None,
+        source_sha256=part.source_sha256 if part else None,
+        text_sha256=None if gap.text is None else text_digest(gap.text),
+        rights=RightsClass.UNKNOWN,
+        evidence=Evidence.INSUFFICIENT,
+        rights_reasons=(f"extraction_gap:{gap.code.value}",),
+        evidence_entries=(),
+        privacy=privacy,
+        privacy_reasons=reasons,
+        candidate_rights=label.rights,
+        candidate_privacy=label.privacy,
+    )
+
+
+class _Reading:
+    """One part read in source order: what precedes each quotation, and an open quotation."""
+
+    def __init__(self, part: Part, authored: bool, *, front: bool) -> None:
+        self.part = part
+        self.unproved = any(
+            isinstance(e, Gap) and e.scope == "part" and e.code in _UNPROVED for e in part.entries
+        )
+        self._authored = authored
+        self._front = front
+        self._previous: Span | Gap | None = None
+        self._intros: dict[int, Span | None] = {}
+        self._open: _Verdict | None = None
+
+    def passed(self, gap: Gap) -> None:
+        self._previous = gap
+
+    def verdict(self, span: Span) -> _Verdict:
+        found = self._decided(span)
+        self._previous = span
+        return found
+
+    def _decided(self, span: Span) -> _Verdict:
+        settled = self._settled(span)
+        if settled is not None:
+            return settled
+        if span.quote_group is not None:
+            return self._sitat(span)
+        carried = self._carried(span)
+        if carried is not None:
+            return carried
+        return _inline_quotation(span.text) or _committee(span, front=self._front)
+
+    def _settled(self, span: Span) -> _Verdict | None:
+        """Rules 1 to 3; a heading also closes any open quotation."""
+        if span.kind == "heading":
+            self._open = None
+        if self.unproved:
+            return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, ("part_unproved",), ()
+        if not self._authored:
+            return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, ("committee_unproved",), ()
+        if _MARKER.search(span.text):
+            reasons = ("third_party_marker",)
+            return RightsClass.THIRD_PARTY_WORK, Evidence.TEXTUAL_MARKER, reasons, ()
+        if any(step.startswith("VedtakTilLov[") for step in span.locator.split("/")):
+            return RightsClass.STATUTE_TEXT, Evidence.STRUCTURE, ("draft_decision_law_text",), ()
+        return None
+
+    def _sitat(self, span: Span) -> _Verdict:
+        """Rule 4: a ``Sitat`` is a hearing submission's or of unproved origin."""
+        group = span.quote_group
+        if group is not None and group not in self._intros:
+            self._intros[group] = self._intro()
+        intro = self._intros.get(group) if group is not None else None
+        if intro is not None and _HEARING.search(intro.text):
+            return _hearing(("quotation", "hearing_submission"), intro)
+        sources = (intro.id,) if intro is not None else ()
+        return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, ("quotation_origin_unproved",), sources
+
+    def _carried(self, span: Span) -> _Verdict | None:
+        """Rule 5: an open quotation's class, or that of one opening after a colon."""
+        if self._open is not None:
+            carried = self._open
+            if any(mark in span.text for mark in _CLOSING):
+                self._open = None
+            return carried
+        found = _introduced(span, self._intro())
+        if found is not None and _left_open(span.text):
+            self._open = found
+        return found
+
+    def _intro(self) -> Span | None:
+        """The plain paragraph just before, when it ends in a colon."""
+        previous = self._previous
+        if not isinstance(previous, Span) or previous.kind != "paragraph":
+            return None
+        if previous.quote_group is not None or previous.list_group is not None:
+            return None
+        return previous if previous.text.rstrip().endswith(":") else None
+
+
+def _introduced(span: Span, intro: Span | None) -> _Verdict | None:
+    """A paragraph opening a quotation after ``intro``: a hearing's, unproved, or ``None``."""
+    if intro is None or span.kind != "paragraph" or not span.text.startswith(_OPENING):
+        return None
+    if _HEARING.search(intro.text):
+        return _hearing(("introduced_quotation", "hearing_submission"), intro)
+    if _PROPOSAL.search(intro.text.rstrip()):
+        return None
+    reasons = ("introduced_quotation", "quotation_origin_unproved")
+    return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, reasons, (intro.id,)
+
+
+def _left_open(text: str) -> bool:
+    return sum(text.count(m) for m in _OPENING[:2]) > sum(text.count(m) for m in _CLOSING)
+
+
+def _hearing(reasons: tuple[str, ...], intro: Span) -> _Verdict:
+    return RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION, reasons, (intro.id,)
+
+
+def _inline_quotation(text: str) -> _Verdict | None:
+    """Rule 6: a long quotation inside a paragraph, of a hearing or of a named writer."""
+    if not _LONG_QUOTE.search(text):
+        return None
+    if _HEARING.search(text):
+        reasons = ("quoted_hearing_submission",)
+        return RightsClass.THIRD_PARTY_WORK, Evidence.TEXTUAL_MARKER, reasons, ()
+    if _WRITER.search(text):
+        reasons = ("quotation_origin_unproved",)
+        return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, reasons, ()
+    return None
+
+
+def _committee(span: Span, *, front: bool) -> _Verdict:
+    """Rule 7: the committee's own text, with where in the document it stands."""
+    return (
+        RightsClass.OFFICIAL_TEXT,
+        Evidence.COMMITTEE_AUTHORSHIP,
+        ("committee_text", _place(span, front=front)),
+        (),
+    )
+
+
+def _place(span: Span, *, front: bool) -> str:
+    first = span.locator.split("/")[0]
+    if front:
+        return "front_matter"
+    if span.locator.endswith("/@Fra"):
+        return "proposers"
+    if first.startswith("Fraksjon["):
+        return "minority_proposal"
+    if first.startswith(("KomTilrading[", "Sign[")):
+        return "tilraading"
+    if span.kind == "heading":
+        return "heading"
+    return "marked_speaker" if span.speaker is not None else "chapter_text"
