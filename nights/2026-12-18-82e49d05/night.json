@@ -1,0 +1,25 @@
+{
+ "schema_version": 1,
+ "commit": "82e49d05847200af1af1be2d5bb5de68bfcd3253",
+ "written_by": "scripts/ci/mutation_night.py",
+ "mutmut": "3.10.0",
+ "kinds": "read off each mutant's source by scripts/ci/mutation_kinds.py; mutmut records no operator",
+ "problems": [
+  "no mutants/mutmut-stats.json: the tests charged to a function are not known"
+ ],
+ "measured": {
+  "mutants": 0,
+  "by_status": {},
+  "seconds": 0
+ },
+ "not_checked": 131555,
+ "estimate_seconds": 0,
+ "by_kind": {},
+ "by_file": {},
+ "by_function": [],
+ "slowest": [],
+ "result_check": {
+  "agrees": true,
+  "differences": {}
+ }
+}
