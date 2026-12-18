@@ -120,3 +120,21 @@ def test_s6_the_report_says_what_the_replay_did() -> None:
     (withheld,) = run.build_report(held, [AFTER], None, [])["states"][0]["actwide"]
     assert withheld["replayed"] == "withheld" and withheld["replacements"] == []
     assert _text(_state(held), "§1") == "Elevar i skular etter friskolelova."
+
+
+# --- second round (review of 0bccd579) ---------------------------------------------------------
+
+
+def test_r1_a_host_is_known_by_any_amendment_intro_not_a_phrase_list() -> None:
+    host = _art(
+        "§5",
+        "I lov 8. april 1981 nr. 7 om barn og foreldre vert det gjort følgjande endringar:",
+        "§ 55 tredje punktum skal no lyde:",
+        "Elevar i skular etter friskolelova skal høyrast.",
+    )
+    _refused_on("§5", articles=(*PLAIN, host))
+
+
+def test_r2_a_permanent_act_saying_where_it_applies_is_not_temporary() -> None:
+    evidence = _evidence(_baseline(*PLAIN, _art("§9", "Loven gjelder til sjøs og på land.")))
+    assert _op_id(evidence) in _state(evidence).applied

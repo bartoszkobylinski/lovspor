@@ -33,16 +33,16 @@ from lovspor.legaltime.term_places import _locations
 _TEMPORARY_TITLE = re.compile(r"^Midlertidig\s+lov\b", re.I)
 _REPEAL = r"(?:oppheves|opphevast|blir\s+oppheva|vert\s+oppheva|blir\s+opphevet)"
 _ENDS = re.compile(
-    rf"\b(?:Loven|Lova|Denne\s+loven|Denne\s+lova)(?:\s+her)?\s+(?:{_REPEAL}|gjelder\s+til"
-    r"|gjeld\s+til)\b",
+    rf"(?:^|[.;:]\s+)(?:Loven|Lova|Denne\s+loven|Denne\s+lova)(?:\s+her)?\s+"
+    rf"(?:{_REPEAL}|gjelder\s+til|gjeld\s+til)\s+(?:med\s+)?(?:\d{{1,2}}\.\s*\w+\s+\d{{4}}|den\s+tid)",
     re.I,
-)
+)  # the act's own end: a sentence that opens with it and names a day
 _WHOLE_REPEAL = re.compile(rf"^lov\s.+\s{_REPEAL}\.?$", re.I)  # ``lov <citation> oppheves``
 _INSTRUCTS = re.compile(
-    r"\b(?:gjøres|gjerast|blir|vert)\s+(?:følgende|følgjande|desse)\s+endring"
-    r"|\bskal\s+lyde\s*:|\b(?:endres|endrast)\s+slik\s*:",
+    r"(?:\bendr\w*|\blyde\b|\blov\s+\d{1,2}\.\s*\w+\s+\d{4}\b)[^:]*:\s*$|"
+    r"(?:\bendr\w*|\blyde\b)\s*:",
     re.I,
-)  # an amendment of another act carried in the act's own text (rule 5a)
+)  # an amendment intro carried in the act's own text (rule 5a): change, wording or an act, then ":"
 _MOVES = frozenset({"renumber", "move_ledd"})
 
 
@@ -91,12 +91,16 @@ def _has_form(texts: list[str], listed: Pairs, stems: tuple[str, ...]) -> bool:
 
 
 def _after(event: Event) -> list[str]:
-    """The text an operation brings or names: its new provision, ledd, title, both terms."""
+    """The text an operation brings: its new provision, ledd, title or new term."""
     op = event.operation
     new = op.new_provision
     texts = [new.heading, *(ledd.text for ledd in new.ledd)] if new is not None else []
-    terms = [op.title or "", op.term_old or "", op.term_new or ""]
-    return [*texts, *(ledd.text for ledd in op.ledd), *terms]
+    return [*texts, *(ledd.text for ledd in op.ledd), op.title or "", op.term_new or ""]
+
+
+def _named(event: Event) -> list[str]:
+    """The text an operation replaces by name: a section-scoped substitution's old term."""
+    return [event.operation.term_old or ""]
 
 
 def _reach(event: Event) -> list[str]:
@@ -194,14 +198,14 @@ class _Decision:
         elif (
             op.kind == "unsupported"
             or op.refusal
-            or self._form(_after(event) + _before_text(self.state, reach))
+            or self._form(_after(event) + _named(event) + _before_text(self.state, reach))
         ):
             self.grounds.reach(reach, f"{op.id}: ordered with it", self.state)
 
     def _retro(self, event: Event) -> bool:
         earlier = [e for e in self.before if _order_key(e) < _order_key(event)]
         before = _replayed(self.context, earlier, self.at)
-        return self._form(_after(event) + _before_text(before, _reach(event)))
+        return self._form(_after(event) + _named(event) + _before_text(before, _reach(event)))
 
     def act(self) -> None:
         """Rules 6 and 7, and rule 3.4 for every member that made S⁻."""
@@ -236,6 +240,10 @@ class _Decision:
         )
         for key, ground in reconciled.provision_grounds.items():
             self.grounds.on(None if moved else key, f"{key}: {ground}", self.state)
+        if moved and reconciled.hosts:  # the hosts' own places may have moved with them
+            self.grounds.act.append(
+                f"nested amendment hosts after a renumbering: {reconciled.hosts}"
+            )
 
     def located(self) -> list[Replacement]:
         """Rules 2, 3.3, 3.5, 5a and 8: every occurrence in S⁻, its form, its unit, its host."""
