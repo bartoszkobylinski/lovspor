@@ -35,6 +35,7 @@ from lovspor.legaltime.scopes import (
     _scopes_for,
     bind_names,
 )
+from lovspor.legaltime.sunset import commencing, ends_itself
 from lovspor.legaltime.text import (
     act_refid,
     names_date,
@@ -169,6 +170,7 @@ class Event(Frozen):
     operation: Operation
     timing: "Timing"
     published_at: datetime | None
+    lapses: date | None = None  # #1116: the day a temporary law's part stops applying
 
 
 class Proof(Frozen):
@@ -363,16 +365,14 @@ class _ClauseReading:
         self.failure: Timing | None = None
 
     def read(self, document: Document, sentence: str) -> None:
-        if INTRO.match(sentence):
-            return  # an amendment intro sharing the commencement provision, not a clause
-        if classify(sentence)[0] != "unsupported":
-            return  # an amendment instruction there is not a clause either
+        if INTRO.match(sentence) or classify(sentence)[0] != "unsupported":
+            return  # an amendment intro or instruction sharing the provision, not a clause
         found = _default_timing(document, sentence)
         if found is not None and self.default is not None:
             self.failure = _unresolved(document, "two default commencement clauses", sentence)
         elif found is not None:
             self.default = found
-        elif not _informational(sentence):
+        elif ends_itself(sentence) or not _informational(sentence):
             scopes = _clause_scopes(sentence)
             if scopes is None:
                 self.failure = _unresolved(
@@ -388,7 +388,7 @@ def clause_timings(
 ) -> dict[str, Timing]:
     """Per-operation timing from the law's own clause; header timing when there is none."""
     reading = _ClauseReading()
-    for sentence in _sentences(clauses):
+    for sentence in commencing(document, _sentences(clauses)):
         reading.read(document, sentence)
     if reading.failure is not None:
         return dict.fromkeys((op.id for op in operations), reading.failure)

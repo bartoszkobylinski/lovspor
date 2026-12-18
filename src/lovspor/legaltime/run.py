@@ -18,13 +18,15 @@ from lovspor.legaltime.dated_titles import reading
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.hosts import nested_timings
 from lovspor.legaltime.instructions import Operation, interpret
+from lovspor.legaltime.lapsed import lapse
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.silence import Silence, blanket, silences
+from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-49"  # #1106 amended amendment owed (48: #935, 47: #1097)
+REPLAY_VERSION = "legaltime-replay-50"  # #1116 a temporary law's sunset (49: #1106)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -52,21 +54,20 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
     regions = nesting(amender, result)  # #893: an item's date is its host's, not this law's
     timings = resolve_timings(amender, regions.clauses, result.operations, decisions)
     timings = nested_timings(regions, timings, decisions)
-    events = []
-    for index, op in enumerate(result.operations):
-        if op.act != act:
-            continue
-        events.append(
-            Event(
-                sequence=start + index,
-                law=amender.header.refid,
-                member=amender.member,
-                operation=op,
-                timing=timings[op.id],
-                published_at=amender.header.published_at,
-            )
+    ends = lapses(amender, regions.clauses, result.operations)  # #1116
+    return [
+        Event(
+            sequence=start + index,
+            law=amender.header.refid,
+            member=amender.member,
+            operation=op,
+            timing=timings[op.id],
+            published_at=amender.header.published_at,
+            lapses=ends.get(op.id),
         )
-    return events
+        for index, op in enumerate(result.operations)
+        if op.act == act
+    ]
 
 
 def decisions_for(evidence: Evidence) -> Decisions:
@@ -114,7 +115,7 @@ def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
     every = [*events, *unattributed_for(evidence)]
     state = replay(evidence.baseline, commencement_for(evidence, events), every, at)
-    return blanket(state, silences_for(evidence, every))
+    return blanket(lapse(state, every), silences_for(evidence, every))
 
 
 def _operation_record(op: Operation) -> dict[str, Any]:
@@ -144,6 +145,7 @@ def _event_record(event: Event) -> dict[str, Any]:
         "published_at": _stamp(event.published_at),
         "operation": _operation_record(event.operation),
         "timing": event.timing.model_dump(mode="json"),
+        "lapses": event.lapses.isoformat() if event.lapses else None,
     }
 
 
@@ -244,7 +246,8 @@ def _states(
 ) -> list[ReplayState]:
     owed = silences_for(evidence, every)
     return [
-        blanket(replay(evidence.baseline, commencement, every, at), owed) for at in sorted(dates)
+        blanket(lapse(replay(evidence.baseline, commencement, every, at), every), owed)
+        for at in sorted(dates)
     ]
 
 

@@ -176,10 +176,11 @@ def test_event_state_and_archive_records_are_exact(tmp_path: Path) -> None:
     evidence = collect_fixture(tmp_path)
     events = run.events_for(evidence)
     first = run._event_record(events[0])
-    assert set(first) == {"law", "member", "published_at", "operation", "timing"}
+    assert set(first) == {"law", "member", "published_at", "operation", "timing", "lapses"}
     assert first["law"] == "lov/2020-12-18-999"
     assert first["published_at"] == "2020-12-18T12:10:00"
     assert first["timing"]["status"] == "dated"
+    assert first["lapses"] is None  # #1116: only a temporary law's parts lapse
     assert (
         first["timing"]["proofs"][0]["quote_sha256"]
         == sha256(b"Loven trer i kraft straks.").hexdigest()
@@ -218,7 +219,7 @@ def test_build_report_pins_oracle_sorted_inputs_and_json_mode(tmp_path: Path) ->
     report = run.build_report(evidence, [date(2023, 1, 1)], oracle, [first, second])
     assert [p["filename"] for p in report["inputs"]] == [second.name, first.name]
     assert report["oracle"] == {"member": "nl/x.xml", "sha256": oracle.sha256}
-    assert report["replay_version"] == "legaltime-replay-49"
+    assert report["replay_version"] == "legaltime-replay-50"
     assert report["verification"][0]["at"] == "2023-01-01"
     assert isinstance(report["verification"][0]["counts"], dict)
     json.dumps(report)
