@@ -113,6 +113,34 @@ def test_an_operation_of_unnamed_target_dated_after_d_does_not() -> None:
     assert state.act_level_problems == () and _status(state)["§14-26"] == "unresolved"
 
 
+@pytest.mark.parametrize(
+    ("effective", "localized"),
+    [(date(2026, 11, 5), False), (AT, False), (date(2026, 11, 7), True)],
+)
+def test_another_target_counts_through_its_effective_day(effective: date, localized: bool) -> None:
+    second_instruction = '<article class="defaultP">§ 14-26 andre ledd oppheves.</article>'
+    first, second = _events(_law(_new("14-26"), second_instruction))
+    second = second.model_copy(update={"timing": Timing(status="dated", effective=effective)})
+    state = _state([first, second])
+    assert ("§14-26" in _status(state)) is localized
+    assert any("target §14-26 not in the state" in p for p in state.act_level_problems) is (
+        not localized
+    )
+
+
+@pytest.mark.parametrize("field", ["destination", "locations"])
+def test_another_operation_reaching_the_label_indirectly_keeps_the_blanket(field: str) -> None:
+    other = '<article class="defaultP">§ 15-7 andre ledd oppheves.</article>'
+    first, second = _events(_law(_new("14-26"), other))
+    value = "§14-26" if field == "destination" else "§ 15-7, § 14-26 andre ledd"
+    second = second.model_copy(
+        update={"operation": second.operation.model_copy(update={field: value})}
+    )
+    state = _state([first, second])
+    assert "§14-26" not in _status(state)
+    assert any("target §14-26 not in the state" in p for p in state.act_level_problems)
+
+
 def test_two_new_provisions_each_stand_apart() -> None:
     state = _state(_events(_law(_new("14-26"), _new("14-27"))))
     assert state.act_level_problems == ()
