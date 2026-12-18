@@ -12,7 +12,7 @@ import json
 import sys
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import ModuleType
@@ -193,7 +193,8 @@ class TestAgainstALiveServer:
     def test_sends_the_token_as_a_bearer_header_to_the_repo(
         self, api: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _Api.expiry = "2027-01-01 00:00:00 UTC"
+        far = datetime.now(UTC) + timedelta(days=365)
+        _Api.expiry = far.strftime("%Y-%m-%d %H:%M:%S UTC")
         assert _run(api, monkeypatch) == 0
         (request,) = _Api.seen
         assert request["path"] == "/repos/o/r"
