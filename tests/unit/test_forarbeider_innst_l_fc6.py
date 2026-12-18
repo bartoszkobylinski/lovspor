@@ -7,6 +7,7 @@ The Prop. L path is pinned by the bytes it had before this path existed
 """
 
 import hashlib
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -206,10 +207,10 @@ def test_a_pdf_only_vedlegg_references_the_official_pdf_content_absent() -> None
     ]
     assert manifest.source.attachments_expected == 1
     assert manifest.source.attachments_captured == 0
-    assert ("attachment_content_not_in_corpus", OFFICIAL_PDF) in {
-        (r.code, r.detail) for r in manifest.source.reasons
+    assert all(r.detail != OFFICIAL_PDF for r in manifest.source.reasons)
+    assert ("attachment_reference_only", "unknown", OFFICIAL_PDF) in {
+        (r.code, r.effect.value, r.detail) for r in manifest.publication.reasons
     }
-    assert manifest.source.state is SourceState.SOURCE_INCOMPLETE
     assert verify_version_manifest(raw_of(manifest), given(pdf_url=OFFICIAL_PDF)) == manifest
 
 
@@ -248,9 +249,60 @@ def test_inline_vedlegg_are_listed_their_content_not_published() -> None:
         for loc in ("Vedlegg[1]", "Vedlegg[2]")
     ]
     assert manifest.source.attachments_expected == 2
-    reasons = {(r.code, r.detail) for r in manifest.publication.reasons}
-    assert ("attachment_unpublishable", publication_url("inns-201617-004l")) in reasons
-    assert "attachment_content_not_in_corpus" not in {r.code for r in manifest.source.reasons}
+    reasons = {(r.code, r.effect.value, r.detail) for r in manifest.publication.reasons}
+    url = publication_url("inns-201617-004l")
+    assert ("attachment_reference_only", "unknown", url) in reasons
+    assert ("attachment_unpublishable", "incomplete", url) not in reasons
+
+
+#: The one source reason every sample keeps: the signature block (``Signtab/Tbl``) is a
+#: table gap, which blocks a Prop. L too. It is no vedlegg, and not decided here.
+SIGNATURE_TABLE = {("table", "incomplete")}
+
+
+@pytest.mark.parametrize("publication_id", SAMPLES)
+def test_no_vedlegg_is_a_source_reason(publication_id: str) -> None:
+    source = built(publication_id, OFFICIAL_PDF if "142l" in publication_id else None).source
+    assert {(r.code, r.effect.value) for r in source.reasons} == SIGNATURE_TABLE
+    assert [r.detail for r in source.reasons] == ["Sign[1]/Signtab[1]/Tbl[1]"]
+
+
+def without_signature_table(publication_id: str) -> SourcePage:
+    raw = body(publication_id).payload.decode()
+    cut = re.sub(r"<Signtab[^>]*>.*?</Signtab>", "", raw, count=1, flags=re.S)
+    assert cut != raw
+    return body(publication_id, cut.encode())
+
+
+@pytest.mark.parametrize(
+    ("publication_id", "states"),
+    [
+        ("inns-202425-142l", [AttachmentState.CONTENT_NOT_IN_CORPUS]),
+        ("inns-201617-004l", [AttachmentState.IN_SOURCE_NOT_PUBLISHED] * 2),
+    ],
+)
+def test_vedlegg_never_keep_the_source_from_complete(
+    publication_id: str, states: list[AttachmentState]
+) -> None:
+    manifest = build_version_manifest(
+        StortingetEvidence(without_signature_table(publication_id), publication_id)
+    )
+    assert manifest.source.state is SourceState.SOURCE_COMPLETE
+    assert manifest.source.reasons == ()
+    assert [item.state for item in manifest.content.attachments.attachments] == states
+    assert manifest.content.attachments.discovery == "verified"
+    assert manifest.source.attachments_expected == len(states)
+
+
+def test_an_attachment_gap_the_reader_does_not_list_still_counts() -> None:
+    raw = without_signature_table("inns-202425-142l").payload.decode()
+    marker = "</Kapittel>"
+    nested = "<Vedlegg><VedlNr>Vedlegg</VedlNr><A>Oppdiktet.</A></Vedlegg>"
+    changed = raw.replace(marker, nested + marker, 1).encode()
+    manifest = build_version_manifest(
+        StortingetEvidence(body("inns-202425-142l", changed), "inns-202425-142l")
+    )
+    assert manifest.source.state is not SourceState.SOURCE_COMPLETE
 
 
 def test_an_innstilling_without_vedlegg_lists_none() -> None:
