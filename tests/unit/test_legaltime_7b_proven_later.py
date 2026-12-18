@@ -24,7 +24,7 @@ from lovspor.legaltime.commencement import (
 )
 from lovspor.legaltime.document import Document, parse_document
 from lovspor.legaltime.instructions import interpret
-from lovspor.legaltime.later import floored
+from lovspor.legaltime.later import floor, floored
 from lovspor.legaltime.replay import replay
 from lovspor.legaltime.scopes import UNPLACED
 from tests.unit.test_legaltime_baseline import ACT, _act, _decision
@@ -150,3 +150,49 @@ def test_an_unreadable_instrument_among_those_citing_the_law_leaves_no_floor() -
 def test_only_the_placement_refusal_gets_a_floor() -> None:
     timings = _timings(_law())
     assert [t.not_before for k, t in timings.items() if not k.endswith(":1.0")] == [None]
+
+
+def test_a_conditional_citing_decision_prevents_a_floor() -> None:
+    law = _law()
+    reading = interpret(law)
+    conditional = _decision(
+        "forskrift/2025-12-20-2",
+        TITLE,
+        "Når personvernforordningen trer i kraft",
+        "Loven trer i kraft når personvernforordningen trer i kraft.",
+        "2025-12-20 12:00",
+    )
+    assert (
+        floor(law, (reading.clauses, reading.operations), Decisions(documents=(_split(),))) == FLOOR
+    )
+    assert (
+        floor(
+            law, (reading.clauses, reading.operations), Decisions(documents=(_split(), conditional))
+        )
+        is None
+    )
+
+
+def test_a_citing_decision_without_publication_date_prevents_a_floor() -> None:
+    law = _law()
+    reading = interpret(law)
+    decision = _split(published="")
+    assert decision.header.published_at is None
+    assert (
+        floor(law, (reading.clauses, reading.operations), Decisions(documents=(decision,))) is None
+    )
+
+
+def test_a_decision_published_on_its_earliest_stated_day_can_prove_the_floor() -> None:
+    assert _new(_timings(_law(), _split(published="2026-01-01 12:00"))).not_before == FLOOR
+
+
+def test_an_unrelated_unreadable_decision_does_not_prevent_the_floor() -> None:
+    unrelated = _decision(
+        "forskrift/2026-03-01-1",
+        "Ikraftsetting av lov 1. januar 2020 nr. 1",
+        "2026-03-01",
+        CONFUSED,
+        "2026-02-20 12:00",
+    )
+    assert _new(_timings(_law(), _split(), unrelated)).not_before == FLOOR
