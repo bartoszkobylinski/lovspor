@@ -30,6 +30,7 @@ from typing import Any, Literal, NamedTuple, Self
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
+from lovspor.status_labels import FIELD_PREFIX, label_of, quoted
 
 ToolDecorator = Callable[[], Callable[[Callable[..., Any]], Callable[..., Any]]]
 
@@ -37,7 +38,10 @@ DATASET = "forarbeider"
 BASIS = "åndsverkloven § 14"
 NOTICE = (
     "Forarbeid: preparatory material, NOT enacted law. It does not state whether the "
-    "proposal was adopted, and it is not a source of law in force. Published on the basis "
+    "proposal was adopted, and it is not a source of law in force. When a document's "
+    "historical_label is not null, it states that the act was later repealed or that the "
+    "proposal was not adopted: repeat it whenever you quote, summarise or rely on that "
+    "document. null is not evidence that the act is in force. Published on the basis "
     "of åndsverkloven § 14; no licence is asserted. Annexes, figures, images, tables and "
     "footnotes are never included. Coverage is what has been published, not every forarbeid."
 )
@@ -46,7 +50,6 @@ _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 _OPEN, _CLOSE = "---\n", "\n---\n"
 _PART = re.compile(r"Source: <(https://[^>\s]+)>")
 _HEADING = re.compile(r"#{2,6} (.+)")
-_HISTORICAL = re.compile(r"> (Historisk dokument: .+)")
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _MAX_LIMIT = 100
 _SNIPPET = 100
@@ -113,6 +116,7 @@ class _Published(NamedTuple):
     front: _Front
     fields: dict[str, Any]
     body: str
+    label: str | None
 
 
 class ForarbeiderDataset:
@@ -130,12 +134,15 @@ class ForarbeiderDataset:
 
         Returns ``dataset`` (``forarbeider``), ``basis``, ``notice`` and
         ``documents``: one row per published document, in id order —
-        ``document_id`` (feed it to ``get_forarbeider``), ``title``,
+        ``historical_label`` (the document's published status label, e.g.
+        "Historisk dokument: ..." for an act later repealed or "Forslaget
+        ble ikke vedtatt" for a proposal not adopted, or null when it has
+        none: repeat it to the user), ``document_id`` (feed it to ``get_forarbeider``), ``title``,
         ``document_type`` (e.g. ``prop-l``), ``session`` (e.g.
         ``2025-2026``), ``proposition_number``, ``version_id`` and
         ``source_url`` (the regjeringen.no page it was taken from), and
-        ``labels``: any further front matter field as published, such as a
-        label marking preparatory works to a repealed act. ``unreadable``
+        ``labels``: any further front matter field as published, such as
+        the repealed act the label names. ``unreadable``
         names any file the server refused to serve, with the reason; it
         never hides the other documents.
 
@@ -161,11 +168,12 @@ class ForarbeiderDataset:
         ``manifest_sha256``, ``decision_sha256``, ``d10_record_sha256``,
         the D10 assessment digest, the policy, ``engine_version``,
         ``publication_path`` and any label), ``historical_label`` (the
-        document's published "Historisk dokument: ..." label line, without
-        its quote marker, or null when it has none; given with a ``part``
-        too, whose body starts after the document-level notices), ``parts``
+        document's published status label: "Historisk dokument: ..." when
+        the act was later repealed, "Forslaget ble ikke vedtatt" when the
+        proposal was not adopted, or null when it has none), ``parts``
         (``part``, ``source_url``, ``heading``), ``part`` and ``body``
-        (Markdown).
+        (Markdown; a ``part``'s body opens with the label too). Repeat the
+        label whenever you quote, summarise or rely on the document.
 
         The text is preparatory material, NOT enacted law: never present it
         as the law in force. Annexes, figures, tables and footnotes are
@@ -175,12 +183,11 @@ class ForarbeiderDataset:
         published = self._read_one(_checked_id(document_id))
         parts = _parts(published.body)
         outline = [_outline(item) for item in parts]
-        body = published.body if part is None else "\n".join(_chosen(parts, part).lines)
+        body = published.body if part is None else _part_body(published, _chosen(parts, part))
         return {
             **_label(),
             **_row(published),
             "front_matter": published.fields,
-            "historical_label": _historical_label(published.body),
             "parts": outline,
             "part": part,
             "body": body,
@@ -191,10 +198,12 @@ class ForarbeiderDataset:
 
         Substring match, case-insensitive, against the text as the source
         wrote it (Markdown escapes are not matched). Returns ``basis``,
-        ``notice``, ``results`` (``document_id``, ``title``,
-        ``match_count``, ``part`` and ``source_url`` of the first match,
-        ``snippet`` around it; most matches first) and ``unreadable``.
-        ``limit``: 0-100, default 20.
+        ``notice``, ``results`` (``historical_label``, ``document_id``,
+        ``title``, ``match_count``, ``part`` and ``source_url`` of the first
+        match, ``snippet`` around it; most matches first) and ``unreadable``.
+        ``limit``: 0-100, default 20. ``historical_label`` says that the act
+        was later repealed or the proposal not adopted, or is null: repeat
+        it whenever you use the hit.
 
         Forarbeider are NOT enacted law; an empty result says only that
         the published forarbeider do not contain the text.
@@ -251,13 +260,14 @@ def _label() -> dict[str, str]:
 
 
 def _row(published: _Published) -> dict[str, Any]:
-    """The listing fields, and ``labels``: every front matter key that is neither one of them
-    nor provenance, passed through as published (e.g. a historical-document label)."""
+    """The status label first, the listing fields, and ``labels``: every front matter key that
+    is neither one of them nor provenance, passed through as published."""
     front = published.front
     keys = ("document_id", "title", "document_type", "session", "proposition_number")
     known = _PROVENANCE | set(_Front.model_fields)
     labels = {key: value for key, value in published.fields.items() if key not in known}
-    return {**{key: getattr(front, key) for key in keys}, **_source(front), "labels": labels}
+    listed = {key: getattr(front, key) for key in keys}
+    return {"historical_label": published.label, **listed, **_source(front), "labels": labels}
 
 
 def _source(front: _Front) -> dict[str, str]:
@@ -317,7 +327,7 @@ def _parse(stem: str, data: bytes | None) -> _Published:
         raise ForarbeiderCorpusError(f"no servable front matter: {error}") from error
     if front.document_id != stem:
         raise ForarbeiderCorpusError(f"document_id {front.document_id!r} is not the file name")
-    return _Published(front, fields, body)
+    return _Published(front, fields, body, _checked_label(fields, body))
 
 
 def _split(text: str) -> tuple[dict[str, Any], str]:
@@ -349,15 +359,30 @@ def _parts(body: str) -> list[_Part]:
     return parts
 
 
+def _checked_label(fields: dict[str, Any], body: str) -> str | None:
+    """The document's label; front matter that marks a document whose label is missing is
+    refused, so a marked document is never served as an unmarked one (#1363)."""
+    label = _historical_label(body)
+    if label is None and any(key.startswith(FIELD_PREFIX) for key in fields):
+        raise ForarbeiderCorpusError("marked as historical, but no known status label is published")
+    return label
+
+
 def _historical_label(body: str) -> str | None:
     """The label line among the notices before the first part; part text never counts."""
     for line in body.split("\n"):
         if _PART.fullmatch(line) is not None:
             return None
-        found = _HISTORICAL.fullmatch(line)
-        if found is not None:
-            return found.group(1)
+        label = label_of(line)
+        if label is not None:
+            return label
     return None
+
+
+def _part_body(published: _Published, part: _Part) -> str:
+    """One part's published lines, opened by the label its document carries."""
+    label = published.label
+    return "\n".join((*(() if label is None else (quoted(label), "")), *part.lines))
 
 
 def _outline(part: _Part) -> dict[str, Any]:

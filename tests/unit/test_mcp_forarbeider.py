@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
-from lovspor.forarbeider.publication_render import HISTORICAL_LABEL, RIGHTS
+from lovspor.forarbeider.publication_render import RIGHTS
 from lovspor.mcp_forarbeider import BASIS, DATASET, ForarbeiderDataset
+from lovspor.status_labels import AMENDED_ACT_REPEALED, NEW_ACT_REPEALED, NOT_ADOPTED
 from tests.unit.forarbeider_mcp_fixtures import FIRST, publish, published, published_with, write
 
 SECOND = "regjeringen-9000002"
@@ -275,7 +276,79 @@ def test_search_zero_limit_still_reports_unreadable_files(tmp_path: Path) -> Non
 
 
 MARKED = {"historical_repealed_act": "LOV-1999-01-01-9", "historical_repealed_on": "2025-09-15"}
-LABEL = HISTORICAL_LABEL.format(act="LOV-1999-01-01-9", on="15.09.2025")
+REPEAL = {"act": "LOV-1999-01-01-9", "on": "15.09.2025"}
+LABEL = AMENDED_ACT_REPEALED.format(**REPEAL)
+LABELLED = [
+    pytest.param(MARKED, LABEL, id="amended-act-repealed"),
+    pytest.param(
+        {**MARKED, "historical_proposal": "new_act"},
+        NEW_ACT_REPEALED.format(**REPEAL),
+        id="new-act-repealed",
+    ),
+    pytest.param({"historical_outcome": "not_adopted"}, NOT_ADOPTED, id="not-adopted"),
+]
+
+
+@pytest.mark.parametrize(("fields", "label"), LABELLED)
+def test_every_answer_states_the_label_before_the_text(
+    tmp_path: Path, fields: dict[str, object], label: str
+) -> None:
+    write(tmp_path, FIRST, published_with(fields))
+    dataset = ForarbeiderDataset(tmp_path)
+    row = dataset.list_forarbeider()["documents"][0]
+    hit = dataset.search_forarbeider("kapittel 2", 20)["results"][0]
+    for answer in (row, hit):
+        assert next(iter(answer.items())) == ("historical_label", label)
+    for part in (None, 1, 2, 3):
+        served = dataset.get_forarbeider(FIRST, part)
+        assert served["historical_label"] == label
+        keys = list(served)
+        assert keys.index("historical_label") < keys.index("title") < keys.index("body")
+        assert f"> {label}\n\n" in served["body"].split("Source: <https://")[0]
+
+
+def test_an_unmarked_document_says_so_in_the_listing_and_in_search(tmp_path: Path) -> None:
+    publish(tmp_path)
+    dataset = ForarbeiderDataset(tmp_path)
+    assert dataset.list_forarbeider()["documents"][0]["historical_label"] is None
+    hits = dataset.search_forarbeider("kapittel 2", 20)["results"]
+    assert [hit["historical_label"] for hit in hits] == [None]
+
+
+@pytest.mark.parametrize("replacement", ["", "> Historisk dokument: noe annet.\n"])
+def test_a_marked_document_without_a_known_label_is_never_served(
+    tmp_path: Path, replacement: str
+) -> None:
+    payload = published_with(MARKED).decode()
+    write(tmp_path, FIRST, payload.replace(f"> {LABEL}\n", replacement).encode())
+    publish(tmp_path, SECOND)
+    dataset = ForarbeiderDataset(tmp_path)
+    listing = dataset.list_forarbeider()
+    assert [row["document_id"] for row in listing["documents"]] == [SECOND]
+    assert "no known status label" in listing["unreadable"][0]["reason"]
+    search = dataset.search_forarbeider("kapittel 2")
+    assert [hit["document_id"] for hit in search["results"]] == [SECOND]
+    assert search["unreadable"] == listing["unreadable"]
+    with pytest.raises(ForarbeiderCorpusError, match="no known status label"):
+        dataset.get_forarbeider(FIRST)
+
+
+def test_a_label_quoted_only_in_a_part_does_not_make_a_marked_document_servable(
+    tmp_path: Path,
+) -> None:
+    payload = published_with(MARKED).decode().replace(f"> {LABEL}\n", "")
+    payload = payload.replace("Tekst i kapittel 2.", f"> {LABEL}")
+    write(tmp_path, FIRST, payload.encode())
+    dataset = ForarbeiderDataset(tmp_path)
+    assert dataset.list_forarbeider()["documents"] == []
+    with pytest.raises(ForarbeiderCorpusError, match="no known status label"):
+        dataset.get_forarbeider(FIRST, 2)
+
+
+def test_every_answer_tells_the_client_to_repeat_the_label(tmp_path: Path) -> None:
+    notice = ForarbeiderDataset(tmp_path).list_forarbeider()["notice"]
+    assert "historical_label" in notice
+    assert "repeat it" in notice
 
 
 @pytest.mark.parametrize("part", [None, 1, 3])
@@ -290,11 +363,11 @@ def test_a_marked_document_names_its_published_historical_label(
     assert served["labels"] == MARKED
 
 
-def test_a_part_keeps_its_published_slice_beside_the_label(tmp_path: Path) -> None:
+def test_a_part_opens_with_the_label_and_then_its_published_slice(tmp_path: Path) -> None:
     write(tmp_path, FIRST, published_with(MARKED))
     served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, 2)
-    assert served["body"].startswith("Source: <https://")
-    assert "Historisk dokument" not in served["body"]
+    assert served["body"].startswith(f"> {LABEL}\n\nSource: <https://")
+    assert served["body"].count("Historisk dokument") == 1
     whole = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
     assert f"> {LABEL}" in whole["body"]
 
@@ -337,6 +410,7 @@ def test_quoted_part_label_does_not_change_metadata_or_published_slices(
         expected_slice = "Source: <https://" + slices[part]
         if part < 3:
             expected_slice = expected_slice.removesuffix("\n")
-        assert served["body"] == expected_slice
+        opening = f"> {LABEL}\n\n" if marked else ""
+        assert served["body"] == opening + expected_slice
     assert f"> {quoted_label}" in dataset.get_forarbeider(FIRST, 2)["body"]
     assert path.read_bytes() == payload
