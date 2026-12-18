@@ -42,9 +42,8 @@ class Reconciled(Frozen):
     complete: bool  # every raw occurrence and stem hit has a place
     act_grounds: tuple[str, ...] = ()
     provision_grounds: dict[str, str] = Field(default_factory=dict)
-    located: dict[str, tuple[int, ...]] = Field(
-        default_factory=dict
-    )  # provision → the model's count per pair
+    located: dict[str, tuple[int, ...]] = Field(default_factory=dict)  # model's count per pair
+    hosts: tuple[str, ...] = ()  # provisions holding a nested amendment of another act (rule 5a)
 
 
 def _css(element: etree._Element) -> str:
@@ -141,8 +140,8 @@ def _provision_grounds(
     keys = {loc for loc, _ in raw if loc not in special} | set(model)
     for key in sorted(keys):
         own, nested = raw.get((key, False), []), raw.get((key, True), [])
-        if nested and _any(_total(nested)):
-            grounds[key] = "a nested amendment of another act holds an occurrence (rule 5a)"
+        if (key, True) in raw and _any(_total([*own, *nested])):  # a host: payload ledd too
+            grounds[key] = "a provision holding a nested amendment holds an occurrence (rule 5a)"
         raw_total = _total([*own, *nested]) if own or nested else (empty, ())
         model_total = _total(model[key]) if model.get(key) else (empty, ())
         if raw_total != model_total:
@@ -156,21 +155,12 @@ def _hits(document: Document, listed: Pairs, stems: tuple[str, ...]) -> dict[Pla
     return {place: [scan(text, listed, stems)] for place, text in places.items()}
 
 
-def _all_nested(raw: dict[Place, list[Hits]]) -> bool:
-    special = _SPECIAL
-    own = [h for (loc, n), hits in raw.items() if loc not in special and not n for h in hits]
-    nested = [h for (_, n), hits in raw.items() if n for h in hits]
-    return bool(nested) and _any(_total(nested)) and not (own and _any(_total(own)))
-
-
 def reconcile_act(document: Document, listed: Pairs, stems: tuple[str, ...]) -> Reconciled:
     """Rule 3.4 for the act's own member, with the places of rules 5a, 6 and 8."""
     if _places(document) is None:
         return Reconciled(complete=False, act_grounds=(f"no raw XML of {document.member}",))
     raw, model = _hits(document, listed, stems), _model(document, listed, stems)
     grounds = _act_grounds(raw)
-    if _all_nested(raw):
-        grounds.append("every occurrence is in a nested amendment of another act (rule 8)")
     outside = raw.get((OUTSIDE, False))
     complete = not (outside and _any(_total(outside)))
     located = {k: _total(h)[0] for k, h in model.items() if sum(_total(h)[0])}
@@ -178,6 +168,7 @@ def reconcile_act(document: Document, listed: Pairs, stems: tuple[str, ...]) -> 
     return Reconciled(
         complete=complete, act_grounds=tuple(grounds), located=located,
         provision_grounds=_provision_grounds(raw, model, empty),
+        hosts=tuple(sorted(loc for loc, nested in raw if nested and loc not in _SPECIAL)),
     )  # fmt: skip
 
 

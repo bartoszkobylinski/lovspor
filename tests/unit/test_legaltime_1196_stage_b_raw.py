@@ -78,10 +78,11 @@ def test_a_nested_amendment_makes_its_provision_a_host() -> None:
     assert "nested amendment" in result.provision_grounds["§18-2"]
 
 
-def test_every_occurrence_nested_is_act_level() -> None:
-    document = _act(_article("§18-2", "Endringar i andre lover:", inner=NESTED))
+def test_a_host_is_recorded_and_every_occurrence_in_it_is_its_ground() -> None:
+    """Rule 8 (every occurrence nested) is decided on S⁻, so the raw reading names the hosts."""
+    document = _act(_article("§18-2", "Elevar etter friskolelova.", inner=NESTED))
     result = _reconcile(document)
-    assert result.act_grounds and "every occurrence" in result.act_grounds[0]
+    assert result.hosts == ("§18-2",) and "rule 5a" in result.provision_grounds["§18-2"]
 
 
 def test_an_occurrence_in_the_title_is_act_level() -> None:
@@ -155,4 +156,4 @@ def test_an_amending_law_listed_as_an_act_holds_only_nested_text() -> None:
         '<article class="legalP">Elevar i friskolar.</article></article>'
     )
     result = _reconcile(_act(_article("§1", "Anna."), future, front=""))
-    assert any("rule 8" in g for g in result.act_grounds)
+    assert any("another act outside every provision" in g for g in result.act_grounds)

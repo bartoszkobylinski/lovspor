@@ -24,17 +24,26 @@ from lovspor.legaltime.actwide_scan import Pairs, closed_scan, pairs, replace, s
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.baseline import Commencement
 from lovspor.legaltime.commencement import Event
-from lovspor.legaltime.document import Frozen
+from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.lapsed import lapse
 from lovspor.legaltime.replay import ProvisionState, ReplayState, _classify, _order_key, replay
 from lovspor.legaltime.silence import Silence, blanket
+from lovspor.legaltime.term_places import _locations
 
 _TEMPORARY_TITLE = re.compile(r"^Midlertidig\s+lov\b", re.I)
+_REPEAL = r"(?:oppheves|opphevast|blir\s+oppheva|vert\s+oppheva|blir\s+opphevet)"
 _ENDS = re.compile(
-    r"^(?:Loven|Lova)\s+(?:oppheves|opphevast|blir\s+oppheva|vert\s+oppheva|gjelder\s+til"
+    rf"\b(?:Loven|Lova|Denne\s+loven|Denne\s+lova)(?:\s+her)?\s+(?:{_REPEAL}|gjelder\s+til"
     r"|gjeld\s+til)\b",
     re.I,
 )
+_WHOLE_REPEAL = re.compile(rf"^lov\s.+\s{_REPEAL}\.?$", re.I)  # ``lov <citation> oppheves``
+_INSTRUCTS = re.compile(
+    r"\b(?:gjøres|gjerast|blir|vert)\s+(?:følgende|følgjande|desse)\s+endring"
+    r"|\bskal\s+lyde\s*:|\b(?:endres|endrast)\s+slik\s*:",
+    re.I,
+)  # an amendment of another act carried in the act's own text (rule 5a)
+_MOVES = frozenset({"renumber", "move_ledd"})
 
 
 class Context(Frozen):
@@ -53,6 +62,12 @@ class _Grounds:
         self.act: list[str] = []
         self.provision: dict[str, list[str]] = {}
         self.units: dict[str, str] = {}  # provision → withheld | unresolved
+
+    def reach(self, keys: list[str], ground: str, state: ReplayState) -> None:
+        """A ground on every provision an operation names; on the act when it names none."""
+        targets: list[str | None] = list(keys) or [None]
+        for key in targets:
+            self.on(key, ground, state)
 
     def on(self, key: str | None, ground: str, state: ReplayState) -> None:
         """A ground on a provision the state holds; on the act when it names none it holds."""
@@ -76,20 +91,24 @@ def _has_form(texts: list[str], listed: Pairs, stems: tuple[str, ...]) -> bool:
 
 
 def _after(event: Event) -> list[str]:
-    """The text an operation brings: its new provision, ledd, title or term."""
+    """The text an operation brings or names: its new provision, ledd, title, both terms."""
     op = event.operation
     new = op.new_provision
     texts = [new.heading, *(ledd.text for ledd in new.ledd)] if new is not None else []
-    return [*texts, *(ledd.text for ledd in op.ledd), op.title or "", op.term_new or ""]
+    terms = [op.title or "", op.term_old or "", op.term_new or ""]
+    return [*texts, *(ledd.text for ledd in op.ledd), *terms]
 
 
-def _target(event: Event) -> str | None:
-    return event.operation.address.section or event.operation.destination
+def _reach(event: Event) -> list[str]:
+    """Every provision an operation names: its address, destination and listed sections."""
+    op = event.operation
+    keys = [op.address.section, op.destination, *(k for k, _ in _locations(op.locations))]
+    return list(dict.fromkeys(k for k in keys if k))
 
 
-def _before_text(state: ReplayState, key: str | None) -> list[str]:
-    found = [p for p in state.provisions if p.key == key]
-    return [text for _, text in _texts(found[0])] if found else []
+def _before_text(state: ReplayState, keys: list[str]) -> list[str]:
+    found = [p for p in state.provisions if p.key in keys]
+    return [text for provision in found for _, text in _texts(provision)]
 
 
 def _with(event: Event, o: Event) -> bool:
@@ -121,6 +140,8 @@ class _Decision:
         self.after = [e for e in others if _order_key(e) > key and e not in self.together]
         self.state = _replayed(context, self.before, at)
         self.grounds = _Grounds()
+        self.hosts: set[str] = set()
+        self.raw_nested: set[str] = set()
 
     def _form(self, texts: list[str]) -> bool:
         return _has_form(texts, self.listed, self.stems)
@@ -145,62 +166,101 @@ class _Decision:
                 self.grounds.on(provision.key, "its text before the operation is not proven", state)
         for event in self.before:  # ADR-0024 R1: enacted text, not yet in force at D (rule 3.5)
             if event.operation.id in state.withheld and self._form(_after(event)):
-                self.grounds.units[_target(event) or ""] = "withheld"
+                for key in _reach(event) or [""]:
+                    self.grounds.units[key] = "withheld"
 
     def ordered(self) -> None:
         """Rule 3a: simultaneous, retroactive and later operations known in advance."""
         for event in self.together:
-            if event.operation.act is None:
-                self.grounds.act.append(f"{event.operation.id}: ordered with it, act unknown")
-            elif self._form(_after(event) + _before_text(self.state, _target(event))):
-                self.grounds.on(
-                    _target(event), f"{event.operation.id}: ordered with it", self.state
-                )
+            self._together(event)
         known = self.o.timing.known_from
+        taken = set(self.state.applied) | set(self.state.withheld)
         for event in self.before:
-            late = known is not None and (event.timing.known_from or date.max) > known
-            if late and event.operation.id in self.state.applied and self._retro(event):
-                self.grounds.on(_target(event), f"{event.operation.id}: retroactive", self.state)
+            late = known is None or (event.timing.known_from or date.max) > known  # unknown: late
+            if late and event.operation.id in taken and self._retro(event):
+                self.grounds.reach(_reach(event), f"{event.operation.id}: retroactive", self.state)
         for event in self.after:
-            ahead = (
-                event.timing.known_from is None or known is None or event.timing.known_from <= known
-            )
+            stamp = event.timing.known_from
+            ahead = stamp is None or known is None or stamp <= known
             if ahead and _classify(event, self.at) == "apply" and self._form(_after(event)):
-                self.grounds.on(
-                    _target(event), f"{event.operation.id}: known in advance", self.state
+                self.grounds.reach(
+                    _reach(event), f"{event.operation.id}: known in advance", self.state
                 )
+
+    def _together(self, event: Event) -> None:
+        op, reach = event.operation, _reach(event)
+        if op.act is None or not reach:
+            self.grounds.act.append(f"{op.id}: ordered with it, target unknown")
+        elif (
+            op.kind == "unsupported"
+            or op.refusal
+            or self._form(_after(event) + _before_text(self.state, reach))
+        ):
+            self.grounds.reach(reach, f"{op.id}: ordered with it", self.state)
 
     def _retro(self, event: Event) -> bool:
         earlier = [e for e in self.before if _order_key(e) < _order_key(event)]
         before = _replayed(self.context, earlier, self.at)
-        return self._form(_after(event) + _before_text(before, _target(event)))
+        return self._form(_after(event) + _before_text(before, _reach(event)))
 
     def act(self) -> None:
         """Rules 6 and 7, and rule 3.4 for every member that made S⁻."""
         evidence = self.context.evidence
-        baseline = evidence.baseline
-        if _TEMPORARY_TITLE.match(baseline.header.title) or any(
-            _ENDS.match(ledd.text) for p in baseline.provisions for ledd in p.ledd
-        ):
-            self.grounds.act.append("a temporary or self-repealing act (rule 7)")
-        made = {e.member for e in self.before if e.operation.id in self.state.applied}
+        if _temporary(evidence.baseline) or self._repealed():
+            self.grounds.act.append("a temporary, self-repealing or repealed act (rule 7)")
+        taken = set(self.state.applied) | set(self.state.withheld)  # ADR-0024 R1: withheld too
+        made = {e.member for e in self.before if e.operation.id in taken}
         for member in (d for d in evidence.amenders if d.member in made):
             reason = reconcile_member(member, self.listed, self.stems)
             if reason:
                 self.grounds.act.append(f"reconciliation not complete: {reason}")
-        reconciled = reconcile_act(baseline, self.listed, self.stems)
+        self._baseline()
+
+    def _repealed(self) -> bool:
+        """A repeal of the whole act that may be in effect at D."""
+        whole = [e for e in self.context.every if _WHOLE_REPEAL.match(e.operation.instruction)]
+        return any(_classify(e, self.at) != "future" for e in whole if e.operation.act is not None)
+
+    def _baseline(self) -> None:
+        reconciled = reconcile_act(self.context.evidence.baseline, self.listed, self.stems)
         if not reconciled.complete:
             self.grounds.act.append("reconciliation not complete: an occurrence has no place")
         self.grounds.act.extend(reconciled.act_grounds)
+        self.hosts = set(reconciled.hosts)
+        grounds = reconciled.provision_grounds
+        self.raw_nested = {k for k in reconciled.hosts if "rule 5a" in grounds.get(k, "")}
+        moved = any(
+            e.operation.id in self.state.applied
+            and (e.operation.kind in _MOVES or e.operation.destination)
+            for e in self.before
+        )
         for key, ground in reconciled.provision_grounds.items():
-            self.grounds.on(key, ground, self.state)
+            self.grounds.on(None if moved else key, f"{key}: {ground}", self.state)
 
     def located(self) -> list[Replacement]:
-        """Rules 2, 3.3 and 3.5: every occurrence in S⁻, its form and its unit."""
+        """Rules 2, 3.3, 3.5, 5a and 8: every occurrence in S⁻, its form, its unit, its host."""
         found: list[Replacement] = []
+        hit: set[str] = set()
         for provision in self.state.provisions:
+            texts = [text for _, text in _texts(provision)]
+            if self._form(texts):
+                hit.add(provision.key)
+                if any(_INSTRUCTS.search(text) for text in texts):
+                    self.hosts.add(provision.key)  # a payload an amendment brought in (rule 5a)
             found.extend(self._in(provision))
+        self._nested(hit | (self.raw_nested & {p.key for p in self.state.provisions}))
         return found
+
+    def _nested(self, hit: set[str]) -> None:
+        """Rule 5a on each host holding an occurrence; rule 8 when every one is in a host."""
+        nested = hit & self.hosts
+        if hit and nested == hit:
+            self.grounds.act.append(
+                "every occurrence is in a nested amendment of another act (rule 8)"
+            )
+        for key in sorted(nested):
+            ground = "a provision holding a nested amendment holds an occurrence (rule 5a)"
+            self.grounds.on(key, ground, self.state)
 
     def _in(self, provision: ProvisionState) -> list[Replacement]:
         found: list[Replacement] = []
@@ -233,6 +293,14 @@ class _Decision:
             self.grounds.units[provision.key] = "unresolved"
         elif provision.in_force != "in_force" or ledd & set(provision.ledd_not_in_force):
             self.grounds.units[provision.key] = "withheld"
+
+
+def _temporary(baseline: Document) -> bool:
+    """Rule 7: a title saying so, or the act's own text setting its end."""
+    texts = (ledd.text for p in baseline.provisions for ledd in p.ledd)
+    return bool(_TEMPORARY_TITLE.match(baseline.header.title)) or any(
+        _ENDS.search(t) for t in texts
+    )
 
 
 def _replacements(
@@ -308,21 +376,32 @@ def decided(context: Context, at: date) -> list[Event]:
     ]
 
 
-def records(context: Context, events: list[Event]) -> list[dict[str, object]]:
-    """The report's provenance: each decision with its member, its timing proofs and its outcome."""
+_RECORDED = {"outcome", "level", "reason", "provisions"}
+
+
+def _replayed_as(op_id: str, state: ReplayState) -> str:
+    lists = {"applied": state.applied, "withheld": state.withheld, "future": state.future}
+    lists["pending"] = state.pending
+    named = [name for name, ids in lists.items() if op_id in ids]
+    return named[0] if named else "not applied"
+
+
+def records(context: Context, events: list[Event], state: ReplayState) -> list[dict[str, object]]:
+    """The report's provenance: each decision, what the replay did with it, and its sources."""
     shas = {d.member: d.sha256 for d in context.evidence.amenders}
-    return [
-        {
-            "operation": e.operation.id,
-            "member": e.member,
+    found = []
+    for e in events:
+        decision = e.operation.actwide
+        if decision is None:
+            continue
+        replayed = _replayed_as(e.operation.id, state)
+        made = decision.replacements if replayed == "applied" else ()
+        found.append({
+            "operation": e.operation.id, "member": e.member,
             "member_sha256": shas.get(e.member, ""),
             "decisions": [[p.member, p.sha256] for p in e.timing.proofs if p.member != e.member],
-            **e.operation.actwide.model_dump(
-                mode="json", include={"outcome", "level", "reason", "provisions"}
-            ),
-            "grounds": [list(g) for g in e.operation.actwide.grounds],
-            "replacements": [r.model_dump(mode="json") for r in e.operation.actwide.replacements],
-        }
-        for e in events
-        if e.operation.actwide is not None
-    ]
+            **decision.model_dump(mode="json", include=_RECORDED),
+            "replayed": replayed, "grounds": [list(g) for g in decision.grounds],
+            "replacements": [r.model_dump(mode="json") for r in made],
+        })  # fmt: skip
+    return found

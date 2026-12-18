@@ -279,7 +279,7 @@ def build_report(
         "commencement": _commencement_record(commencement),
         "events": [_event_record(e) for e in events],
         "unattributed_events": [_event_record(e) for e in unattributed],
-        "states": [_state_record(s) | {"actwide": records(terms, e)} for s, e in replayed],
+        "states": [_state_record(s) | {"actwide": records(terms, e, s)} for s, e in replayed],
     }
     if oracle is not None:
         report["oracle"] = {"member": oracle.member, "sha256": oracle.sha256}

@@ -26,7 +26,6 @@ _LOV_2022_06_10_39_II: Pairs = (
 )
 _ACCEPTED: dict[Pairs, tuple[str, ...]] = {_LOV_2022_06_10_39_II: ("friskol", "frittst")}
 _QUOTE = re.compile(r"«([^«»]+)»")
-_QUOTATION = re.compile(r"«[^«»]*»")
 _TAG = re.compile(r"(<[^>]*>)")
 
 
@@ -64,8 +63,7 @@ def scan(text: str, listed: Pairs, stems: tuple[str, ...]) -> Hits:
     for match in _listed_pattern(listed).finditer(text):
         counts[index[match.group(0)]] += 1
         spans.append(match.span())
-    quotes = [m.span() for m in _QUOTATION.finditer(text)]
-    quoted = sum(1 for s in spans if any(q[0] < s[0] and s[1] < q[1] for q in quotes))
+    quoted = _quoted(text, spans)
     stem = re.compile(r"\w*(?:" + "|".join(map(re.escape, stems)) + r")\w*", re.I)
     unlisted = tuple(
         m.group(0)
@@ -73,6 +71,23 @@ def scan(text: str, listed: Pairs, stems: tuple[str, ...]) -> Hits:
         if not any(s[0] <= m.start() and m.end() <= s[1] for s in spans)
     )
     return Hits(listed=tuple(counts), unlisted=unlisted, quoted=quoted)
+
+
+def _quoted(text: str, spans: list[tuple[int, int]]) -> int:
+    """Occurrences inside «…», nested ones included; every one when the quotes do not balance.
+
+    A quotation that opens in one ledd and closes in another leaves both unbalanced, so an
+    occurrence in either can never be taken for the act's own words.
+    """
+    depth, before = 0, []
+    for char in text:
+        before.append(depth)
+        depth += (char == "«") - (char == "»")
+        if depth < 0:
+            return len(spans)
+    if depth:
+        return len(spans)
+    return sum(1 for start, _ in spans if before[start] > 0)
 
 
 def replace(text: str, listed: Pairs, markup: bool = False) -> tuple[str, tuple[int, ...]]:
