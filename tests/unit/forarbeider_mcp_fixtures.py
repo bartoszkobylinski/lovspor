@@ -33,6 +33,7 @@ PROVENANCE = (
     "manifest_sha256",
     "publication_path",
     "source_sha256s",
+    "completeness",
 )
 
 
