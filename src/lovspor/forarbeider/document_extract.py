@@ -232,8 +232,12 @@ def _squeezed(text: str) -> str:
 
 
 def _coverage(region: html.HtmlElement, entries: list[Span | Gap]) -> Coverage:
-    """Whether spans and gap texts, in order, are the region's text, whitespace aside."""
-    source = _squeezed(region.text_content())
+    return entries_coverage(region.text_content(), entries)
+
+
+def entries_coverage(text: str, entries: list[Span | Gap]) -> Coverage:
+    """Whether spans and gap texts, in order, are ``text``, whitespace aside."""
+    source = _squeezed(text)
     spans = [_squeezed(entry.text) for entry in entries if isinstance(entry, Span)]
     gaps = [_squeezed(entry.text) for entry in entries if isinstance(entry, Gap) and entry.text]
     ordered = "".join(_squeezed(entry.text or "") for entry in entries)
