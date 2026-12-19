@@ -31,6 +31,11 @@ def _step(job: str, prefix: str) -> dict[str, Any]:
     return next(s for s in _jobs()[job]["steps"] if s.get("name", "").startswith(prefix))
 
 
+def _gate() -> str:
+    """The expression that decides whether this event runs the full matrix."""
+    return " ".join(_step("decide", "Run, carry or none")["env"]["GATE"].split())
+
+
 def test_retargeting_a_pr_runs_the_required_test_checks() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     # PyYAML's YAML 1.1 loader parses the GitHub Actions key "on" as True.
@@ -77,13 +82,25 @@ class TestCoverage:
 
 
 class TestGateFailsClosed:
-    def test_the_gate_runs_whatever_the_shards_did_but_not_on_a_draft(self) -> None:
-        jobs = _jobs()
-        condition = " ".join(jobs["test"]["if"].split())
+    def test_the_shards_run_only_when_decide_says_run(self) -> None:
+        shard = _jobs()["test-shard"]
 
-        assert condition.startswith("!cancelled() &&")
-        assert " ".join(jobs["test-shard"]["if"].split()) in condition
-        assert jobs["test"]["needs"] == "test-shard"
+        assert shard["needs"] == "decide"
+        assert shard["if"] == "needs.decide.outputs.mode == 'run'"
+
+    def test_the_verdict_runs_whatever_the_shards_did_and_on_a_failed_decide(self) -> None:
+        """Skipped only on `none`, before the matrix expands: no required context is
+        touched. A failed `decide` is red, never skipped (a skipped check passes)."""
+        verdict = _jobs()["test"]
+        condition = " ".join(verdict["if"].split())
+
+        assert verdict["needs"] == ["decide", "test-shard"]
+        assert condition == (
+            "!cancelled() && (needs.decide.result != 'success' || "
+            "needs.decide.outputs.mode == 'run' || needs.decide.outputs.mode == 'carry')"
+        )
+        run = _step("test", "Every shard passed")["run"]
+        assert run.index('"$DECIDE_RESULT" != "success"') < run.index("suite_shards.py gate")
 
     def test_the_gate_requires_the_shard_jobs_success_and_the_evidence_check(self) -> None:
         gate = _step("test", "Every shard passed")
@@ -92,6 +109,26 @@ class TestGateFailsClosed:
         run = gate["run"]
         assert run.index('"$SHARDS_RESULT" != "success"') < run.index("suite_shards.py gate")
         assert '--sha "$sha"' in run and "sha=$(git rev-parse HEAD)" in run
+
+    def test_a_run_requires_its_own_shards_success_and_only_carry_reads_another_run(
+        self,
+    ) -> None:
+        run = _step("test", "Every shard passed")["run"]
+        download = _step("test", "Download every shard's evidence")["with"]
+
+        assert 'elif [ "$SHARDS_RESULT" != "success" ]' in run
+        assert download["run-id"] == (
+            "${{ needs.decide.outputs.mode == 'carry' && needs.decide.outputs.run_id "
+            "|| github.run_id }}"
+        )
+
+    def test_carried_evidence_must_name_one_commit_and_is_gated_again(self) -> None:
+        run = _step("test", "Every shard passed")["run"]
+        carry = run[run.index('if [ "$MODE" = "carry" ]') : run.index("elif")]
+
+        assert 'sha=$(cat "$RUNNER_TEMP"/shards/*/sha.txt | sort -u)' in carry
+        assert "-ne 1" in carry and "exit 1" in carry
+        assert run.index("elif") < run.index("suite_shards.py gate")
 
     def test_every_piece_of_evidence_the_gate_reads_is_uploaded(self) -> None:
         upload = _step("test-shard", "Upload the shard's evidence")["with"]
@@ -113,12 +150,90 @@ class TestRetarget:
 
     CHANGED_BASE = "(github.event.action != 'edited' || github.event.changes.base != null)"
 
-    def test_both_jobs_run_on_a_base_change_and_skip_other_edits(self) -> None:
-        for job in ("test-shard", "test"):
-            assert self.CHANGED_BASE in " ".join(_jobs()[job]["if"].split()), job
+    def test_the_gate_runs_on_a_base_change_and_skips_other_edits(self) -> None:
+        assert self.CHANGED_BASE in _gate()
 
-    def test_edited_is_a_trigger_beside_the_defaults_and_ready(self) -> None:
+    def test_edited_and_labeled_are_triggers_beside_the_defaults_and_ready(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         types = set(workflow[True]["pull_request"]["types"])
 
-        assert types >= {"opened", "synchronize", "reopened", "ready_for_review", "edited"}
+        assert types >= {
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
+            "edited",
+            "labeled",
+        }
+
+
+class TestMergeGate:
+    """MERGE_GATE_MODE (docs/ci-performance.md, "Merge gate"): unset keeps today's
+    behaviour; `label` runs the matrix only with the `merge-gate` label."""
+
+    def test_a_push_always_runs_the_matrix(self) -> None:
+        assert _gate().startswith("${{ github.event_name != 'pull_request' ||")
+
+    def test_a_draft_never_runs_the_matrix(self) -> None:
+        assert "(github.event.pull_request.draft == false &&" in _gate()
+
+    def test_the_label_mode_needs_the_label_and_only_its_own_labeled_event(self) -> None:
+        assert (
+            "(vars.MERGE_GATE_MODE == 'label' && "
+            "contains(github.event.pull_request.labels.*.name, 'merge-gate') && "
+            "(github.event.action != 'labeled' || github.event.label.name == 'merge-gate'))"
+        ) in _gate()
+
+    def test_any_other_mode_is_todays_gate_and_ignores_labels(self) -> None:
+        assert "(vars.MERGE_GATE_MODE != 'label' && github.event.action != 'labeled')" in _gate()
+
+    def test_decide_passes_the_gate_head_and_draft_to_the_script(self) -> None:
+        step = _step("decide", "Run, carry or none")
+
+        assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+        assert step["env"]["DRAFT"] == "${{ github.event.pull_request.draft == true }}"
+        assert '--head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT"' in step["run"]
+        assert '--retarget "$RETARGET" --this-run "$GITHUB_RUN_ID"' in step["run"]
+        assert step["env"]["PR"] == "${{ github.event.pull_request.number }}"
+        assert step["env"]["RETARGET"] == (
+            "${{ github.event.action == 'edited' && github.event.changes.base != null }}"
+        )
+        assert "[ -x scripts/ci/gate_mode.py ]" in step["run"]
+
+
+class TestCarry:
+    """Review of the first draft: carried evidence is this PR's, on this head and base."""
+
+    def test_every_shard_records_the_head_and_base_it_ran_for(self) -> None:
+        pytest_step = _step("test-shard", "Pytest")
+        upload = _step("test-shard", "Upload the shard's evidence")["with"]["path"]
+
+        assert 'echo "$HEAD_SHA" > "$OUT/head.txt"' in pytest_step["run"]
+        assert 'echo "$BASE_REF" > "$OUT/base.txt"' in pytest_step["run"]
+        assert pytest_step["env"]["HEAD_SHA"] == (
+            "${{ github.event.pull_request.head.sha || github.sha }}"
+        )
+        assert pytest_step["env"]["BASE_REF"] == (
+            "${{ github.event.pull_request.base.ref || github.ref_name }}"
+        )
+        assert "/shard/head.txt" in upload and "/shard/base.txt" in upload
+
+    def test_carry_refuses_evidence_for_another_head_or_base(self) -> None:
+        gate = _step("test", "Every shard passed")
+        run = gate["run"]
+        carry = run[run.index('if [ "$MODE" = "carry" ]') : run.index("elif")]
+
+        assert (
+            gate["env"]["BASE_REF"]
+            == "${{ github.event.pull_request.base.ref || github.ref_name }}"
+        )
+        assert '!= "$HEAD_SHA" ]' in carry and '!= "$BASE_REF" ]' in carry
+
+    def test_runs_on_one_head_queue_and_are_never_cancelled(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+        assert workflow["concurrency"] == {
+            "group": "test-${{ github.event.pull_request.number || 'push' }}-"
+            "${{ github.event.pull_request.head.sha || github.sha }}",
+            "cancel-in-progress": False,
+        }
