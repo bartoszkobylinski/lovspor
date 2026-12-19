@@ -193,6 +193,7 @@ class Timing(Frozen):
     retroactive: bool = False
     reason: str = ""
     proofs: tuple[Proof, ...] = ()
+    not_before: date | None = None  # ADR-0020 7b: every date the instruments allow is this or later
 
     @property
     def dated_on(self) -> date | None:
@@ -221,9 +222,8 @@ def _dated(document: Document, when: date, quote: str) -> Timing:
 
 
 def _pending(document: Document, quote: str) -> Timing:
-    return Timing(
-        status="pending", known_from=_known_from(document), proofs=(_proof(document, quote),)
-    )
+    return Timing(status="pending", known_from=_known_from(document),
+                  proofs=(_proof(document, quote),))  # fmt: skip
 
 
 def _unresolved(document: Document, reason: str, quote: str) -> Timing:
