@@ -15,7 +15,7 @@ from typing import Literal
 from xml.sax.saxutils import escape
 
 from lxml import etree
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from lovspor.legaltime.errors import LegalTimeDocumentError
 from lovspor.legaltime.text import collapse, split_sentences
@@ -133,6 +133,7 @@ class Document(Frozen):
     header: Header
     provisions: tuple[Provision, ...]
     parts: tuple[Part, ...]
+    raw: bytes = Field(default=b"", repr=False, exclude=True)  # #1196 B: reconciled on its own
 
 
 def _css(element: etree._Element) -> str:
@@ -429,4 +430,5 @@ def parse_document(body: bytes, member: str) -> Document:
         header=parse_header(root),
         provisions=_provisions(main),
         parts=_parts(main),
+        raw=body,
     )
