@@ -120,6 +120,18 @@ def test_adoption_source_terms_and_page_are_fields_of_their_own(tmp_path: Path) 
     assert set(row["labels"]) == {"attachments", "completeness"}
 
 
+def test_innst_fields_are_consistent_across_all_answer_types(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
+    (row,) = dataset.list_forarbeider()["documents"]
+    (hit,) = dataset.search_forarbeider("partnerdrap")["results"]
+    whole = dataset.get_forarbeider(INNST_ID)
+    part = dataset.get_forarbeider(INNST_ID, 1)
+
+    for answer in (hit, whole, part):
+        assert {key: answer[key] for key in INNST_KEYS} == {key: row[key] for key in INNST_KEYS}
+        assert not INNST_KEYS & set(answer["labels"])
+
+
 def test_the_basis_stays_section_14_and_nlod_only_names_the_source_terms(tmp_path: Path) -> None:
     served = _dataset(tmp_path).get_forarbeider(INNST_ID)
     assert served["basis"] == BASIS == served["front_matter"]["basis"]
