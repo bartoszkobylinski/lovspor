@@ -238,11 +238,21 @@ def test_the_front_matter_states_the_basis_the_terms_and_the_link() -> None:
     assert fields["law_decisions"] == [
         {"export_id": "vedtak-202425-034", "citation": "Lovvedtak 34 (2024\u20132025)"}
     ]
-    assert fields["adoption"] == {
+    adoption = fields["adoption"]
+    assert {key: adoption[key] for key in ("state", "vote_ids", "references")} == {
         "state": "vedtatt",
         "vote_ids": [24171],
         "references": ["vedtak-202425-034"],
     }
+    digests = {source["sha256"] for source in fields["link_sources"]}
+    assert [source["kind"] for source in fields["link_sources"]] == [
+        "sak",
+        "voteringer",
+        "lovvedtak",
+    ]
+    assert all(vote["source"] in digests for vote in adoption["votes"])
+    assert all(entry["source"] in digests for entry in adoption["record"])
+    assert not any("foedselsdato" in str(value) for value in fields.values())
     assert fields["amended_acts"] == ["LOV-1981-05-22-25", "LOV-2006-05-19-16"]
     assert fields["attachments"] == [{"number": 1, "title": None, "url": OFFICIAL_PDF}]
     assert fields["completeness"]["omissions"]
@@ -348,7 +358,14 @@ def test_without_the_listing_pdf_the_vedlegg_points_at_the_api_body() -> None:
 def test_without_linking_the_innst_is_published_undetermined() -> None:
     text = published(None)
     fields = front(text)
-    assert fields["adoption"] == {"state": "ikke fastslått", "vote_ids": [], "references": []}
+    assert fields["adoption"] == {
+        "state": "ikke fastslått",
+        "vote_ids": [],
+        "references": [],
+        "votes": [],
+        "record": [],
+    }
+    assert fields["link_sources"] == []
     assert (fields["parliamentary_case"], fields["proposals"], fields["law_decisions"]) == (
         None,
         [],

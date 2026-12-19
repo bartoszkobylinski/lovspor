@@ -57,8 +57,11 @@ def link_fields(link: InnstillingLink, extraction: DocumentExtraction) -> dict[s
         "committee": None if authorship is None else authorship.committee,
         "proposals": [p.model_dump(include={"kind", "citation", "url"}) for p in link.proposals],
         "law_decisions": [decision.model_dump() for decision in link.law_decisions],
-        "adoption": link.adoption.model_dump(include={"state", "vote_ids", "references"}),
+        "adoption": link.adoption.model_dump(
+            include={"state", "vote_ids", "references", "votes", "record"}
+        ),
         "amended_acts": list(link.amended_acts),
+        "link_sources": [source.model_dump() for source in link.sources],
     }
 
 
