@@ -101,6 +101,22 @@ class TestScope:
         assert base == repo.base
         assert set(names.split(",")) >= {"staged.py", "untracked.py"}
 
+    def test_scope_uses_unstaged_content_without_changing_the_staged_version(
+        self, repo: Repo
+    ) -> None:
+        source = repo.work / "src.py"
+        source.write_text("x = 2\n", encoding="utf-8")
+        _git(repo.work, "add", "src.py")
+        source.write_text("x = 3\n", encoding="utf-8")
+
+        done = repo.run()
+
+        assert done.returncode == 0, done.stderr
+        _, selected_tree, _ = repo.seen.read_text(encoding="utf-8").split(" ")
+        assert _git(repo.work, "show", f"{selected_tree}:src.py") == "x = 3"
+        assert _git(repo.work, "show", ":src.py") == "x = 2"
+        assert source.read_text(encoding="utf-8") == "x = 3\n"
+
     def test_no_ref_or_index_of_the_checkout_changes(self, repo: Repo) -> None:
         (repo.work / "staged.py").write_text("y = 2\n")
         _git(repo.work, "add", "staged.py")
