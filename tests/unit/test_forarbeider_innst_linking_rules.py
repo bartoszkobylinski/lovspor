@@ -1,6 +1,7 @@
 """The C5 adoption rules, the Innst. to case binding and the readers' refusals (#1373)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -13,8 +14,10 @@ from lovspor.forarbeider.innst_link_models import (
     CaseVotes,
     InnstillingLink,
     LawDecisionRef,
+    LinkSource,
     LovvedtakText,
     PublicationReference,
+    RecordEvidence,
     VoteRecord,
 )
 from lovspor.forarbeider.innst_linking import adoption, link_innstilling
@@ -25,6 +28,8 @@ SAK_78 = (FIXTURES / "constructed" / "sak-100678.xml").read_bytes()
 VOTES_78 = (FIXTURES / "constructed" / "voteringer-100678.xml").read_bytes()
 TILRADING = "Innstillingens tilråding."
 LAW = "Lovens overskrift og loven i sin helhet."
+CASE_DIGEST = "c" * 64
+VOTES_DIGEST = "d" * 64
 LOVVEDTAK_28 = LawDecisionRef(
     export_id="vedtak-202425-028", citation="Lovvedtak 28 (2024\u20132025)"
 )
@@ -45,6 +50,7 @@ def _vote(votering_id: int, tema: str, vedtatt: bool) -> VoteRecord:
 def _record(text: str | None = None, *laws: LawDecisionRef) -> CaseRecord:
     return CaseRecord(
         sak_id=1,
+        sha256=CASE_DIGEST,
         session="2024-2025",
         committee=None,
         decision_text=text,
@@ -53,12 +59,18 @@ def _record(text: str | None = None, *laws: LawDecisionRef) -> CaseRecord:
     )
 
 
+def _rule(case: CaseRecord, votes: Sequence[VoteRecord]) -> Adoption:
+    """The C5 state and its summary fields; the evidence lists are tested on their own."""
+    record = CaseVotes(sak_id=1, sha256=VOTES_DIGEST, votes=tuple(votes))
+    return adoption(case, record).model_copy(update={"votes": (), "record": ()})
+
+
 # --- C5 ---
 
 
 def test_both_decisive_votes_and_a_lovvedtak_mean_adopted() -> None:
     votes = (_vote(1, TILRADING, True), _vote(2, LAW, True))
-    assert adoption(_record(None, LOVVEDTAK_28), votes) == Adoption(
+    assert _rule(_record(None, LOVVEDTAK_28), votes) == Adoption(
         state="vedtatt", vote_ids=(1, 2), references=("vedtak-202425-028",)
     )
 
@@ -66,40 +78,40 @@ def test_both_decisive_votes_and_a_lovvedtak_mean_adopted() -> None:
 def test_the_plural_law_vote_counts_as_the_law_vote() -> None:
     """Innst. 4 L (2016-2017) votes on "Lovenes overskrift og loven i sin helhet."."""
     votes = (_vote(8399, "Lovenes overskrift og loven i sin helhet.", True),)
-    assert adoption(_record(None, LOVVEDTAK_28), votes).state == "vedtatt"
+    assert _rule(_record(None, LOVVEDTAK_28), votes).state == "vedtatt"
 
 
 def test_adopted_votes_without_a_lovvedtak_are_not_determined() -> None:
     votes = (_vote(1, TILRADING, True), _vote(2, LAW, True))
-    assert adoption(_record(), votes) == Adoption(state="ikke fastslått", vote_ids=(1, 2))
+    assert _rule(_record(), votes) == Adoption(state="ikke fastslått", vote_ids=(1, 2))
 
 
 def test_a_lovvedtak_without_a_decisive_vote_is_not_determined() -> None:
     votes = (_vote(1, "Forslag nr. 1 på vegne av A.", True),)
-    assert adoption(_record(None, LOVVEDTAK_28), votes) == Adoption(
+    assert _rule(_record(None, LOVVEDTAK_28), votes) == Adoption(
         state="ikke fastslått", references=("vedtak-202425-028",)
     )
 
 
 def test_a_rejected_tilrading_without_a_lovvedtak_is_not_followed() -> None:
-    assert adoption(_record(), (_vote(7, TILRADING, False),)) == Adoption(
+    assert _rule(_record(), (_vote(7, TILRADING, False),)) == Adoption(
         state="ikke fulgt", vote_ids=(7,)
     )
 
 
 def test_a_rejected_tilrading_with_a_lovvedtak_is_contradictory() -> None:
     votes = (_vote(7, TILRADING, False),)
-    assert adoption(_record(None, LOVVEDTAK_28), votes).state == "ikke fastslått"
+    assert _rule(_record(None, LOVVEDTAK_28), votes).state == "ikke fastslått"
 
 
 def test_a_rejected_tilrading_on_a_case_decided_in_line_with_it_is_contradictory() -> None:
     record = _record("Vedtak i samsvar med innstillingen")
-    assert adoption(record, (_vote(7, TILRADING, False),)).state == "ikke fastslått"
+    assert _rule(record, (_vote(7, TILRADING, False),)).state == "ikke fastslått"
 
 
 def test_decisive_votes_that_disagree_are_not_determined() -> None:
     votes = (_vote(1, TILRADING, True), _vote(2, LAW, False))
-    assert adoption(_record(None, LOVVEDTAK_28), votes) == Adoption(
+    assert _rule(_record(None, LOVVEDTAK_28), votes) == Adoption(
         state="ikke fastslått", vote_ids=(1, 2), references=("vedtak-202425-028",)
     )
 
@@ -108,7 +120,7 @@ def test_stated_departures_without_a_decisive_vote_stay_not_determined() -> None
     """Innst. 37 L: "med avvik/tillegg", no tilråding vote, no Lovvedtak."""
     record = _record("Vedtak i samsvar med innstillingen med avvik/tillegg")
     votes = (_vote(26463, "Forslag nr. 2 på vegne av A.", True),)
-    assert adoption(record, votes) == Adoption(state="ikke fastslått", departure_stated=True)
+    assert _rule(record, votes) == Adoption(state="ikke fastslått", departure_stated=True)
 
 
 def test_a_lovanmerkning_makes_an_adopted_law_partly_adopted() -> None:
@@ -126,19 +138,108 @@ def test_a_lovanmerkning_makes_an_adopted_law_partly_adopted() -> None:
         }
     )
     votes = (_vote(1, TILRADING, True), _vote(2, LAW, True))
-    assert adoption(record, votes) == Adoption(
+    assert _rule(record, votes) == Adoption(
         state="delvis vedtatt",
         vote_ids=(1, 2),
         references=("vedtak-202425-028", "anmerk-201617-003"),
     )
 
 
+def test_an_adopted_proposal_alone_makes_an_adopted_law_partly_adopted() -> None:
+    """No departure phrase, no Lovanmerkning: the adopted proposal is the departure."""
+    votes = (_vote(5, "Forslag nr. 6 på vegne av R.", True), _vote(6, LAW, True))
+    assert _rule(_record(None, LOVVEDTAK_28), votes).state == "delvis vedtatt"
+
+
+def test_a_rejected_proposal_is_no_departure() -> None:
+    votes = (_vote(5, "Forslag nr. 6 på vegne av R.", False), _vote(6, LAW, True))
+    assert _rule(_record(None, LOVVEDTAK_28), votes).state == "vedtatt"
+
+
+def test_an_alternative_vote_naming_a_proposal_is_not_a_proposal_vote() -> None:
+    """ "Alternativ votering ... og forslag 4 fra Sp" does not say which side won."""
+    tema = "Alternativ votering mellom innstillingens § 2-6 og forslag 4 fra Sp"
+    votes = (_vote(5, tema, True), _vote(6, LAW, True))
+    assert _rule(_record(None, LOVVEDTAK_28), votes).state == "vedtatt"
+
+
+def test_every_vote_is_listed_with_how_it_counted_and_its_source() -> None:
+    votes = (
+        _vote(1, "Forslag nr. 1 på vegne av A.", False),
+        _vote(2, "Forslag nr. 2 på vegne av B.", True),
+        _vote(3, "Romertall III.", True),
+        _vote(4, LAW, True),
+    )
+    evidence = adoption(
+        _record(None, LOVVEDTAK_28), CaseVotes(sak_id=1, sha256=VOTES_DIGEST, votes=votes)
+    )
+    assert [(e.votering_id, e.role, e.vedtatt, e.source) for e in evidence.votes] == [
+        (1, "rejected proposal", False, VOTES_DIGEST),
+        (2, "adopted proposal", True, VOTES_DIGEST),
+        (3, "not decisive", True, VOTES_DIGEST),
+        (4, "decisive", True, VOTES_DIGEST),
+    ]
+    assert evidence.votes[1].tema == "Forslag nr. 2 på vegne av B."
+
+
+def test_without_a_vote_record_no_vote_is_evidence() -> None:
+    evidence = adoption(_record("Vedtak i samsvar med innstillingen", LOVVEDTAK_28), None)
+    assert (evidence.state, evidence.votes) == ("ikke fastslått", ())
+    assert [(e.kind, e.value) for e in evidence.record] == [
+        ("vedtakstekst", "Vedtak i samsvar med innstillingen"),
+        ("lovvedtak", "vedtak-202425-028"),
+    ]
+
+
+def test_a_lovvedtak_is_cited_with_the_digest_of_every_text_read_for_it() -> None:
+    texts = [
+        LovvedtakText(export_id="vedtak-202425-028", sha256="f" * 64, amended_acts=()),
+        LovvedtakText(export_id="vedtak-202425-028", sha256="e" * 64, amended_acts=()),
+        LovvedtakText(export_id="vedtak-202425-034", sha256="a" * 64, amended_acts=()),
+    ]
+    evidence = adoption(_record(None, LOVVEDTAK_28), None, texts)
+    assert evidence.record == (
+        RecordEvidence(
+            kind="lovvedtak",
+            value="vedtak-202425-028",
+            source=CASE_DIGEST,
+            text_sources=("e" * 64, "f" * 64),
+        ),
+    )
+
+
+def test_the_readers_carry_the_digest_of_the_bytes_they_parsed() -> None:
+    respaced = SAK_78.replace(b"<id>100678</id>", b"<id>100678</id> ")
+    assert read_case(SAK_78).sha256 == sha256(SAK_78).hexdigest()
+    assert read_case(respaced).sha256 == sha256(respaced).hexdigest() != read_case(SAK_78).sha256
+    assert read_votes(VOTES_78).sha256 == sha256(VOTES_78).hexdigest()
+
+
+def test_the_sources_are_sorted_unique_and_name_only_lovvedtak_the_case_names() -> None:
+    texts = [
+        LovvedtakText(export_id="vedtak-202425-034", sha256="a" * 64, amended_acts=()),
+        LovvedtakText(export_id="vedtak-202425-028", sha256="f" * 64, amended_acts=()),
+        LovvedtakText(export_id="vedtak-202425-028", sha256="f" * 64, amended_acts=()),
+    ]
+    votes = read_votes(VOTES_78)
+    link = link_innstilling("inns-202425-078l", [read_case(SAK_78)], [votes], texts[::-1])
+    assert link.sources == (
+        LinkSource(kind="sak", identifier="100678", sha256=sha256(SAK_78).hexdigest()),
+        LinkSource(kind="voteringer", identifier="100678", sha256=votes.sha256),
+        LinkSource(kind="lovvedtak", identifier="vedtak-202425-028", sha256="f" * 64),
+    )
+
+
+def test_an_unbound_innstilling_names_no_source() -> None:
+    assert link_innstilling("inns-202425-079l", [read_case(SAK_78)], [], []).sources == ()
+
+
 def test_no_votes_at_all_are_not_determined() -> None:
-    assert adoption(_record(None, LOVVEDTAK_28), ()).state == "ikke fastslått"
+    assert _rule(_record(None, LOVVEDTAK_28), ()).state == "ikke fastslått"
 
 
 def test_the_case_status_alone_never_decides() -> None:
-    assert adoption(_record("Vedtak i samsvar med innstillingen"), ()).state == "ikke fastslått"
+    assert _rule(_record("Vedtak i samsvar med innstillingen"), ()).state == "ikke fastslått"
 
 
 # --- the Innst. to case binding ---
@@ -195,7 +296,7 @@ def test_an_innstilling_reference_that_contradicts_itself_refuses_the_link(
 
 
 def test_votes_of_another_case_are_not_read() -> None:
-    other = CaseVotes(sak_id=1, votes=(_vote(1, TILRADING, False),))
+    other = CaseVotes(sak_id=1, sha256=VOTES_DIGEST, votes=(_vote(1, TILRADING, False),))
     link = link_innstilling("inns-202425-078l", [read_case(SAK_78)], [other], [])
     assert link.votes == ()
     assert link.adoption.state == "ikke fastslått"
@@ -203,13 +304,15 @@ def test_votes_of_another_case_are_not_read() -> None:
 
 def test_two_vote_records_for_the_case_are_not_chosen_between() -> None:
     votes = read_votes(VOTES_78)
-    other = CaseVotes(sak_id=100678, votes=votes.votes[:1])
+    other = CaseVotes(sak_id=100678, sha256=VOTES_DIGEST, votes=votes.votes[:1])
     link = link_innstilling("inns-202425-078l", [read_case(SAK_78)], [votes, other], [])
     assert link.votes == ()
 
 
 def test_a_lovvedtak_the_case_does_not_name_adds_no_act() -> None:
-    stray = LovvedtakText(export_id="vedtak-202425-034", amended_acts=("LOV-1981-05-22-25",))
+    stray = LovvedtakText(
+        export_id="vedtak-202425-034", sha256="e" * 64, amended_acts=("LOV-1981-05-22-25",)
+    )
     link = link_innstilling("inns-202425-078l", [read_case(SAK_78)], [], [stray])
     assert link.amended_acts == ()
 
@@ -258,7 +361,9 @@ def test_text_that_is_not_an_act_reference_names_no_act(text: str) -> None:
 def test_the_lovvedtak_names_itself_from_its_own_heading() -> None:
     body = (FIXTURES / "doc-vedtak-202425-028.xml").read_bytes()
     assert read_lovvedtak(body) == LovvedtakText(
-        export_id="vedtak-202425-028", amended_acts=("LOV-2021-12-22-170",)
+        export_id="vedtak-202425-028",
+        sha256="aa1377753493b4379281de45ee918cbd6351c2030d1d01f2e19c0553c5c55610",
+        amended_acts=("LOV-2021-12-22-170",),
     )
 
 

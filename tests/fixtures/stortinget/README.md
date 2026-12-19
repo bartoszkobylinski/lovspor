@@ -31,15 +31,30 @@ Kilde: Stortinget (data.stortinget.no).
 
 ## Innst. L linking (`sak-100890.xml`, `voteringer-100890.xml`, `doc-vedtak-*.xml`, #1373)
 
+`sak-100890.xml` and `voteringer-100890.xml` are **minimised from served XML,
+not byte-identical** (D10 C6, #1391): the member records were cut out, every
+other byte is as served (CRLF line ends kept). Never reformat them.
+
+- `sak-100890.xml`: from `https://data.stortinget.no/eksport/sak?sakid=100890`,
+  retrieved 2026-12-18T12:05:38Z. Served body: 16,508 bytes, SHA-256
+  `54aa724de89b23f15bee5cb8409d73bd19e7261e82c7440714e631b7983937fa`. Removed:
+  the one `saksordfoerer_liste/representant` element with all its children
+  (`respons_dato_tid`, `versjon`, `doedsdato`, `etternavn`, `foedselsdato`,
+  `fornavn`, `id`, `kjoenn`, `fylke` with `historisk_fylke`/`id`/`navn`, `parti`
+  with `id`/`navn`/`representert_parti`, `vara_representant`); the list is left
+  as the empty `<saksordfoerer_liste />`. Minimised: 15,580 bytes, SHA-256
+  `6c61f767d9ffa820b3c624210070baa82c4cffb852a6ccdd139810023149cbdf`.
+- `voteringer-100890.xml`: from
+  `https://data.stortinget.no/eksport/voteringer?sakid=100890`, retrieved
+  2026-12-18T12:06:07Z. Served body: 8,175 bytes, SHA-256
+  `758f4a221eb7b42fbf1876dea93359e854f67c3b2c427fc81e450e8ae170a8fe`. Removed:
+  the `president` element of each of the four `sak_votering` records, with the
+  same children as above, and its line. Minimised: 4,343 bytes, SHA-256
+  `5044fe2d7d2e5e3d7ddffce743bfc6447d07aa9c2d1b4d9dffee9a024e8d33f8`. The test
+  proving no member data reaches a link puts an invented member record back in.
+
 Served bytes, never reformat them:
 
-- `sak-100890.xml`: `https://data.stortinget.no/eksport/sak?sakid=100890`,
-  retrieved 2026-12-18T12:05:38Z, SHA-256
-  `54aa724de89b23f15bee5cb8409d73bd19e7261e82c7440714e631b7983937fa`.
-- `voteringer-100890.xml`: `https://data.stortinget.no/eksport/voteringer?sakid=100890`,
-  retrieved 2026-12-18T12:06:07Z, SHA-256
-  `758f4a221eb7b42fbf1876dea93359e854f67c3b2c427fc81e450e8ae170a8fe`. It carries
-  the president's member record; the tests use it to prove none of it is kept.
 - `doc-vedtak-202425-034.xml`:
   `https://data.stortinget.no/eksport/publikasjon?publikasjonid=vedtak-202425-034`,
   retrieved 2026-12-18T12:06:44Z, SHA-256
@@ -76,4 +91,7 @@ becomes its XML name (1 `regjering`, 6 `innstilling`, 8 `lovvedtak`, 10
 texts "Dokument 8:…" and "Lovanmerkning …"); `votering_resultat_type` 0 becomes
 `ikke_spesifisert` and 5 `enstemmig_vedtatt`; `/Date(ms+hhmm)/` becomes the
 local time `yyyy-mm-ddThh:mm:ss.fff` with trailing zeros of the fraction
-dropped, as the served `voteringer-100890.xml` writes it.
+dropped, as the served `voteringer-100890.xml` writes it. None of them holds a
+member record (no `president`, `representant`, `foedselsdato`, `kjoenn`,
+`fylke`, `doedsdato`, `fornavn`, `etternavn` or `parti` element; checked
+2026-12-19).

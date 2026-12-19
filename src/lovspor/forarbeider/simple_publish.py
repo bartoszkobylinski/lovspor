@@ -24,7 +24,15 @@ read off a staged verdict:
   record's scope must hold this exact document version;
 - **privacy**: every span's privacy detectors were silent, and no detector hit
   any gap's text; anything else is refused by name of the check, never omitted.
-  A gap's unscreened text is never published, so its unresolved state is no hit;
+  A gap's unscreened text is never published, so its unresolved state is no hit.
+  The one exception is the owner's signed privacy clearance of this exact
+  version (#1373, owner decision 2026-12-19,
+  :mod:`lovspor.forarbeider.privacy_clearance`): when it lists every hit
+  exactly, by entry, detector, matched terms and text digest, the hits pass and
+  the front matter names its digest (``privacy_clearance_sha256``). A span FC7
+  held back only for its cleared hit, its rights rule matched, is then
+  published as it stands when D10 covers its class through an allowed entry;
+  otherwise it stays omitted. A gap's text stays unpublished;
 - **rights**: the FC7 v2 decision, reproduced from the evidence and the
   policy, allows every attachment and has no blocker but its entries and the
   source state checked above. A span it does not allow (``deny``,
@@ -71,8 +79,15 @@ from lovspor.forarbeider.policy_evaluation import (
     AnyEvidence,
     EntryDecision,
     PolicyDecisionV2,
+    assessment_v2,
     decision_text,
     verify_decision_v2,
+)
+from lovspor.forarbeider.privacy_clearance import (
+    ClearanceSubject,
+    VerifiedClearance,
+    cleared_digest,
+    privacy_hits,
 )
 from lovspor.forarbeider.publication_omissions import Completeness, document_completeness
 from lovspor.forarbeider.publication_policy import parse_policy_v2
@@ -174,39 +189,94 @@ class Publishable(NamedTuple):
     historical: Marking | None = None
     references: tuple[AttachmentReference, ...] = ()
     link: InnstillingLink | None = None
+    privacy_clearance_sha256: str | None = None
+
+
+class _Read(NamedTuple):
+    """A staged document's records, verified against the evidence they are rebuilt from."""
+
+    manifest: VersionManifest
+    evidence: AnyEvidence
+    decision: PolicyDecisionV2
+    extraction: DocumentExtraction
+
+
+class _Checked(NamedTuple):
+    read: _Read
+    binding: D10Binding
+    cleared: str | None
 
 
 def check_publishable(
-    staged: StagedDocument, record_sha256: str, verifier: D10Verifier
+    staged: StagedDocument,
+    record_sha256: str,
+    verifier: D10Verifier,
+    clearance: VerifiedClearance | None = None,
 ) -> Publishable:
     """``staged`` when every check of the simple path passes, with what rendering needs.
 
+    ``clearance`` is the owner's verified privacy clearance, if one was offered.
     The D10 record is verified last, against the version the evidence reproduces.
 
     Raises:
         ForarbeiderRefusedError: the first check that fails; see the module docstring.
     """
+    read = _read(staged)
+    cleared = _require_privacy(read, clearance)
+    _require_allowed(read.decision)
+    request = D10Request(record_sha256, read.evidence, staged.policy, read.decision)
+    binding = verified_binding(verifier, request)
+    _require_bound(read.decision, binding)
+    checked = _Checked(read, binding, cleared)
+    if isinstance(read.evidence, StortingetEvidence):
+        return _innstilling(staged, read.evidence, checked)
+    return _proposition(staged, read.evidence, checked)
+
+
+def privacy_subject(staged: StagedDocument) -> ClearanceSubject:
+    """The version ``staged`` holds and every privacy hit in it, as a clearance names them.
+
+    Raises:
+        ForarbeiderRefusedError: the records are not reproduced from the evidence.
+    """
+    return _subject(_read(staged))
+
+
+def _read(staged: StagedDocument) -> _Read:
     manifest = parse_version_manifest(staged.manifest)
     evidence = _verified_evidence(staged, manifest)
     decision = verify_decision_v2(staged.decision, evidence, parse_policy_v2(staged.policy))
-    _require_privacy(decision)
-    _require_allowed(decision)
-    request = D10Request(record_sha256, evidence, staged.policy, decision)
-    binding = verified_binding(verifier, request)
-    _require_bound(decision, binding)
     if isinstance(evidence, StortingetEvidence):
-        return _innstilling(staged, evidence, (manifest, decision, binding))
-    extraction = extract_document(evidence.pages)
-    marking = _marking(staged, extraction, manifest.version_id, binding)
+        return _Read(manifest, evidence, decision, innstilling_extraction(evidence))
+    return _Read(manifest, evidence, decision, extract_document(evidence.pages))
+
+
+def _subject(read: _Read) -> ClearanceSubject:
+    hit = (entry.entry_id for entry in read.decision.entries if PRIVACY_HIT in entry.reasons)
+    hits = privacy_hits(hit, read.extraction)
+    return ClearanceSubject(read.decision.document_id, read.manifest.version_id, hits)
+
+
+def _proposition(staged: StagedDocument, evidence: Evidence, checked: _Checked) -> Publishable:
+    """A proposition's publishable: its attachment references and its historical marking."""
+    manifest, _, decision, extraction = checked.read
+    marking = _marking(staged, extraction, manifest.version_id, checked.binding)
     references = attachment_references(evidence, extraction, decision)
-    completeness = document_completeness(extraction, _allowed(decision))
-    return Publishable(extraction, manifest, decision, binding, completeness, marking, references)
+    completeness = document_completeness(extraction, _published(checked))
+    return Publishable(
+        extraction,
+        manifest,
+        decision,
+        checked.binding,
+        completeness,
+        marking,
+        references,
+        privacy_clearance_sha256=checked.cleared,
+    )
 
 
 def _innstilling(
-    staged: StagedDocument,
-    evidence: StortingetEvidence,
-    checked: tuple[VersionManifest, PolicyDecisionV2, D10Binding],
+    staged: StagedDocument, evidence: StortingetEvidence, checked: _Checked
 ) -> Publishable:
     """An Innst. L's publishable: its link, its vedlegg as references, no historical marking.
 
@@ -214,15 +284,22 @@ def _innstilling(
         ForarbeiderRefusedError: ``historical:innst-l`` for a staged marking; the
             refusals of the linking readers.
     """
-    manifest, decision, binding = checked
+    manifest, _, decision, extraction = checked.read
     if staged.historical is not None:
         raise _refused("historical:innst-l")
-    extraction = innstilling_extraction(evidence)
     link = innstilling_link(evidence.publication_id, staged.linking)
-    completeness = document_completeness(extraction, _allowed(decision))
+    completeness = document_completeness(extraction, _published(checked))
     references = vedlegg_references(decision)
     return Publishable(
-        extraction, manifest, decision, binding, completeness, None, references, link
+        extraction,
+        manifest,
+        decision,
+        checked.binding,
+        completeness,
+        None,
+        references,
+        link,
+        checked.cleared,
     )
 
 
@@ -270,6 +347,8 @@ def _labels(publishable: Publishable) -> dict[str, object]:
     """The optional front matter: the historical marking, the attachment references and,
     for an Innst. L, its link."""
     labels: dict[str, object] = {}
+    if publishable.privacy_clearance_sha256 is not None:
+        labels["privacy_clearance_sha256"] = publishable.privacy_clearance_sha256
     if publishable.historical is not None:
         labels.update(historical_fields(publishable.historical))
     if publishable.references:
@@ -345,13 +424,15 @@ def _require_bound(decision: PolicyDecisionV2, binding: D10Binding) -> None:
         raise ForarbeiderRefusedError(RefusalReason.D10_OUT_OF_SCOPE, decision.document_id)
 
 
-def _require_privacy(decision: PolicyDecisionV2) -> None:
-    """No detector hit anywhere, and every span screened silent; a gap is never screened as
-    text, and its unscreened text is never published, so only a hit on it refuses."""
-    for entry in decision.entries:
+def _require_privacy(read: _Read, clearance: VerifiedClearance | None) -> str | None:
+    """Every span screened silent or hit; a gap is never screened as text, and its
+    unscreened text is never published, so only a hit on it counts. The hits pass only
+    under a clearance that lists them exactly, whose digest is returned."""
+    for entry in read.decision.entries:
         silent = PRIVACY_SILENT in entry.reasons or _is_gap(entry)
-        if PRIVACY_HIT in entry.reasons or not silent:
+        if PRIVACY_HIT not in entry.reasons and not silent:
             raise _refused("privacy")
+    return cleared_digest(clearance, _subject(read))
 
 
 def _is_gap(entry: EntryDecision) -> bool:
@@ -364,6 +445,26 @@ def _require_allowed(decision: PolicyDecisionV2) -> None:
     left = [b for b in decision.document.blockers if not b.startswith(_OMITTED_BLOCKERS)]
     if left:
         raise _refused("fc7:" + ",".join(left))
+
+
+def _published(checked: _Checked) -> frozenset[str]:
+    """The entries published: those FC7 allows and, under a clearance, every span held
+    back only by its cleared hit whose class D10 covers through an allowed entry."""
+    allowed = _allowed(checked.read.decision)
+    if checked.cleared is None:
+        return allowed
+    assessed = assessment_v2(checked.read.evidence).entries
+    classes = {item.entry_id: (item.rights, item.evidence) for item in assessed}
+    covered = {classes[entry] for entry in allowed}
+    held = (e.entry_id for e in checked.read.decision.entries if _held_by_privacy(e))
+    return allowed | {entry for entry in held if classes[entry] in covered}
+
+
+def _held_by_privacy(entry: EntryDecision) -> bool:
+    """A span whose rights rule matched and whose one other finding is a privacy hit."""
+    rights = [reason for reason in entry.reasons if reason != PRIVACY_HIT]
+    matched = len(rights) == 1 and rights[0].startswith("rule_matched:")
+    return PRIVACY_HIT in entry.reasons and matched
 
 
 def _allowed(decision: PolicyDecisionV2) -> frozenset[str]:

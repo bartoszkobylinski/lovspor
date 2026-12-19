@@ -12,8 +12,9 @@ the case status alone. The decisive votes are "Innstillingens tilråding" and
 "Lovens overskrift og loven i sin helhet":
 
 1. ``vedtatt``: every decisive vote passed and the case has a typed Lovvedtak;
-2. ``delvis vedtatt``: the same, but the record states a departure: the
-   vedtakstekst "... med avvik/tillegg", or a typed Lovanmerkning;
+2. ``delvis vedtatt``: the same, but the record shows a departure: the
+   vedtakstekst "... med avvik/tillegg", a typed Lovanmerkning, or an adopted
+   proposal ("Forslag nr. ... på vegne av ...");
 3. ``ikke fulgt``: every decisive vote failed, there is no Lovvedtak, and the
    vedtakstekst does not say the decision followed the Innst.;
 4. ``ikke fastslått``: anything else, including no decisive vote at all.
@@ -22,8 +23,12 @@ the case status alone. The decisive votes are "Innstillingens tilråding" and
 ``lenke_url`` as given, ``https:`` added to a scheme-relative link, and only when
 it is the Storting's Innstillinger page of this session and id; otherwise none.
 
-Plenary proposals ("Forslag nr. N") are kept as votes only. Their number is not
-the number of a minority proposal in the Innst., so no vote is mapped to one.
+**Evidence.** Whatever the state, the adoption lists every vote of the case with
+how it counted, and every fact of the case record (vedtakstekst, Lovvedtak,
+Lovanmerkning), each with the digest of the body it was read from. An adopted
+proposal is a departure from the tilråding whether it was a minority proposal of
+the Innst. or made in the chamber: its number is not the number of a minority
+proposal in the Innst., so it is cited by vote id and theme, never mapped to one.
 """
 
 import re
@@ -38,11 +43,15 @@ from lovspor.forarbeider.innst_link_models import (
     CaseRecord,
     CaseVotes,
     InnstillingLink,
+    LinkSource,
     LovvedtakText,
     ProposalKind,
     ProposalRef,
     PublicationReference,
+    RecordEvidence,
+    VoteEvidence,
     VoteRecord,
+    VoteRole,
 )
 from lovspor.forarbeider.stortinget_identity import parse_publication_id, require_agreement
 
@@ -59,8 +68,32 @@ _PAGE = (
 )
 
 
-def _decisive(votes: Sequence[VoteRecord]) -> tuple[VoteRecord, ...]:
-    return tuple(v for v in votes if " ".join(v.tema.split()).rstrip(".").lower() in _DECISIVE)
+_PROPOSAL = re.compile(r"forslag nr\. .+ på vegne av ", re.IGNORECASE)
+_SOURCE_ORDER = ("sak", "voteringer", "lovvedtak")
+
+
+def _role(vote: VoteRecord) -> VoteRole:
+    theme = " ".join(vote.tema.split())
+    if theme.rstrip(".").lower() in _DECISIVE:
+        return "decisive"
+    if _PROPOSAL.match(theme):
+        return "adopted proposal" if vote.vedtatt else "rejected proposal"
+    return "not decisive"
+
+
+def _vote_evidence(record: CaseVotes | None) -> tuple[VoteEvidence, ...]:
+    if record is None:
+        return ()
+    return tuple(
+        VoteEvidence(
+            votering_id=vote.votering_id,
+            tema=vote.tema,
+            vedtatt=vote.vedtatt,
+            role=_role(vote),
+            source=record.sha256,
+        )
+        for vote in record.votes
+    )
 
 
 def _remarks(case: CaseRecord) -> tuple[str, ...]:
@@ -69,24 +102,62 @@ def _remarks(case: CaseRecord) -> tuple[str, ...]:
     )
 
 
-def adoption(case: CaseRecord, votes: Sequence[VoteRecord]) -> Adoption:
-    """The C5 state of the case's decision, with the evidence it rests on."""
-    decisive = _decisive(votes)
-    outcomes = {vote.vedtatt for vote in decisive}
-    vote_ids = tuple(vote.votering_id for vote in decisive)
-    laws = tuple(decision.export_id for decision in case.law_decisions)
-    text = case.decision_text or ""
-    departure = _DEPARTURE in text
-    if outcomes == {False} and not laws and _FOLLOWED not in text:
-        return Adoption(state="ikke fulgt", vote_ids=vote_ids)
-    if outcomes != {True} or not laws:
-        return Adoption(
-            state="ikke fastslått", vote_ids=vote_ids, references=laws, departure_stated=departure
+def _text_sources(export_id: str, lovvedtak: Sequence[LovvedtakText]) -> tuple[str, ...]:
+    return tuple(sorted({text.sha256 for text in lovvedtak if text.export_id == export_id}))
+
+
+def _record_evidence(
+    case: CaseRecord, lovvedtak: Sequence[LovvedtakText]
+) -> tuple[RecordEvidence, ...]:
+    text = case.decision_text
+    stated = (
+        ()
+        if text is None
+        else (RecordEvidence(kind="vedtakstekst", value=text, source=case.sha256),)
+    )
+    laws = tuple(
+        RecordEvidence(
+            kind="lovvedtak",
+            value=decision.export_id,
+            source=case.sha256,
+            text_sources=_text_sources(decision.export_id, lovvedtak),
         )
-    remarks = _remarks(case)
-    state: AdoptionState = "delvis vedtatt" if departure or remarks else "vedtatt"
+        for decision in case.law_decisions
+    )
+    remarks = tuple(
+        RecordEvidence(kind="lovanmerkning", value=remark, source=case.sha256)
+        for remark in _remarks(case)
+    )
+    return stated + laws + remarks
+
+
+def _state(case: CaseRecord, votes: Sequence[VoteEvidence]) -> AdoptionState:
+    outcomes = {vote.vedtatt for vote in votes if vote.role == "decisive"}
+    text = case.decision_text or ""
+    if outcomes == {False} and not case.law_decisions and _FOLLOWED not in text:
+        return "ikke fulgt"
+    if outcomes != {True} or not case.law_decisions:
+        return "ikke fastslått"
+    adopted = any(vote.role == "adopted proposal" for vote in votes)
+    departed = _DEPARTURE in text or bool(_remarks(case)) or adopted
+    return "delvis vedtatt" if departed else "vedtatt"
+
+
+def adoption(
+    case: CaseRecord, record: CaseVotes | None, lovvedtak: Sequence[LovvedtakText] = ()
+) -> Adoption:
+    """The C5 state of the case's decision, with every vote and fact it was read from."""
+    votes = _vote_evidence(record)
+    state = _state(case, votes)
+    laws = tuple(decision.export_id for decision in case.law_decisions)
+    adopted = state in {"vedtatt", "delvis vedtatt"}
     return Adoption(
-        state=state, vote_ids=vote_ids, references=laws + remarks, departure_stated=departure
+        state=state,
+        vote_ids=tuple(vote.votering_id for vote in votes if vote.role == "decisive"),
+        references=laws + (_remarks(case) if adopted else ()),
+        departure_stated=_DEPARTURE in (case.decision_text or ""),
+        votes=votes,
+        record=_record_evidence(case, lovvedtak),
     )
 
 
@@ -152,16 +223,36 @@ def _proposal(ref: PublicationReference) -> ProposalRef | None:
     )
 
 
-def _case_votes(case: CaseRecord, votes: Sequence[CaseVotes]) -> tuple[VoteRecord, ...]:
-    """The case's one vote record; none, or two to choose between, give no votes."""
+def _case_votes(case: CaseRecord, votes: Sequence[CaseVotes]) -> CaseVotes | None:
+    """The case's one vote record; none, or two to choose between, give none."""
     matching = [record for record in votes if record.sak_id == case.sak_id]
-    return matching[0].votes if len(matching) == 1 else ()
+    return matching[0] if len(matching) == 1 else None
+
+
+def _named(case: CaseRecord, lovvedtak: Sequence[LovvedtakText]) -> tuple[LovvedtakText, ...]:
+    named = {decision.export_id for decision in case.law_decisions}
+    return tuple(text for text in lovvedtak if text.export_id in named)
 
 
 def _amended_acts(case: CaseRecord, lovvedtak: Sequence[LovvedtakText]) -> tuple[str, ...]:
-    named = {decision.export_id for decision in case.law_decisions}
-    acts = {act for text in lovvedtak if text.export_id in named for act in text.amended_acts}
-    return tuple(sorted(acts))
+    return tuple(sorted({act for text in _named(case, lovvedtak) for act in text.amended_acts}))
+
+
+def _sources(
+    case: CaseRecord, record: CaseVotes | None, lovvedtak: Sequence[LovvedtakText]
+) -> tuple[LinkSource, ...]:
+    """Every body the link was read from, by kind, identifier and digest, sorted."""
+    found = [LinkSource(kind="sak", identifier=str(case.sak_id), sha256=case.sha256)]
+    if record is not None:
+        found.append(
+            LinkSource(kind="voteringer", identifier=str(record.sak_id), sha256=record.sha256)
+        )
+    found += [
+        LinkSource(kind="lovvedtak", identifier=text.export_id, sha256=text.sha256)
+        for text in _named(case, lovvedtak)
+    ]
+    unique = {(_SOURCE_ORDER.index(s.kind), s.identifier, s.sha256): s for s in found}
+    return tuple(unique[key] for key in sorted(unique))
 
 
 def link_innstilling(
@@ -189,8 +280,9 @@ def link_innstilling(
         proposals=tuple(proposal for proposal in proposals if proposal is not None),
         law_decisions=case.law_decisions,
         law_remarks=_remarks(case),
-        votes=case_votes,
-        adoption=adoption(case, case_votes),
+        votes=() if case_votes is None else case_votes.votes,
+        adoption=adoption(case, case_votes, lovvedtak),
         amended_acts=_amended_acts(case, lovvedtak),
         stortinget_page_url=_page_url(case, publication_id),
+        sources=_sources(case, case_votes, lovvedtak),
     )

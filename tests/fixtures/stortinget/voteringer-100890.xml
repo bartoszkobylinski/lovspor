@@ -17,31 +17,6 @@
       <kommentar i:nil="true" />
       <mote_kart_nummer>55</mote_kart_nummer>
       <personlig_votering>true</personlig_votering>
-      <president>
-        <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <doedsdato i:nil="true" />
-        <etternavn>Wold</etternavn>
-        <foedselsdato>1967-06-22T00:00:00</foedselsdato>
-        <fornavn>Morten</fornavn>
-        <id>MOW</id>
-        <kjoenn>mann</kjoenn>
-        <fylke>
-          <respons_dato_tid>2026-12-18T06:05:35.2629868+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <historisk_fylke>false</historisk_fylke>
-          <id>Bu</id>
-          <navn>Buskerud</navn>
-        </fylke>
-        <parti>
-          <respons_dato_tid>2026-12-18T01:00:23.0520849+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <id>FrP</id>
-          <navn>Fremskrittspartiet</navn>
-          <representert_parti>true</representert_parti>
-        </parti>
-        <vara_representant>false</vara_representant>
-      </president>
       <sak_id>100890</sak_id>
       <vedtatt>false</vedtatt>
       <votering_id>24168</votering_id>
@@ -63,31 +38,6 @@
       <kommentar i:nil="true" />
       <mote_kart_nummer>55</mote_kart_nummer>
       <personlig_votering>true</personlig_votering>
-      <president>
-        <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <doedsdato i:nil="true" />
-        <etternavn>Wold</etternavn>
-        <foedselsdato>1967-06-22T00:00:00</foedselsdato>
-        <fornavn>Morten</fornavn>
-        <id>MOW</id>
-        <kjoenn>mann</kjoenn>
-        <fylke>
-          <respons_dato_tid>2026-12-18T06:05:35.2629868+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <historisk_fylke>false</historisk_fylke>
-          <id>Bu</id>
-          <navn>Buskerud</navn>
-        </fylke>
-        <parti>
-          <respons_dato_tid>2026-12-18T01:00:23.0520849+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <id>FrP</id>
-          <navn>Fremskrittspartiet</navn>
-          <representert_parti>true</representert_parti>
-        </parti>
-        <vara_representant>false</vara_representant>
-      </president>
       <sak_id>100890</sak_id>
       <vedtatt>true</vedtatt>
       <votering_id>24169</votering_id>
@@ -109,31 +59,6 @@
       <kommentar i:nil="true" />
       <mote_kart_nummer>55</mote_kart_nummer>
       <personlig_votering>false</personlig_votering>
-      <president>
-        <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <doedsdato i:nil="true" />
-        <etternavn>Wold</etternavn>
-        <foedselsdato>1967-06-22T00:00:00</foedselsdato>
-        <fornavn>Morten</fornavn>
-        <id>MOW</id>
-        <kjoenn>mann</kjoenn>
-        <fylke>
-          <respons_dato_tid>2026-12-18T06:05:35.2629868+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <historisk_fylke>false</historisk_fylke>
-          <id>Bu</id>
-          <navn>Buskerud</navn>
-        </fylke>
-        <parti>
-          <respons_dato_tid>2026-12-18T01:00:23.0520849+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <id>FrP</id>
-          <navn>Fremskrittspartiet</navn>
-          <representert_parti>true</representert_parti>
-        </parti>
-        <vara_representant>false</vara_representant>
-      </president>
       <sak_id>100890</sak_id>
       <vedtatt>true</vedtatt>
       <votering_id>24170</votering_id>
@@ -155,31 +80,6 @@
       <kommentar i:nil="true" />
       <mote_kart_nummer>55</mote_kart_nummer>
       <personlig_votering>false</personlig_votering>
-      <president>
-        <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <doedsdato i:nil="true" />
-        <etternavn>Wold</etternavn>
-        <foedselsdato>1967-06-22T00:00:00</foedselsdato>
-        <fornavn>Morten</fornavn>
-        <id>MOW</id>
-        <kjoenn>mann</kjoenn>
-        <fylke>
-          <respons_dato_tid>2026-12-18T06:05:35.2629868+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <historisk_fylke>false</historisk_fylke>
-          <id>Bu</id>
-          <navn>Buskerud</navn>
-        </fylke>
-        <parti>
-          <respons_dato_tid>2026-12-18T01:00:23.0520849+01:00</respons_dato_tid>
-          <versjon>1.6</versjon>
-          <id>FrP</id>
-          <navn>Fremskrittspartiet</navn>
-          <representert_parti>true</representert_parti>
-        </parti>
-        <vara_representant>false</vara_representant>
-      </president>
       <sak_id>100890</sak_id>
       <vedtatt>true</vedtatt>
       <votering_id>24171</votering_id>

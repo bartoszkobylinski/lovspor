@@ -106,11 +106,14 @@ def test_a_prop_answer_gains_no_innst_field(tmp_path: Path) -> None:
 
 def test_adoption_source_terms_and_page_are_fields_of_their_own(tmp_path: Path) -> None:
     (row,) = _dataset(tmp_path).list_forarbeider()["documents"]
-    assert row["adoption"] == {
+    adoption = row["adoption"]
+    assert {key: adoption[key] for key in ("state", "vote_ids", "references")} == {
         "state": "vedtatt",
         "vote_ids": [24171],
         "references": ["vedtak-202425-034"],
     }
+    digests = {source["sha256"] for source in row["link_sources"]}
+    assert adoption["votes"] and all(vote["source"] in digests for vote in adoption["votes"])
     assert row["source_terms"]["attribution"] == "Kilde: Stortinget"
     assert "NLOD" in row["source_terms"]["terms"]
     assert row["stortinget_page_url"] == PAGE

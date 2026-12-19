@@ -9,9 +9,11 @@ file states more than a Prop.'s, and every answer about it carries that:
   ``status_notice``, first, and a part's body opens with it. A file of type
   ``innst-l`` without the notice line is refused, never served without it;
 - **adoption (C5)**: the state the publication read from the vote record, with
-  the vote ids and references it rests on. A file whose state is ``ikke fulgt``
-  must carry the label «Innstillingen ble ikke fulgt av Stortinget», and a file
-  carrying that label must be ``ikke fulgt``; any other pairing is refused;
+  the vote ids and references it rests on, every vote and record fact with
+  the digest of the source body (``link_sources``) it was read from. A file
+  whose state is ``ikke fulgt`` must carry the label «Innstillingen ble ikke
+  fulgt av Stortinget», and a file carrying that label must be ``ikke fulgt``;
+  any other pairing is refused;
 - **source (C2)**: ``source_terms`` names the API's terms, which are the
   licence of the data.stortinget.no source, never the basis of the text (that
   stays åndsverkloven § 14), and ``stortinget_page_url`` the Innst.'s page on
@@ -44,11 +46,18 @@ class _Model(BaseModel):
 
 
 class Adoption(_Model):
-    """The C5 state and the vote ids and typed references it was read from."""
+    """The C5 state, the vote ids and typed references, and the full evidence (#1391).
+
+    ``votes`` lists every vote of the case with how it counted and the digest of the
+    voteringer body it came from; ``record`` every fact of the case record with the
+    digest it was read from. Both are served as published.
+    """
 
     state: AdoptionState
     vote_ids: tuple[int, ...]
     references: tuple[str, ...]
+    votes: tuple[dict[str, Any], ...] = ()
+    record: tuple[dict[str, Any], ...] = ()
 
 
 class SourceTerms(_Model):
@@ -69,6 +78,7 @@ class InnstFields(BaseModel):
     law_decisions: tuple[dict[str, Any], ...]
     adoption: Adoption
     amended_acts: tuple[str, ...]
+    link_sources: tuple[dict[str, Any], ...] = ()
 
 
 #: Front matter keys :class:`InnstFields` serves; they are never repeated under ``labels``.
