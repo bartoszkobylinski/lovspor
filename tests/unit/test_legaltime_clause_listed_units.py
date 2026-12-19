@@ -255,3 +255,35 @@ def test_another_clause_failure_keeps_the_whole_law_unread_in_either_order() -> 
     second = "Loven trer i kraft 1. januar 2027."
     for clause in ((DEFAULT, second, LISTED), (LISTED, DEFAULT, second)):
         assert {s for s, _ in _of(_law(*clause))} == {"unresolved"}
+
+
+def test_overlapping_listings_with_the_same_timing_date_the_operation() -> None:
+    narrower = "Endringene i barnevernsloven § 1-2 fjerde ledd trer i kraft straks."
+    for clause in ((DEFAULT, WHOLE, narrower), (DEFAULT, narrower, WHOLE)):
+        found = _of(_law(*clause))
+        assert found[0] == STRAKS
+        assert all(timing == PENDING for timing in found[1:])
+
+
+def test_listing_and_decision_with_different_dates_leave_the_listed_operation_unresolved() -> None:
+    from tests.unit.test_legaltime_baseline import _decision  # noqa: PLC0415
+
+    law = _law(DEFAULT, WHOLE)
+    decision = _decision(
+        "forskrift/2026-07-01-1",
+        "Ikraftsetting av lov 19. juni 2026 nr. 35 om endringer",
+        "2026-07-01",
+        "Loven trer i kraft 1. juli 2026.",
+        "2026-07-01 12:00",
+    )
+    reading = interpret(law)
+    clauses = nesting(law, reading).clauses
+    decisions = Decisions(documents=(decision,), short_titles=NAMES)
+    original = resolve_timings(law, clauses, reading.operations, decisions)
+    timings = dated_units(law, (clauses, reading.operations), decisions, original)
+    listed, *others = (timings[op.id] for op in reading.operations)
+    assert (listed.status, listed.reason) == (
+        "unresolved",
+        "the clause and a decision date this operation differently",
+    )
+    assert all((t.status, t.effective) == ("dated", date(2026, 7, 1)) for t in others)
