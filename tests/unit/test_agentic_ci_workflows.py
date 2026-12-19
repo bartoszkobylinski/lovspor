@@ -543,7 +543,7 @@ def test_convergence_verdict_is_the_only_step_that_fails_on_author_tests() -> No
     # never as 0 — the default is the fail-closed direction.
     assert verdict["env"]["PYTEST_STATUS"] == "${{ steps.codex-pytest.outputs.status || '1' }}"
     # advisory tests were rewritten in place: prove green before the commit step
-    assert "uv run pytest tests/unit/ -q" in run
+    assert 'uv run pytest "${targets[@]}" -q' in run
     for name in (
         "Preserve Codex tests on failure",
         "Upload Codex tests and log",
@@ -1460,7 +1460,7 @@ class TestTheAgentLaneOnlyHoldsTheAgent:
         pytest_step = _named_step(job["steps"], "Run tests on Codex additions")
 
         assert job["runs-on"] == "ubuntu-latest"
-        assert "uv run pytest tests/unit/" in pytest_step["run"]
+        assert 'uv run pytest "${targets[@]}"' in pytest_step["run"]
 
     def test_the_agent_lane_cannot_reach_the_branch(self) -> None:
         """The box writes a patch; only the hosted lane pushes. A push token on
