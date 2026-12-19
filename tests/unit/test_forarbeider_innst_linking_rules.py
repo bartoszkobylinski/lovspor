@@ -1,5 +1,6 @@
 """The C5 adoption rules, the Innst. to case binding and the readers' refusals (#1373)."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -348,3 +349,33 @@ def test_a_served_case_binds_its_innstilling() -> None:
     assert (link.case_binding, link.parliamentary_case) == ("bound", 89016)
     assert [decision.export_id for decision in link.law_decisions] == ["vedtak-202122-085"]
     assert link.adoption.state == "ikke fastslått"
+
+
+def test_conflicting_duplicate_innstilling_references_never_bind() -> None:
+    case = read_case(SAK_78)
+    reference = next(ref for ref in case.references if ref.type == "innstilling")
+    conflicting = PublicationReference(
+        type=reference.type,
+        subtype=reference.subtype,
+        export_id=reference.export_id,
+        text=reference.text,
+        url="https://example.org/inns-202425-079l/",
+    )
+    for references in (case.references + (conflicting,), (conflicting,) + case.references):  # noqa: RUF005
+        link = link_innstilling(
+            "inns-202425-078l", [case.model_copy(update={"references": references})], [], []
+        )
+        assert link == InnstillingLink(
+            publication_id="inns-202425-078l", case_binding="inconsistent_reference"
+        )
+
+
+@pytest.mark.parametrize("reader", [read_case, read_votes, read_lovvedtak])
+def test_readers_refuse_nested_entity_expansion(reader: Callable[[bytes], object]) -> None:
+    body = (
+        b'<!DOCTYPE x [<!ENTITY a "1234567890"><!ENTITY b "&a;&a;&a;&a;">'
+        b'<!ENTITY c "&b;&b;&b;&b;">]><x>&c;</x>'
+    )
+    with pytest.raises(ForarbeiderRefusedError) as raised:
+        reader(body)
+    assert raised.value.reason is RefusalReason.INPUT_UNREADABLE
