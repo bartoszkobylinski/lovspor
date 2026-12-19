@@ -243,6 +243,18 @@ def test_consecutive_omissions_of_one_reason_share_one_marker() -> None:
     assert len(front(text)["completeness"]["omissions"]) == 3
 
 
+def test_adjacent_omissions_with_different_reasons_keep_both_markers() -> None:
+    text = body_of(published(QUOTATION + f"<table><tr><td>{TABLE_TEXT}</td></tr></table>"))
+    assert f"{marker('rights')}\n\n{marker('extraction')}" in text
+    assert QUOTED not in text
+    assert TABLE_TEXT not in text
+
+
+def test_publication_with_omissions_is_byte_deterministic() -> None:
+    checked = _checked_table()
+    assert render(checked) == render(checked)
+
+
 def _rebuilt(omissions: tuple[Omission, ...], like: Completeness) -> Completeness:
     omitted = sum(item.characters for item in omissions)
     main = like.main_text_characters
