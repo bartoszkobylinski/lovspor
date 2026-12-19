@@ -4,7 +4,8 @@ The API gives no LOV-id for a Lovvedtak. The act it amends is named in its
 text, "I midlertidig lov 22. desember 2021 nr. 170 ... gjøres følgende
 endringer", so the id is read from the words "lov <d>. <month> <yyyy> nr. <n>"
 and nothing else. A candidate is what the text says, never checked against
-lovverk here, and a date that does not exist names nothing.
+lovverk here, and a date that does not exist names nothing. The record carries
+the SHA-256 of the publication's bytes as read.
 """
 
 import re
@@ -13,7 +14,7 @@ from datetime import date
 from lxml import etree
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.innst_case_reader import parse_root
+from lovspor.forarbeider.innst_case_reader import digest, parse_root
 from lovspor.forarbeider.innst_link_models import LovvedtakText
 
 _MONTHS = (
@@ -68,4 +69,6 @@ def read_lovvedtak(body: bytes) -> LovvedtakText:
     """
     root = parse_root(body, "Innstilling")
     text = etree.tostring(root, method="text", encoding="unicode")
-    return LovvedtakText(export_id=_own_id(root), amended_acts=amended_acts(text))
+    return LovvedtakText(
+        export_id=_own_id(root), sha256=digest(body), amended_acts=amended_acts(text)
+    )
