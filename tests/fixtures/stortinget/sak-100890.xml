@@ -329,33 +329,7 @@
       </saksgang_steg>
     </saksgang_steg_liste>
   </saksgang>
-  <saksordfoerer_liste>
-    <representant>
-      <respons_dato_tid>2026-12-18T12:14:47.6001437+01:00</respons_dato_tid>
-      <versjon>1.6</versjon>
-      <doedsdato i:nil="true" />
-      <etternavn>Foss</etternavn>
-      <foedselsdato>1960-02-07T00:00:00</foedselsdato>
-      <fornavn>Ingunn</fornavn>
-      <id>IAF</id>
-      <kjoenn>kvinne</kjoenn>
-      <fylke>
-        <respons_dato_tid>2026-12-18T06:05:35.2629868+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <historisk_fylke>false</historisk_fylke>
-        <id>VA</id>
-        <navn>Vest-Agder</navn>
-      </fylke>
-      <parti>
-        <respons_dato_tid>2026-12-18T01:00:23.0520849+01:00</respons_dato_tid>
-        <versjon>1.6</versjon>
-        <id>H</id>
-        <navn>Høyre</navn>
-        <representert_parti>true</representert_parti>
-      </parti>
-      <vara_representant>false</vara_representant>
-    </representant>
-  </saksordfoerer_liste>
+  <saksordfoerer_liste />
   <status>behandlet</status>
   <stikkord_liste xmlns:d2p1="http://schemas.microsoft.com/2003/10/Serialization/Arrays" />
   <tittel>Lov om Statens kommisjon for partnerdrap</tittel>
