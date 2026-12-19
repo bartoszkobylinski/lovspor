@@ -15,7 +15,9 @@ count, and an empty one is then a real zero.
 **Source**: every listed chapter is a part, every part's boundary and markup
 are proved, its coverage is exact, no gap was recorded, attachment discovery
 is exhaustive, and every discovered attachment was captured as bytes of a
-supported format. A link found is never a file captured.
+supported format. A link found is never a file captured. An Innst. L vedlegg
+(#1373) is a reference only: neither it nor the document gap at its place is a
+source reason, whether its content is in the PDF only or inline.
 
 **Publication**: never complete merely because the source is. It needs the
 source complete, no release gap, and clearance evidence for every span and
@@ -31,6 +33,7 @@ from lovspor.forarbeider.document_models import GapCode
 from lovspor.forarbeider.version_models import (
     PUBLICATION_STATES,
     SOURCE_STATES,
+    STORTING_READER,
     AttachmentState,
     Effect,
     PublicationCompleteness,
@@ -58,6 +61,12 @@ _ATTACHMENT_REASONS = {
     AttachmentState.CONFLICTING: ("attachment_capture_conflicting", Effect.UNKNOWN),
     AttachmentState.UNSUPPORTED: ("attachment_unsupported", Effect.INCOMPLETE),
 }
+#: An Innst. L vedlegg (#1373) is published as a reference only and never blocks the
+#: main text (owner decisions 2026-12-14 B, 2026-12-18): no source reason, and on the
+#: publication axis the twin of a captured attachment's open clearance.
+_REFERENCE_ONLY = frozenset(
+    {AttachmentState.CONTENT_NOT_IN_CORPUS, AttachmentState.IN_SOURCE_NOT_PUBLISHED}
+)
 _RIGHTS_GAPS = {
     RightsCandidate.QUOTATION_REQUIRES_ASSESSMENT: "rights_unresolved",
     RightsCandidate.POSSIBLE_THIRD_PARTY: "third_party_work",
@@ -130,8 +139,25 @@ def _all_gaps(content: VersionContent) -> Iterator[tuple[str | None, VersionGap]
         yield from ((part.id, entry) for entry in part.entries if isinstance(entry, VersionGap))
 
 
+def _referenced(content: VersionContent) -> frozenset[str]:
+    """Places of the document's vedlegg the Storting reader lists as references (#1373).
+
+    The extractor keeps each top-level ``Vedlegg`` as a document gap; the verified
+    reader lists the same place as an attachment, so the gap is that reference,
+    not text missing from the main document. A regjeringen gap is never one.
+    """
+    if content.attachments.reader != STORTING_READER:
+        return frozenset()
+    return frozenset(
+        found.locator for item in content.attachments.attachments for found in item.found_at
+    )
+
+
 def _gap_reasons(content: VersionContent) -> Iterator[Reason]:
+    referenced = _referenced(content)
     for part_id, gap in _all_gaps(content):
+        if part_id is None and gap.code is GapCode.ATTACHMENT and gap.locator in referenced:
+            continue
         effect = Effect.UNKNOWN if gap.code in _OPEN_GAPS else Effect.INCOMPLETE
         yield Reason(
             code=gap.code.value,
@@ -202,6 +228,9 @@ def _attachment_publication(attachments: VersionAttachments) -> Iterator[Reason]
     if attachments.discovery == "unverified":
         yield Reason(code="attachment_discovery_unverified", effect=Effect.UNKNOWN)
     for item in attachments.attachments:
+        if item.state in _REFERENCE_ONLY:
+            yield Reason(code="attachment_reference_only", effect=Effect.UNKNOWN, detail=item.url)
+            continue
         captured = item.state is AttachmentState.CAPTURED
         yield Reason(
             code="attachment_clearance_absent" if captured else "attachment_unpublishable",

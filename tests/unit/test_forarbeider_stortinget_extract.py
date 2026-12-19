@@ -133,6 +133,18 @@ def test_a_lowercase_doctype_is_refused() -> None:
     )
 
 
+def test_a_utf16_doctype_is_refused_even_when_the_byte_scan_cannot_see_it() -> None:
+    xml = '<!DOCTYPE Innstilling [<!ENTITY x "text">]>' + MINIMAL.format(body="<A>&x;</A>")
+    body = xml.encode("utf-16")
+    assert b"<!DOCTYPE" not in body.upper()
+    assert refusal(body) == RefusalReason.INPUT_UNREADABLE
+
+
+def test_malformed_utf8_is_refused() -> None:
+    body = MINIMAL.format(body="<A>tekst</A>").encode().replace(b"tekst", b"\xff", 1)
+    assert refusal(body) == RefusalReason.INPUT_UNREADABLE
+
+
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be", "utf-16-le"])
 def test_encoded_doctype_with_nested_entities_is_refused(encoding: str) -> None:
     document = (

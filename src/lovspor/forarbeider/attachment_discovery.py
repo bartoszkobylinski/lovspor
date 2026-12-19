@@ -102,7 +102,8 @@ DiscoveryCode = Literal[
     "renditions_disagree",
     "conflicting_reference",
 ]
-PageRole = Literal["landing", "chapter"]
+#: ``api_document`` is the one stored XML body of an Innst. L (#1373), never a regjeringen page.
+PageRole = Literal["landing", "chapter", "api_document"]
 AttachmentKind = Literal["attachment", "embedded", "edition"]
 
 

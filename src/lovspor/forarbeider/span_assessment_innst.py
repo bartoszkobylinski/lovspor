@@ -42,6 +42,10 @@ Speaker words are never resolved or rewritten, and no rule depends on which
 party speaks: they stay in the span text exactly as the source writes them.
 A gap is always ``unknown``. Privacy is screened as for Prop. L.
 
+:func:`assess_innstilling_v2` binds that reading to the FC6 version the stored
+API body builds (:class:`~lovspor.forarbeider.version_manifest.StortingetEvidence`),
+as a ``span-assessment/2`` record carrying the proved committee.
+
 Nothing is fetched, written, cleared or published here.
 """
 
@@ -65,9 +69,15 @@ from lovspor.forarbeider.span_assessment_models import (
     EntryAssessment,
     Evidence,
     RightsClass,
+    SpanAssessmentV2,
 )
 from lovspor.forarbeider.span_privacy import screen, screen_gap
 from lovspor.forarbeider.stortinget_extract import INNST_EXTRACTOR_VERSION
+from lovspor.forarbeider.version_manifest import (
+    StortingetEvidence,
+    build_version_manifest,
+    innstilling_extraction,
+)
 
 #: The span rules of this module; a change to them is the D10 re-assessment trigger R5.
 COMMITTEE_SPAN_RULES = "stortinget-committee-spans/1"
@@ -155,6 +165,27 @@ def assess_innstilling(extraction: DocumentExtraction) -> InnstillingAssessment:
     entries = [*_parts(extraction, labels, authorship is not None)]
     entries += [_gap(gap, None, labels[gap.id]) for gap in extraction.gaps]
     return InnstillingAssessment(COMMITTEE_SPAN_RULES, authorship, tuple(entries))
+
+
+def assess_innstilling_v2(evidence: StortingetEvidence) -> SpanAssessmentV2:
+    """The schema 2 assessment of the stored Innst. L, bound to the version it builds.
+
+    Raises:
+        ForarbeiderRefusedError: the refusals of the extractor and of FC6.
+    """
+    manifest = build_version_manifest(evidence)
+    extraction = innstilling_extraction(evidence)
+    reading = assess_innstilling(extraction)
+    return SpanAssessmentV2(
+        document_id=extraction.document_id,
+        version_id=manifest.version_id,
+        extraction_sha256=manifest.provenance.extraction_sha256,
+        classification_sha256=manifest.provenance.classification_sha256,
+        source_sha256s=tuple(dict.fromkeys(part.source_sha256 for part in extraction.parts)),
+        source_state=manifest.source.state.value,
+        entries=reading.entries,
+        authorship=reading.authorship,
+    )
 
 
 def _parts(

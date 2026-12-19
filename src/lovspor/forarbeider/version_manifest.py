@@ -19,6 +19,14 @@ discovery: :func:`verify_version_manifest` rebuilds the manifest from the
 evidence and requires the very same bytes, and only that proves a verified
 inventory.
 
+An Innst. L (#1373) is built from :class:`StortingetEvidence` instead: the one
+stored API body, its URL and retrieval time, and optionally the PDF link the
+API listing gives. The evidence type names the provider, so the build
+dispatches on it, never on the bytes: the Storting's extractor
+(``stortinget-innst/1``) and vedlegg reader (``stortinget-vedlegg/1``,
+:mod:`lovspor.forarbeider.stortinget_vedlegg`) read it, under the same version
+id rule, the same schema and the same rebuild-and-compare verification.
+
 Nothing is fetched, written, signed or published here.
 """
 
@@ -35,7 +43,11 @@ from lovspor.forarbeider.attachment_discovery import (
     discover_attachments,
 )
 from lovspor.forarbeider.corpus_models import _loaded
-from lovspor.forarbeider.document_classify import EntryLabel, classify_document
+from lovspor.forarbeider.document_classify import (
+    DocumentClassification,
+    EntryLabel,
+    classify_document,
+)
 from lovspor.forarbeider.document_extract import SourcePage, extract_document
 from lovspor.forarbeider.document_models import (
     DocumentExtraction,
@@ -46,6 +58,9 @@ from lovspor.forarbeider.document_models import (
     text_digest,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.stortinget_extract import extract_innstilling
+from lovspor.forarbeider.stortinget_identity import publication_url
+from lovspor.forarbeider.stortinget_vedlegg import read_vedlegg
 from lovspor.forarbeider.version_completeness import (
     publication_completeness,
     source_completeness,
@@ -93,18 +108,63 @@ class Evidence(NamedTuple):
     captures: tuple[SourcePage, ...]
 
 
-def build_version_manifest(evidence: Evidence) -> VersionManifest:
+class StortingetEvidence(NamedTuple):
+    """An Innst. L as stored (#1373): the API body as served, its id, the listing's PDF link."""
+
+    body: SourcePage
+    publication_id: str
+    pdf_url: str | None = None
+
+
+def build_version_manifest(evidence: Evidence | StortingetEvidence) -> VersionManifest:
     """The manifest of the version ``evidence`` shows, both axes computed.
 
     Raises:
-        ForarbeiderRefusedError: the page refusals of FC3 extraction.
+        ForarbeiderRefusedError: the page refusals of FC3 extraction, or of the
+            Innst. L extractor and vedlegg reader.
     """
+    if isinstance(evidence, StortingetEvidence):
+        return _storting_manifest(evidence)
     extraction = extract_document(evidence.pages)
     classification = classify_document(extraction)
-    labels = {label.entry_id: label for label in classification.entries}
     pages = {_sha(page.payload): page for page in evidence.pages}
     discovery = discover_attachments(extraction, pages, evidence.landing)
-    content = _content(extraction, labels, _attachments(discovery, evidence.captures))
+    attachments = _attachments(discovery, evidence.captures)
+    return _manifest(_Read(extraction, classification), attachments, _supporting(evidence))
+
+
+def innstilling_extraction(evidence: StortingetEvidence) -> DocumentExtraction:
+    """The extraction of the stored body, read only from the URL its id names.
+
+    Raises:
+        ForarbeiderRefusedError: ``conflicting_identity`` when the body was read
+            from another URL; the refusals of the Innst. L extractor.
+    """
+    if evidence.body.url != publication_url(evidence.publication_id):
+        raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, evidence.body.url)
+    body = evidence.body
+    return extract_innstilling(body.payload, evidence.publication_id, body.retrieved_at)
+
+
+class _Read(NamedTuple):
+    extraction: DocumentExtraction
+    classification: DocumentClassification
+
+
+def _storting_manifest(evidence: StortingetEvidence) -> VersionManifest:
+    """The body's own parts are its provenance: no landing page, no capture."""
+    extraction = innstilling_extraction(evidence)
+    body = evidence.body.payload
+    attachments = read_vedlegg(extraction, body, evidence.publication_id, evidence.pdf_url)
+    return _manifest(_Read(extraction, classify_document(extraction)), attachments, ())
+
+
+def _manifest(
+    read: _Read, attachments: VersionAttachments, supporting: tuple[SupportingProvenance, ...]
+) -> VersionManifest:
+    extraction, classification = read
+    labels = {label.entry_id: label for label in classification.entries}
+    content = _content(extraction, labels, attachments)
     source = source_completeness(content)
     return VersionManifest(
         version_id=text_digest(canonical_text(content)),
@@ -113,7 +173,7 @@ def build_version_manifest(evidence: Evidence) -> VersionManifest:
             extraction_sha256=text_digest(extraction_text(extraction)),
             classification_sha256=text_digest(canonical_text(classification)),
             pages=tuple(_page_provenance(part) for part in extraction.parts),
-            supporting=_supporting(evidence),
+            supporting=supporting,
         ),
         source=source,
         publication=publication_completeness(content, source),
@@ -146,7 +206,7 @@ def parse_version_manifest(raw: bytes) -> VersionManifest:
     return manifest
 
 
-def verify_version_manifest(raw: bytes, evidence: Evidence) -> VersionManifest:
+def verify_version_manifest(raw: bytes, evidence: Evidence | StortingetEvidence) -> VersionManifest:
     """The manifest in ``raw``, when ``evidence`` rebuilds exactly those bytes.
 
     Raises:
@@ -185,6 +245,7 @@ def _content(
     document = extraction.model_dump(include=set(_DOCUMENT_FIELDS))
     return VersionContent(
         document=VersionDocument.model_validate(document),
+        extractor_version=extraction.extractor_version,
         chapters_listed=extraction.chapters_listed,
         parts=tuple(_part(part, labels) for part in extraction.parts),
         document_gaps=tuple(_gap(gap, labels[gap.id]) for gap in extraction.gaps),
