@@ -26,7 +26,9 @@ proposed, release integration does not exist, so ``authorized`` and
 decision: the assessment must name the decision's source and family, a
 ``documents`` scope must hold the decision's ``(document_id, version_id)`` pair
 (and, when it names one, the FC5 assessment digest), and every allowed entry's
-``(rights_class, evidence)`` must be covered.
+``(rights_class, evidence)`` must be covered. The family and the classes are
+read from the evidence's own family: an Innst. L's API body (#1373) through
+its committee reading, a Prop.'s pages through theirs.
 
 Schema 1 (:mod:`policy_authorization`) is unchanged and keeps its constant.
 """
@@ -36,7 +38,6 @@ from datetime import datetime
 from hashlib import sha256
 from typing import NamedTuple, TypedDict
 
-from lovspor.forarbeider.document_extract import extract_document
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.legal_assessment_models import (
     AuthorizationGateV2,
@@ -63,17 +64,18 @@ from lovspor.forarbeider.policy_authorization_models import RecordCheck
 from lovspor.forarbeider.policy_evaluation import (
     REFERENCE_RULE,
     PolicyDecisionV2,
+    assessment_v2,
     decision_text,
     evaluate_policy_v2,
+    evidence_document_type,
 )
+from lovspor.forarbeider.policy_evaluation import AnyEvidence as SourceEvidence
 from lovspor.forarbeider.policy_trust import Origin, TrustRoot
 from lovspor.forarbeider.publication_policy import (
     PublicationPolicyV2,
     parse_policy_v2,
     policy_digest,
 )
-from lovspor.forarbeider.span_assessment import assess_document_v2
-from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
 from lovspor.forarbeider.version_models import canonical_text
 
 #: Blockers no signature can lift under schema 2: D10 is no longer among them.
@@ -307,7 +309,7 @@ def _coverage(
     found = []
     if scope.source_provider != policy.source_provider:
         found.append("legal_assessment_source_mismatch")
-    if extract_document(evidence.pages).document_type not in scope.document_types:
+    if evidence_document_type(evidence) not in scope.document_types:
         found.append("legal_assessment_family_not_covered")
     found += _version_reasons(record, decision)
     found += _class_reasons(evidence, record, decision)
@@ -336,7 +338,7 @@ def _class_reasons(
     evidence: SourceEvidence, record: LegalAssessment, decision: PolicyDecisionV2
 ) -> list[str]:
     covered = {(pair.rights_class, pair.evidence) for pair in record.scope.covers}
-    classes = {e.entry_id: (e.rights, e.evidence) for e in assess_document_v2(evidence).entries}
+    classes = {e.entry_id: (e.rights, e.evidence) for e in assessment_v2(evidence).entries}
     allowed = (e.entry_id for e in decision.entries if e.decision == "allow")
     missing = sorted({classes[entry] for entry in allowed if classes[entry] not in covered})
     return [f"legal_assessment_class_not_covered:{r.value}/{e.value}" for r, e in missing]

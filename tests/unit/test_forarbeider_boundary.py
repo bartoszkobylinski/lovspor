@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import lovspor
+from lovspor.forarbeider.publication_render_innst import SOURCE_TERMS
 
 SOURCE = Path(lovspor.__file__).parent
 PACKAGE = SOURCE / "forarbeider"
@@ -24,6 +25,14 @@ FORBIDDEN_IN_PACKAGE = {
 #: package may. A deliberate, reviewed exception to "forarbeider stay offline".
 NETWORK_EXCEPTION = {"github_transport.py": {"socket", "ssl", "http.client"}}
 LICENCE_WORDS = ("NLOD", "CC0", "CC-BY")
+#: The one licence name the package may state (D10 Innst. L Q1, owner decision O1, #1373):
+#: the Storting API's terms, as the value of an Innst. L's ``source_terms`` field, never
+#: as its ``basis`` or ``source_license`` (``test_forarbeider_innst_l_publish``).
+SOURCE_TERMS_EXCEPTION = {
+    "publication_render_innst.py": (
+        "Norsk lisens for offentlige data (NLOD), data.stortinget.no bruksvilkår"
+    )
+}
 
 # Every test here reads src/ as text: none can kill a mutant (pyproject [tool.mutmut]).
 pytestmark = pytest.mark.structural
@@ -85,8 +94,17 @@ def test_no_existing_module_but_the_ops_mount_imports_the_package() -> None:
 
 def test_package_states_no_licence_in_any_value() -> None:
     for path in PACKAGE.glob("*.py"):
+        allowed = SOURCE_TERMS_EXCEPTION.get(path.name)
         for literal in _string_literals(path):
+            if literal == allowed:
+                continue
             assert not any(word in literal for word in LICENCE_WORDS), (path, literal)
+
+
+def test_the_one_licence_name_is_the_api_terms_stated_once() -> None:
+    ((name, terms),) = SOURCE_TERMS_EXCEPTION.items()
+    assert terms == SOURCE_TERMS["terms"]
+    assert _string_literals(PACKAGE / name).count(terms) == 1
 
 
 def _imports_git_reader(path: Path) -> bool:

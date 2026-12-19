@@ -14,7 +14,9 @@ read off a staged verdict:
   C12.2). The manifest's publication axis is not read: it is never
   ``publication_complete`` before an authorization exists
   (``version_completeness``), and this path has none. An Innst. L (#1373) is
-  checked this far and then refused: FC7 and the renderer do not read it yet;
+  rebuilt from its one stored API body instead
+  (:class:`~lovspor.forarbeider.version_manifest.StortingetEvidence`), the PDF
+  link of its vedlegg read off the manifest, which the rebuild then proves;
 - **D10**: the record is verified behind a seam (:data:`D10Verifier`), asked
   about the version the evidence reproduces; the command wires the A3 verifier
   (:mod:`lovspor.forarbeider.simple_d10`, #1257). Whatever the verifier, the
@@ -36,7 +38,14 @@ read off a staged verdict:
   content is ever rendered (:mod:`lovspor.forarbeider.attachment_references`);
 - **historical marking** (optional): staged structured facts for the
   historical label, checked against their source, this version and the D10
-  text the record binds (:mod:`lovspor.forarbeider.simple_historical`).
+  text the record binds (:mod:`lovspor.forarbeider.simple_historical`). An
+  Innst. L takes none yet: its own outcome is the C5 adoption state;
+- **Innst. L** (#1373): FC7 reads it through the committee's FC5 and the
+  Storting manifest, so every check above is the same. Beside its text it
+  carries its link to the case, votes and Lovvedtak, from the optional staged
+  linking bodies, and its vedlegg as references only
+  (:mod:`lovspor.forarbeider.innst_publication`). No link is no refusal: the
+  adoption is then ``ikke fastslått`` (C10).
 
 Nothing here writes, commits or reads a clock: the same inputs give the same
 bytes.
@@ -51,7 +60,15 @@ from lovspor.forarbeider.document_extract import SourcePage, extract_document
 from lovspor.forarbeider.document_models import DocumentExtraction, text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.identity import citation
+from lovspor.forarbeider.innst_link_models import InnstillingLink
+from lovspor.forarbeider.innst_publication import (
+    LinkingInput,
+    innstilling_link,
+    link_fields,
+    vedlegg_references,
+)
 from lovspor.forarbeider.policy_evaluation import (
+    AnyEvidence,
     EntryDecision,
     PolicyDecisionV2,
     decision_text,
@@ -71,6 +88,7 @@ from lovspor.forarbeider.version_completeness import fetch_reasons
 from lovspor.forarbeider.version_manifest import (
     Evidence,
     StortingetEvidence,
+    innstilling_extraction,
     manifest_text,
     parse_version_manifest,
     verify_version_manifest,
@@ -111,7 +129,7 @@ class D10Request(NamedTuple):
     """
 
     record_sha256: str
-    evidence: Evidence
+    evidence: AnyEvidence
     policy: bytes
     decision: PolicyDecisionV2
 
@@ -135,14 +153,16 @@ def verified_binding(verifier: D10Verifier, request: D10Request) -> D10Binding:
 
 
 class StagedDocument(NamedTuple):
-    """One staged document: the canonical records, every raw source by its sha256, and
-    the optional historical marking with its supporting source."""
+    """One staged document: the canonical records, every raw source by its sha256, the
+    optional historical marking with its supporting source, and for an Innst. L the
+    optional stored linking bodies."""
 
     manifest: bytes
     policy: bytes
     decision: bytes
     sources: Mapping[str, bytes]
     historical: tuple[bytes, bytes] | None = None
+    linking: LinkingInput | None = None
 
 
 class Publishable(NamedTuple):
@@ -153,6 +173,7 @@ class Publishable(NamedTuple):
     completeness: Completeness
     historical: Marking | None = None
     references: tuple[AttachmentReference, ...] = ()
+    link: InnstillingLink | None = None
 
 
 def check_publishable(
@@ -173,6 +194,8 @@ def check_publishable(
     request = D10Request(record_sha256, evidence, staged.policy, decision)
     binding = verified_binding(verifier, request)
     _require_bound(decision, binding)
+    if isinstance(evidence, StortingetEvidence):
+        return _innstilling(staged, evidence, (manifest, decision, binding))
     extraction = extract_document(evidence.pages)
     marking = _marking(staged, extraction, manifest.version_id, binding)
     references = attachment_references(evidence, extraction, decision)
@@ -180,18 +203,40 @@ def check_publishable(
     return Publishable(extraction, manifest, decision, binding, completeness, marking, references)
 
 
-def _verified_evidence(staged: StagedDocument, manifest: VersionManifest) -> Evidence:
+def _innstilling(
+    staged: StagedDocument,
+    evidence: StortingetEvidence,
+    checked: tuple[VersionManifest, PolicyDecisionV2, D10Binding],
+) -> Publishable:
+    """An Innst. L's publishable: its link, its vedlegg as references, no historical marking.
+
+    Raises:
+        ForarbeiderRefusedError: ``historical:innst-l`` for a staged marking; the
+            refusals of the linking readers.
+    """
+    manifest, decision, binding = checked
+    if staged.historical is not None:
+        raise _refused("historical:innst-l")
+    extraction = innstilling_extraction(evidence)
+    link = innstilling_link(evidence.publication_id, staged.linking)
+    completeness = document_completeness(extraction, _allowed(decision))
+    references = vedlegg_references(decision)
+    return Publishable(
+        extraction, manifest, decision, binding, completeness, None, references, link
+    )
+
+
+def _verified_evidence(staged: StagedDocument, manifest: VersionManifest) -> AnyEvidence:
     """The evidence the manifest is rebuilt from, every listed page fetched (C12.1).
 
     Raises:
-        ForarbeiderRefusedError: the manifest is not rebuilt, a page is missing, or
-            the document is an Innst. L, which is checked this far and no further.
+        ForarbeiderRefusedError: the manifest is not rebuilt, or a page is missing.
     """
     if manifest.content.document.document_type == "innst-l":
         storting = _storting_evidence(manifest, staged.sources)
         verify_version_manifest(staged.manifest, storting)
         _require_fetched(manifest)
-        raise _refused("family_pending:innst-l")
+        return storting
     evidence = _evidence(manifest.provenance, staged.sources)
     verify_version_manifest(staged.manifest, evidence)
     _require_fetched(manifest)
@@ -222,12 +267,15 @@ def render(publishable: Publishable) -> bytes:
 
 
 def _labels(publishable: Publishable) -> dict[str, object]:
-    """The optional front matter: the historical marking and the attachment references."""
+    """The optional front matter: the historical marking, the attachment references and,
+    for an Innst. L, its link."""
     labels: dict[str, object] = {}
     if publishable.historical is not None:
         labels.update(historical_fields(publishable.historical))
     if publishable.references:
         labels["attachments"] = [item.model_dump() for item in publishable.references]
+    if publishable.link is not None:
+        labels.update(link_fields(publishable.link, publishable.extraction))
     return labels
 
 

@@ -38,6 +38,7 @@ from lovspor.forarbeider.version_models import Effect, Reason, SourceCompletenes
 from lovspor.forarbeider.version_release_models import PolicyReference
 from tests.unit.forarbeider_version_support import pages, with_body
 from tests.unit.test_forarbeider_innst_l_fc6 import OFFICIAL_PDF, given, raw_of, sha
+from tests.unit.test_forarbeider_innst_l_publish import checked as published_innst
 from tests.unit.test_forarbeider_simple_publish import (
     RECORD,
     binding,
@@ -296,18 +297,22 @@ def innst_staged(publication_id: str, pdf_url: str | None = None) -> StagedDocum
 @pytest.mark.parametrize(
     ("publication_id", "pdf_url"), [(INNST[0], OFFICIAL_PDF), (INNST[0], None), (INNST[1], None)]
 )
-def test_an_innst_passes_the_source_check_and_waits_for_fc7(
+def test_an_innst_passes_the_source_check_and_goes_on_to_fc7(
     publication_id: str, pdf_url: str | None
 ) -> None:
-    manifest = build_version_manifest(given(publication_id, pdf_url))
+    """Until #1373 PR 7a both were refused here as ``family_pending:innst-l``; now FC7
+    reads them: 142 L is publishable, 4 L (2016-2017) is refused only for privacy."""
+    source = given(publication_id, pdf_url)
+    manifest = build_version_manifest(source)
     assert manifest.source.state is SourceState.SOURCE_INCOMPLETE
     assert [reason.code for reason in manifest.source.reasons] == ["table"]
     assert fetch_reasons(manifest.source) == ()
-    with refused_with(RefusalReason.NOT_PUBLISHABLE) as raised:
-        check_publishable(
-            innst_staged(publication_id, pdf_url), RECORD, fake(binding(clean_evidence()))
-        )
-    assert raised.value.detail == "family_pending:innst-l"
+    if publication_id == INNST[1]:
+        with refused_with(RefusalReason.NOT_PUBLISHABLE) as raised:
+            published_innst(source)
+        assert raised.value.detail == "privacy"
+    else:
+        assert published_innst(source).manifest == manifest
 
 
 def test_an_innst_without_its_body_is_still_refused() -> None:
@@ -327,7 +332,7 @@ def test_the_innst_signature_table_is_an_extraction_omission_without_its_text(
     publication_id: str,
 ) -> None:
     extraction = innstilling_extraction(given(publication_id))
-    # A stand-in: FC7 does not read an Innst. yet, so every span is taken as allowed here.
+    # A stand-in for FC7's decision: every span is taken as allowed here.
     completeness = document_completeness(extraction, _all_spans(extraction))
     gaps = [e for p in extraction.parts for e in p.entries if isinstance(e, Gap)]
     table = next(gap for gap in gaps if gap.locator == "Sign[1]/Signtab[1]/Tbl[1]")
