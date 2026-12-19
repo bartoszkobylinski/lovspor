@@ -495,3 +495,49 @@ def test_a_straight_quotation_closed_in_its_paragraph_carries_nothing() -> None:
     assert verdict(quoted) == (RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION)
     _, after = by_text(pairs, "Komiteen deler ikke dette synet.")
     assert verdict(after) == COMMITTEE
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "energi- og miljøkomiteen",
+        "kirke-, utdannings- og forskningskomiteen",
+        "utenriks- og forsvarskomiteen",
+        "næringskomiteen",
+    ],
+)
+def test_a_committee_name_with_joined_parts_is_proved(body: str) -> None:
+    raw = payload("inns-202425-142l").decode()
+    raw = raw.replace("\nfra justiskomiteen</Doktit>", f"\nfra {body}</Doktit>", 1)
+    raw = raw.replace("Innstilling fra justiskomiteen om", f"Innstilling fra {body} om", 1)
+    authorship = committee_authorship(extract(raw=raw.encode()))
+    assert authorship is not None
+    assert authorship.committee == body
+
+
+def test_a_majoritys_own_proposal_after_foreslar_is_the_committees_text() -> None:
+    pairs = with_remarks(
+        '<A><Uth Type="Sperret">Flertallet</Uth> foreslår:</A>'
+        "<A>«Stortinget ber regjeringen utrede en ny ordning for eksempelfrister.»</A>"
+    )
+    _, item = by_text(pairs, "«Stortinget ber regjeringen utrede")
+    assert verdict(item) == COMMITTEE
+
+
+@pytest.mark.parametrize("hearing", ["komiteens høring", "åpen høring", "åpne høringen"])
+def test_the_committees_own_hearing_does_not_make_a_quotation_third_party(hearing: str) -> None:
+    pairs = with_remarks(
+        f"<A>Komiteen viser til {hearing} og til proposisjonen, der det heter:</A>"
+        "<Sitat><A>Departementet foreslår at fristen forlenges til seks måneder.</A></Sitat>"
+    )
+    _, item = by_text(pairs, "Departementet foreslår at fristen")
+    assert item.rights is not RightsClass.THIRD_PARTY_WORK
+
+
+def test_a_hearing_answer_is_still_third_party_work() -> None:
+    pairs = with_remarks(
+        "<A>Eksempelforeningen skriver i sitt høringssvar:</A>"
+        "<Sitat><A>Vi mener at fristen er for kort og bør forlenges.</A></Sitat>"
+    )
+    _, item = by_text(pairs, "Vi mener at fristen er for kort")
+    assert verdict(item) == (RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION)

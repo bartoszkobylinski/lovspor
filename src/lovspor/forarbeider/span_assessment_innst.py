@@ -72,7 +72,10 @@ from lovspor.forarbeider.stortinget_extract import INNST_EXTRACTOR_VERSION
 #: The span rules of this module; a change to them is the D10 re-assessment trigger R5.
 COMMITTEE_SPAN_RULES = "stortinget-committee-spans/1"
 
-_BODY = r"(?P<body>[a-zæøå-]+komiteen|Stortingets presidentskap)"
+#: A committee name as the source writes it, also with joined parts:
+#: «justiskomiteen», «energi- og miljøkomiteen», «kirke-, utdannings- og
+#: forskningskomiteen» (#1390).
+_BODY = r"(?P<body>(?:[a-zæøå]+-,? )*(?:og )?[a-zæøå]+komiteen|Stortingets presidentskap)"
 _DOKTIT = re.compile(rf"Innstilling til Stortinget fra {_BODY}")
 _INGRESS = re.compile(rf"Innstilling fra {_BODY} om \S")
 _UNPROVED = frozenset(
@@ -90,7 +93,7 @@ _MARKER = re.compile(
 #: consultation paper (``høringsnotat``), which is government text.
 _HEARING = re.compile(
     r"høringsinstans|høringsuttalels|høringsinnspill|høringssvar|høringsbrev|innspillsnotat"
-    r"|\bhøring(?:en|ene|er)?\b",
+    r"|(?<!komiteens )(?<!åpen )(?<!åpne )\bhøring(?:en|ene|er)?\b",
     re.IGNORECASE,
 )
 #: Verbs that introduce someone's own words.
@@ -100,7 +103,7 @@ _WRITER = re.compile(
     re.IGNORECASE,
 )
 #: The committee's (or a fraction's) own proposal or decision, introduced by a colon.
-_PROPOSAL = re.compile(r"\b(?:forslag|vedtak)\s*:$", re.IGNORECASE)
+_PROPOSAL = re.compile(r"\b(?:forslag|vedtak|foreslår)\s*:$", re.IGNORECASE)
 _LONG_QUOTE = re.compile('«[^»]{40,}»|\u201c[^\u201d]{40,}\u201d|"[^"]{40,}"')
 _OPENING = ("«", "\u201c", '"')
 _CLOSING = ("»", "\u201d")
