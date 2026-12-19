@@ -65,11 +65,12 @@ PART_I = (
 )  # fmt: skip
 
 
-def _law(*clause: str, part_i: tuple[str, ...] = PART_I) -> Document:
+def _law(*clause: str, part_i: tuple[str, ...] = PART_I, extra: str = "") -> Document:
     head = _header(
         LAW, "2026-06-19, Kongen bestemmer", "2026-06-19 12:05", "Lov om endringer", (BV,)
     )
-    return _doc(MEMBER, head, _part("I", *part_i) + _part("II", *(_p(s) for s in clause)))
+    body = _part("I", *part_i) + extra + _part("II", *(_p(s) for s in clause))
+    return _doc(MEMBER, head, body)
 
 
 def _timings(law: Document, names: dict[str, str] = NAMES) -> list[tuple[str, date | None]]:
@@ -207,3 +208,50 @@ def test_before_its_day_the_listed_unit_is_future() -> None:
     state = _replayed(date(2026, 6, 18))
     assert state.act_level_problems == ()
     assert [op.split("#")[1] for op in state.future] == ["0:I:1.0"]
+
+
+# --- review of 6b19c470: each a case that dated an operation the source does not date -------
+
+WHOLE = "Endringene i barnevernsloven § 1-2 trer i kraft straks."
+
+
+def test_two_listings_reaching_one_operation_leave_it_unresolved_in_either_order() -> None:
+    later = "Endringene i barnevernsloven § 1-2 fjerde ledd trer i kraft 1. juli 2027."
+    for clause in ((DEFAULT, WHOLE, later, TAIL), (DEFAULT, later, WHOLE, TAIL)):
+        assert _of(_law(*clause))[0][0] == "unresolved"
+
+
+def test_an_operation_of_no_act_keeps_the_whole_law_unread() -> None:
+    loose = _part("III", _p("§ 1-2 femte ledd skal lyde:"), _ledd("Femte."))
+    found = _of(_law("Loven trer i kraft 1. januar 2027.", WHOLE, extra=loose))
+    assert {s for s, _ in found} == {"unresolved"}
+
+
+def test_an_amended_act_with_no_known_title_keeps_the_whole_law_unread() -> None:
+    other = _part(
+        "III", _p("I lov 17. juni 2005 nr. 62 om arbeidsmiljø gjøres følgende endringer:"),
+        _p("§ 1-1 skal lyde:"), _ledd("Ny."),
+    )  # fmt: skip
+    assert {s for s, _ in _of(_law(DEFAULT, LISTED, extra=other))} == {"unresolved"}
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "I § 1-2 skal «barn» erstattes med «born».",
+        "I hele loven skal «barneverntjenesten» erstattes med «barnevernstjenesten».",
+        "Kapittel 15 oppheves.",
+    ],
+)
+def test_an_unread_or_sectionless_operation_of_the_act_is_never_dated_by_a_listing(
+    instruction: str,
+) -> None:
+    part_i = (_p(OWN), _p(instruction), *PART_I[1:])
+    found = _of(_law(DEFAULT, WHOLE, part_i=part_i))
+    assert found[0][0] == "unresolved"  # it may fall under § 1-2 or not: no source says
+
+
+def test_another_clause_failure_keeps_the_whole_law_unread_in_either_order() -> None:
+    second = "Loven trer i kraft 1. januar 2027."
+    for clause in ((DEFAULT, second, LISTED), (LISTED, DEFAULT, second)):
+        assert {s for s, _ in _of(_law(*clause))} == {"unresolved"}

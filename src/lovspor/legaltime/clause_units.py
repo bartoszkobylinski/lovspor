@@ -30,6 +30,7 @@ from lovspor.legaltime.commencement import (
     clause_timings,
     resolve_timings,
 )
+from lovspor.legaltime.dated_titles import titles_at
 from lovspor.legaltime.document import Document
 from lovspor.legaltime.instructions import Operation
 from lovspor.legaltime.units import Unit, parse_units, relation
@@ -37,6 +38,7 @@ from lovspor.legaltime.units import Unit, parse_units, relation
 OUTSIDE = "commencement sentence outside the grammar"
 SPANS = "the clause dates a unit this operation only partly reaches"
 TWO_SOURCES = "the clause and a decision date this operation differently"
+TWO_LISTINGS = "two listing sentences date this operation differently"
 _LISTED = re.compile(
     r"^(?:Endringene|Endringane|Endringa|Endringen)\s+i\s+(?P<name>[a-zæøå-]+?(?:loven|lova))\s+"
     r"(?P<units>§.+?)\s+trer\s+i\s+kraft\s+(?P<when>straks|(?:fra\s+|frå\s+)?\d{1,2}\.\s*"
@@ -61,14 +63,28 @@ def _without(clauses: tuple[str, ...], sentences: set[str]) -> tuple[str, ...]:
 
 
 def _act(name: str, operations: tuple[Operation, ...], titles: dict[str, str]) -> str | None:
-    """The one amended act whose own title declares ``name``; None for none or several."""
-    acts = {op.act for op in operations if op.act is not None and titles.get(op.act) == name}
-    return acts.pop() if len(acts) == 1 else None
+    """The one amended act whose own title declares ``name``; None for none or several.
+
+    As ``scopes.bind_names`` (strict D6, owner ruling 2026-12-03): an operation of no act, or
+    an amended act whose title is not known, could be what the name means, so nothing binds.
+    """
+    acts = {op.act for op in operations}
+    if None in acts or not acts <= titles.keys():
+        return None
+    named = {act for act in acts if act is not None and titles[act] == name}
+    return named.pop() if len(named) == 1 else None
+
+
+def _placeable(op: Operation) -> bool:
+    """An operation a unit can be placed against: read, and naming its section."""
+    return op.kind != "unsupported" and op.address.section is not None
 
 
 def _reach(op: Operation, act: str, units: tuple[Unit, ...]) -> str:
     if op.act != act:
         return "disjoint"
+    if not _placeable(op):
+        return "spans"  # no source says whether a listed unit reaches it
     found = {relation(unit, op) for unit in units}
     if "spans" in found or "unknown" in found:
         return "spans"
@@ -76,9 +92,8 @@ def _reach(op: Operation, act: str, units: tuple[Unit, ...]) -> str:
 
 
 def _held(act: str, units: tuple[Unit, ...], operations: tuple[Operation, ...]) -> bool:
-    return all(
-        any(relation(u, op) == "covers" for op in operations if op.act == act) for u in units
-    )
+    held = [op for op in operations if op.act == act and _placeable(op)]
+    return all(any(relation(u, op) == "covers" for op in held) for u in units)
 
 
 Listing = tuple[str, str, tuple[Unit, ...]]  # sentence, act, units
@@ -104,8 +119,10 @@ def _timing(law: Document, op: Operation, listings: list[Listing], kept: Timing)
     reaches = [(sentence, _reach(op, act, units)) for sentence, act, units in listings]
     if any(answer == "spans" for _, answer in reaches):
         return _unresolved(law, SPANS, next(s for s, a in reaches if a == "spans"))
-    covered = [sentence for sentence, answer in reaches if answer == "covers"]
-    return _exception_timing(law, covered[0]) if covered else kept
+    covered = [_exception_timing(law, s) for s, answer in reaches if answer == "covers"]
+    if len({(t.status, t.effective) for t in covered}) > 1:
+        return _unresolved(law, TWO_LISTINGS, next(s for s, a in reaches if a == "covers"))
+    return covered[0] if covered else kept
 
 
 def dated_units(
@@ -115,14 +132,16 @@ def dated_units(
     clauses, operations = read
     if not timings or any(t.reason != OUTSIDE for t in timings.values()):
         return timings
-    listings = _listings(clauses, operations, _decisions(decisions).short_titles)
+    context = _decisions(decisions)
+    titles = titles_at(context.short_titles, context.dated_titles, law)  # #1134 R2
+    listings = _listings(clauses, operations, titles)
     if not listings:
         return timings
     rest = _without(clauses, {sentence for sentence, _, _ in listings})
-    kept = resolve_timings(law, rest, operations, decisions)
     own = clause_timings(law, rest, operations)
-    if any(t.reason == OUTSIDE for t in kept.values()):
-        return timings
+    if any(t.status == "unresolved" for t in own.values()):
+        return timings  # another sentence of the clause fails too: nothing is read from it
+    kept = resolve_timings(law, rest, operations, decisions)
     result = {}
     for op in operations:
         timing = _timing(law, op, listings, kept[op.id])
