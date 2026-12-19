@@ -22,6 +22,8 @@ Published forarbeider (#1311) are counted from the files under
 ``list_forarbeider`` serves with (``mcp_forarbeider.count_served``): a
 document the MCP tools serve is ``published``, a file they name under
 ``unreadable`` is counted apart, and a commit without the folder is a measured
+zero. ``by_document_type`` splits ``published`` by the ``document_type`` each
+served file states (#1373), every family the server knows counted even at
 zero. They are a dataset of their own, outside the central and local counts.
 """
 
@@ -116,10 +118,14 @@ def history_boundary(corpus: Path, sha: str) -> dict[str, object]:
     }
 
 
-def forarbeider_coverage(corpus: Path, sha: str) -> dict[str, int]:
+def forarbeider_coverage(corpus: Path, sha: str) -> dict[str, object]:
     """The forarbeider ``list_forarbeider`` would serve from the tree at ``sha``."""
     count = count_served(_forarbeider_files(corpus, sha))
-    return {"published": count.served, "unreadable": count.unreadable}
+    return {
+        "published": count.served,
+        "unreadable": count.unreadable,
+        "by_document_type": count.by_document_type,
+    }
 
 
 def _forarbeider_files(corpus: Path, sha: str) -> Iterator[tuple[str, bytes | None]]:

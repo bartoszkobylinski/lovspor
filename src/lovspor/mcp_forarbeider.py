@@ -11,9 +11,15 @@ decision and D10 digests. It is parsed here without importing
 (ADD-ONLY G4); ``tests/unit/test_mcp_forarbeider.py`` renders every fixture
 with the real publication path, so a format drift fails there.
 
+Two families are served: government law proposals (``prop-l``, ``prop-ls``,
+``otprp``) taken from regjeringen.no, and Storting committee recommendations on
+law proposals (``innst-l``) taken from data.stortinget.no; what an Innst. L
+adds to an answer is :mod:`lovspor.mcp_forarbeider_innst`.
+
 A forarbeid is preparatory material, never enacted law, published on the
 basis of åndsverkloven § 14 with no licence asserted, never NLOD. A file whose
-front matter does not say exactly that, or lacks a provenance digest, is not
+front matter does not say exactly that, or lacks a provenance digest, or an
+Innst. L without its notice or whose label does not match its adoption, is not
 served: the listing and search name it under ``unreadable`` with the reason,
 and never drop the files after it. No ``forarbeider/`` folder (a corpus where
 nothing is published yet) is an empty dataset, not an error.
@@ -30,21 +36,38 @@ from typing import Any, Literal, NamedTuple, Self
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
-from lovspor.status_labels import FIELD_PREFIX, label_of, quoted
+from lovspor.mcp_forarbeider_innst import (
+    KEYS,
+    InnstFields,
+    innst_fields,
+    notice_lines,
+    remark_snippet,
+    served,
+)
+from lovspor.status_labels import FIELD_PREFIX, INNST_NOTICE, label_of, quoted
 
 ToolDecorator = Callable[[], Callable[[Callable[..., Any]], Callable[..., Any]]]
 
 DATASET = "forarbeider"
 BASIS = "åndsverkloven § 14"
 NOTICE = (
-    "Forarbeid: preparatory material, NOT enacted law. It does not state whether the "
-    "proposal was adopted, and it is not a source of law in force. When a document's "
-    "historical_label is not null, it states that the act was later repealed or that the "
-    "proposal was not adopted: repeat it whenever you quote, summarise or rely on that "
-    "document. null is not evidence that the act is in force. Published on the basis "
-    "of åndsverkloven § 14; no licence is asserted. Annexes, figures, images, tables and "
-    "footnotes are never included. Coverage is what has been published, not every forarbeid."
+    "Forarbeid: preparatory material, NOT enacted law. Two families: government law "
+    "proposals (Prop. L, Prop. LS, Ot.prp.) from regjeringen.no, and Storting committee "
+    "recommendations on law proposals (Innst. L) from data.stortinget.no. Neither is a "
+    "source of law in force, and a proposal does not state whether it was adopted. When a "
+    "document's historical_label is not null, it states that the act was later repealed, "
+    "that the proposal was not adopted, or that the Storting did not follow the "
+    "recommendation: repeat it whenever you quote, summarise or rely on that document. "
+    "null is not evidence that the act is in force. An Innst. L answer opens with "
+    "status_notice: repeat it too. Its adoption is the state read from the Storting's "
+    "votes, and a remark of a committee fraction is that fraction's view, not the "
+    "committee's or the Storting's. Published on the basis of åndsverkloven § 14; no "
+    "licence is asserted for the text (an Innst. L's source_terms are the terms of its "
+    "source, data.stortinget.no). Annexes, figures, images, tables and footnotes are never "
+    "included. Coverage is what has been published, not every forarbeid."
 )
+#: The document_type values the tools serve: the identity families of the engine.
+DOCUMENT_TYPES = ("prop-l", "prop-ls", "otprp", "innst-l")
 DOCUMENTS = Path(DATASET) / "documents"
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 _OPEN, _CLOSE = "---\n", "\n---\n"
@@ -106,10 +129,15 @@ class _Part(NamedTuple):
 
 
 class ServedCount(NamedTuple):
-    """Documents ``list_forarbeider`` serves, and files it names under ``unreadable``."""
+    """Documents ``list_forarbeider`` serves, and files it names under ``unreadable``.
+
+    ``by_document_type`` splits ``served`` by ``document_type``: every type in
+    :data:`DOCUMENT_TYPES`, a zero included, and any other type a served file states.
+    """
 
     served: int
     unreadable: int
+    by_document_type: dict[str, int]
 
 
 class _Published(NamedTuple):
@@ -117,6 +145,7 @@ class _Published(NamedTuple):
     fields: dict[str, Any]
     body: str
     label: str | None
+    innst: InnstFields | None
 
 
 class ForarbeiderDataset:
@@ -126,25 +155,42 @@ class ForarbeiderDataset:
         self._folder = corpus_path / DOCUMENTS
 
     def list_forarbeider(self) -> dict[str, Any]:
-        """List the published forarbeider (Norwegian preparatory works, e.g. a Prop. L).
+        """List the published forarbeider (Norwegian preparatory works).
 
-        A forarbeid is NOT enacted law: it does not say whether the proposal
-        was adopted and is not a source of law in force. It is published on
-        the basis of åndsverkloven § 14, with no licence asserted.
+        Two families: government law proposals (``document_type``
+        ``prop-l``, ``prop-ls``, ``otprp``: Prop. L, Prop. LS, Ot.prp.)
+        from regjeringen.no, and Storting committee recommendations on law
+        proposals (``innst-l``: Innst. L) from data.stortinget.no. A
+        forarbeid is NOT enacted law and not a source of law in force. It is
+        published on the basis of åndsverkloven § 14, with no licence
+        asserted for the text.
 
         Returns ``dataset`` (``forarbeider``), ``basis``, ``notice`` and
         ``documents``: one row per published document, in id order —
         ``historical_label`` (the document's published status label, e.g.
-        "Historisk dokument: ..." for an act later repealed or "Forslaget
-        ble ikke vedtatt" for a proposal not adopted, or null when it has
-        none: repeat it to the user), ``document_id`` (feed it to ``get_forarbeider``), ``title``,
-        ``document_type`` (e.g. ``prop-l``), ``session`` (e.g.
-        ``2025-2026``), ``proposition_number``, ``version_id`` and
-        ``source_url`` (the regjeringen.no page it was taken from), and
-        ``labels``: any further front matter field as published, such as
-        the repealed act the label names. ``unreadable``
-        names any file the server refused to serve, with the reason; it
-        never hides the other documents.
+        "Historisk dokument: ..." for an act later repealed, "Forslaget
+        ble ikke vedtatt" for a proposal not adopted, "Innstillingen ble
+        ikke fulgt av Stortinget" for a recommendation the Storting
+        rejected, or null when it has none: repeat it to the user),
+        ``document_id`` (feed it to ``get_forarbeider``), ``title``,
+        ``document_type``, ``session`` (e.g. ``2025-2026``),
+        ``proposition_number`` (the Prop.'s or the Innst.'s number),
+        ``version_id``, ``source_url`` (the regjeringen.no page or the
+        data.stortinget.no API URL it was taken from), and ``labels``: any
+        further front matter field as published, such as the repealed act
+        the label names. An ``innst-l`` row opens with ``status_notice``
+        (the Innst. notice: a committee's recommendation, not enacted law;
+        repeat it) and adds ``source_terms`` (the terms of the API source,
+        NLOD: the source's licence, not the text's basis),
+        ``stortinget_page_url`` (its stortinget.no page, or null),
+        ``adoption`` (``state``: ``vedtatt``, ``delvis vedtatt``, ``ikke
+        fulgt`` or ``ikke fastslått``, read from the Storting's votes, with
+        the ``vote_ids`` and ``references`` it rests on),
+        ``parliamentary_case``, ``committee``, ``proposals``,
+        ``law_decisions`` and ``amended_acts`` (candidates). A remark of a
+        committee fraction is that fraction's view, not the committee's or
+        the Storting's. ``unreadable`` names any file the server refused to
+        serve, with the reason; it never hides the other documents.
 
         An empty list means nothing has been published yet, never that no
         forarbeid exists. The default corpus tools (``search_laws``,
@@ -158,22 +204,32 @@ class ForarbeiderDataset:
         """Return one published forarbeid with its provenance.
 
         ``document_id``: from ``list_forarbeider`` (e.g.
-        ``regjeringen-<number>``). ``part`` (optional, one-based): return only
-        that part of the document — one source page of the proposition, as
+        ``regjeringen-<number>`` for a Prop. L, Prop. LS or Ot.prp.,
+        ``stortinget-inns-<session>-<number>l`` for an Innst. L). ``part``
+        (optional, one-based): return only that part of the document — one
+        source page of the proposition, or one chapter of the Innst., as
         listed in ``parts`` — instead of the whole body.
 
-        Returns ``basis`` (åndsverkloven § 14; no licence is asserted, never
-        NLOD), ``notice``, the listing fields, ``front_matter`` (the file's
-        front matter as published: ``source_url``, ``source_sha256s``,
-        ``manifest_sha256``, ``decision_sha256``, ``d10_record_sha256``,
-        the D10 assessment digest, the policy, ``engine_version``,
-        ``publication_path`` and any label), ``historical_label`` (the
-        document's published status label: "Historisk dokument: ..." when
-        the act was later repealed, "Forslaget ble ikke vedtatt" when the
-        proposal was not adopted, or null when it has none), ``parts``
+        Returns ``basis`` (åndsverkloven § 14; no licence is asserted for
+        the text, never NLOD), ``notice``, the listing fields,
+        ``front_matter`` (the file's front matter as published:
+        ``source_url``, ``source_sha256s``, ``manifest_sha256``,
+        ``decision_sha256``, ``d10_record_sha256``, the D10 assessment
+        digest, the policy, ``engine_version``, ``publication_path`` and
+        any label), ``historical_label`` (the document's published status
+        label: "Historisk dokument: ..." when the act was later repealed,
+        "Forslaget ble ikke vedtatt" when the proposal was not adopted,
+        "Innstillingen ble ikke fulgt av Stortinget" when the Storting
+        rejected the recommendation, or null when it has none), ``parts``
         (``part``, ``source_url``, ``heading``), ``part`` and ``body``
-        (Markdown; a ``part``'s body opens with the label too). Repeat the
-        label whenever you quote, summarise or rely on the document.
+        (Markdown; a ``part``'s body opens with the label too). An Innst. L
+        (``innst-l``) answer opens with ``status_notice`` and carries
+        ``source_terms`` (the API source's terms, NLOD; the basis stays §
+        14), ``stortinget_page_url``, ``adoption`` and its links as in
+        ``list_forarbeider``; a ``part``'s body opens with the notice too.
+        Repeat the label and the notice whenever you quote, summarise or
+        rely on the document. A remark of a committee fraction ("Komiteens
+        flertall, medlemmene fra ...") is that fraction's view only.
 
         The text is preparatory material, NOT enacted law: never present it
         as the law in force. Annexes, figures, tables and footnotes are
@@ -197,13 +253,19 @@ class ForarbeiderDataset:
         """Search the text of the published forarbeider for ``query``.
 
         Substring match, case-insensitive, against the text as the source
-        wrote it (Markdown escapes are not matched). Returns ``basis``,
-        ``notice``, ``results`` (``historical_label``, ``document_id``,
-        ``title``, ``match_count``, ``part`` and ``source_url`` of the first
-        match, ``snippet`` around it; most matches first) and ``unreadable``.
-        ``limit``: 0-100, default 20. ``historical_label`` says that the act
-        was later repealed or the proposal not adopted, or is null: repeat
-        it whenever you use the hit.
+        wrote it (Markdown escapes are not matched), in both families
+        (Prop. L, Prop. LS, Ot.prp. and Innst. L). Returns ``basis``,
+        ``notice``, ``results`` (the listing fields, ``match_count``,
+        ``part`` and ``source_url`` of the first match, ``snippet`` around
+        it; most matches first) and ``unreadable``. ``limit``: 0-100,
+        default 20. ``historical_label`` says that the act was later
+        repealed, the proposal not adopted or the recommendation not
+        followed, or is null; an Innst. L hit opens with ``status_notice``:
+        repeat both whenever you use the hit. An Innst. L snippet that
+        starts inside a paragraph is shown with that paragraph's opening as
+        published, then " … ", so a committee remark keeps its speaker
+        words ("Komiteens flertall, medlemmene fra ..."); no speaker is ever
+        inferred, and a fraction's remark is that fraction's view only.
 
         Forarbeider are NOT enacted law; an empty result says only that
         the published forarbeider do not contain the text.
@@ -260,14 +322,17 @@ def _label() -> dict[str, str]:
 
 
 def _row(published: _Published) -> dict[str, Any]:
-    """The status label first, the listing fields, and ``labels``: every front matter key that
-    is neither one of them nor provenance, passed through as published."""
-    front = published.front
+    """An Innst. L's notice and the status label first, the listing fields, an Innst. L's own
+    fields, and ``labels``: every front matter key that is none of them nor provenance,
+    passed through as published."""
+    front, innst = published.front, published.innst
     keys = ("document_id", "title", "document_type", "session", "proposition_number")
-    known = _PROVENANCE | set(_Front.model_fields)
+    known = _PROVENANCE | set(_Front.model_fields) | (KEYS if innst else frozenset())
     labels = {key: value for key, value in published.fields.items() if key not in known}
     listed = {key: getattr(front, key) for key in keys}
-    return {"historical_label": published.label, **listed, **_source(front), "labels": labels}
+    notice = {} if innst is None else {"status_notice": INNST_NOTICE}
+    first = {**notice, "historical_label": published.label, **listed, **_source(front)}
+    return {**first, **served(innst), "labels": labels}
 
 
 def _source(front: _Front) -> dict[str, str]:
@@ -292,18 +357,21 @@ def count_served(files: Iterable[tuple[str, bytes | None]]) -> ServedCount:
 
     ``files`` are ``(name, content)`` pairs of one ``forarbeider/documents/`` folder, with
     ``None`` as the content of an entry that is not a regular file. A name the tools do not
-    list is not counted at all.
+    list is not counted at all. Each served document is also counted under its
+    ``document_type``.
     """
-    served = unreadable = 0
+    types: dict[str, int] = dict.fromkeys(DOCUMENT_TYPES, 0)
+    unreadable = 0
     for name, data in files:
         if not is_listed(name):
             continue
         try:
-            _parse(Path(name).stem, data)
-            served += 1
+            document_type = _parse(Path(name).stem, data).front.document_type
         except ForarbeiderCorpusError:
             unreadable += 1
-    return ServedCount(served=served, unreadable=unreadable)
+            continue
+        types[document_type] = types.get(document_type, 0) + 1
+    return ServedCount(served=sum(types.values()), unreadable=unreadable, by_document_type=types)
 
 
 def _read(path: Path) -> _Published:
@@ -327,7 +395,9 @@ def _parse(stem: str, data: bytes | None) -> _Published:
         raise ForarbeiderCorpusError(f"no servable front matter: {error}") from error
     if front.document_id != stem:
         raise ForarbeiderCorpusError(f"document_id {front.document_id!r} is not the file name")
-    return _Published(front, fields, body, _checked_label(fields, body))
+    label = _checked_label(fields, body)
+    innst = innst_fields(front.document_type, fields, _opening(body), label)
+    return _Published(front, fields, body, label, innst)
 
 
 def _split(text: str) -> tuple[dict[str, Any], str]:
@@ -368,21 +438,22 @@ def _checked_label(fields: dict[str, Any], body: str) -> str | None:
     return label
 
 
+def _opening(body: str) -> list[str]:
+    """The body's lines before its first part: the notices, never part text."""
+    lines = body.split("\n")
+    first = next((at for at, line in enumerate(lines) if _PART.fullmatch(line)), len(lines))
+    return lines[:first]
+
+
 def _historical_label(body: str) -> str | None:
     """The label line among the notices before the first part; part text never counts."""
-    for line in body.split("\n"):
-        if _PART.fullmatch(line) is not None:
-            return None
-        label = label_of(line)
-        if label is not None:
-            return label
-    return None
+    return next((label for line in _opening(body) if (label := label_of(line))), None)
 
 
 def _part_body(published: _Published, part: _Part) -> str:
-    """One part's published lines, opened by the label its document carries."""
-    label = published.label
-    return "\n".join((*(() if label is None else (quoted(label), "")), *part.lines))
+    """One part's published lines, opened by an Innst. L's notice and the document's label."""
+    label = () if published.label is None else (quoted(published.label), "")
+    return "\n".join((*notice_lines(published.innst), *label, *part.lines))
 
 
 def _outline(part: _Part) -> dict[str, Any]:
@@ -413,11 +484,13 @@ def _hit(published: _Published, needle: str) -> dict[str, Any] | None:
         "match_count": count,
         "part": None if part is None else part.number,
         "source_url": published.front.source_url if part is None else part.source_url,
-        "snippet": _snippet(lines[first], needle),
+        "snippet": _snippet(lines[first], needle, innst=published.innst is not None),
     }
 
 
-def _snippet(line: str, needle: str) -> str:
+def _snippet(line: str, needle: str, *, innst: bool) -> str:
+    """The window around the first match; an Innst. L's keeps its paragraph's opening (C4a)."""
     at = line.lower().index(needle)
     start = max(at - _SNIPPET // 2, 0)
-    return line[start : start + _SNIPPET + len(needle)].strip()
+    end = start + _SNIPPET + len(needle)
+    return remark_snippet(line, start, end) if innst else line[start:end].strip()

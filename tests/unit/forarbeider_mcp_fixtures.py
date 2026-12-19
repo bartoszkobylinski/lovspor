@@ -14,6 +14,7 @@ from typing import Any
 from lovspor.forarbeider.publication_render import render_published
 from lovspor.forarbeider.simple_publish import Publishable, check_publishable, render
 from lovspor.forarbeider.version_release_models import PolicyReference
+from tests.unit import test_forarbeider_innst_l_publish as innst
 from tests.unit.test_forarbeider_simple_publish import (
     RECORD,
     binding,
@@ -74,3 +75,12 @@ def published_with(provenance: dict[str, object], document_id: str = FIRST) -> b
     merged = {key: value for key, value in {**current, **provenance}.items() if value is not None}
     extraction = checked.extraction.model_copy(update={"document_id": document_id})
     return render_published(extraction, checked.manifest.version_id, policy, merged)
+
+
+INNST_ID = "stortinget-inns-202425-142l"
+
+
+def published_innst(rejected: bool = False) -> bytes:
+    """Innst. 142 L (2024-2025) as the simple path publishes it from the served XML, linked
+    to its case (adopted), or to the constructed rejected case (``ikke fulgt``)."""
+    return innst.published(innst.rejected() if rejected else innst.LINKING).encode()

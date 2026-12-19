@@ -2968,6 +2968,19 @@ are UTC. `lovspor ops usage` also takes a saved file (`lovspor ops usage
 journal.txt`) and `--since today|all|YYYY-MM-DD` to filter by UTC day. Metrics
 are recorded only by the hosted server; `lovspor mcp` (stdio) records none.
 
+## Forarbeider: publish one staged document (issues #1311, #1373)
+
+`lovspor ops forarbeider-publish` writes one staged document into a lovverk checkout as `forarbeider/documents/<document_id>.md` and prints the git commands; it never commits or pushes ([decisions §22](decisions.md)). It takes a Prop. L, Prop. LS or Ot.prp. from regjeringen.no and, since #1373, an Innst. L from data.stortinget.no, on the same path and renderer (`publication-render/2`).
+
+```bash
+uv run lovspor ops forarbeider-publish \
+  --staged ~/forarbeider-staging/staged/stortinget-inns-202425-142l \
+  --d10-record ~/forarbeider-staging/d10/d10-family-innst-l-rev1.json \
+  --lovverk ~/Programming/Python/lovverk
+```
+
+The staged directory holds `manifest.json`, `policy.json`, `decision.json` and `pages/` (for an Innst. L, the one API body). For an Innst. L it may also hold `linking/cases/`, `linking/votes/` and `linking/lovvedtak/`: the stored `sak`, `voteringer` and Lovvedtak bodies the adoption state, the case, the Lovvedtak and the stortinget.no page (`stortinget_page_url`) are read from, offline. Without `linking/` the Innst. L is published with adoption `ikke fastslått` and no page. The signature of the D10 record is `<record>.sig` beside it; add `--d10-revocation <record>` per revocation. Exit 1 is `refused: <reason>: <detail>` with nothing written. No Innst. L is published until the owner signs the family's D10 record and has read the first 10 documents (D10 Innst. L C8); the paths above are examples.
+
 ## Forarbeider: fetch the listed pages (issue #738)
 
 `lovspor ops forarbeider-fetch` fetches the regjeringen.no Prop. L / Prop. LS pages the owner lists, and nothing else. It replaces saving each page by hand (PR3B contract, Amendment 1, points 6 and 8). It publishes nothing, and the pages it stores are read by the offline commands below.
