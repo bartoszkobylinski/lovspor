@@ -9,6 +9,13 @@ the extraction recorded as a gap. An attachment is listed by number, title
 and link only (#1311 decision B), never rendered. No clock: the same extraction, selection
 and policy give the same bytes.
 
+The simple publication path (#1311, :func:`render_published`, renderer
+``publication-render/2``) differs on one point, by the owner decision of
+2026-12-15 (C11, C12.2): a gap, a span the decision does not allow and an
+annex part are each replaced by a marker linked to the part's source page,
+and the front matter carries the completeness metadata
+(:mod:`lovspor.forarbeider.publication_omissions`).
+
 Text is the source's, so it is escaped exactly as the manual corpus renderer
 escapes it (:mod:`lovspor.forarbeider.corpus_render`): every character that
 could open inline markup is backslash-escaped, a line start that could open a
@@ -32,9 +39,15 @@ from pydantic import TypeAdapter, ValidationError
 
 from lovspor.forarbeider.attachment_references import AttachmentReference
 from lovspor.forarbeider.corpus_render import NOT_LAW, _inline, _line, _unsafe, _url
-from lovspor.forarbeider.document_models import DocumentExtraction, Part, Span
+from lovspor.forarbeider.document_models import DocumentExtraction, Gap, Part, Span
 from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.publication_models import Catalogue, CatalogueEntry
+from lovspor.forarbeider.publication_omissions import (
+    MARKERS,
+    WHOLE_PART,
+    Completeness,
+    OmissionReason,
+)
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
 from lovspor.forarbeider.withdrawal_models import (
@@ -52,6 +65,10 @@ from lovspor.status_labels import (
 )
 
 RENDERER = "publication-render/1"
+#: The simple path's renderer (#1311): omission markers and completeness metadata (C11, C12.2).
+#: A file rendered by ``publication-render/1`` names that id, so re-publishing it is a
+#: visible change of renderer, never a silent rewrite.
+PUBLISHED_RENDERER = "publication-render/2"
 RIGHTS = (
     "> Published on the basis of åndsverkloven § 14; no licence is asserted."
     " Annexes, figures, images, tables and footnotes are never included."
@@ -67,14 +84,10 @@ def _scalar(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _front_matter(
-    extraction: DocumentExtraction,
-    version_id: str,
-    policy: PolicyReference,
-    extra: Mapping[str, object],
-) -> str:
-    """Sorted JSON scalars; ``extra`` adds keys but never replaces one of the fixed fields."""
-    fields: dict[str, object] = {
+def _fixed_fields(
+    extraction: DocumentExtraction, version_id: str, policy: PolicyReference
+) -> dict[str, object]:
+    return {
         "basis": "åndsverkloven § 14",
         "document_id": extraction.document_id,
         "document_type": extraction.document_type,
@@ -90,6 +103,10 @@ def _front_matter(
         "title": _line(extraction.title, "title"),
         "version_id": version_id,
     }
+
+
+def _front_matter(fields: Mapping[str, object], extra: Mapping[str, object]) -> str:
+    """Sorted JSON scalars; ``extra`` adds keys but never replaces one of the fixed fields."""
     lines = [f"{key}: {_scalar(value)}" for key, value in sorted({**extra, **fields}.items())]
     return "\n".join(["---", *lines, "---"])
 
@@ -138,6 +155,54 @@ def _part(part: Part, withdrawn: dict[str, Tombstone]) -> list[str]:
     return lines
 
 
+def published_body(extraction: DocumentExtraction, completeness: Completeness) -> list[str]:
+    """Every part, annex parts included, each omission's marker in its place (C11, C12.2).
+
+    Raises:
+        ForarbeiderRefusedError: ``render_unsafe`` for a gap or an annex part that
+            ``completeness`` does not omit, or text it cannot render safely.
+    """
+    omitted = {(item.part, item.location): item.reason for item in completeness.omissions}
+    lines: list[str] = []
+    for part in extraction.parts:
+        lines += ["", *_published_part(part, omitted)]
+    return lines
+
+
+def _published_part(part: Part, omitted: Mapping[tuple[str, str], OmissionReason]) -> list[str]:
+    lines = [f"Source: {_url(part.source_page_url)}"]
+    whole = omitted.get((part.id, WHOLE_PART))
+    if whole is not None:
+        return [*lines, "", _omission_marker(whole, part)]
+    if part.annex:
+        raise _unsafe("completeness")
+    previous: Span | OmissionReason | None = None
+    for entry in part.entries:
+        shown = _shown(entry, omitted.get((part.id, entry.id)))
+        if isinstance(shown, Span):
+            if not _tight(previous if isinstance(previous, Span) else None, shown):
+                lines.append("")
+            lines.append(_span(shown))
+        elif shown != previous:
+            lines += ["", _omission_marker(shown, part)]
+        previous = shown
+    return lines
+
+
+def _shown(entry: Span | Gap, reason: OmissionReason | None) -> Span | OmissionReason:
+    """The span to render, or the reason its marker stands for; a gap is never rendered."""
+    if reason is not None:
+        return reason
+    if isinstance(entry, Gap):
+        raise _unsafe("completeness")
+    return entry
+
+
+def _omission_marker(reason: OmissionReason, part: Part) -> str:
+    """The marker, linked to the part's source page; it holds nothing of what it omits."""
+    return f"[{_inline(MARKERS[reason])}]({_url(part.source_page_url)})"
+
+
 def _withdrawn(tombstones: Sequence[Tombstone]) -> dict[str, Tombstone]:
     found: dict[str, Tombstone] = {}
     for item in tombstones:
@@ -164,8 +229,15 @@ def render_version(
         ForarbeiderRefusedError: ``render_unsafe`` for text or a URL it cannot render safely.
     """
     extra = {"withdrawals": len(tombstones)} if tombstones else {}
-    front = _front_matter(extraction, version_id, policy, extra)
-    return _document(extraction, front, _withdrawn(tombstones))
+    front = _front_matter(_fixed_fields(extraction, version_id, policy), extra)
+    withdrawn = _withdrawn(tombstones)
+    body = [
+        line
+        for part in extraction.parts
+        if not part.annex
+        for line in ("", *_part(part, withdrawn))
+    ]
+    return _document(extraction, front, body)
 
 
 def render_published(
@@ -185,16 +257,32 @@ def render_published(
     ``historical_outcome`` ``not_adopted`` alone gives the not-adopted label. With
     ``attachments`` (#1311 decision B), a ``Vedlegg`` list follows the main text:
     each attachment's number, title (``Vedlegg <number>`` when it has none) and
-    link, never its content. Without either, the bytes are those of a release.
+    link, never its content.
+
+    ``completeness`` (C11, C12.2) is required: every gap and every annex part
+    must be one of its omissions, and each omission is rendered as its marker,
+    linked to the part's source page, in the entry's place; consecutive
+    omissions of one reason share one marker. A span among them is not rendered.
+    The renderer is ``publication-render/2``.
 
     Raises:
         ForarbeiderRefusedError: ``render_unsafe`` for text or a URL it cannot render
-            safely, a historical field it cannot fill the label from, or an
-            attachment list it cannot read.
+            safely, a historical field it cannot fill the label from, an
+            attachment list it cannot read, or completeness that is missing or
+            leaves a gap or an annex part unaccounted for.
     """
-    front = _front_matter(extraction, version_id, policy, provenance)
-    body = _document(extraction, front, {}, _historical(provenance))
-    return body + _vedlegg(provenance.get("attachments", ()))
+    fields = {**_fixed_fields(extraction, version_id, policy), "renderer": PUBLISHED_RENDERER}
+    front = _front_matter(fields, provenance)
+    body = published_body(extraction, _completeness(provenance.get("completeness")))
+    document = _document(extraction, front, body, _historical(provenance))
+    return document + _vedlegg(provenance.get("attachments", ()))
+
+
+def _completeness(given: object) -> Completeness:
+    try:
+        return Completeness.model_validate(given)
+    except ValidationError as error:
+        raise _unsafe("completeness") from error
 
 
 def _vedlegg(given: object) -> bytes:
@@ -244,7 +332,7 @@ def _repealed(act: object, on: object, proposal: object) -> str:
 def _document(
     extraction: DocumentExtraction,
     front: str,
-    withdrawn: dict[str, Tombstone],
+    body: Sequence[str],
     label: Sequence[str] = (),
 ) -> bytes:
     lines = [
@@ -256,10 +344,8 @@ def _document(
         *label,
         "",
         f"# {_inline(_line(extraction.title, 'title'))}",
+        *body,
     ]
-    for part in extraction.parts:
-        if not part.annex:
-            lines += ["", *_part(part, withdrawn)]
     return ("\n".join(lines) + "\n").encode()
 
 

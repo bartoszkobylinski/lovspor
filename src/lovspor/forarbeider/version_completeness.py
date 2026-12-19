@@ -19,6 +19,12 @@ supported format. A link found is never a file captured. An Innst. L vedlegg
 (#1373) is a reference only: neither it nor the document gap at its place is a
 source reason, whether its content is in the PDF only or inline.
 
+**Fetched** (:func:`fetch_reasons`, owner decision 2026-12-15, C12): the source
+axis read without its extraction gaps inside a part (a table, an unsupported or
+malformed structure). The simple publication path omits those with a marker
+and refuses on any other reason. It is a reading of the stored axis, not a
+third axis, so no manifest byte changes.
+
 **Publication**: never complete merely because the source is. It needs the
 source complete, no release gap, and clearance evidence for every span and
 attachment and for the publication constraints. FC3 labels are candidates, not
@@ -76,6 +82,26 @@ _SOURCE_GATE = {
     SourceState.SOURCE_INCOMPLETE: Effect.INCOMPLETE,
     SourceState.UNKNOWN: Effect.UNKNOWN,
 }
+#: Gaps inside a fetched part that only the extractor's reach explains: structure it cannot
+#: shape (owner decision 2026-12-15, C12.2). On the simple path each is an omission with a
+#: marker, never a reason to refuse. A gap about the page or its region (not fetched, refused,
+#: conflicting, ambiguous or missing region, an unconfirmed boundary, a duplicate id, a
+#: coverage mismatch) is not one: it questions which text the page holds, not its shape.
+EXTRACTION_GAPS = frozenset(
+    {
+        GapCode.TABLE,
+        GapCode.FOOTNOTE,
+        GapCode.IMAGE,
+        GapCode.FIGURE,
+        GapCode.ATTACHMENT,
+        GapCode.HIDDEN_CONTENT,
+        GapCode.BARE_TEXT,
+        GapCode.UNSUPPORTED_INLINE,
+        GapCode.UNSUPPORTED_STRUCTURE,
+        GapCode.MALFORMED_MARKUP,
+    }
+)
+_EXTRACTION_CODES = frozenset(code.value for code in EXTRACTION_GAPS)
 
 
 def source_completeness(content: VersionContent) -> SourceCompleteness:
@@ -95,6 +121,22 @@ def source_completeness(content: VersionContent) -> SourceCompleteness:
         extraction_gaps=sum(1 for _ in _all_gaps(content)),
         reasons=reasons,
     )
+
+
+def fetch_reasons(source: SourceCompleteness) -> tuple[Reason, ...]:
+    """The source reasons left once extraction gaps inside a part are set apart (C12.2).
+
+    None left means every listed page was fetched as the one its chapter names,
+    its region and coverage proved, and every attachment reference read: the
+    source is complete but for structure the extractor could not shape. The
+    manifest's own state is unchanged by this reading, so its bytes are too.
+    """
+    return tuple(reason for reason in source.reasons if not _extraction_gap(reason))
+
+
+def _extraction_gap(reason: Reason) -> bool:
+    inside = reason.part_id is not None and reason.entry_id is not None
+    return inside and reason.code in _EXTRACTION_CODES
 
 
 def publication_completeness(

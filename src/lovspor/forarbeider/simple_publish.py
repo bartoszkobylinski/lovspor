@@ -7,20 +7,29 @@ stay, and every one of them is computed here from the raw evidence, never
 read off a staged verdict:
 
 - **source completeness**: the version manifest is rebuilt from the raw
-  pages; its source axis must be ``source_complete`` (no extraction gap, every
-  attachment captured). The manifest's publication axis is not read: it is never
+  pages; its source axis may hold no reason but an extraction gap inside a
+  fetched part (``fetch_reasons``): every listed page fetched as the one its
+  chapter names, its region and coverage proved, every attachment read. An
+  extraction gap is omitted with a marker instead (owner decision 2026-12-15,
+  C12.2). The manifest's publication axis is not read: it is never
   ``publication_complete`` before an authorization exists
-  (``version_completeness``), and this path has none;
+  (``version_completeness``), and this path has none. An Innst. L (#1373) is
+  checked this far and then refused: FC7 and the renderer do not read it yet;
 - **D10**: the record is verified behind a seam (:data:`D10Verifier`), asked
   about the version the evidence reproduces; the command wires the A3 verifier
   (:mod:`lovspor.forarbeider.simple_d10`, #1257). Whatever the verifier, the
   FC7 v2 decision must name the digest of that signed record, and the
   record's scope must hold this exact document version;
-- **privacy**: every entry's privacy detectors were silent; an entry with a
-  hit or an unresolved privacy state is refused by name of the check. Only
-  spans are rendered: gaps, annexes, figures, tables and footnotes never are;
+- **privacy**: every span's privacy detectors were silent, and no detector hit
+  any gap's text; anything else is refused by name of the check, never omitted.
+  A gap's unscreened text is never published, so its unresolved state is no hit;
 - **rights**: the FC7 v2 decision, reproduced from the evidence and the
-  policy, allows every entry and attachment and has no blocker;
+  policy, allows every attachment and has no blocker but its entries and the
+  source state checked above. A span it does not allow (``deny``,
+  ``unresolved``) is omitted with a rights marker (C11), as is an annex part;
+- **completeness** (C11.3, C11.5): every omission, by part, location, reason
+  and size, and the omitted share of the main text, with a coverage warning
+  above 30 %, in the front matter (:mod:`lovspor.forarbeider.publication_omissions`);
 - **attachments** (#1311 decision B, 2026-12-14): each attachment the decision
   allows as a reference only is listed after the main text and in the front
   matter (``attachments``) with its number, title and URL; no attachment
@@ -43,10 +52,12 @@ from lovspor.forarbeider.document_models import DocumentExtraction, text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.identity import citation
 from lovspor.forarbeider.policy_evaluation import (
+    EntryDecision,
     PolicyDecisionV2,
     decision_text,
     verify_decision_v2,
 )
+from lovspor.forarbeider.publication_omissions import Completeness, document_completeness
 from lovspor.forarbeider.publication_policy import parse_policy_v2
 from lovspor.forarbeider.publication_render import render_published
 from lovspor.forarbeider.simple_historical import (
@@ -55,8 +66,11 @@ from lovspor.forarbeider.simple_historical import (
     checked_marking,
     historical_fields,
 )
+from lovspor.forarbeider.stortinget_identity import publication_url
+from lovspor.forarbeider.version_completeness import fetch_reasons
 from lovspor.forarbeider.version_manifest import (
     Evidence,
+    StortingetEvidence,
     manifest_text,
     parse_version_manifest,
     verify_version_manifest,
@@ -64,7 +78,6 @@ from lovspor.forarbeider.version_manifest import (
 from lovspor.forarbeider.version_models import (
     PageProvenance,
     Provenance,
-    SourceState,
     SupportingProvenance,
     VersionManifest,
 )
@@ -73,6 +86,12 @@ from lovspor.forarbeider.version_release_models import PolicyReference
 PUBLICATION_PATH = "simple/1"
 #: The one privacy reason an allowed entry carries: the detectors ran and were silent.
 PRIVACY_SILENT = "privacy_residual_risk_unaccepted"
+#: The one privacy reason that is a detector's hit; on a gap it refuses as on a span.
+PRIVACY_HIT = "privacy_review_required"
+#: FC5's rights reason for a gap, ``extraction_gap:<code>``, which FC7 keeps.
+_GAP_REASON = "extraction_gap:"
+#: Blockers the gate has already read entry by entry or reason by reason.
+_OMITTED_BLOCKERS = ("entries_deny:", "entries_unresolved:", "source_state:")
 
 
 class D10Binding(NamedTuple):
@@ -131,6 +150,7 @@ class Publishable(NamedTuple):
     manifest: VersionManifest
     decision: PolicyDecisionV2
     binding: D10Binding
+    completeness: Completeness
     historical: Marking | None = None
     references: tuple[AttachmentReference, ...] = ()
 
@@ -146,9 +166,7 @@ def check_publishable(
         ForarbeiderRefusedError: the first check that fails; see the module docstring.
     """
     manifest = parse_version_manifest(staged.manifest)
-    evidence = _evidence(manifest.provenance, staged.sources)
-    verify_version_manifest(staged.manifest, evidence)
-    _require_source_complete(manifest)
+    evidence = _verified_evidence(staged, manifest)
     decision = verify_decision_v2(staged.decision, evidence, parse_policy_v2(staged.policy))
     _require_privacy(decision)
     _require_allowed(decision)
@@ -158,7 +176,26 @@ def check_publishable(
     extraction = extract_document(evidence.pages)
     marking = _marking(staged, extraction, manifest.version_id, binding)
     references = attachment_references(evidence, extraction, decision)
-    return Publishable(extraction, manifest, decision, binding, marking, references)
+    completeness = document_completeness(extraction, _allowed(decision))
+    return Publishable(extraction, manifest, decision, binding, completeness, marking, references)
+
+
+def _verified_evidence(staged: StagedDocument, manifest: VersionManifest) -> Evidence:
+    """The evidence the manifest is rebuilt from, every listed page fetched (C12.1).
+
+    Raises:
+        ForarbeiderRefusedError: the manifest is not rebuilt, a page is missing, or
+            the document is an Innst. L, which is checked this far and no further.
+    """
+    if manifest.content.document.document_type == "innst-l":
+        storting = _storting_evidence(manifest, staged.sources)
+        verify_version_manifest(staged.manifest, storting)
+        _require_fetched(manifest)
+        raise _refused("family_pending:innst-l")
+    evidence = _evidence(manifest.provenance, staged.sources)
+    verify_version_manifest(staged.manifest, evidence)
+    _require_fetched(manifest)
+    return evidence
 
 
 def render(publishable: Publishable) -> bytes:
@@ -177,6 +214,7 @@ def render(publishable: Publishable) -> bytes:
         "manifest_sha256": text_digest(manifest_text(publishable.manifest)),
         "publication_path": PUBLICATION_PATH,
         "source_sha256s": list(decision.source_sha256s),
+        "completeness": publishable.completeness.model_dump(mode="json"),
     }
     provenance.update(_labels(publishable))
     version_id = publishable.manifest.version_id
@@ -207,17 +245,37 @@ def _evidence(provenance: Provenance, sources: Mapping[str, bytes]) -> Evidence:
     return Evidence(pages, landing[0] if landing else None, captures)
 
 
+def _storting_evidence(
+    manifest: VersionManifest, sources: Mapping[str, bytes]
+) -> StortingetEvidence:
+    """An Innst. L's one API body, its id and the PDF link its vedlegg reference names.
+
+    Read off the manifest; a wrong reading is caught when the manifest is rebuilt.
+    """
+    digests = {page.raw_sha256 for page in manifest.provenance.pages}
+    if len(digests) != 1 or manifest.provenance.supporting:
+        raise ForarbeiderRefusedError(RefusalReason.MANIFEST_INVALID, "innst-l provenance")
+    publication_id = manifest.content.document.document_id.removeprefix("stortinget-")
+    api = publication_url(publication_id)
+    (raw,) = digests
+    if raw not in sources:
+        raise ForarbeiderRefusedError(RefusalReason.INPUT_UNREADABLE, raw)
+    body = SourcePage(sources[raw], api, manifest.provenance.pages[0].retrieved_at)
+    urls = [item.url for item in manifest.content.attachments.attachments if item.url != api]
+    return StortingetEvidence(body, publication_id, urls[0] if urls else None)
+
+
 def _refused(check: str) -> ForarbeiderRefusedError:
     return ForarbeiderRefusedError(RefusalReason.NOT_PUBLISHABLE, check)
 
 
-def _require_source_complete(manifest: VersionManifest) -> None:
-    """The source axis alone: every listed chapter extracted whole, no gap, every attachment
-    captured. FC3's rights candidates (the publication axis's release gaps) are not read:
-    FC7 v2 decides rights from FC5's evidence, and refuses what it cannot clear."""
-    state = manifest.source.state
-    if state is not SourceState.SOURCE_COMPLETE:
-        raise _refused(f"source_state:{state.value}")
+def _require_fetched(manifest: VersionManifest) -> None:
+    """The source axis, but for extraction gaps inside a part, which are omitted (C12.2):
+    every listed page fetched, its region and coverage proved, every attachment read.
+    FC3's rights candidates (the publication axis's release gaps) are not read: FC7 v2
+    decides rights from FC5's evidence, and what it does not allow is omitted."""
+    if fetch_reasons(manifest.source):
+        raise _refused(f"source_state:{manifest.source.state.value}")
 
 
 def _marking(
@@ -240,11 +298,25 @@ def _require_bound(decision: PolicyDecisionV2, binding: D10Binding) -> None:
 
 
 def _require_privacy(decision: PolicyDecisionV2) -> None:
-    if any(PRIVACY_SILENT not in entry.reasons for entry in decision.entries):
-        raise _refused("privacy")
+    """No detector hit anywhere, and every span screened silent; a gap is never screened as
+    text, and its unscreened text is never published, so only a hit on it refuses."""
+    for entry in decision.entries:
+        silent = PRIVACY_SILENT in entry.reasons or _is_gap(entry)
+        if PRIVACY_HIT in entry.reasons or not silent:
+            raise _refused("privacy")
+
+
+def _is_gap(entry: EntryDecision) -> bool:
+    return any(reason.startswith(_GAP_REASON) for reason in entry.reasons)
 
 
 def _require_allowed(decision: PolicyDecisionV2) -> None:
-    """No blocker: FC7 counts every entry and attachment not ``allow`` as one, and the source."""
-    if decision.document.blockers:
-        raise _refused("fc7:" + ",".join(decision.document.blockers))
+    """No blocker but the entries, omitted one by one, and the source state, read above:
+    every attachment allowed, discovery verified, the policy applicable, some entry."""
+    left = [b for b in decision.document.blockers if not b.startswith(_OMITTED_BLOCKERS)]
+    if left:
+        raise _refused("fc7:" + ",".join(left))
+
+
+def _allowed(decision: PolicyDecisionV2) -> frozenset[str]:
+    return frozenset(entry.entry_id for entry in decision.entries if entry.decision == "allow")

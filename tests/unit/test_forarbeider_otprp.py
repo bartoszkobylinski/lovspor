@@ -26,6 +26,7 @@ from lovspor.forarbeider.identity import (
 )
 from lovspor.forarbeider.page import read_proposition
 from lovspor.forarbeider.publication_models import Catalogue, CatalogueEntry
+from lovspor.forarbeider.publication_omissions import document_completeness
 from lovspor.forarbeider.publication_render import render_index, render_published
 from lovspor.forarbeider.span_assessment_models import DocumentAuthorship
 from lovspor.forarbeider.span_authorship import document_authorship
@@ -240,7 +241,8 @@ def test_the_front_matter_states_the_otprp_identity() -> None:
     extraction = _chapter_one()
     policy = PolicyReference(policy_id="synthetic-policy", policy_version=2, policy_sha256="a" * 64)
 
-    front = _front(render_published(extraction, "b" * 64, policy, {}))
+    completeness = document_completeness(extraction, frozenset()).model_dump(mode="json")
+    front = _front(render_published(extraction, "b" * 64, policy, {"completeness": completeness}))
 
     assert {key: front[key] for key in ("document_type", "session", "proposition_number")} == {
         "document_type": "otprp",

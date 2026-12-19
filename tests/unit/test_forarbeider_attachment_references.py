@@ -49,8 +49,10 @@ from tests.unit.test_forarbeider_simple_publish import (
 HOST = "https://www.regjeringen.no"
 SECOND_URL = ASSETS + "/vedlegg/vedlegg-2.pdf"
 THIRD_URL = ASSETS + "/vedlegg/vedlegg-3.pdf"
-#: render_published of clean_evidence() with PROVENANCE, as rendered before decision B.
-GOLDEN_SHA256 = "f8258413b252b1842e56bf162f3a601af022af9d2de101559fbf2bdca02b7f1b"
+#: render_published of clean_evidence() with PROVENANCE and its completeness, under
+#: publication-render/2 (#1311, owner decision 2026-12-15: the annex part is now a marker
+#: and the front matter carries completeness); decision B itself moved no byte.
+GOLDEN_SHA256 = "175d2cff0633d4e80a988358171bd3799d2a46766755bb1cdd9ab9414dc65855"
 PROVENANCE: dict[str, object] = {"publication_path": "simple/1", "source_sha256s": ["b" * 64]}
 POLICY = PolicyReference(policy_id="p", policy_version=1, policy_sha256="f" * 64)
 
@@ -118,8 +120,10 @@ def test_a_reference_only_attachment_needs_no_d10_coverage() -> None:
 
 
 def test_a_document_without_attachments_renders_as_before() -> None:
-    extraction = extract_document(clean_evidence().pages)
-    rendered = render_published(extraction, "a" * 64, POLICY, PROVENANCE)
+    source = clean_evidence()
+    checked = check_publishable(staged(source), RECORD, fake(binding(source)))
+    given = {**PROVENANCE, "completeness": checked.completeness.model_dump(mode="json")}
+    rendered = render_published(checked.extraction, "a" * 64, POLICY, given)
     assert hashlib.sha256(rendered).hexdigest() == GOLDEN_SHA256
     assert "Vedlegg" not in published(clean_evidence())
     assert "attachments" not in front(published(clean_evidence()))
