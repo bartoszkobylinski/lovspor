@@ -15,15 +15,25 @@ review, plan and release step keeps reading unchanged.
 import hashlib
 import json
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from lovspor.forarbeider.chapter_models import normalized
 from lovspor.forarbeider.identity import DocumentType
 from lovspor.forarbeider.models import JSON_LAYOUT, Chapter
 
 EXTRACTOR_VERSION = "regjeringen-span/1"
+#: Every extractor an extraction may name: regjeringen.no HTML, or the Storting's XML (#1373).
+ExtractorVersion = Literal["regjeringen-span/1", "stortinget-innst/1"]
 
 _Text = Annotated[str, Field(pattern=r"\S")]
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -74,6 +84,13 @@ class Span(BaseModel):
     never inside a span); an element not cut has none.
     ``locator`` is the element's path below the chapter region, ``source_line``
     the line of the served page it starts on.
+
+    ``speaker`` is the marked words that open a Storting committee remark, as
+    the source marks them (#1373): verbatim, still at the start of ``text``,
+    never resolved to a party or a person. It comes only from that markup: a
+    speaker named in plain text is not recorded, so its absence proves no
+    absence of a speaker. It is left out of the written form
+    when absent, so an extraction without it keeps its bytes.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -92,6 +109,14 @@ class Span(BaseModel):
     list_group: int | None = Field(default=None, ge=1)
     list_item: int | None = Field(default=None, ge=1)
     segment: int | None = Field(default=None, ge=1)
+    speaker: _Text | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_absent_speaker(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        written: dict[str, Any] = handler(self)
+        if self.speaker is None:
+            written.pop("speaker", None)
+        return written
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -105,6 +130,8 @@ class Span(BaseModel):
             raise ValueError("a list group and a list item come together")
         if not _level_allowed(self.kind, self.level):
             raise ValueError("level does not fit the kind")
+        if self.speaker is not None and not self.text.startswith(self.speaker):
+            raise ValueError("the speaker words do not open the span text")
         return self
 
 
@@ -175,19 +202,23 @@ class DocumentExtraction(BaseModel):
     ``chapters_listed`` is the source's own navigation. ``gaps`` holds what is
     missing at document scope: a listed chapter without a page, a refused page,
     two pages that disagree.
+
+    An Innst. L read from the Storting's XML (``stortinget-innst/1``, #1373)
+    has no numeric source document id, so ``source_document_id`` is None there
+    and only there; its upstream id is in ``document_id`` and ``source_url``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schema_version: Literal[1] = 1
     record_type: Literal["forarbeid_document_extraction"] = "forarbeid_document_extraction"
-    extractor_version: Literal["regjeringen-span/1"] = "regjeringen-span/1"
+    extractor_version: ExtractorVersion = "regjeringen-span/1"
     release_state: Literal["private_ingestion"] = "private_ingestion"
     document_id: _Text
     document_type: DocumentType
     session: str = Field(pattern=r"^\d{4}-\d{4}$")
     proposition_number: int = Field(ge=1)
-    source_document_id: int = Field(ge=1)
+    source_document_id: Annotated[int, Field(ge=1)] | None
     source_url: _Text
     title: _Text
     ministry: _Text | None
@@ -204,6 +235,15 @@ class DocumentExtraction(BaseModel):
         ids += [gap.id for gap in self.gaps]
         if len(ids) != len(set(ids)):
             raise ValueError("entry ids are not unique")
+        return self
+
+    @model_validator(mode="after")
+    def _extractor_fits_the_source(self) -> Self:
+        storting = self.extractor_version == "stortinget-innst/1"
+        if storting != (self.document_type == "innst-l"):
+            raise ValueError("the extractor does not read this document type")
+        if storting != (self.source_document_id is None):
+            raise ValueError("the extractor and the numeric source id disagree")
         return self
 
 

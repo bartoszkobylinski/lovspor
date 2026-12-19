@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 
 ALLOWED_HOST = "www.regjeringen.no"
-DocumentType = Literal["prop-l", "prop-ls", "otprp"]
+DocumentType = Literal["prop-l", "prop-ls", "otprp", "innst-l"]
+#: Who publishes a family's source: the Government's site or the Storting's API (#1373).
+SourceProvider = Literal["regjeringen.no", "data.stortinget.no"]
 
 # Bounded here, before ``int()``: past 4,300 digits that raises an untyped ValueError.
 _DOCUMENT_PATH = re.compile(r"/no/dokumenter/(?P<slug>[^/]+)/id(?P<id>[1-9]\d{0,11})/")
@@ -112,11 +114,14 @@ def parse_reference(text: str) -> OfficialReference:
 def citation(document_type: str, session: str, number: int) -> str:
     """The reference as the source writes it, e.g. ``Ot.prp. nr. 28 (2002-2003)`` (#1311).
 
-    A Prop. session takes an en dash instead, as in ``Prop. 9 L``; any other
+    A Prop. or Innst. L session takes an en dash instead, as in ``Prop. 9 L``
+    and ``Innst. 78 L (2024\u20132025)`` (#1373); any other
     type is named as it is stored after ``Prop.``.
     """
     if document_type == "otprp":
         return f"Ot.prp. nr. {number} ({session})"
+    if document_type == "innst-l":
+        return f"Innst. {number} L ({session.replace('-', _EN_DASH)})"
     label = _PROP_LABELS.get(document_type, document_type)
     return f"Prop. {number} {label} ({session.replace('-', _EN_DASH)})"
 

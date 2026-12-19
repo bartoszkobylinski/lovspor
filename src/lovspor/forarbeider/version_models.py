@@ -24,7 +24,7 @@ lifts their members to summaries that are never complete.
 
 import json
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -42,6 +42,7 @@ from lovspor.forarbeider.document_classify import (
 )
 from lovspor.forarbeider.document_models import (
     Coverage,
+    ExtractorVersion,
     GapCode,
     GapScope,
     SpanKind,
@@ -63,13 +64,17 @@ class Frozen(BaseModel):
 
 
 class VersionDocument(Frozen):
-    """The document's stable identity: the same across every version."""
+    """The document's stable identity: the same across every version.
+
+    ``source_document_id`` is None exactly for an Innst. L read from the
+    Storting's XML, as in its extraction (#1373).
+    """
 
     document_id: NonBlank
     document_type: DocumentType
     session: str = Field(pattern=r"^\d{4}-\d{4}$")
     proposition_number: int = Field(ge=1)
-    source_document_id: int = Field(ge=1)
+    source_document_id: Annotated[int, Field(ge=1)] | None
     source_url: NonBlank
     title: NonBlank
     ministry: NonBlank | None
@@ -114,12 +119,39 @@ class VersionPart(Frozen):
 
 
 class AttachmentState(StrEnum):
-    """What the captured bytes show of one discovered attachment."""
+    """What the captured bytes show of one discovered attachment.
+
+    The last two are the Storting's vedlegg (#1373), never a regjeringen
+    attachment: one the XML states is in the PDF only, so its content is not
+    in the corpus, and one the XML carries inline, listed but not published.
+    """
 
     CAPTURED = "captured"
     NOT_CAPTURED = "not_captured"
     UNSUPPORTED = "unsupported"
     CONFLICTING = "conflicting"
+    CONTENT_NOT_IN_CORPUS = "content_not_in_corpus"
+    IN_SOURCE_NOT_PUBLISHED = "in_source_not_published"
+
+
+GOVERNMENT_READER: Final = "regjeringen-attachments/1"
+STORTING_READER: Final = "stortinget-vedlegg/1"
+_STORTING_STATES = frozenset(
+    {AttachmentState.CONTENT_NOT_IN_CORPUS, AttachmentState.IN_SOURCE_NOT_PUBLISHED}
+)
+#: Each reader's page roles and attachment states; neither reader carries the other's.
+_READER_SHAPE = {
+    GOVERNMENT_READER: (
+        frozenset({"landing", "chapter"}),
+        frozenset(AttachmentState) - _STORTING_STATES,
+    ),
+    STORTING_READER: (frozenset({"api_document"}), _STORTING_STATES),
+}
+#: The attachment reader each extractor's source is read by.
+_READER_OF_EXTRACTOR = {
+    "regjeringen-span/1": GOVERNMENT_READER,
+    "stortinget-innst/1": STORTING_READER,
+}
 
 
 class VersionAttachment(Frozen):
@@ -145,9 +177,14 @@ class VersionAttachments(Frozen):
     is ``verified`` exactly when there is no discovery gap and every required
     page (each listed chapter and the landing page) was scanned; only then is
     the list, even an empty one, a count.
+
+    An Innst. L (#1373) is read by ``stortinget-vedlegg/1`` instead
+    (:mod:`lovspor.forarbeider.stortinget_vedlegg`): its one required page is
+    the stored API body, its states are the vedlegg's own, and it has no
+    rendition. Neither reader's shape is accepted under the other's name.
     """
 
-    reader: Literal["regjeringen-attachments/1"] = "regjeringen-attachments/1"
+    reader: Literal["regjeringen-attachments/1", "stortinget-vedlegg/1"] = GOVERNMENT_READER
     discovery: Literal["verified", "unverified"]
     pages_required: tuple[RequiredPage, ...] = Field(min_length=1)
     pages_scanned: tuple[ScannedPage, ...]
@@ -166,12 +203,24 @@ class VersionAttachments(Frozen):
             raise ValueError("discovery is verified exactly when every page is scanned, no gap")
         return self
 
+    @model_validator(mode="after")
+    def _one_reader_shape(self) -> Self:
+        roles, states = _READER_SHAPE[self.reader]
+        used = {page.role for page in self.pages_required}
+        if not used | {page.role for page in self.pages_scanned} <= roles:
+            raise ValueError("a page role this reader does not read")
+        if any(item.state not in states for item in self.attachments):
+            raise ValueError("an attachment state this reader does not give")
+        if self.reader == STORTING_READER and self.renditions:
+            raise ValueError("the Storting's XML lists no rendition")
+        return self
+
 
 class VersionContent(Frozen):
     """Everything the version id covers, in a fixed order. No version id, time or release."""
 
     document: VersionDocument
-    extractor_version: Literal["regjeringen-span/1"] = "regjeringen-span/1"
+    extractor_version: ExtractorVersion = "regjeringen-span/1"
     classifier_version: Literal["span-candidates/1"] = "span-candidates/1"
     chapters_listed: tuple[Chapter, ...]
     parts: tuple[VersionPart, ...]
@@ -179,7 +228,19 @@ class VersionContent(Frozen):
     attachments: VersionAttachments
 
     @model_validator(mode="after")
+    def _reader_fits_the_extractor(self) -> Self:
+        if _READER_OF_EXTRACTOR[self.extractor_version] != self.attachments.reader:
+            raise ValueError("the attachment reader does not read this extractor's source")
+        storting = self.attachments.reader == STORTING_READER
+        if storting != (self.document.source_document_id is None):
+            raise ValueError("the reader and the numeric source id disagree")
+        return self
+
+    @model_validator(mode="after")
     def _discovery_covers_these_pages(self) -> Self:
+        if self.attachments.reader == STORTING_READER:
+            _require_one_body(self)
+            return self
         required = {page.chapter_number for page in self.attachments.pages_required}
         if required != {None, *(chapter.chapter_number for chapter in self.chapters_listed)}:
             raise ValueError("discovery does not require exactly the listed chapters and landing")
@@ -190,6 +251,16 @@ class VersionContent(Frozen):
             if page.role == "chapter" and parts.get(page.chapter_number) != page.raw_sha256:
                 raise ValueError("discovery scanned a page that is not the part's page")
         return self
+
+
+def _require_one_body(content: VersionContent) -> None:
+    """The Storting's vedlegg are read from the one body every part was extracted from."""
+    if len(content.attachments.pages_required) != 1:
+        raise ValueError("the Storting reader requires exactly the one API body")
+    bodies = {part.source_sha256 for part in content.parts}
+    scanned = {page.raw_sha256 for page in content.attachments.pages_scanned}
+    if len(bodies) > 1 or not scanned <= bodies:
+        raise ValueError("discovery scanned a body that is not the parts' body")
 
 
 # --- outside the hash --------------------------------------------------------------

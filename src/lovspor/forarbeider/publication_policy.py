@@ -29,6 +29,10 @@ of the D10 assessment it rests on (``legal_assessment_sha256``). The policy
 names the assessment, never the reverse (the acyclic digest graph of
 ``docs/proposals/forarbeider-official-authorship-evidence.md`` §3.7). Schema 1
 keeps its exact bytes and can never accept that evidence.
+
+FC5's ``committee_authorship`` (an Innst. L's committee text, #1373) is held
+to the same limits, and is accepted only by a policy for the
+``data.stortinget.no`` source.
 """
 
 from datetime import date
@@ -40,13 +44,15 @@ from lovspor.forarbeider.attachment_discovery import AttachmentKind
 from lovspor.forarbeider.corpus_models import _loaded
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.identity import DocumentType
+from lovspor.forarbeider.identity import DocumentType, SourceProvider
 from lovspor.forarbeider.span_assessment_models import Evidence, RightsClass
 from lovspor.forarbeider.version_models import canonical_text
 
 _Text = Annotated[str, Field(pattern=r"\S")]
 NEVER_CLEARED = frozenset({RightsClass.UNKNOWN, RightsClass.THIRD_PARTY_WORK})
 NOT_EVIDENCE = frozenset({Evidence.DEFAULT_RULE, Evidence.INSUFFICIENT, Evidence.CONFLICTING})
+#: Evidence that a span is its issuer's own text: official_text only, on its legal basis.
+AUTHORSHIP_EVIDENCE = (Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP, Evidence.COMMITTEE_AUTHORSHIP)
 
 
 class _Frozen(BaseModel):
@@ -97,13 +103,12 @@ class RightsRuleV2(RightsRule):
 
     @model_validator(mode="after")
     def _authorship_on_its_basis(self) -> Self:
-        accepts = Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP in self.accepted_evidence
-        if accepts and self.rights_class is not RightsClass.OFFICIAL_TEXT:
-            raise ValueError("official_document_authorship is evidence for official_text only")
-        if accepts != (self.legal_basis is not None):
-            raise ValueError(
-                "official_document_authorship rests on legal_basis aandsverkloven_14_1"
-            )
+        accepted = _authorship_accepted(self)
+        if accepted and self.rights_class is not RightsClass.OFFICIAL_TEXT:
+            raise ValueError(f"{accepted} is evidence for official_text only")
+        if bool(accepted) != (self.legal_basis is not None):
+            named = accepted or "authorship evidence"
+            raise ValueError(f"{named} rests on legal_basis aandsverkloven_14_1")
         return self
 
 
@@ -114,7 +119,7 @@ class _PolicyBase(_Frozen):
     policy_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
     policy_version: int = Field(ge=1)
     status: Literal["proposed"] = "proposed"
-    source_provider: Literal["regjeringen.no"] = "regjeringen.no"
+    source_provider: SourceProvider = "regjeringen.no"
     document_types: tuple[DocumentType, ...] = Field(min_length=1)
     attachment_rules: tuple[AttachmentRule, ...]
     privacy: Literal["no_detector_hit_required"] = "no_detector_hit_required"
@@ -143,8 +148,9 @@ class PublicationPolicy(_PolicyBase):
 
     @model_validator(mode="after")
     def _no_authorship_evidence(self) -> Self:
-        if any(_accepts_authorship(rule) for rule in self.rights_rules):
-            raise ValueError("official_document_authorship needs a schema 2 policy")
+        for rule in self.rights_rules:
+            if accepted := _authorship_accepted(rule):
+                raise ValueError(f"{accepted} needs a schema 2 policy")
         return self
 
 
@@ -157,14 +163,20 @@ class PublicationPolicyV2(_PolicyBase):
 
     @model_validator(mode="after")
     def _authorship_names_its_assessment(self) -> Self:
-        uses = any(_accepts_authorship(rule) for rule in self.rights_rules)
-        if uses and self.legal_assessment_sha256 is None:
-            raise ValueError("official_document_authorship needs legal_assessment_sha256")
+        accepted = {_authorship_accepted(rule) for rule in self.rights_rules} - {""}
+        if accepted and self.legal_assessment_sha256 is None:
+            raise ValueError(f"{', '.join(sorted(accepted))} needs legal_assessment_sha256")
+        committee = any(
+            Evidence.COMMITTEE_AUTHORSHIP in r.accepted_evidence for r in self.rights_rules
+        )
+        if committee and self.source_provider != "data.stortinget.no":
+            raise ValueError("committee_authorship is evidence for data.stortinget.no only")
         return self
 
 
-def _accepts_authorship(rule: RightsRule) -> bool:
-    return Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP in rule.accepted_evidence
+def _authorship_accepted(rule: RightsRule) -> str:
+    """The authorship evidence ``rule`` accepts, by value, comma-joined; empty for none."""
+    return ", ".join(e.value for e in AUTHORSHIP_EVIDENCE if e in rule.accepted_evidence)
 
 
 def policy_text(policy: PublicationPolicy | PublicationPolicyV2) -> str:

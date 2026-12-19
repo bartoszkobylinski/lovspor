@@ -19,21 +19,39 @@ prove, whose every attribution resolves to that ministry or is neutral. It
 also adds the document-level ``authorship`` block those facts come from.
 Schema 1 records keep their exact bytes and can never carry that evidence.
 
+``committee_authorship`` (#1373) is the Innst. L twin: text of a Storting
+committee's recommendation, the committee (or the presidentskap) proved by the
+document's own front matter, ``Doktit`` and ``Ingress`` naming the same body
+(:data:`AUTHORSHIP_RULE_COMMITTEE`). Its authorship block names the committee and
+``data.stortinget.no``; a regjeringen.no block keeps its fields and its bytes.
+
 No matched personal data is stored: a privacy reason names the detector, not
 what it matched.
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from lovspor.forarbeider.document_classify import PrivacyCandidate, RightsCandidate
-from lovspor.forarbeider.identity import DocumentType
+from lovspor.forarbeider.identity import DocumentType, SourceProvider
 
 ASSESSMENT_VERSION = "span-assessment/1"
 ASSESSMENT_VERSION_V2 = "span-assessment/2"
-AUTHORSHIP_RULE = "regjeringen-proposition-authorship/1"
+AUTHORSHIP_RULE: Final = "regjeringen-proposition-authorship/1"
+#: The Innst. L rule (#1373): a change to it is the D10 re-assessment trigger R5.
+AUTHORSHIP_RULE_COMMITTEE: Final = "stortinget-committee-authorship/1"
+AuthorshipRule = Literal[
+    "regjeringen-proposition-authorship/1", "stortinget-committee-authorship/1"
+]
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(pattern=r"\S")]
@@ -61,6 +79,7 @@ class Evidence(StrEnum):
     TEXTUAL_MARKER = "textual_marker"
     CHAPTER_CONTEXT = "chapter_context"
     OFFICIAL_DOCUMENT_AUTHORSHIP = "official_document_authorship"
+    COMMITTEE_AUTHORSHIP = "committee_authorship"
     DEFAULT_RULE = "default_rule"
     INSUFFICIENT = "insufficient"
     CONFLICTING = "conflicting"
@@ -113,17 +132,49 @@ class EntryAssessment(_Frozen):
         return self
 
 
+_GOVERNMENT_PROOF: Final = ("content_owner", "dc_creator")
+_COMMITTEE_PROOF: Final = ("doktit", "ingress")
+#: Each provider's issuer field, proof and rule; a block from one never carries the other's.
+_PROVIDER_SHAPE = {
+    "regjeringen.no": ("ministry", _GOVERNMENT_PROOF, AUTHORSHIP_RULE),
+    "data.stortinget.no": ("committee", _COMMITTEE_PROOF, AUTHORSHIP_RULE_COMMITTEE),
+}
+
+
 class DocumentAuthorship(_Frozen):
-    """What the page bytes prove about who issued the document (schema 2 only)."""
+    """What the source bytes prove about who issued the document (schema 2 only).
+
+    A regjeringen.no block names the ministry, proved by the content-owner
+    link and ``DC.Creator``; a data.stortinget.no block (``innst-l``, #1373)
+    names the committee, proved by ``Doktit`` and ``Ingress``. The issuer field
+    a block does not use is left out of the written form, so a regjeringen.no
+    block keeps its bytes.
+    """
 
     family: DocumentType
-    source_provider: Literal["regjeringen.no"] = "regjeringen.no"
-    ministry: _Text
-    proved_by: tuple[Literal["content_owner"], Literal["dc_creator"]] = (
-        "content_owner",
-        "dc_creator",
-    )
-    rule: Literal["regjeringen-proposition-authorship/1"] = "regjeringen-proposition-authorship/1"
+    source_provider: SourceProvider = "regjeringen.no"
+    ministry: _Text | None = None
+    committee: _Text | None = None
+    proved_by: (
+        tuple[Literal["content_owner"], Literal["dc_creator"]]
+        | tuple[Literal["doktit"], Literal["ingress"]]
+    ) = _GOVERNMENT_PROOF
+    rule: AuthorshipRule = AUTHORSHIP_RULE
+
+    @model_serializer(mode="wrap")
+    def _without_absent_issuer(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        written: dict[str, Any] = handler(self)
+        return {key: value for key, value in written.items() if value is not None}
+
+    @model_validator(mode="after")
+    def _one_provider_shape(self) -> Self:
+        issuer, proof, rule = _PROVIDER_SHAPE[self.source_provider]
+        stated = {name for name in ("ministry", "committee") if getattr(self, name) is not None}
+        if stated != {issuer} or self.proved_by != proof or self.rule != rule:
+            raise ValueError("the issuer, proof and rule do not fit the source provider")
+        if (self.family == "innst-l") != (self.source_provider == "data.stortinget.no"):
+            raise ValueError("the family does not fit the source provider")
+        return self
 
 
 class _Assessment(_Frozen):
@@ -163,6 +214,8 @@ class SpanAssessment(_Assessment):
     def _no_authorship_evidence(self) -> Self:
         if any(i.evidence is Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP for i in self.entries):
             raise ValueError("official_document_authorship exists only in span-assessment/2")
+        if any(i.evidence is Evidence.COMMITTEE_AUTHORSHIP for i in self.entries):
+            raise ValueError("committee_authorship exists only in span-assessment/2")
         return self
 
 
@@ -175,7 +228,18 @@ class SpanAssessmentV2(_Assessment):
 
     @model_validator(mode="after")
     def _authorship_evidence_needs_its_facts(self) -> Self:
-        uses = any(i.evidence is Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP for i in self.entries)
-        if uses and self.authorship is None:
-            raise ValueError("official_document_authorship without the document's authorship")
+        for evidence, rule in _EVIDENCE_RULE.items():
+            if not any(i.evidence is evidence for i in self.entries):
+                continue
+            if self.authorship is None:
+                raise ValueError(f"{evidence.value} without the document's authorship")
+            if self.authorship.rule != rule:
+                raise ValueError(f"{evidence.value} rests on another authorship rule")
         return self
+
+
+#: The authorship rule each authorship evidence rests on.
+_EVIDENCE_RULE = {
+    Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP: AUTHORSHIP_RULE,
+    Evidence.COMMITTEE_AUTHORSHIP: AUTHORSHIP_RULE_COMMITTEE,
+}
