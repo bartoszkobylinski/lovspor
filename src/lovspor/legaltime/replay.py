@@ -16,6 +16,7 @@ from typing import Literal
 from lxml import etree
 
 from lovspor.legaltime import actwide
+from lovspor.legaltime.actwide_apply import carry_out
 from lovspor.legaltime.baseline import (
     Commencement,
     InForce,
@@ -37,7 +38,8 @@ from lovspor.legaltime.items import (
 )
 from lovspor.legaltime.nested_target import nested_target
 from lovspor.legaltime.renumbering import show_refusal, unnamed
-from lovspor.legaltime.text import ORDINAL_ALT, ordinal, section_sort_key, split_sentences
+from lovspor.legaltime.term_places import _locations, _replace_words
+from lovspor.legaltime.text import section_sort_key, split_sentences
 from lovspor.legaltime.units import Where, inserted_where
 from lovspor.parsing.xml_normalizer import safe_parser
 
@@ -46,12 +48,6 @@ StateStatus = Literal["replayed", "not_yet_in_force", "unresolved_baseline"]
 RESTRUCTURED = "ledd-level commencement cannot follow a restructuring of the provision"
 NO_PAYLOAD = "no payload supplied"  # #1212: a punktum rewrite whose new text was not read
 INCOMPLETE = "incomplete payload: a supplied sentence holds no letter or digit"  # #1220
-_SECTION_REF = re.compile(r"§\s*(\d+(?:[A-Z]|\s[A-Z](?=-))?(?:-\d+)?)\s*([a-hj-zæøå](?![a-zæøå]))?")
-_LEDD_REF = re.compile(
-    rf"\b((?:{ORDINAL_ALT})(?:\s*,\s*(?:{ORDINAL_ALT}))*(?:\s+(?:og|til)\s+(?:{ORDINAL_ALT}))?)\s+ledd\b",
-    re.I,
-)
-_ORDINAL_WORD = re.compile(ORDINAL_ALT, re.I)
 _LIST_MARKUP = re.compile(r"<(?:ul|ol)\b")
 
 
@@ -433,45 +429,11 @@ class _Working:
         return f"unsupported instruction: {op.instruction[:80]}"
 
     def apply_substitute_term_act(self, op: Operation) -> str | None:
-        return actwide.REFUSAL  # #1196 Stage A: no occurrence is located, so never applied
-
-
-def _locations(text: str) -> list[tuple[str, frozenset[int]]]:
-    """``§ 14 andre ledd tredje punktum og sjette ledd, § 15`` → [(§14, {2, 6}), (§15, {})]."""
-    places: list[tuple[str, frozenset[int]]] = []
-    chunks = list(_SECTION_REF.finditer(text))
-    for index, match in enumerate(chunks):
-        tail = text[match.end() : chunks[index + 1].start() if index + 1 < len(chunks) else None]
-        ledd = frozenset(n for phrase in _LEDD_REF.findall(tail) for n in _ledd_numbers(phrase))
-        places.append((f"§{match.group(1).replace(' ', '')}{match.group(2) or ''}", ledd))
-    return places
-
-
-def _ledd_numbers(phrase: str) -> list[int]:
-    """``tredje og fjerde`` → [3, 4]; ``andre til femte`` → [2, 3, 4, 5]."""
-    numbers = [n for word in _ORDINAL_WORD.findall(phrase) if (n := ordinal(word)) is not None]
-    bounds = 2  # "andre til femte" names the two ends of a range
-    if " til " in phrase and len(numbers) == bounds:
-        return list(range(numbers[0], numbers[1] + 1))
-    return numbers
-
-
-def _word_pattern(word: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\wæøåÆØÅ]){re.escape(word)}(?![\wæøåÆØÅ])")
-
-
-def _replace_words(value: str, old: str, new: str) -> str:
-    """Whole-word replacement of ``old`` and its capitalised form, outside markup tags."""
-    pairs = ((old, new), (old[:1].upper() + old[1:], new[:1].upper() + new[1:]))
-    pieces = re.split(r"(<[^>]*>)", value)
-    for index, piece in enumerate(pieces):
-        if piece.startswith("<"):
-            continue
-        replaced = piece
-        for before, after in pairs:
-            replaced = _word_pattern(before).sub(after, replaced)
-        pieces[index] = replaced
-    return "".join(pieces)
+        if op.actwide is None:
+            return actwide.REFUSAL  # #1196 Stage A: no decision, so never applied
+        if op.actwide.outcome != "apply":
+            return op.actwide.reason  # #1196 B: refused or unresolved, filed at its own level
+        return carry_out(dict(self.map), op)
 
 
 def _substitute(provision: _Provision, ledd: frozenset[int], terms: tuple[str, str]) -> bool:
@@ -502,6 +464,8 @@ def _targets(op: Operation, working: _Working) -> list[_Provision]:
         if op.kind != "substitute_term"
         else [k for k, _ in _locations(op.locations)]
     )
+    if op.kind == "substitute_term_act":  # #1196 B: the provisions its decision names, if any
+        keys = list(op.actwide.provisions) if op.actwide and op.actwide.outcome != "apply" else []
     return [working.map[k] for k in keys if k and k in working.map]
 
 
@@ -534,6 +498,8 @@ def _order_key(event: Event) -> tuple[date, datetime, int]:
 def _classify(event: Event, at: date) -> Literal["apply", "future", "pending", "unresolved"]:
     if event.timing.status == "dated" and event.timing.effective is not None:
         return "apply" if event.timing.effective <= at else "future"
+    if event.timing.not_before is not None and at < event.timing.not_before:
+        return "future"  # ADR-0020 7b: every day it may take is later than D
     return "pending" if event.timing.status == "pending" else "unresolved"
 
 
@@ -649,9 +615,14 @@ class _Run:
     def _apply(self, event: Event) -> None:
         """Apply a dated operation unless its target unit is not in force at D (Decision 4)."""
         op = event.operation
-        gate = _unit_gate(op, self.working)
+        decided = op.actwide  # #1196 B: decided before the replay, rule 3.5 included
+        withheld = "withheld" if decided and decided.outcome == "withheld" else None
+        gate = withheld if decided else _unit_gate(op, self.working)
         if gate == "withheld":
             self.withheld.append(op.id)
+            reason = op.actwide.reason if op.actwide else None  # #1196 B, rule 5
+            for target in _targets(op, self.working) if reason else ():
+                target.problems.append(f"{op.id}: {reason}")
             return
         if gate is not None:
             self.unresolved.append((op.id, gate))
