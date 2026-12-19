@@ -218,6 +218,13 @@ def test_an_unreadable_linking_body_refuses_the_document() -> None:
         checked(given(ID), LinkingInput((b"<not-a-case/>",)))
 
 
+@pytest.mark.parametrize("field", ["votes", "lovvedtak"])
+def test_an_unreadable_staged_vote_or_lovvedtak_refuses_the_document(field: str) -> None:
+    linking = LINKING._replace(**{field: (b"<broken",)})
+    with refused_with(RefusalReason.INPUT_UNREADABLE):
+        checked(given(ID), linking)
+
+
 # --- the front matter ------------------------------------------------------------------
 
 
