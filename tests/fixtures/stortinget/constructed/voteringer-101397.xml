@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <sak_id>101397</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>22</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>101397</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>24186</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 1 på vegne av H.</votering_tema>
+      <votering_tid>2025-03-06T15:07:59.837</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>94</antall_for>
+      <antall_mot>6</antall_mot>
+      <sak_id>101397</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>24187</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Innstillingens tilråding.</votering_tema>
+      <votering_tid>2025-03-06T15:08:29.163</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>92</antall_for>
+      <antall_mot>6</antall_mot>
+      <sak_id>101397</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>24188</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Lovens overskrift og loven i sin helhet.</votering_tema>
+      <votering_tid>2025-03-06T15:08:50.683</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>
