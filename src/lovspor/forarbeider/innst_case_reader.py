@@ -7,7 +7,8 @@ typed ``lovvedtak`` reference whose link text, session and ``eksport_id`` agree.
 This module adds one check that reader leaves out: ``lenke_url`` must name the
 same ``eksport_id``. Free text (``henvisning``, titles, ``kortvedtak``) is never
 read as a link. Only the vote fields D10 C6 allows are read; the president and
-every per-member record are never looked at.
+every per-member record are never looked at. Each record carries the SHA-256 of
+the exact bytes it was read from, so a link names its inputs by digest.
 """
 
 from datetime import UTC, datetime
@@ -32,6 +33,11 @@ _NS = "{http://data.stortinget.no}"
 _EN_DASH = "\u2013"
 #: parse_sak reads the body, the id and the digest; the observation fields are not its input.
 _UNOBSERVED = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def digest(body: bytes) -> str:
+    """The SHA-256 of the bytes as given: a source is named by what was read."""
+    return sha256(body).hexdigest()
 
 
 def _refuse(detail: str) -> ForarbeiderRefusedError:
@@ -99,9 +105,7 @@ def _decision_ref(
 def _law_decisions(
     body: bytes, sak_id: int, references: tuple[PublicationReference, ...]
 ) -> tuple[LawDecisionRef, ...]:
-    snapshot = CaseSnapshot(
-        sak_id, "", _UNOBSERVED, "application/xml", sha256(body).hexdigest(), body
-    )
+    snapshot = CaseSnapshot(sak_id, "", _UNOBSERVED, "application/xml", digest(body), body)
     try:
         decisions = parse_sak(snapshot).lovvedtak
     except ValueError as exc:
@@ -130,6 +134,7 @@ def read_case(body: bytes) -> CaseRecord:
     references = tuple(_reference(element) for element in root.findall(path))
     return CaseRecord(
         sak_id=sak_id,
+        sha256=digest(body),
         session=_text(root, "sak_sesjon") or "",
         committee=_committee(root),
         decision_text=_text(root, "vedtakstekst"),
@@ -166,4 +171,4 @@ def read_votes(body: bytes) -> CaseVotes:
     root = parse_root(body, f"{_NS}sak_votering_oversikt")
     path = f"{_NS}sak_votering_liste/{_NS}sak_votering"
     votes = tuple(_vote(element) for element in root.findall(path))
-    return CaseVotes(sak_id=_integer(root, "sak_id"), votes=votes)
+    return CaseVotes(sak_id=_integer(root, "sak_id"), sha256=digest(body), votes=votes)
