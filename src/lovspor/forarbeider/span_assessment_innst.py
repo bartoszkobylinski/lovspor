@@ -271,7 +271,7 @@ class _Reading:
         """Rule 5: an open quotation's class, or that of one opening after a colon."""
         if self._open is not None:
             carried = self._open
-            if any(mark in span.text for mark in _CLOSING):
+            if any(mark in span.text for mark in _CLOSING) or '"' in span.text:
                 self._open = None
             return carried
         found = _introduced(span, self._intro())
@@ -302,7 +302,12 @@ def _introduced(span: Span, intro: Span | None) -> _Verdict | None:
 
 
 def _left_open(text: str) -> bool:
-    return sum(text.count(m) for m in _OPENING[:2]) > sum(text.count(m) for m in _CLOSING)
+    """Whether ``text`` opens a quotation it does not close.
+
+    A straight ``"`` both opens and closes, so an odd count leaves one open.
+    """
+    curly = sum(text.count(m) for m in _OPENING[:2]) > sum(text.count(m) for m in _CLOSING)
+    return curly or text.count('"') % 2 == 1
 
 
 def _hearing(reasons: tuple[str, ...], intro: Span) -> _Verdict:

@@ -292,6 +292,22 @@ def test_a_quoted_hearing_submission_is_third_party_work() -> None:
     assert verdict(after) == COMMITTEE
 
 
+def test_straight_quoted_hearing_submission_carries_across_paragraphs() -> None:
+    pairs = with_remarks(
+        "<A>Eksempelforeningen skriver i sitt høringssvar:</A>"
+        '<A>"Vi mener at fristen er for kort.</A>'
+        '<A>Den bør derfor forlenges."</A>'
+        "<A>Komiteen deler ikke dette synet.</A>"
+    )
+    intro, _ = by_text(pairs, "Eksempelforeningen skriver i sitt høringssvar:")
+    for start in ('"Vi mener at fristen', "Den bør derfor forlenges"):
+        _, item = by_text(pairs, start)
+        assert verdict(item) == (RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION)
+        assert item.evidence_entries == (intro.id,)
+    _, after = by_text(pairs, "Komiteen deler ikke dette synet.")
+    assert verdict(after) == COMMITTEE
+
+
 def test_a_sitat_from_a_hearing_answer_is_third_party_work() -> None:
     pairs = with_remarks(
         "<A>Eksempelforeningen skriver i sitt høringssvar:</A>"
@@ -467,3 +483,15 @@ def test_a_fraction_remark_in_a_prop_is_still_not_the_ministrys() -> None:
         Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP,
         Evidence.COMMITTEE_AUTHORSHIP,
     }
+
+
+def test_a_straight_quotation_closed_in_its_paragraph_carries_nothing() -> None:
+    pairs = with_remarks(
+        "<A>Eksempelforeningen skriver i sitt høringssvar:</A>"
+        '<A>"Vi mener at fristen er for kort."</A>'
+        "<A>Komiteen deler ikke dette synet.</A>"
+    )
+    _, quoted = by_text(pairs, '"Vi mener at fristen')
+    assert verdict(quoted) == (RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION)
+    _, after = by_text(pairs, "Komiteen deler ikke dette synet.")
+    assert verdict(after) == COMMITTEE
