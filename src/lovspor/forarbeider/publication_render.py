@@ -14,7 +14,10 @@ The simple publication path (#1311, :func:`render_published`, renderer
 2026-12-15 (C11, C12.2): a gap, a span the decision does not allow and an
 annex part are each replaced by a marker linked to the part's source page,
 and the front matter carries the completeness metadata
-(:mod:`lovspor.forarbeider.publication_omissions`).
+(:mod:`lovspor.forarbeider.publication_omissions`). An Innst. L (#1373) is
+rendered on the same path with its own fixed field, opening and vedlegg list
+(:mod:`lovspor.forarbeider.publication_render_innst`); a Prop.'s bytes are the
+same as before it.
 
 Text is the source's, so it is escaped exactly as the manual corpus renderer
 escapes it (:mod:`lovspor.forarbeider.corpus_render`): every character that
@@ -47,6 +50,13 @@ from lovspor.forarbeider.publication_omissions import (
     WHOLE_PART,
     Completeness,
     OmissionReason,
+)
+from lovspor.forarbeider.publication_render_innst import (
+    api_url,
+    innst_fields,
+    innst_opening,
+    innst_vedlegg,
+    is_innstilling,
 )
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
@@ -169,8 +179,13 @@ def published_body(extraction: DocumentExtraction, completeness: Completeness) -
     return lines
 
 
+def _page_url(url: str) -> str:
+    """A part's source page: a regjeringen.no chapter page, or an Innst. L's API URL."""
+    return api_url(url) or _url(url)
+
+
 def _published_part(part: Part, omitted: Mapping[tuple[str, str], OmissionReason]) -> list[str]:
-    lines = [f"Source: {_url(part.source_page_url)}"]
+    lines = [f"Source: {_page_url(part.source_page_url)}"]
     whole = omitted.get((part.id, WHOLE_PART))
     if whole is not None:
         return [*lines, "", _omission_marker(whole, part)]
@@ -200,7 +215,7 @@ def _shown(entry: Span | Gap, reason: OmissionReason | None) -> Span | OmissionR
 
 def _omission_marker(reason: OmissionReason, part: Part) -> str:
     """The marker, linked to the part's source page; it holds nothing of what it omits."""
-    return f"[{_inline(MARKERS[reason])}]({_url(part.source_page_url)})"
+    return f"[{_inline(MARKERS[reason])}]({_page_url(part.source_page_url)})"
 
 
 def _withdrawn(tombstones: Sequence[Tombstone]) -> dict[str, Tombstone]:
@@ -259,6 +274,11 @@ def render_published(
     each attachment's number, title (``Vedlegg <number>`` when it has none) and
     link, never its content.
 
+    An Innst. L also gets ``source_terms`` as a fixed field, opens with the C4
+    notice, the C5 label when ``adoption`` states ``ikke fulgt`` and the
+    attribution, and lists its vedlegg as references whose content is not in
+    the corpus (:mod:`lovspor.forarbeider.publication_render_innst`).
+
     ``completeness`` (C11, C12.2) is required: every gap and every annex part
     must be one of its omissions, and each omission is rendered as its marker,
     linked to the part's source page, in the entry's place; consecutive
@@ -271,11 +291,17 @@ def render_published(
             attachment list it cannot read, or completeness that is missing or
             leaves a gap or an annex part unaccounted for.
     """
-    fields = {**_fixed_fields(extraction, version_id, policy), "renderer": PUBLISHED_RENDERER}
-    front = _front_matter(fields, provenance)
+    fields = {
+        **_fixed_fields(extraction, version_id, policy),
+        **innst_fields(extraction),
+        "renderer": PUBLISHED_RENDERER,
+    }
+    opening = [_front_matter(fields, provenance), *innst_opening(extraction, provenance)]
     body = published_body(extraction, _completeness(provenance.get("completeness")))
-    document = _document(extraction, front, body, _historical(provenance))
-    return document + _vedlegg(provenance.get("attachments", ()))
+    document = _document(extraction, "\n".join(opening), body, _historical(provenance))
+    attachments = provenance.get("attachments", ())
+    listed = innst_vedlegg if is_innstilling(extraction) else _vedlegg
+    return document + listed(attachments)
 
 
 def _completeness(given: object) -> Completeness:
