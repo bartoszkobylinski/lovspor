@@ -26,6 +26,7 @@ from lovspor.legaltime.baseline import Commencement
 from lovspor.legaltime.commencement import Event
 from lovspor.legaltime.document import Document, Frozen
 from lovspor.legaltime.lapsed import lapse
+from lovspor.legaltime.localized import localize
 from lovspor.legaltime.replay import ProvisionState, ReplayState, _classify, _order_key, replay
 from lovspor.legaltime.silence import Silence, blanket
 from lovspor.legaltime.term_places import _locations
@@ -128,7 +129,7 @@ def _with(event: Event, o: Event) -> bool:
 def _replayed(context: Context, events: list[Event], at: date) -> ReplayState:
     evidence = context.evidence
     state = replay(evidence.baseline, context.commencement, events, at)
-    return blanket(lapse(state, events), list(context.owed))
+    return blanket(localize(lapse(state, events), events), list(context.owed))  # as run.py
 
 
 class _Decision:
