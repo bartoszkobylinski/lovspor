@@ -3,7 +3,9 @@
 The publication id, such as ``inns-202425-078l``, is the upstream identity of an
 Innst. L. From the 2016-2017 session on, the id's ``l`` suffix states the family.
 Earlier ids carry no suffix (``inns-200910-356``), so they are refused here: the
-family must then be read inside the document, which this module does not do.
+family must then be read inside the document, which this module does not do. An
+id with the suffix but an earlier session is not one the source issues, and is
+refused too.
 The reference the document states, ``Innst. 78 L (2024-2025)``, is parsed
 separately. :func:`require_agreement` refuses a pair that names two documents.
 Nothing here fetches anything.
@@ -20,6 +22,8 @@ _REFERENCE = re.compile(
     r"Innst\.\s+(?P<number>[1-9]\d{0,3})\s+L\s+\((?P<first>\d{4})[\u2013-](?P<second>\d{4})\)"
 )
 _PREFIX = "stortinget-"
+#: The first session whose ids carry the family suffix; an earlier id with one is not real.
+FIRST_SUFFIXED_SESSION = 2016
 
 
 def parse_publication_id(publication_id: str) -> OfficialReference:
@@ -32,6 +36,8 @@ def parse_publication_id(publication_id: str) -> OfficialReference:
     if match is None:
         raise ForarbeiderRefusedError(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, publication_id)
     first = int(match["first"])
+    if first < FIRST_SUFFIXED_SESSION:
+        raise ForarbeiderRefusedError(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, publication_id)
     if (first + 1) % 100 != int(match["second"]):
         raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, publication_id)
     number = int(match["number"])

@@ -355,13 +355,17 @@ def test_a_numbered_act_heading_outside_a_list_intro_binds_nothing() -> None:
 
 
 def test_a_numbered_heading_that_repeals_its_act_is_not_a_heading() -> None:
-    """lov/2005-06-17-62 § 20-2: ``1. Lov … oppheves.`` repeals; what follows is not that act's."""
+    """lov/2005-06-17-62 § 20-2: ``1. Lov … oppheves.`` repeals; what follows is not that act's.
+
+    The repeal itself is that act's alone (``attribution.repealed``): it never binds onwards.
+    """
     body = _article(
         "§20-2", _ledd("Fra lovens ikrafttredelse gjøres følgende endringer i andre lover:"),
         _p("1. Lov 4. februar 1977 nr. 4 om arbeidervern og arbeidsmiljø m.v. oppheves."),
         _p("§ 5 oppheves."),
     )  # fmt: skip
-    assert {op.act for op in _operations(body, "lov/1977-02-04-4")} == {None}
+    ops = _operations(body, "lov/1977-02-04-4")
+    assert [op.act for op in ops] == ["lov/1977-02-04-4", None]
 
 
 def test_an_article_boundary_then_an_unknown_intro_leaves_everything_after_unattributed() -> None:

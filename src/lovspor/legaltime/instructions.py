@@ -19,6 +19,7 @@ from lovspor.legaltime import (
     payload_list,
     renumbering,
 )
+from lovspor.legaltime.actwide_decision import ActwideDecision
 from lovspor.legaltime.attribution import Binding, is_intro
 from lovspor.legaltime.document import Document, Frozen, Ledd, Node, Provision, StatedPlacement
 from lovspor.legaltime.moved import addressed as moved_addressed
@@ -170,6 +171,7 @@ class Operation(Frozen):
     refusal: str | None = None  # #1098: why a later sentence forbids applying it as read
     renumbered: tuple[int, int] | None = None  # #1098: the old punktum span proving an insertion
     stated: StatedPlacement | None = None  # insert_section from a structure sentence only
+    actwide: ActwideDecision | None = None  # #1196 B: substitute_term_act's decision at one D
 
 
 class Interpretation(Frozen):
@@ -334,6 +336,7 @@ class _Reader:
         self.unbound = False  # inside a block whose intro names an act the grammar cannot bind
         self.in_list = False  # inside a list intro naming no act: numbered act headings bind
         self.listing = payload_list.Listing()  # a list a consumed payload announced (#907)
+        self.ends = False  # the instruction read repeals its act whole (``attribution.repealed``)
 
     def run(self) -> Interpretation:
         for index, part in enumerate(self.document.parts):
@@ -430,6 +433,8 @@ class _Reader:
             return False
         where = (part[0], f"{part[1]}:{index}", node.host_section)
         self._instruction(where, quoted, node.change_part, payload)
+        if self.ends:  # an act repealed whole has nothing left to amend: nothing inherits it
+            self.act, self.unbound, self.ends = None, True, False
         self.listing.open(payload)
         return True
 
@@ -448,6 +453,11 @@ class _Reader:
 
     def _inline(self, text: str) -> str:
         """Phase 4B: ``N. Lov <citation> … § X skal lyde:`` binds its proven act from here on."""
+        if (
+            repeal := attribution.repealed(text, self.document.header.changes_to_documents)
+        ) is not None:
+            self.act, self.unbound, self.ends = repeal[0], False, True  # this item alone
+            return repeal[1]
         item = attribution.inline(text, self.document.header.changes_to_documents)
         if item is None:
             return text

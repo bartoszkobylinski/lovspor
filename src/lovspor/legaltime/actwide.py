@@ -31,7 +31,7 @@ _LEAD = (
 HEAD = re.compile(_LEAD + "«")
 _TERM = r"«[^«»]+»"
 _PAIR = rf"{_TERM}\s+(?:med|til)\s+{_TERM}"
-_GRAMMAR = re.compile(
+GRAMMAR = re.compile(
     rf"{_LEAD}{_TERM}\s+(?:erstattes|erstattast|endres|endrast)\s+(?:med|til)\s+{_TERM}"
     rf"(?:,\s+{_PAIR})*(?:\s+og\s+{_PAIR})?:$"
 )
@@ -50,7 +50,7 @@ def read[T](
     header = document.header
     tag = f"{header.refid}#{part}:{index}.0"
     listed = _listed(node)
-    if listed is None or _GRAMMAR.match(listed[0]) is None:
+    if listed is None or GRAMMAR.match(listed[0]) is None:
         return [build(**_fields(tag, None, node.text, label))]
     intro, items = listed
     acts = [_act(item, header.changes_to_documents) for item in items]
