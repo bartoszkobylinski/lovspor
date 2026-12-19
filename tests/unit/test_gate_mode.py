@@ -241,6 +241,18 @@ class TestNone:
         routes[_runs_path()] = body
         assert _decide(api)["mode"] == "none"
 
+    @pytest.mark.parametrize("run_id", [None, "not-an-id", 7.5, True])
+    def test_a_run_whose_id_is_not_a_number_is_passed_over(self, github: Any, run_id: Any) -> None:
+        """Codex round on #1377: a run id that is not an integer crashed the sort."""
+        api, routes = github
+        _serve(routes, [_run(7, id=run_id)], {})
+        assert _decide(api)["mode"] == "none"
+
+    def test_a_bad_id_beside_a_good_run_still_carries_the_good_one(self, github: Any) -> None:
+        api, routes = github
+        _serve(routes, [_run(7, id="x"), _run(4)], {4: _jobs()})
+        assert _decide(api)["run_id"] == 4
+
     @pytest.mark.parametrize("route", [_jobs_path, _artifacts_path])
     def test_jobs_or_artifacts_not_understood_are_none(self, github: Any, route: Any) -> None:
         api, routes = github

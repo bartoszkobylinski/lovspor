@@ -52,8 +52,14 @@ def _runs(args: argparse.Namespace, token: str | None) -> list[dict[str, object]
         f"?head_sha={args.head}&event=pull_request&per_page={MAX_RUNS}"
     )
     runs = _list(published_sha._get(url, token), "workflow_runs", args.head)
-    mine = [r for r in runs if r.get("head_sha") == args.head and _for_pr(r, args.pr)]
-    return sorted(mine, key=lambda r: int(str(r.get("id", 0))), reverse=True)
+    mine = [r for r in runs if _run_id(r) is not None and r.get("head_sha") == args.head]
+    mine = [r for r in mine if _for_pr(r, args.pr)]
+    return sorted(mine, key=lambda r: _run_id(r) or 0, reverse=True)
+
+
+def _run_id(run: dict[str, object]) -> int | None:
+    value = run.get("id")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _for_pr(run: dict[str, object], pr: int) -> bool:
@@ -85,8 +91,8 @@ def carried_run(args: argparse.Namespace, token: str | None) -> int | None:
     is no carry, even when an older run on the same head was green.
     """
     for run in _runs(args, token):
-        run_id = run.get("id")
-        if not isinstance(run_id, int) or run_id == args.this_run:
+        run_id = _run_id(run)
+        if run_id is None or run_id == args.this_run:
             continue
         shards = _shard_jobs(args, run_id, token)
         if not shards:
