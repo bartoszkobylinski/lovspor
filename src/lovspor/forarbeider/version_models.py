@@ -42,6 +42,7 @@ from lovspor.forarbeider.document_classify import (
 )
 from lovspor.forarbeider.document_models import (
     Coverage,
+    ExtractorVersion,
     GapCode,
     GapScope,
     SpanKind,
@@ -171,7 +172,7 @@ class VersionContent(Frozen):
     """Everything the version id covers, in a fixed order. No version id, time or release."""
 
     document: VersionDocument
-    extractor_version: Literal["regjeringen-span/1"] = "regjeringen-span/1"
+    extractor_version: ExtractorVersion = "regjeringen-span/1"
     classifier_version: Literal["span-candidates/1"] = "span-candidates/1"
     chapters_listed: tuple[Chapter, ...]
     parts: tuple[VersionPart, ...]
