@@ -62,6 +62,10 @@ _INLINE = re.compile(
     rf"^{_ITEM}(?:I\s+)?[Ll]ov\s+{_CITE}(?P<title>[^§:]*?)\s+(?:skal\s+)?(?P<rest>(?:ny\w*\s+)?§.*)$",
     re.S,
 )  # ``19. Lov 17. juni 2005 nr. 90 om mekling … § 34-4 … skal lyde:``: heading + instruction
+_REPEALED = re.compile(
+    rf"^{_ITEM}Lov\s+(?P<date>{_CITE})(?:\s+(?:om|for|til)\s[^§:,()]*?)?"
+    r"\s+(?P<verb>oppheves|opphevast|blir\s+oppheva|vert\s+oppheva)\.?$"
+)  # ``57. Lov 11. januar 2013 nr. 3 om Statens innkrevingssentral oppheves.``: its subject
 _INDIRECT = re.compile(r"\bom\s+endring|\(\s*endring|\bromertall\b|\bendringslov", re.I)
 _AFTER_VERB = re.compile(
     rf"\b(?:gjøres|gjerast|blir|vert)\s+{_THESE}\s+i\s+(?:lov\s+)?$", re.I
@@ -219,6 +223,18 @@ def inline(text: str, changes: tuple[str, ...]) -> tuple[str, str] | None:
         return None
     act = _proven(text[: match.start("rest")], changes)
     return (act, match.group("rest")) if act is not None else None
+
+
+def repealed(text: str, changes: tuple[str, ...]) -> tuple[str, str] | None:
+    """(act, ``lov <citation> oppheves``) of a numbered item repealing one act whole.
+
+    The act is the citation leading the item, the subject of the verb, proven by the header.
+    A citation in the act's title (``om endringar i lov …``) is part of its name, never a target.
+    """
+    match = _REPEALED.match(text)
+    act = act_refid(f"lov {match.group('date')}") if match else None
+    act = act if act and header_proves(act, changes) else None
+    return (act, f"lov {match.group('date')} {match.group('verb')}") if match and act else None
 
 
 _COMMENCEMENT_HEADING = re.compile(r"ikraft|iverkset|i\s+kraft", re.I)

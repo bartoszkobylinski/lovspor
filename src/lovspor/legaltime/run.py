@@ -28,7 +28,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-52"  # ADR-0020 7c one new provision (51: 7b, 50: #1116)
+REPLAY_VERSION = "legaltime-replay-53"  # a numbered item repealing one act whole (52: 7c)
 
 
 def _stamp(value: datetime | None) -> str | None:
