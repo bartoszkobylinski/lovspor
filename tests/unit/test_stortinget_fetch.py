@@ -3,6 +3,7 @@
 import hashlib
 import json
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -455,3 +456,39 @@ def test_the_report_names_url_status_digest_and_file(httpx_mock: HTTPXMock, tmp_
     assert "fetched 1 of 3" in report
     assert "spacing 2s" in report
     assert "publikasjon xmlns" not in report
+
+
+def test_a_body_exactly_at_the_cap_is_stored(httpx_mock: HTTPXMock, tmp_path: Path) -> None:
+    _robots(httpx_mock)
+    httpx_mock.add_response(url=INNST, content=XML)
+    out = _out(tmp_path)
+    run = _run([INNST], out, _Clock(), max_bytes=len(XML))
+    digest = hashlib.sha256(XML).hexdigest()
+    assert (run.records[0].outcome, run.records[0].size, run.records[0].sha256) == (
+        FetchOutcome.FETCHED,
+        len(XML),
+        digest,
+    )
+    assert (out / f"{digest}.xml").read_bytes() == XML
+
+
+def test_a_partial_download_is_not_stored_and_next_url_is_attempted(
+    httpx_mock: HTTPXMock, tmp_path: Path
+) -> None:
+    class InterruptedStream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"<partial>"
+            raise httpx.ReadError("connection lost")
+
+    _robots(httpx_mock)
+    httpx_mock.add_response(url=INNST, stream=InterruptedStream())
+    httpx_mock.add_response(url=CASE, content=XML)
+    out = _out(tmp_path)
+    run = _run([INNST, CASE], out, _Clock())
+    assert [record.outcome for record in run.records] == [
+        FetchOutcome.TRANSPORT_ERROR,
+        FetchOutcome.FETCHED,
+    ]
+    assert run.records[0].sha256 is None
+    assert _requested(httpx_mock) == [ROBOTS, INNST, CASE]
+    assert [path.read_bytes() for path in out.glob("*.xml")] == [XML]
