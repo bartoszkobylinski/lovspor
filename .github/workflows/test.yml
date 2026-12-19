@@ -22,21 +22,91 @@ on:
   # 2026-11-11); marking it ready runs this workflow on the head SHA.
   # edited: a base change (a retarget, a stacked PR whose base merged) changes
   # the merge the checks stand for, so the suite runs again on it; any other
-  # edit (title, body) runs nothing (the jobs' `if`, below). The independent
+  # edit (title, body) does not run it (`decide`, below). The independent
   # test author asked for this on #1158.
+  # labeled, unlabeled: with the repository variable MERGE_GATE_MODE = label,
+  # the `merge-gate` label asks for the full matrix (docs/ci-performance.md,
+  # "Merge gate"), and removing it takes the result away: the run it triggers
+  # carries nothing, and as the newest Test run on the head it hides the green
+  # one, so the PR cannot merge without the label. Any other label, and every
+  # label in the default mode, runs nothing new.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
   contents: read
 
+# Runs on one PR head queue instead of overlapping: an event that arrives while
+# the matrix runs (a body edit, a label) then decides after it, and carries its
+# result instead of hiding the run in flight (#1360). Never cancels a run in
+# progress; on a push the group is the commit, so nothing ever waits.
+concurrency:
+  group: test-${{ github.event.pull_request.number || 'push' }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
 jobs:
+  # What this event does (scripts/ci/gate_mode.py):
+  # - run: the full matrix (every push to main; on a PR, the gate below);
+  # - carry: no run is asked for, but a Test run on this exact head already
+  #   passed every shard; `test (3.x)` checks that run's evidence again. The
+  #   ruleset reads the newest Test run on a head, and one with no
+  #   `test (3.x)` hid the older green one (#1360, a body edit after a push);
+  # - none: the required checks stay absent, so the PR stays blocked.
+  # The gate, by MERGE_GATE_MODE (unset = today's behaviour): not a draft, not
+  # an edit that leaves the base alone, not a label removed, and either `label`
+  # with the `merge-gate` label on the PR (a `labeled` event only for that
+  # label) or any other mode with no `labeled` event. In `label` mode a PR
+  # without the label carries nothing either (LABEL_OK).
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      run_id: ${{ steps.mode.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Run, carry or none
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          PR: ${{ github.event.pull_request.number }}
+          RETARGET: ${{ github.event.action == 'edited' && github.event.changes.base != null }}
+          LABEL_OK: >-
+            ${{ vars.MERGE_GATE_MODE != 'label' ||
+            contains(github.event.pull_request.labels.*.name, 'merge-gate') }}
+          GATE: >-
+            ${{ github.event_name != 'pull_request' ||
+            (github.event.pull_request.draft == false &&
+             (github.event.action != 'edited' || github.event.changes.base != null) &&
+             github.event.action != 'unlabeled' &&
+             ((vars.MERGE_GATE_MODE == 'label' &&
+               contains(github.event.pull_request.labels.*.name, 'merge-gate') &&
+               (github.event.action != 'labeled' || github.event.label.name == 'merge-gate')) ||
+              (vars.MERGE_GATE_MODE != 'label' && github.event.action != 'labeled'))) }}
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/gate_mode.py ]; then :; else
+            echo "::error::scripts/ci/gate_mode.py is missing; nothing decides what this run does"
+            exit 1
+          fi
+          pr=()
+          if [ -n "$PR" ]; then pr=(--pr "$PR"); fi
+          python3 scripts/ci/gate_mode.py --head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT" \
+            --retarget "$RETARGET" --label-ok "$LABEL_OK" --this-run "$GITHUB_RUN_ID" "${pr[@]}"
+
   test-shard:
     name: test shard (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-       (github.event.action != 'edited' || github.event.changes.base != null))
+    needs: decide
+    if: needs.decide.outputs.mode == 'run'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -101,6 +171,9 @@ jobs:
             --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
 
       - name: Pytest
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
         run: |
           set -euo pipefail
           # Everything the shard hands on lives in one directory: an artifact
@@ -116,6 +189,9 @@ jobs:
           fi
           # The commit this shard tested: `test (3.x)` refuses evidence from any other.
           git rev-parse HEAD > "$OUT/sha.txt"
+          # The PR head and base it stands for: a later run carries it only for both.
+          echo "$HEAD_SHA" > "$OUT/head.txt"
+          echo "$BASE_REF" > "$OUT/base.txt"
           uv run pytest "${files[@]}" -n 4 "${cov[@]}" --junitxml="$OUT/junit.xml"
           echo passed > "$OUT/passed"
 
@@ -134,6 +210,8 @@ jobs:
             ${{ runner.temp }}/shard/collected.txt
             ${{ runner.temp }}/shard/junit.xml
             ${{ runner.temp }}/shard/sha.txt
+            ${{ runner.temp }}/shard/head.txt
+            ${{ runner.temp }}/shard/base.txt
             ${{ runner.temp }}/shard/passed
             ${{ runner.temp }}/shard/.coverage.shard-*
           retention-days: 7
@@ -144,19 +222,20 @@ jobs:
     # the frozen tool-surface hash (tests/unit/test_llhb_mcp_surface.py,
     # APPARATUS_PYTHON). Do not remove it without moving the apparatus.
     name: test (${{ matrix.python-version }})
-    needs: test-shard
+    needs: [decide, test-shard]
     # Runs whatever the shards did, so a failed or skipped shard makes this
     # check red instead of skipped (a ruleset counts a skipped check as passed).
-    # The draft and edit conditions are test-shard's: on a draft, or an edit
-    # that leaves the base alone, both are skipped (unexpanded, so no required
-    # context is touched; docs/ci-performance.md §9).
+    # A failed `decide` makes it red too. On `none` it is skipped before the
+    # matrix expands, so no required context is touched (docs/ci-performance.md §9).
     if: >-
       !cancelled() &&
-      (github.event_name != 'pull_request' ||
-       (github.event.pull_request.draft == false &&
-        (github.event.action != 'edited' || github.event.changes.base != null)))
+      (needs.decide.result != 'success' ||
+       needs.decide.outputs.mode == 'run' || needs.decide.outputs.mode == 'carry')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -182,10 +261,14 @@ jobs:
         run: uv sync --frozen
 
       - name: Download every shard's evidence
+        # carry: the evidence of the earlier run on this head, which `decide`
+        # found with every shard passed; run: this run's.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-shard-${{ matrix.python-version }}-*
           path: ${{ runner.temp }}/shards
+          run-id: ${{ needs.decide.outputs.mode == 'carry' && needs.decide.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Every shard passed, on this commit, and together they ran the whole suite
         # scripts/ci/suite_shards.py gate: exactly COUNT shard reports, each with
@@ -200,10 +283,15 @@ jobs:
           # before it writes anything leaves an earlier attempt's evidence in
           # place; the evidence would pass while the shard is red.
           SHARDS_RESULT: ${{ needs.test-shard.result }}
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          MODE: ${{ needs.decide.outputs.mode }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          CARRIED_RUN: ${{ needs.decide.outputs.run_id }}
         run: |
           set -euo pipefail
-          if [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::test-shard jobs ended '$SHARDS_RESULT', not success"
+          if [ "$DECIDE_RESULT" != "success" ]; then
+            echo "::error::decide ended '$DECIDE_RESULT'; nothing says what this run checks"
             exit 1
           fi
           if [ -x scripts/ci/suite_shards.py ]; then :; else
@@ -211,6 +299,29 @@ jobs:
             exit 1
           fi
           sha=$(git rev-parse HEAD)
+          if [ "$MODE" = "carry" ]; then
+            # The earlier run tested the merge of this same head with the base
+            # of its day; its shards all name that merge commit. The gate checks
+            # every report against it, exactly as on the run that made them.
+            sha=$(cat "$RUNNER_TEMP"/shards/*/sha.txt | sort -u)
+            if [ "$(printf '%s\n' "$sha" | wc -l)" -ne 1 ] || [ -z "$sha" ]; then
+              echo "::error::the carried evidence names no single commit"
+              exit 1
+            fi
+            # Each shard also names the PR head and base it ran for. A retarget
+            # or another PR's run is not this PR's evidence.
+            for shard in "$RUNNER_TEMP"/shards/*/; do
+              if [ "$(cat "$shard/head.txt" 2>/dev/null)" != "$HEAD_SHA" ] ||
+                 [ "$(cat "$shard/base.txt" 2>/dev/null)" != "$BASE_REF" ]; then
+                echo "::error::$shard ran for another head or base, not $HEAD_SHA on $BASE_REF"
+                exit 1
+              fi
+            done
+            echo "carry: run $CARRIED_RUN tested $sha for head $HEAD_SHA; its shards are checked again"
+          elif [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::test-shard jobs ended '$SHARDS_RESULT', not success"
+            exit 1
+          fi
           uv run python scripts/ci/suite_shards.py gate --dir "$RUNNER_TEMP/shards" \
             --count "$COUNT" --sha "$sha" $COVERAGE
 

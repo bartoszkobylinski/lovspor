@@ -221,7 +221,7 @@ The proposals as they were put to the owner:
   `ready_for_review` runs the matrix on the head SHA.
 - **D3. fast-ci runs the change's unit scope** (implemented). `test (3.12)` stays the required
   whole-suite authority. The codex-tests verdict lane kept the whole unit suite until E8
-  (2026-12-18, "The Codex lane's scope" below).
+  (2026-12-18, §24).
 - **D4. Post-merge reuse by tree identity** (phase 2, not implemented). When the merge commit's
   tree equals the tested PR head's (18 of the last 40 merges), and `test (3.x)` passed on that
   head under the same `test.yml` (part of the tree), skip the post-merge shards and say so in
@@ -766,7 +766,57 @@ pull request still runs both jobs, so neither environment goes untested.
   a 3.12 leg; collection from `tests`. If any of them changes, the step has to come back.
 - Rollback: drop the step's `if`.
 
-## The Codex lane's scope (E8, 2026-12-18)
+## 23. Merge gate: the full matrix once, at merge time (2026-12-18)
+
+The required `test (3.x)` matrix ran on every push to a ready PR: on #1354 and #1355 three
+times each before merge, then once more on `main`. Stage E5 of the owner's variant B
+(2026-12-15: no merge queue, `strict`, squash, no auto-merge) makes the pre-merge run
+happen once, when the owner asks for it. It ships **off**.
+
+- **The switch.** Repository variable `MERGE_GATE_MODE`. Unset (or anything but `label`):
+  the matrix runs on exactly the events it runs on today (a new `labeled` trigger and
+  the `decide` job only carry, below). `label`: on a PR, the matrix runs only
+  while the PR carries the `merge-gate` label, on the `labeled` event for that label, on a
+  push while it is there, and on a retarget. Without the label the `test (3.x)` checks are
+  absent (skipped before the matrix expands), never skipped under their own names, so a
+  PR without the label cannot merge. Removing the label after a green run takes the result
+  away: the `unlabeled` run carries nothing, and as the newest Test run on the head it hides
+  the green one, and no later edit carries without the label. A push to `main` always runs
+  the whole matrix.
+- **Who adds the label.** The owner, when the PR is otherwise done (review, author round,
+  fixes). Agents never add it. Once added, every later push to the PR runs the matrix
+  again, because new code needs it.
+- **Carry (`decide`, `scripts/ci/gate_mode.py`).** The ruleset reads the newest Test run
+  on a head. A run that skips its matrix hides an older green one: on 2026-12-17 a PR body
+  edit after a push left three green PRs BLOCKED (#1360), and in label mode every other
+  label would do the same. So an event that does not ask for the matrix looks at the newest
+  Test run on the same head and PR that ran its shards. Every shard passed and its evidence is
+  still kept: `test (3.x)` downloads that evidence and runs `scripts/ci/suite_shards.py gate`
+  over it again (every shard, one collection, the commit every shard tested, coverage on 3.12),
+  and checks the PR head and base each shard recorded. The run itself must have concluded
+  `success`. A newer run that is red, cancelled or still running, a retarget, a draft, a
+  fork PR, label mode without the label, expired evidence, a run id GitHub returns unreadable
+  (the order of the runs is then unknown) or an unreadable GitHub is no carry: nothing runs and the checks stay absent. A carry run has no shards of its own and
+  is never carried. Runs on one PR head queue (`concurrency`, never cancelled), so an edit
+  during a run decides after it. This also fixes #1360 in the default mode.
+- **Measured on a sandbox repository** with the same ruleset shape (strict, squash only,
+  no bypass, the same five required names; `merge-gate-sandbox`, 2026-12-18): a ready PR
+  without the label, a red or cancelled matrix, a shard that left no report, a draft with
+  the label, a label removed before a push and a `main` that moved were all refused at
+  merge; a labelled green PR and a retargeted stacked PR merged; another label or a body
+  edit after green kept the PR mergeable only with carry (BLOCKED without it); a body edit
+  while the matrix ran waited for it and then carried it. Review of #1377: with the first
+  design, removing the label after green and editing the body left the PR mergeable and it
+  merged; with `unlabeled` and the label check it is BLOCKED and refused, and re-adding the
+  label runs the matrix again. In the default mode a PR ran the matrix once, on opening;
+  another label, its removal and a body edit carried it.
+- **What is not covered.** A PR that edits `test.yml` runs its own version of it on
+  `pull_request`, as today; the owner's review of `.github/` is the guard.
+- **Switching on (E7, owner settings, in one sitting):** remove the bypass actor from the
+  `main` ruleset, set `strict` and squash-only, create the `merge-gate` label, then set
+  `MERGE_GATE_MODE=label`. Rollback: unset the variable; the label then means nothing.
+
+## 24. The Codex lane's scope (E8, 2026-12-18)
 
 The independent author's verdict lane ran the whole unit suite on every round (four shards
 of about 7 to 10 minutes each on #1377), while fast-ci runs only what the change reaches and

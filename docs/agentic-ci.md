@@ -33,6 +33,12 @@ but `test.yml` used to filter on `branches: [main]`, so on a stacked PR the `tes
 checks never existed and the PR stayed BLOCKED until closed and reopened. `push` stays
 limited to `main`. Pinned by `tests/unit/test_agentic_ci_workflows.py`.
 
+With the repository variable `MERGE_GATE_MODE` = `label`, `test (3.x)` runs on a PR only
+while it carries the `merge-gate` label (docs/ci-performance.md §23). The owner adds it
+when the PR is otherwise done; **agents never add or remove it**. An event that asks for no
+run (a body edit, another label) re-checks the evidence of the last full run on the same
+head instead of hiding it (#1360).
+
 ### The gate was decorative until 2026-08-24 (issue #163)
 
 The ruleset also carried an `update` rule — *restrict updates*, meaning only an actor
