@@ -18,10 +18,15 @@ the case status alone. The decisive votes are "Innstillingens tilråding" and
    vedtakstekst does not say the decision followed the Innst.;
 4. ``ikke fastslått``: anything else, including no decisive vote at all.
 
+**Page (C2).** The Innst.'s page on www.stortinget.no is the bound reference's
+``lenke_url`` as given, ``https:`` added to a scheme-relative link, and only when
+it is the Storting's Innstillinger page of this session and id; otherwise none.
+
 Plenary proposals ("Forslag nr. N") are kept as votes only. Their number is not
 the number of a minority proposal in the Innst., so no vote is mapped to one.
 """
 
+import re
 from collections.abc import Sequence
 
 from lovspor.forarbeider.errors import ForarbeiderRefusedError
@@ -49,6 +54,9 @@ _DECISIVE = (
 _DEPARTURE = "med avvik/tillegg"
 _FOLLOWED = "i samsvar med innstillingen"
 _EN_DASH = "\u2013"
+_PAGE = (
+    "https://www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/"
+)
 
 
 def _decisive(votes: Sequence[VoteRecord]) -> tuple[VoteRecord, ...]:
@@ -112,6 +120,19 @@ def _bind(
     return "bound", case
 
 
+def _page_url(case: CaseRecord, publication_id: str) -> str | None:
+    """The one Storting page the case's typed references give the Innst. (C2), or ``None``."""
+    session = parse_publication_id(publication_id).session
+    page = re.compile(re.escape(f"{_PAGE}{session}/{publication_id}") + "/?")
+    given = {
+        f"https:{url}" if url.startswith("//") else url
+        for ref in _naming(case, publication_id)
+        if (url := ref.url) is not None
+    }
+    found = [url for url in given if page.fullmatch(url)]
+    return found[0] if len(given) == 1 and found else None
+
+
 def _citation(text: str) -> str:
     """The session's separator as the corpus cites a Prop.: an en dash (identity.citation)."""
     head, separator, session = text.rpartition("(")
@@ -171,4 +192,5 @@ def link_innstilling(
         votes=case_votes,
         adoption=adoption(case, case_votes),
         amended_acts=_amended_acts(case, lovvedtak),
+        stortinget_page_url=_page_url(case, publication_id),
     )

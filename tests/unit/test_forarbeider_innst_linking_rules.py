@@ -348,3 +348,47 @@ def test_a_served_case_binds_its_innstilling() -> None:
     assert (link.case_binding, link.parliamentary_case) == ("bound", 89016)
     assert [decision.export_id for decision in link.law_decisions] == ["vedtak-202122-085"]
     assert link.adoption.state == "ikke fastslått"
+
+
+# --- C2: the Innst.'s page on www.stortinget.no ---
+
+PAGE_78 = (
+    "//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger"
+    "/Stortinget/2024-2025/inns-202425-078l/"
+)
+
+
+def _page(case: bytes) -> str | None:
+    return link_innstilling("inns-202425-078l", [read_case(case)], [], []).stortinget_page_url
+
+
+def test_the_page_is_the_typed_reference_s_link_with_https_added() -> None:
+    assert PAGE_78.encode() in SAK_78
+    assert _page(SAK_78) == f"https:{PAGE_78}"
+
+
+def test_a_page_given_with_https_is_kept_as_given() -> None:
+    assert _page(SAK_78.replace(PAGE_78.encode(), f"https:{PAGE_78}".encode())) == (
+        f"https:{PAGE_78}"
+    )
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        PAGE_78.replace("//www.stortinget.no", "//example.org"),
+        PAGE_78.replace("/Innstillinger/", "/Referater/"),
+        PAGE_78.replace("/2024-2025/", "/2023-2024/"),
+        "http:" + PAGE_78,
+    ],
+)
+def test_a_link_that_is_not_this_innst_s_storting_page_gives_none(other: str) -> None:
+    """The case still binds (the link names the id), but no page is built or guessed."""
+    case = SAK_78.replace(PAGE_78.encode(), other.encode())
+    link = link_innstilling("inns-202425-078l", [read_case(case)], [], [])
+    assert link.case_binding == "bound"
+    assert link.stortinget_page_url is None
+
+
+def test_no_bound_case_gives_no_page() -> None:
+    assert link_innstilling("inns-202425-078l", [], [], []).stortinget_page_url is None

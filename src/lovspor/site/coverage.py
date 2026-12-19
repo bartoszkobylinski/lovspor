@@ -29,6 +29,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lovspor.mcp_forarbeider import DOCUMENT_TYPES
 from lovspor.site.facts import (
     MANIFEST_ARTIFACT,
     FactLedger,
@@ -82,10 +83,14 @@ class HistoryCoverage(BaseModel):
 
 
 class ForarbeiderCoverage(BaseModel):
+    """``by_document_type`` was added within schema ``1`` (#1373): a block written
+    before it has none, and the per-type facts read ``unknown``, never ``0``."""
+
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     published: _Count
     unreadable: _Count
+    by_document_type: dict[str, _Count] | None = None
 
 
 class ManifestCoverage(BaseModel):
@@ -131,6 +136,10 @@ COVERAGE_FIELDS: tuple[CoverageField, ...] = tuple(
         ("corpus.coverage.local.manifest_generated_at", "UTC instant"),
         ("corpus.coverage.forarbeider.published", "published documents"),
         ("corpus.coverage.forarbeider.unreadable", "files not served"),
+        *(
+            (f"corpus.coverage.forarbeider.by_type.{name}", "published documents")
+            for name in DOCUMENT_TYPES
+        ),
         ("code.schedule.sync_cron", "cron expression, UTC"),
         ("code.schedule.fetch_on_calendar", "systemd OnCalendar expression"),
     )
@@ -237,6 +246,21 @@ def _forarbeider_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, .
     )
 
 
+def _forarbeider_type_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, ...]:
+    """Published forarbeider per ``document_type``, each family the server serves (#1373)."""
+    forarbeider = None if coverage is None else coverage.forarbeider
+    counts = None if forarbeider is None else forarbeider.by_document_type
+    return tuple(
+        _corpus(
+            f"corpus.coverage.forarbeider.by_type.{name}",
+            f"coverage.forarbeider.by_document_type.{name}",
+            None if counts is None else counts.get(name, 0),
+            "not_in_manifest",
+        )
+        for name in DOCUMENT_TYPES
+    )
+
+
 def corpus_coverage_facts(coverage: ManifestCoverage | None) -> tuple[FactSource, ...]:
     """Every coverage fact the manifest holds, or ``unknown`` with the reason it does not."""
     return (
@@ -244,6 +268,7 @@ def corpus_coverage_facts(coverage: ManifestCoverage | None) -> tuple[FactSource
         *_history_facts(coverage),
         *_local_facts(coverage),
         *_forarbeider_facts(coverage),
+        *_forarbeider_type_facts(coverage),
     )
 
 

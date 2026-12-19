@@ -10,7 +10,9 @@ extraction of type ``innst-l``, so a Prop.'s bytes never move:
 - **opening** (C4, C5, C2): the notice first, then the label «Innstillingen ble
   ikke fulgt av Stortinget» only for adoption state ``ikke fulgt``, then the
   attribution "Kilde: Stortinget (data.stortinget.no)" with the document's API
-  URL. The label strings live in :mod:`lovspor.status_labels`;
+  URL and, when the case's typed reference gives it, the Innst.'s page on
+  www.stortinget.no (``stortinget_page_url``). The label strings live in
+  :mod:`lovspor.status_labels`;
 - **vedlegg** (Q6): each is listed by number with a link to the official PDF
   or to the API body, and the plain statement that its content is not in the
   corpus. No vedlegg text is ever rendered.
@@ -41,6 +43,10 @@ NOT_IN_CORPUS = "innholdet er ikke i korpuset"
 API_URL = re.compile(
     r"https://data\.stortinget\.no/eksport/publikasjon\?publikasjonid=inns-\d{6}-\d{3,4}l"
 )
+_PAGE_URL = re.compile(
+    r"https://www\.stortinget\.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger"
+    r"/Stortinget/\d{4}-\d{4}/inns-\d{6}-\d{3,4}l/?"
+)
 _PDF_URL = re.compile(r"https://www\.stortinget\.no/[A-Za-z0-9._~%/-]+\.pdf")
 _ADOPTION: TypeAdapter[AdoptionState] = TypeAdapter(AdoptionState)
 _REFERENCES = TypeAdapter(tuple[AttachmentReference, ...])
@@ -64,8 +70,8 @@ def innst_opening(extraction: DocumentExtraction, provenance: Mapping[str, objec
     """The notice, the C5 label for ``ikke fulgt`` only, and the attribution.
 
     Raises:
-        ForarbeiderRefusedError: ``render_unsafe`` for an adoption it cannot read or
-            a source URL that is not the API's.
+        ForarbeiderRefusedError: ``render_unsafe`` for an adoption it cannot read, a
+            source URL that is not the API's, or a page URL not on www.stortinget.no.
     """
     if not is_innstilling(extraction):
         return []
@@ -75,7 +81,17 @@ def innst_opening(extraction: DocumentExtraction, provenance: Mapping[str, objec
     source = api_url(extraction.source_url)
     if source is None:
         raise _unsafe("source_url")
-    return [*lines, "", quoted(f"{ATTRIBUTION}, {source}")]
+    page = _page(provenance.get("stortinget_page_url"))
+    return [*lines, "", quoted(f"{ATTRIBUTION}, {source}{page}")]
+
+
+def _page(given: object) -> str:
+    """``, <page>`` for a Storting Innstillinger page; nothing when none is given."""
+    if given is None:
+        return ""
+    if not isinstance(given, str) or _PAGE_URL.fullmatch(given) is None:
+        raise _unsafe("stortinget_page_url")
+    return f", <{given}>"
 
 
 def _state(adoption: object) -> AdoptionState:

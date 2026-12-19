@@ -90,7 +90,12 @@ class Adoption(_Record):
 
 
 class InnstillingLink(_Record):
-    """``amended_acts`` are LOV-id candidates read from Lovvedtak text, never checked here."""
+    """``amended_acts`` are LOV-id candidates read from Lovvedtak text, never checked here.
+
+    ``stortinget_page_url`` is the Innst.'s page on www.stortinget.no exactly as the bound
+    typed reference's ``lenke_url`` gives it, with ``https:`` before a scheme-relative link
+    (D10 C2); ``None`` when no reference gives one. It is never built from the id.
+    """
 
     publication_id: str
     case_binding: CaseBinding
@@ -102,3 +107,4 @@ class InnstillingLink(_Record):
     votes: tuple[VoteRecord, ...] = ()
     adoption: Adoption = Adoption(state="ikke fastslått")
     amended_acts: tuple[str, ...] = ()
+    stortinget_page_url: str | None = None
