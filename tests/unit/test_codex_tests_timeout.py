@@ -272,18 +272,18 @@ def test_a_missing_junit_report_is_never_a_pass(tmp_path: Path) -> None:
 # --- the workflow ----------------------------------------------------------
 
 
-def test_the_verdict_lane_runs_the_whole_unit_suite_in_parallel() -> None:
-    """The whole unit suite, under the xdist fast-ci also runs with; only the
-    junit report is added. fast-ci itself runs the change's scope
-    (scripts/ci/unit_targets.py) and `test (3.x)` the whole suite, but the
-    verdict lane judges the agent's tests against every unit test, so its scope
-    stays whole (docs/ci-performance.md)."""
+def test_the_verdict_lane_runs_the_rounds_scope_in_parallel() -> None:
+    """The scope scripts/ci/codex_targets.sh names (what the PR and the agent's tests
+    reach, or the whole unit suite), under the xdist fast-ci also runs with; only the
+    junit report is added. `test (3.x)` runs every test before merge (E8)."""
     fast = _step("fast-ci", "Unit tests")["run"]
     codex = _step("codex-tests", "Run tests on Codex additions")["run"]
 
     assert 'uv run pytest "${targets[@]}" -n auto' in fast
     assert "scripts/ci/codex_suite.sh" in codex
-    assert "tests/unit/ -n auto" in codex
+    assert '"${targets[@]}" -n auto' in codex
+    assert 'scripts/ci/codex_targets.sh "$BASE_SHA" "$TARGETS"' in codex
+    assert 'echo "tests/unit/" > "$TARGETS"' in codex
     assert '--junitxml="$RUNNER_TEMP/codex-junit.xml"' in codex
     assert '"$CODEX_SUITE_BUDGET_SECONDS"' in codex
 
@@ -299,12 +299,14 @@ def test_the_suite_status_reaches_the_verdict_unaltered() -> None:
     assert verdict["env"]["PYTEST_STATUS"] == "${{ steps.codex-pytest.outputs.status || '1' }}"
 
 
-def test_the_advisory_recheck_is_the_same_full_suite_and_fails_as_a_pipeline_error() -> None:
+def test_the_advisory_recheck_is_the_same_scope_and_fails_as_a_pipeline_error() -> None:
     run = _step("codex-tests", "Convergence verdict")["run"]
     recheck = run[run.index('if [ "$advisory" -gt 0 ]; then') :]
 
     assert "scripts/ci/codex_suite.sh" in recheck
-    assert "tests/unit/ -q -n auto" in recheck
+    assert '"${targets[@]}" -q -n auto' in recheck
+    assert 'mapfile -t targets < "$RUNNER_TEMP/codex-targets.txt"' in recheck
+    assert "targets=(tests/unit/)" in recheck
     assert 'echo "recheck_error=true" >> "$GITHUB_OUTPUT"' in recheck
     assert "codex-tests PIPELINE ERROR" in recheck
     assert recheck.index("recheck_error=true") < recheck.index("exit 1")
@@ -602,9 +604,9 @@ def _recheck_block() -> str:
 @pytest.mark.parametrize(
     ("uv_body", "stage", "status"),
     [
-        ("exit 0", "the recheck of the full unit suite", "0"),
+        ("exit 0", "the recheck of the round's unit scope", "0"),
         ('[ "$2" = "ruff" ] && exit 2; exit 0', "formatting the marked tests", "2"),
-        ('[ "$2" = "ruff" ] && exit 0; exit 1', "the recheck of the full unit suite", "1"),
+        ('[ "$2" = "ruff" ] && exit 0; exit 1', "the recheck of the round's unit scope", "1"),
     ],
     ids=["green", "format-fails", "recheck-fails"],
 )

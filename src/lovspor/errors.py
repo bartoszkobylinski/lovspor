@@ -504,3 +504,17 @@ class RegjeringenFetchError(LovsporError):
         super().__init__(f"{reason}: {detail}")
         self.reason = reason
         self.detail = detail
+
+
+class StortingetFetchError(LovsporError):
+    """An explicit-list fetch of data.stortinget.no XML was refused (#1373).
+
+    Carries a machine-readable ``reason`` (``url_not_allowed``,
+    ``robots_refused``, ``out_not_private`` …) and a ``detail``, so the CLI
+    prints ``refused: <reason>: <detail>`` like ``forarbeider-fetch``.
+    """
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
+        self.detail = detail

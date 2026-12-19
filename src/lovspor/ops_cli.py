@@ -30,6 +30,7 @@ from lovspor.identity import commands as _identity_commands  # noqa: F401
 from lovspor.legaltime import commands as _legaltime_commands  # noqa: F401
 from lovspor.ops.commands import ops_app
 from lovspor.regjeringen_fetch import commands as _regjeringen_fetch  # noqa: F401
+from lovspor.stortinget_fetch import commands as _stortinget_fetch  # noqa: F401
 from lovspor.usage_report import (
     UsageReportError,
     parse_usage,

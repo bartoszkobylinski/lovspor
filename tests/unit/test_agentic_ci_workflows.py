@@ -543,7 +543,7 @@ def test_convergence_verdict_is_the_only_step_that_fails_on_author_tests() -> No
     # never as 0 — the default is the fail-closed direction.
     assert verdict["env"]["PYTEST_STATUS"] == "${{ steps.codex-pytest.outputs.status || '1' }}"
     # advisory tests were rewritten in place: prove green before the commit step
-    assert "uv run pytest tests/unit/ -q" in run
+    assert 'uv run pytest "${targets[@]}" -q' in run
     for name in (
         "Preserve Codex tests on failure",
         "Upload Codex tests and log",
@@ -851,10 +851,14 @@ def test_test_workflow_runs_the_whole_suite_on_every_push_to_main() -> None:
     collect = _named_step(shard["steps"], "Plan the shards")["run"]
 
     assert push == {"branches": ["main"]}
-    assert "concurrency" not in workflow
+    # Queued per PR head, never cancelled; a push's group is its own commit.
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    assert "github.sha" in workflow["concurrency"]["group"]
     assert "concurrency" not in shard
-    assert str(shard["if"]).strip().startswith("github.event_name != 'pull_request' ||")
-    assert "github.event_name != 'pull_request' ||" in str(verdict["if"])
+    gate = _named_step(workflow["jobs"]["decide"]["steps"], "Run, carry or none")["env"]["GATE"]
+    assert str(gate).strip().startswith("${{ github.event_name != 'pull_request' ||")
+    assert shard["if"] == "needs.decide.outputs.mode == 'run'"
+    assert "needs.decide.outputs.mode == 'run'" in str(verdict["if"])
     assert not [step for step in shard["steps"] if "event_name" in str(step.get("if", ""))]
     assert re.search(
         r"^\s*uv run pytest --collect-only -q -p no:cacheprovider > \"\$OUT/collected.txt\"$",
@@ -875,6 +879,7 @@ def test_test_workflow_never_assumes_the_base_is_main() -> None:
     conditions = [
         workflow.get("concurrency"),
         *(job.get("if") for job in workflow["jobs"].values()),
+        *(step.get("env", {}).get("GATE") for step in workflow["jobs"]["decide"]["steps"]),
     ]
     keyed_on_base = re.compile(r"base_ref|base\.ref|base\.sha|base\.label|'main'|\"main\"")
 
@@ -1455,7 +1460,7 @@ class TestTheAgentLaneOnlyHoldsTheAgent:
         pytest_step = _named_step(job["steps"], "Run tests on Codex additions")
 
         assert job["runs-on"] == "ubuntu-latest"
-        assert "uv run pytest tests/unit/" in pytest_step["run"]
+        assert 'uv run pytest "${targets[@]}"' in pytest_step["run"]
 
     def test_the_agent_lane_cannot_reach_the_branch(self) -> None:
         """The box writes a patch; only the hosted lane pushes. A push token on

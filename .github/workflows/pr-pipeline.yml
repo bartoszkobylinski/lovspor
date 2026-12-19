@@ -587,6 +587,7 @@ jobs:
     env:
       UV_PYTHON: "3.12"
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       CODEX_SHARD_BUDGET_SECONDS: "1500"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -633,7 +634,15 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/tree.index"
           git add -A && git write-tree > "$OUT/sha.txt"
           unset GIT_INDEX_FILE
-          uv run pytest tests/unit/ --collect-only -q -p no:cacheprovider > "$OUT/collected.txt" &&
+          # E8: what the PR and the agent's tests reach, or the whole unit suite.
+          # codex-tests uses these shards only for the same scope it computes.
+          if [ -x scripts/ci/codex_targets.sh ]; then
+            scripts/ci/codex_targets.sh "$BASE_SHA" "$OUT/targets.txt"
+          else
+            echo "tests/unit/" > "$OUT/targets.txt"
+          fi
+          mapfile -t targets < "$OUT/targets.txt"
+          uv run pytest "${targets[@]}" --collect-only -q -p no:cacheprovider > "$OUT/collected.txt" &&
             uv run python scripts/ci/suite_shards.py plan --collected "$OUT/collected.txt" \
               --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
           if [ $? -ne 0 ]; then
@@ -641,6 +650,12 @@ jobs:
             exit 0
           fi
           mapfile -t files < "$OUT/plan/shard-${{ matrix.shard }}.txt"
+          if [ "${#files[@]}" -eq 0 ]; then
+            # A scope smaller than the shard count leaves this shard nothing; it
+            # leaves no evidence either, so codex-tests runs the scope itself.
+            echo "::notice::this shard was given no test file; codex-tests runs the scope"
+            exit 0
+          fi
           scripts/ci/codex_suite.sh "$CODEX_SHARD_BUDGET_SECONDS" "$OUT/pytest.log" \
             "${files[@]}" -n 4 --junitxml="$OUT/junit.xml"
           status=$?
@@ -658,6 +673,7 @@ jobs:
             ${{ runner.temp }}/codex-shard/collected.txt
             ${{ runner.temp }}/codex-shard/junit.xml
             ${{ runner.temp }}/codex-shard/sha.txt
+            ${{ runner.temp }}/codex-shard/targets.txt
             ${{ runner.temp }}/codex-shard/passed
             ${{ runner.temp }}/codex-shard/status.txt
             ${{ runner.temp }}/codex-shard/pytest.log
@@ -697,6 +713,7 @@ jobs:
       # The authoring lane's HEAD. Every scope check, diff and squash below is
       # anchored to it, and it was recorded on another machine.
       BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
       commit_sha: ${{ steps.commit.outputs.sha }}
@@ -815,6 +832,8 @@ jobs:
       - name: Run tests on Codex additions
         id: codex-pytest
         if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE'
+        env:
+          PATCH: ${{ needs.codex-author.outputs.patch }}
         # Never fails on its own: a red suite here is evidence, not a verdict.
         # The convergence step below decides whether the failures block (#248).
         # -n auto as in fast-ci, which runs the same suite parallel-safe; serially
@@ -833,7 +852,29 @@ jobs:
           set +e
           SHARDS="$RUNNER_TEMP/codex-shards"
           merged=""
-          if [ "$SHARDS_RESULT" = "success" ] && [ -d "$SHARDS" ] && [ -x scripts/ci/suite_shards.py ]; then
+          # E8: the scope, as the shards computed it, on this job's own tree. The
+          # verdict's recheck reads the same file.
+          # A round with no applied patch (UNKNOWN, an empty patch) keeps the whole
+          # suite, as #1189 promises: there is no agent change to scope by.
+          TARGETS="$RUNNER_TEMP/codex-targets.txt"
+          if [ "$PATCH" = "true" ] && [ -x scripts/ci/codex_targets.sh ]; then
+            scripts/ci/codex_targets.sh "$BASE_SHA" "$TARGETS"
+          else
+            echo "tests/unit/" > "$TARGETS"
+          fi
+          mapfile -t targets < "$TARGETS"
+          if [ "${#targets[@]}" -eq 0 ]; then targets=(tests/unit/); fi
+          same_scope=false
+          if [ -d "$SHARDS" ]; then
+            same_scope=true
+            for shard in "$SHARDS"/*/; do
+              cmp -s "$shard/targets.txt" "$TARGETS" || same_scope=false
+            done
+            if [ "$same_scope" != "true" ]; then
+              echo "::warning::the shards ran another scope than this job's; running it here"
+            fi
+          fi
+          if [ "$same_scope" = "true" ] && [ "$SHARDS_RESULT" = "success" ] && [ -d "$SHARDS" ] && [ -x scripts/ci/suite_shards.py ]; then
             tree=$(GIT_INDEX_FILE="$RUNNER_TEMP/tree.index" sh -c 'git add -A && git write-tree')
             if uv run python scripts/ci/suite_shards.py gate --dir "$SHARDS" --count "$CODEX_SHARDS" \
                 --sha "$tree" --require-status &&
@@ -842,19 +883,19 @@ jobs:
               cat "$SHARDS"/*/pytest.log > "$RUNNER_TEMP/codex-pytest.log"
               # gate --require-status admitted only shards whose status.txt is 0 or 1.
               if grep -qx 1 "$SHARDS"/*/status.txt; then merged=1; else merged=0; fi
-              echo "the whole unit suite ran in $CODEX_SHARDS shards on tree $tree (status $merged)"
+              echo "the scope ran in $CODEX_SHARDS shards on tree $tree (status $merged)"
             else
-              echo "::warning::the shards' evidence does not prove the whole suite on this tree; running it here"
+              echo "::warning::the shards' evidence does not prove the scope on this tree; running it here"
             fi
           fi
           if [ -n "$merged" ]; then
             (exit "$merged")
           elif [ -x scripts/ci/codex_suite.sh ]; then
             scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-pytest.log" \
-              tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
+              "${targets[@]}" -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
           else
             timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
-              uv run pytest tests/unit/ -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
+              uv run pytest "${targets[@]}" -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
               | tee "$RUNNER_TEMP/codex-pytest.log"
             (exit "${PIPESTATUS[0]}")
           fi
@@ -927,13 +968,15 @@ jobs:
             uv run ruff format tests/
             recheck=$?
             if [ "$recheck" -eq 0 ]; then
-              recheck_stage="the recheck of the full unit suite"
+              recheck_stage="the recheck of the round's unit scope"
+              mapfile -t targets < "$RUNNER_TEMP/codex-targets.txt" 2>/dev/null || targets=()
+              if [ "${#targets[@]}" -eq 0 ]; then targets=(tests/unit/); fi
               if [ -x scripts/ci/codex_suite.sh ]; then
                 scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
-                  tests/unit/ -q -n auto
+                  "${targets[@]}" -q -n auto
               else
                 timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
-                  uv run pytest tests/unit/ -q -n auto
+                  uv run pytest "${targets[@]}" -q -n auto
               fi
               recheck=$?
             fi

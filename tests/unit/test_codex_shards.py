@@ -43,7 +43,7 @@ class Rig:
         shutil.copy2(ROOT / "scripts" / "ci" / "suite_shards.py", self.work / "scripts" / "ci")
         self.fallback = tmp_path / "fallback-ran"
         suite = self.work / "scripts" / "ci" / "codex_suite.sh"
-        suite.write_text(f'#!/bin/sh\ntouch "{self.fallback}"\nexit 0\n', encoding="utf-8")
+        suite.write_text(f'#!/bin/sh\necho "$@" > "{self.fallback}"\nexit 0\n', encoding="utf-8")
         suite.chmod(0o755)
         uv = self.bin / "uv"
         uv.write_text(f'#!/bin/sh\nshift; shift\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
@@ -58,9 +58,19 @@ class Rig:
         _git(self.work, "add", "-A", env=env)
         return _git(self.work, "write-tree", env=env)
 
-    def shard(self, index: int, status: int = 0, tree: str | None = None) -> None:
+    def scope(self, *paths: str) -> None:
+        """A stand-in codex_targets.sh that names ``paths`` as the round's scope."""
+        script = self.work / "scripts" / "ci" / "codex_targets.sh"
+        lines = "".join(f"echo {path}\n" for path in paths)
+        script.write_text(f'#!/bin/sh\n{{\n{lines}}} > "$2"\n', encoding="utf-8")
+        script.chmod(0o755)
+
+    def shard(
+        self, index: int, status: int = 0, tree: str | None = None, targets: str = "tests/unit/"
+    ) -> None:
         shard = self.shards / f"codex-shard-head-{index}"
         shard.mkdir(parents=True)
+        (shard / "targets.txt").write_text(f"{targets}\n")
         (shard / "collected.txt").write_text("\n".join([*IDS, "4 tests collected"]) + "\n")
         name = IDS[index - 1].split("::")[0].removesuffix(".py").replace("/", ".")
         failure = '<failure message="x"/>' if status == 1 else ""
@@ -74,7 +84,9 @@ class Rig:
         if status in (0, 1):
             (shard / "passed").write_text("passed\n")
 
-    def run(self, result: str = "success") -> tuple[subprocess.CompletedProcess[str], str]:
+    def run(
+        self, result: str = "success", patch: str = "true"
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
         output = self.temp / "github-output"
         env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
@@ -84,6 +96,8 @@ class Rig:
             "SHARDS_RESULT": result,
             "CODEX_SHARDS": "4",
             "CODEX_SUITE_BUDGET_SECONDS": "60",
+            "BASE_SHA": "0" * 40,
+            "PATCH": patch,
         }
         done = subprocess.run(
             ["bash", "-c", _step()],
@@ -158,3 +172,88 @@ class TestCodexShards:
         rig.run()
 
         assert rig.fallback.exists()
+
+
+class TestScope:
+    """E8: the shards count only for the scope this job computes on its own tree."""
+
+    def test_without_the_scope_script_the_scope_is_the_whole_unit_suite(self, rig: Rig) -> None:
+        for index in range(1, 4):
+            rig.shard(index)
+
+        rig.run()
+
+        assert rig.fallback.read_text().split()[2] == "tests/unit/"
+
+    def test_shards_that_ran_the_same_scope_are_the_verdict(self, rig: Rig) -> None:
+        rig.scope("tests/unit/test_a.py")
+        for index in range(1, 5):
+            rig.shard(index, targets="tests/unit/test_a.py")
+
+        done, output = rig.run()
+
+        assert output.strip() == "status=0", done.stdout + done.stderr
+        assert not rig.fallback.exists()
+
+    def test_shards_that_ran_another_scope_are_no_evidence(self, rig: Rig) -> None:
+        rig.scope("tests/unit/test_a.py")
+        for index in range(1, 5):
+            rig.shard(index, targets="tests/unit/" if index == 3 else "tests/unit/test_a.py")
+
+        done, _ = rig.run()
+
+        assert "another scope" in done.stdout
+        assert rig.fallback.read_text().split()[2] == "tests/unit/test_a.py"
+
+    def test_a_shard_with_no_scope_file_is_no_evidence(self, rig: Rig) -> None:
+        for index in range(1, 5):
+            rig.shard(index)
+        (rig.shards / "codex-shard-head-2" / "targets.txt").unlink()
+
+        rig.run()
+
+        assert rig.fallback.exists()
+
+    def test_the_fallback_runs_the_scope_this_job_computed(self, rig: Rig) -> None:
+        rig.scope("tests/unit/test_a.py", "tests/unit/test_b.py")
+
+        rig.run()
+
+        assert rig.fallback.read_text().split()[2:4] == [
+            "tests/unit/test_a.py",
+            "tests/unit/test_b.py",
+        ]
+
+    @pytest.mark.parametrize("patch", ["false", ""])
+    def test_a_round_with_no_applied_patch_keeps_the_whole_suite(
+        self, rig: Rig, patch: str
+    ) -> None:
+        """#1189: with no agent change there is nothing to scope by."""
+        rig.scope("tests/unit/test_a.py")
+
+        rig.run(patch=patch)
+
+        assert rig.fallback.read_text().split()[2] == "tests/unit/"
+
+    def test_an_empty_scope_file_runs_the_whole_suite(self, rig: Rig) -> None:
+        script = rig.work / "scripts" / "ci" / "codex_targets.sh"
+        script.write_text('#!/bin/sh\n: > "$2"\n', encoding="utf-8")
+        script.chmod(0o755)
+
+        rig.run()
+
+        assert rig.fallback.read_text().split()[2] == "tests/unit/"
+
+    def test_a_shard_given_no_file_leaves_no_evidence_instead_of_running_bare_pytest(
+        self,
+    ) -> None:
+        steps = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["jobs"]["codex-tests-shard"]
+        run = next(
+            s["run"] for s in steps["steps"] if s.get("name") == "Run this shard of the unit suite"
+        )
+
+        guard = run.index('if [ "${#files[@]}" -eq 0 ]; then')
+        suite = run.index('scripts/ci/codex_suite.sh "$CODEX_SHARD_BUDGET_SECONDS"')
+        assert guard < suite
+        assert "exit 0" in run[guard:suite]
+        assert run.index("exit 0", guard) < run.index('echo passed > "$OUT/passed"')
