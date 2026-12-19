@@ -40,7 +40,7 @@ from lovspor.forarbeider.attachment_discovery import AttachmentKind
 from lovspor.forarbeider.corpus_models import _loaded
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.identity import DocumentType
+from lovspor.forarbeider.identity import DocumentType, SourceProvider
 from lovspor.forarbeider.span_assessment_models import Evidence, RightsClass
 from lovspor.forarbeider.version_models import canonical_text
 
@@ -114,7 +114,7 @@ class _PolicyBase(_Frozen):
     policy_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
     policy_version: int = Field(ge=1)
     status: Literal["proposed"] = "proposed"
-    source_provider: Literal["regjeringen.no"] = "regjeringen.no"
+    source_provider: SourceProvider = "regjeringen.no"
     document_types: tuple[DocumentType, ...] = Field(min_length=1)
     attachment_rules: tuple[AttachmentRule, ...]
     privacy: Literal["no_detector_hit_required"] = "no_detector_hit_required"

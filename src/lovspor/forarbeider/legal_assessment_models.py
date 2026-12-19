@@ -21,7 +21,7 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from lovspor.forarbeider.identity import DocumentType
+from lovspor.forarbeider.identity import DocumentType, SourceProvider
 from lovspor.forarbeider.policy_authorization_models import (
     ApprovalScope,
     AuthorizationStatus,
@@ -66,7 +66,7 @@ class AssessmentScope(_Frozen):
     """Exactly what the assessment covers: a bounded set of versions, or a whole family."""
 
     kind: Literal["documents", "family"]
-    source_provider: Literal["regjeringen.no"] = "regjeringen.no"
+    source_provider: SourceProvider = "regjeringen.no"
     document_types: tuple[DocumentType, ...] = Field(min_length=1)
     covers: tuple[CoveredPair, ...] = Field(min_length=1)
     documents: tuple[AssessedVersion, ...] = ()
