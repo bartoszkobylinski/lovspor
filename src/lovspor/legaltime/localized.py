@@ -16,7 +16,8 @@ Whatever else the act owes stays the act's, so the act is proven only when nothi
 from datetime import date
 
 from lovspor.legaltime.commencement import Event
-from lovspor.legaltime.replay import ProvisionState, ReplayState, _insert_position, _locations
+from lovspor.legaltime.replay import ProvisionState, ReplayState, _insert_position
+from lovspor.legaltime.term_places import _locations
 
 
 def _reached(event: Event) -> set[str]:

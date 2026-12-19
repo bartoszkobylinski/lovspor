@@ -11,6 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from lovspor.legaltime.actwide_decide import Context, decided, records
 from lovspor.legaltime.archive import Evidence, pins
 from lovspor.legaltime.baseline import Commencement, baseline_commencement
 from lovspor.legaltime.commencement import Decisions, resolve_timings
@@ -28,7 +29,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-53"  # a numbered item repealing one act whole (52: 7c)
+REPLAY_VERSION = "legaltime-replay-54"  # #1196 B act-list substitution (53: #1371, 52: #1366)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -117,8 +118,14 @@ def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
 
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
     every = [*events, *unattributed_for(evidence)]
-    state = replay(evidence.baseline, commencement_for(evidence, events), every, at)
-    return blanket(localize(lapse(state, every), every), silences_for(evidence, every))
+    terms = _terms(evidence, commencement_for(evidence, events), every)
+    state = replay(evidence.baseline, terms.commencement, decided(terms, at), at)  # #1196 B
+    return blanket(localize(lapse(state, every), every), list(terms.owed))
+
+
+def _terms(evidence: Evidence, commencement: Commencement, every: list[Event]) -> Context:
+    owed = tuple(silences_for(evidence, every))
+    return Context(evidence=evidence, commencement=commencement, every=tuple(every), owed=owed)
 
 
 def _operation_record(op: Operation) -> dict[str, Any]:
@@ -244,16 +251,14 @@ def _sources(evidence: Evidence) -> dict[str, Any]:
     }
 
 
-def _states(
-    evidence: Evidence, commencement: Commencement, every: list[Event], dates: list[date]
-) -> list[ReplayState]:
-    owed = silences_for(evidence, every)
-    return [
-        blanket(
-            localize(lapse(replay(evidence.baseline, commencement, every, at), every), every), owed
-        )
-        for at in sorted(dates)
-    ]
+def _states(terms: Context, dates: list[date]) -> list[tuple[ReplayState, list[Event]]]:
+    """Each state, with the events it replayed: #1196 B's decisions are per date."""
+    every, owed, replayed = list(terms.every), list(terms.owed), []
+    for at in sorted(dates):
+        events = decided(terms, at)
+        state = replay(terms.evidence.baseline, terms.commencement, events, at)
+        replayed.append((blanket(localize(lapse(state, every), every), owed), events))
+    return replayed
 
 
 def build_report(
@@ -262,8 +267,9 @@ def build_report(
     """Deterministic report: same archives, same act, same dates → identical JSON."""
     events, unattributed = events_for(evidence), unattributed_for(evidence)
     commencement = commencement_for(evidence, events)
-    every = [*events, *unattributed]
-    states = _states(evidence, commencement, every, dates)
+    terms = _terms(evidence, commencement, [*events, *unattributed])
+    replayed = _states(terms, dates)
+    states = [state for state, _ in replayed]
     report: dict[str, Any] = {
         "replay_version": REPLAY_VERSION,
         "act": evidence.act,
@@ -273,7 +279,7 @@ def build_report(
         "commencement": _commencement_record(commencement),
         "events": [_event_record(e) for e in events],
         "unattributed_events": [_event_record(e) for e in unattributed],
-        "states": [_state_record(s) for s in states],
+        "states": [_state_record(s) | {"actwide": records(terms, e, s)} for s, e in replayed],
     }
     if oracle is not None:
         report["oracle"] = {"member": oracle.member, "sha256": oracle.sha256}

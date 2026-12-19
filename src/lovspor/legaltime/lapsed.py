@@ -8,7 +8,8 @@ act's problem, as it is for an unresolved operation (#1230).
 
 from lovspor.legaltime.commencement import Event
 from lovspor.legaltime.instructions import Operation
-from lovspor.legaltime.replay import ProvisionState, ReplayState, _locations
+from lovspor.legaltime.replay import ProvisionState, ReplayState
+from lovspor.legaltime.term_places import _locations
 
 
 def _aimed_at(op: Operation) -> set[str]:
