@@ -23,6 +23,17 @@ def test_reads_a_four_digit_number() -> None:
     assert parse_publication_id("inns-201617-1004l").proposition_number == 1004
 
 
+def test_reads_the_first_suffixed_session() -> None:
+    assert parse_publication_id("inns-201617-004l").session == "2016-2017"
+
+
+@pytest.mark.parametrize("publication_id", ["inns-201516-001l", "inns-199899-004l"])
+def test_refuses_a_suffixed_id_from_before_2016_17(publication_id: str) -> None:
+    with pytest.raises(ForarbeiderRefusedError) as raised:
+        parse_publication_id(publication_id)
+    assert raised.value.reason is RefusalReason.UNSUPPORTED_DOCUMENT_TYPE
+
+
 def test_reads_a_session_across_the_century() -> None:
     assert parse_publication_id("inns-209900-001l").session == "2099-2100"
 
