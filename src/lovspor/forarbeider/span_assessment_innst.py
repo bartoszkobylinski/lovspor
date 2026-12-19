@@ -82,7 +82,10 @@ from lovspor.forarbeider.version_manifest import (
 #: The span rules of this module; a change to them is the D10 re-assessment trigger R5.
 COMMITTEE_SPAN_RULES = "stortinget-committee-spans/1"
 
-_BODY = r"(?P<body>[a-zæøå-]+komiteen|Stortingets presidentskap)"
+#: A committee name as the source writes it, also with joined parts:
+#: «justiskomiteen», «energi- og miljøkomiteen», «kirke-, utdannings- og
+#: forskningskomiteen» (#1390).
+_BODY = r"(?P<body>(?:[a-zæøå]+-,? )*(?:og )?[a-zæøå]+komiteen|Stortingets presidentskap)"
 _DOKTIT = re.compile(rf"Innstilling til Stortinget fra {_BODY}")
 _INGRESS = re.compile(rf"Innstilling fra {_BODY} om \S")
 _UNPROVED = frozenset(
@@ -100,7 +103,7 @@ _MARKER = re.compile(
 #: consultation paper (``høringsnotat``), which is government text.
 _HEARING = re.compile(
     r"høringsinstans|høringsuttalels|høringsinnspill|høringssvar|høringsbrev|innspillsnotat"
-    r"|\bhøring(?:en|ene|er)?\b",
+    r"|(?<!komiteens )(?<!åpen )(?<!åpne )\bhøring(?:en|ene|er)?\b",
     re.IGNORECASE,
 )
 #: Verbs that introduce someone's own words.
@@ -110,7 +113,7 @@ _WRITER = re.compile(
     re.IGNORECASE,
 )
 #: The committee's (or a fraction's) own proposal or decision, introduced by a colon.
-_PROPOSAL = re.compile(r"\b(?:forslag|vedtak)\s*:$", re.IGNORECASE)
+_PROPOSAL = re.compile(r"\b(?:forslag|vedtak|foreslår)\s*:$", re.IGNORECASE)
 _LONG_QUOTE = re.compile('«[^»]{40,}»|\u201c[^\u201d]{40,}\u201d|"[^"]{40,}"')
 _OPENING = ("«", "\u201c", '"')
 _CLOSING = ("»", "\u201d")
@@ -302,7 +305,7 @@ class _Reading:
         """Rule 5: an open quotation's class, or that of one opening after a colon."""
         if self._open is not None:
             carried = self._open
-            if any(mark in span.text for mark in _CLOSING):
+            if any(mark in span.text for mark in _CLOSING) or '"' in span.text:
                 self._open = None
             return carried
         found = _introduced(span, self._intro())
@@ -333,7 +336,12 @@ def _introduced(span: Span, intro: Span | None) -> _Verdict | None:
 
 
 def _left_open(text: str) -> bool:
-    return sum(text.count(m) for m in _OPENING[:2]) > sum(text.count(m) for m in _CLOSING)
+    """Whether ``text`` opens a quotation it does not close.
+
+    A straight ``"`` both opens and closes, so an odd count leaves one open.
+    """
+    curly = sum(text.count(m) for m in _OPENING[:2]) > sum(text.count(m) for m in _CLOSING)
+    return curly or text.count('"') % 2 == 1
 
 
 def _hearing(reasons: tuple[str, ...], intro: Span) -> _Verdict:
