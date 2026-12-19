@@ -851,10 +851,14 @@ def test_test_workflow_runs_the_whole_suite_on_every_push_to_main() -> None:
     collect = _named_step(shard["steps"], "Plan the shards")["run"]
 
     assert push == {"branches": ["main"]}
-    assert "concurrency" not in workflow
+    # Queued per PR head, never cancelled; a push's group is its own commit.
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    assert "github.sha" in workflow["concurrency"]["group"]
     assert "concurrency" not in shard
-    assert str(shard["if"]).strip().startswith("github.event_name != 'pull_request' ||")
-    assert "github.event_name != 'pull_request' ||" in str(verdict["if"])
+    gate = _named_step(workflow["jobs"]["decide"]["steps"], "Run, carry or none")["env"]["GATE"]
+    assert str(gate).strip().startswith("${{ github.event_name != 'pull_request' ||")
+    assert shard["if"] == "needs.decide.outputs.mode == 'run'"
+    assert "needs.decide.outputs.mode == 'run'" in str(verdict["if"])
     assert not [step for step in shard["steps"] if "event_name" in str(step.get("if", ""))]
     assert re.search(
         r"^\s*uv run pytest --collect-only -q -p no:cacheprovider > \"\$OUT/collected.txt\"$",
@@ -875,6 +879,7 @@ def test_test_workflow_never_assumes_the_base_is_main() -> None:
     conditions = [
         workflow.get("concurrency"),
         *(job.get("if") for job in workflow["jobs"].values()),
+        *(step.get("env", {}).get("GATE") for step in workflow["jobs"]["decide"]["steps"]),
     ]
     keyed_on_base = re.compile(r"base_ref|base\.ref|base\.sha|base\.label|'main'|\"main\"")
 
