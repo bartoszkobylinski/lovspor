@@ -578,11 +578,22 @@ run on 4 cores / 16 GB.
 
 **Sharded, then verified (D6, 2026-12-06).** Four `codex-tests-shard` jobs start with the
 author's result. Each applies and normalizes the agent's tests as `codex-tests` does, records
-the tree it tested (`git write-tree` on a scratch index), and runs its file share of
-`tests/unit/` under `codex_suite.sh`. `codex-tests` then uses their merged junit only if
+the tree it tested (`git write-tree` on a scratch index), and runs its file share of the
+round's scope under `codex_suite.sh`. `codex-tests` then uses their merged junit only if
 `suite_shards.py gate` proves all four reached a test verdict on its own tree and together ran
 each collected test once. Otherwise it runs the whole suite itself, as below. The verdict, the
 escalations, the push and the advisory recheck are unchanged.
+
+**Scope (E8, owner GO 2026-12-18).** The round's scope is what the pull request and the
+agent's tests can reach, by fast-ci's rules (`scripts/ci/codex_targets.sh` over
+`scripts/ci/unit_targets.py`, from the PR's base to the tree with the agent's tests applied):
+the changed test files, the tests that import or name what changed, `always_run.txt`, and the
+whole unit suite on shared infrastructure, a conftest, fixtures, CI configuration or any doubt
+(no base, an unwritable tree, a selector that fails or selects nothing). The shards and
+`codex-tests` each compute it; the shards' evidence counts only for the same scope. The
+fallback run and the advisory recheck run that scope too. Every test left out runs in the
+required `test (3.x)` matrix on the same code before merge. This replaces "the verdict lane
+keeps the whole unit suite" (D3, docs/ci-performance.md).
 
 **A round that changed nothing (#1189, owner decision 2026-12-07).** When the author round
 wrote no tests, the suite run would re-test the PR head itself, which the required
@@ -606,8 +617,8 @@ Every other state keeps the whole suite as before:
 A NO_CHANGE round says so in the job summary. No earlier verdict is read or reused, and the
 escalation and push steps are unchanged.
 
-**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the whole unit
-suite, `tests/unit/ -n auto`, through `scripts/ci/codex_suite.sh`, under a
+**A bounded suite, ending in a verdict (#854, #839).** `codex-tests` runs the round's scope
+(the whole unit suite at most), `-n auto`, through `scripts/ci/codex_suite.sh`, under a
 wall-clock budget (`CODEX_SUITE_BUDGET_SECONDS`, 2400 s). Serially, the suite reached
 33 % of 24 640 tests in the old 30-minute job limit (PR #1062, run 46506444383). Under
 xdist, fast-ci's `Unit tests` took 573–1387 s over 52 green runs (to 2026-11-30).

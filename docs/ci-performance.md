@@ -220,7 +220,8 @@ The proposals as they were put to the owner:
   2026-11-11. A draft cannot merge, so `test (3.x)` checks it never received block nothing.
   `ready_for_review` runs the matrix on the head SHA.
 - **D3. fast-ci runs the change's unit scope** (implemented). `test (3.12)` stays the required
-  whole-suite authority. The codex-tests verdict lane keeps the whole unit suite.
+  whole-suite authority. The codex-tests verdict lane kept the whole unit suite until E8
+  (2026-12-18, "The Codex lane's scope" below).
 - **D4. Post-merge reuse by tree identity** (phase 2, not implemented). When the merge commit's
   tree equals the tested PR head's (18 of the last 40 merges), and `test (3.x)` passed on that
   head under the same `test.yml` (part of the tree), skip the post-merge shards and say so in
@@ -764,3 +765,22 @@ pull request still runs both jobs, so neither environment goes untested.
   verdict jobs, and every shard step, not skipped by event; the whole collection with no filter;
   a 3.12 leg; collection from `tests`. If any of them changes, the step has to come back.
 - Rollback: drop the step's `if`.
+
+## The Codex lane's scope (E8, 2026-12-18)
+
+The independent author's verdict lane ran the whole unit suite on every round (four shards
+of about 7 to 10 minutes each on #1377), while fast-ci runs only what the change reaches and
+the required `test (3.x)` matrix runs everything before merge. Stage E8 of variant B: the lane
+runs the round's scope, computed by `scripts/ci/codex_targets.sh` with fast-ci's own rules over
+the PR's diff plus the agent's applied tests. Anything the rules cannot narrow (shared
+infrastructure, a conftest, fixtures, `.github/`, an unreadable diff) is the whole suite, as
+before.
+
+- On `main`'s last commit at the time (c7c0821c, 20 changed paths, a legal-time change) the
+  scope was 297 of 908 unit test files.
+- What can no longer be caught here: a test the change breaks without importing or naming
+  what changed. fast-ci's scope has the same blind spot, and `test (3.x)` runs that test
+  before merge.
+- The verdict's rules are unchanged: a pre-existing test the PR broke blocks, a failure that
+  also fails on the clean head is the head's (#1273), advisory proposals are rechecked.
+- Rollback: drop the `codex_targets.sh` calls; the guards then fall back to `tests/unit/`.
