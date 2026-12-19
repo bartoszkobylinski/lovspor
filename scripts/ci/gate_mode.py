@@ -16,9 +16,11 @@ ruleset shape (2026-12-18).
 - none: neither. The verdict job is skipped, the required checks stay absent,
   and the PR stays blocked until a run is asked for.
 
-Fail closed: a draft, a retarget, a run with no PR (a fork's), an unreadable answer,
-a newer run that is red, cancelled or still running, or expired evidence is `none`,
-never `carry`. Writes `mode=` and `run_id=` to $GITHUB_OUTPUT, prints one JSON line.
+Fail closed: a draft, a retarget, label mode without the `merge-gate` label, a run
+with no PR (a fork's), an unreadable answer (a run id among them), a newer run that
+is red, cancelled or still running, a run whose own conclusion is not `success`, or
+expired evidence is `none`, never `carry`.
+Writes `mode=` and `run_id=` to $GITHUB_OUTPUT, prints one JSON line.
 """
 
 from __future__ import annotations
@@ -52,8 +54,10 @@ def _runs(args: argparse.Namespace, token: str | None) -> list[dict[str, object]
         f"?head_sha={args.head}&event=pull_request&per_page={MAX_RUNS}"
     )
     runs = _list(published_sha._get(url, token), "workflow_runs", args.head)
-    mine = [r for r in runs if _run_id(r) is not None and r.get("head_sha") == args.head]
-    mine = [r for r in mine if _for_pr(r, args.pr)]
+    if any(_run_id(r) is None for r in runs):
+        # Without every id the order is unknown: the unreadable run may be the newest.
+        raise published_sha.GitHubUnreadableError(f"a Test run on {args.head} has no usable id")
+    mine = [r for r in runs if r.get("head_sha") == args.head and _for_pr(r, args.pr)]
     return sorted(mine, key=lambda r: _run_id(r) or 0, reverse=True)
 
 
@@ -97,7 +101,8 @@ def carried_run(args: argparse.Namespace, token: str | None) -> int | None:
         shards = _shard_jobs(args, run_id, token)
         if not shards:
             continue
-        if any(c != "success" for c in shards) or run.get("status") != "completed":
+        finished = run.get("status") == "completed" and run.get("conclusion") == "success"
+        if not finished or any(c != "success" for c in shards):
             return None
         return run_id if _evidence_kept(args, run_id, token) == len(shards) else None
     return None
@@ -108,6 +113,8 @@ def decide(args: argparse.Namespace, token: str | None) -> dict[str, object]:
         return {"mode": "run", "reason": "this event asks for the full matrix"}
     if args.draft or args.retarget or args.pr is None:
         return {"mode": "none", "reason": "a draft, a retarget or no PR carries nothing"}
+    if not args.label_ok:
+        return {"mode": "none", "reason": "label mode and no merge-gate label: nothing carries"}
     try:
         run_id = carried_run(args, token)
     except published_sha.GitHubUnreadableError as error:
@@ -143,6 +150,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--draft", required=True, type=_flag, help="the PR is a draft: true|false")
     parser.add_argument(
         "--retarget", default=False, type=_flag, help="the base changed: true|false"
+    )
+    parser.add_argument(
+        "--label-ok",
+        default=True,
+        type=_flag,
+        help="false in label mode when the PR lacks the merge-gate label: true|false",
     )
     parser.add_argument("--pr", type=int, help="the PR number; none on a push")
     parser.add_argument("--this-run", type=int, help="this run's id, never carried")

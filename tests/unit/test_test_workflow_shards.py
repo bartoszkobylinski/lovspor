@@ -164,6 +164,7 @@ class TestRetarget:
             "ready_for_review",
             "edited",
             "labeled",
+            "unlabeled",
         }
 
 
@@ -184,6 +185,18 @@ class TestMergeGate:
             "(github.event.action != 'labeled' || github.event.label.name == 'merge-gate'))"
         ) in _gate()
 
+    def test_a_removed_label_never_runs_the_matrix(self) -> None:
+        assert "github.event.action != 'unlabeled' &&" in _gate()
+
+    def test_in_label_mode_a_pr_without_the_label_carries_nothing(self) -> None:
+        """Review of #1377 (P1): removing the label after green must block the merge."""
+        label_ok = _step("decide", "Run, carry or none")["env"]["LABEL_OK"]
+
+        assert " ".join(label_ok.split()) == (
+            "${{ vars.MERGE_GATE_MODE != 'label' || "
+            "contains(github.event.pull_request.labels.*.name, 'merge-gate') }}"
+        )
+
     def test_any_other_mode_is_todays_gate_and_ignores_labels(self) -> None:
         assert "(vars.MERGE_GATE_MODE != 'label' && github.event.action != 'labeled')" in _gate()
 
@@ -193,7 +206,10 @@ class TestMergeGate:
         assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
         assert step["env"]["DRAFT"] == "${{ github.event.pull_request.draft == true }}"
         assert '--head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT"' in step["run"]
-        assert '--retarget "$RETARGET" --this-run "$GITHUB_RUN_ID"' in step["run"]
+        assert (
+            '--retarget "$RETARGET" --label-ok "$LABEL_OK" --this-run "$GITHUB_RUN_ID"'
+            in (step["run"])
+        )
         assert step["env"]["PR"] == "${{ github.event.pull_request.number }}"
         assert step["env"]["RETARGET"] == (
             "${{ github.event.action == 'edited' && github.event.changes.base != null }}"

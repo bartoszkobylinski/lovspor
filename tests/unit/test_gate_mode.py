@@ -102,6 +102,7 @@ def _run(run_id: int, **over: Any) -> dict[str, Any]:
         "id": run_id,
         "head_sha": HEAD,
         "status": "completed",
+        "conclusion": "success",
         "pull_requests": [{"number": PR}],
     }
     run.update(over)
@@ -248,10 +249,12 @@ class TestNone:
         _serve(routes, [_run(7, id=run_id)], {})
         assert _decide(api)["mode"] == "none"
 
-    def test_a_bad_id_beside_a_good_run_still_carries_the_good_one(self, github: Any) -> None:
+    def test_a_bad_id_beside_an_older_green_run_is_none(self, github: Any) -> None:
+        """Review of #1377 (P2): a run whose id cannot be read may be the newest one,
+        so the order of the runs is unknown and nothing is carried."""
         api, routes = github
         _serve(routes, [_run(7, id="x"), _run(4)], {4: _jobs()})
-        assert _decide(api)["run_id"] == 4
+        assert _decide(api)["mode"] == "none"
 
     @pytest.mark.parametrize("route", [_jobs_path, _artifacts_path])
     def test_jobs_or_artifacts_not_understood_are_none(self, github: Any, route: Any) -> None:
@@ -305,3 +308,45 @@ class TestUsage:
         argv = ["--head", HEAD, "--gate", "false", "--draft", "true"]
         assert gate_mode.main(argv) == 0
         assert output.read_text() == "mode=none\nrun_id=\n"
+
+
+class TestWorkflowConclusion:
+    """Review of #1377 (P1): a carry needs the run itself to have succeeded."""
+
+    @pytest.mark.parametrize(
+        "conclusion", ["cancelled", "failure", "timed_out", "neutral", "skipped", "stale", None]
+    )
+    def test_a_completed_run_that_did_not_succeed_is_no_carry(
+        self, github: Any, conclusion: str | None
+    ) -> None:
+        api, routes = github
+        _serve(routes, [_run(7, conclusion=conclusion)], {7: _jobs()})
+        assert _decide(api)["mode"] == "none"
+
+    def test_a_run_with_no_conclusion_field_is_no_carry(self, github: Any) -> None:
+        api, routes = github
+        run = _run(7)
+        del run["conclusion"]
+        _serve(routes, [run], {7: _jobs()})
+        assert _decide(api)["mode"] == "none"
+
+    def test_a_successful_run_is_carried(self, github: Any) -> None:
+        api, routes = github
+        _serve(routes, [_run(7, conclusion="success")], {7: _jobs()})
+        assert _decide(api)["mode"] == "carry"
+
+
+class TestLabelRequired:
+    """Review of #1377 (P1): in label mode no label means no carry."""
+
+    def test_without_the_label_nothing_is_carried(self, github: Any) -> None:
+        api, routes = github
+        _serve(routes, [_run(7)], {7: _jobs()})
+        assert _decide(api, "--label-ok", "false")["mode"] == "none"
+
+    def test_with_the_label_or_in_the_default_mode_a_green_run_is_carried(
+        self, github: Any
+    ) -> None:
+        api, routes = github
+        _serve(routes, [_run(7)], {7: _jobs()})
+        assert _decide(api, "--label-ok", "true")["mode"] == "carry"

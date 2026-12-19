@@ -778,7 +778,10 @@ happen once, when the owner asks for it. It ships **off**.
   while the PR carries the `merge-gate` label, on the `labeled` event for that label, on a
   push while it is there, and on a retarget. Without the label the `test (3.x)` checks are
   absent (skipped before the matrix expands), never skipped under their own names, so a
-  PR without the label cannot merge. A push to `main` always runs the whole matrix.
+  PR without the label cannot merge. Removing the label after a green run takes the result
+  away: the `unlabeled` run carries nothing, and as the newest Test run on the head it hides
+  the green one, and no later edit carries without the label. A push to `main` always runs
+  the whole matrix.
 - **Who adds the label.** The owner, when the PR is otherwise done (review, author round,
   fixes). Agents never add it. Once added, every later push to the PR runs the matrix
   again, because new code needs it.
@@ -789,9 +792,10 @@ happen once, when the owner asks for it. It ships **off**.
   Test run on the same head and PR that ran its shards. Every shard passed and its evidence is
   still kept: `test (3.x)` downloads that evidence and runs `scripts/ci/suite_shards.py gate`
   over it again (every shard, one collection, the commit every shard tested, coverage on 3.12),
-  and checks the PR head and base each shard recorded. A newer run that is red, cancelled or
-  still running, a retarget, a draft, a fork PR, expired evidence or an unreadable GitHub is
-  no carry: nothing runs and the checks stay absent. A carry run has no shards of its own and
+  and checks the PR head and base each shard recorded. The run itself must have concluded
+  `success`. A newer run that is red, cancelled or still running, a retarget, a draft, a
+  fork PR, label mode without the label, expired evidence, a run id GitHub returns unreadable
+  (the order of the runs is then unknown) or an unreadable GitHub is no carry: nothing runs and the checks stay absent. A carry run has no shards of its own and
   is never carried. Runs on one PR head queue (`concurrency`, never cancelled), so an edit
   during a run decides after it. This also fixes #1360 in the default mode.
 - **Measured on a sandbox repository** with the same ruleset shape (strict, squash only,
@@ -800,7 +804,11 @@ happen once, when the owner asks for it. It ships **off**.
   the label, a label removed before a push and a `main` that moved were all refused at
   merge; a labelled green PR and a retargeted stacked PR merged; another label or a body
   edit after green kept the PR mergeable only with carry (BLOCKED without it); a body edit
-  while the matrix ran waited for it and then carried it.
+  while the matrix ran waited for it and then carried it. Review of #1377: with the first
+  design, removing the label after green and editing the body left the PR mergeable and it
+  merged; with `unlabeled` and the label check it is BLOCKED and refused, and re-adding the
+  label runs the matrix again. In the default mode a PR ran the matrix once, on opening;
+  another label, its removal and a body edit carried it.
 - **What is not covered.** A PR that edits `test.yml` runs its own version of it on
   `pull_request`, as today; the owner's review of `.github/` is the guard.
 - **Switching on (E7, owner settings, in one sitting):** remove the bypass actor from the
