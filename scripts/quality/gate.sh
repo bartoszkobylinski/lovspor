@@ -5,6 +5,28 @@
 # Kept to bash 3.2, which is /bin/bash on macOS: no associative arrays and no
 # expansion of a possibly empty array under `set -u`.
 
+# A hook's stdout/stderr can be a pipe that another process in the chain (for
+# example `uv`) has switched to O_NONBLOCK. A large write then fails with EAGAIN
+# (BlockingIOError) instead of waiting for the reader (issue #1293). Clear the
+# flag on both descriptors before any check runs; the file description is shared
+# with the parent hook, so this also protects pre-commit's own output.
+gate_clear_nonblock() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - <<'PY' || true
+import fcntl
+import os
+
+for fd in (1, 2):
+    try:
+        flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        if flags & os.O_NONBLOCK:
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+    except OSError:
+        pass
+PY
+}
+gate_clear_nonblock
+
 gate_failures=""
 gate_ran=0
 gate_failed=0
