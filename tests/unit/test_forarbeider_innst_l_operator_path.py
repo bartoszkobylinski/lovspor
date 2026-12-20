@@ -286,6 +286,15 @@ def test_stage_writes_the_body_and_its_manifest_privately(tmp_path: Path) -> Non
     assert "official_text/committee_authorship" in _COVERS.findall(said)[0]
 
 
+def test_the_d10_covers_line_names_only_what_the_policy_can_clear(tmp_path: Path) -> None:
+    said = stage(Desk(tmp_path / "desk"), LINKED)
+    (found,) = re.findall(r"^classes (\S+)$", said, re.MULTILINE)
+    (cover,) = _COVERS.findall(said)
+    assert "unknown/insufficient" in found.split(",")
+    assert set(cover.split(",")) <= {"official_text/committee_authorship", "statute_text/structure"}
+    assert set(cover.split(",")) <= set(found.split(","))
+
+
 def test_staging_the_same_body_twice_is_unchanged(tmp_path: Path) -> None:
     desk = Desk(tmp_path / "desk")
     first = stage(desk, LINKED)

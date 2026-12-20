@@ -102,6 +102,13 @@ INNST_RULES: Final = (
     ),
     RightsRuleV2(rights_class=RightsClass.STATUTE_TEXT, accepted_evidence=(Evidence.STRUCTURE,)),
 )
+#: The only pairs a D10 Innst. L ``covers``: those the policy can clear. A class the
+#: policy never allows (``unknown``, ``third_party_work``) is omitted, never covered.
+_CLEARABLE: Final = frozenset(
+    f"{rule.rights_class.value}/{evidence.value}"
+    for rule in INNST_RULES
+    for evidence in rule.accepted_evidence
+)
 
 
 class StageRequest(NamedTuple):
@@ -189,12 +196,13 @@ def stage_impl(request: StageRequest) -> str:
 
 def _stage_report(evidence: StortingetEvidence, version_id: str, target: Path) -> str:
     assessment = assess_innstilling_v2(evidence)
-    pairs = sorted({f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries})
+    found = {f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries}
     return "\n".join(
         [
             f"staged {assessment.document_id} version {version_id} into {target}",
             f"fc5 {assessment_digest(assessment_text(assessment).encode())}",
-            f"covers {','.join(pairs)}",
+            f"classes {','.join(sorted(found))}",
+            f"covers {','.join(sorted(found & _CLEARABLE))}",
         ]
     )
 
