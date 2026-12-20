@@ -15,6 +15,19 @@ from lovspor.mcp_forarbeider import BASIS, DATASET, ForarbeiderDataset
 from lovspor.status_labels import AMENDED_ACT_REPEALED, NEW_ACT_REPEALED, NOT_ADOPTED
 from tests.unit.forarbeider_mcp_fixtures import FIRST, publish, published, published_with, write
 
+#: The completeness the simple path publishes for the invented Prop. 901 L (#1311, C11):
+#: the annex part omitted whole. It is no field this reader knows, so it is a label.
+COMPLETENESS = {
+    "omissions": [
+        {"part": f"{FIRST}-ch4", "location": "part", "reason": "rights", "characters": 39}
+    ],
+    "omitted_count": 1,
+    "omitted_characters": 39,
+    "main_text_characters": 156,
+    "omitted_share": 0.25,
+    "coverage_warning": False,
+}
+
 SECOND = "regjeringen-9000002"
 
 
@@ -115,7 +128,8 @@ def test_a_document_carries_its_body_and_every_provenance_digest(tmp_path: Path)
 def test_a_document_outlines_its_parts(tmp_path: Path) -> None:
     publish(tmp_path)
     parts = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)["parts"]
-    assert [part["part"] for part in parts] == [1, 2, 3]
+    # publication-render/2 (#1311, C11): the annex is a part holding only its rights marker.
+    assert [part["part"] for part in parts] == [1, 2, 3, 4]
     assert parts[0]["heading"] == "Forslag til lov om a"
     assert parts[1]["source_url"].endswith("?ch=2")
 
@@ -131,10 +145,10 @@ def test_one_part_is_served_alone(tmp_path: Path) -> None:
     assert served["front_matter"]["basis"] == BASIS
 
 
-@pytest.mark.parametrize("part", [0, 4, -1])
+@pytest.mark.parametrize("part", [0, 5, -1])
 def test_a_part_the_document_does_not_have_is_refused(tmp_path: Path, part: int) -> None:
     publish(tmp_path)
-    with pytest.raises(ForarbeiderRequestError, match="parts 1-3"):
+    with pytest.raises(ForarbeiderRequestError, match="parts 1-4"):
         ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, part)
 
 
@@ -223,7 +237,7 @@ def test_the_earlier_assessment_digest_name_is_served_as_published(tmp_path: Pat
     served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
     assert served["front_matter"]["d10_assessment_sha256"] == "c" * 64
     assert "d10_assessment_text_sha256" not in served["front_matter"]
-    assert served["labels"] == {}
+    assert served["labels"] == {"completeness": COMPLETENESS}
 
 
 def test_a_file_without_any_assessment_digest_is_unreadable(tmp_path: Path) -> None:
@@ -237,12 +251,12 @@ def test_a_field_this_reader_does_not_know_is_passed_through_as_a_label(tmp_path
     label = {"historical": True, "repealed_act": "lov-2000-01-01-1", "repealed_on": "2020-01-01"}
     write(tmp_path, FIRST, published_with(label))
     row = ForarbeiderDataset(tmp_path).list_forarbeider()["documents"][0]
-    assert row["labels"] == label
+    assert row["labels"] == {**label, "completeness": COMPLETENESS}
     served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST)
-    assert served["labels"] == label
+    assert served["labels"] == {**label, "completeness": COMPLETENESS}
     assert served["front_matter"]["repealed_on"] == "2020-01-01"
     hit = ForarbeiderDataset(tmp_path).search_forarbeider("kapittel 1", 20)["results"][0]
-    assert hit["labels"] == label
+    assert hit["labels"] == {**label, "completeness": COMPLETENESS}
 
 
 def test_search_ranks_by_match_count_before_document_id(tmp_path: Path) -> None:
@@ -360,7 +374,7 @@ def test_a_marked_document_names_its_published_historical_label(
     write(tmp_path, FIRST, payload)
     served = ForarbeiderDataset(tmp_path).get_forarbeider(FIRST, part)
     assert served["historical_label"] == LABEL
-    assert served["labels"] == MARKED
+    assert served["labels"] == {**MARKED, "completeness": COMPLETENESS}
 
 
 def test_a_part_opens_with_the_label_and_then_its_published_slice(tmp_path: Path) -> None:
@@ -403,12 +417,12 @@ def test_quoted_part_label_does_not_change_metadata_or_published_slices(
     assert whole["historical_label"] == expected_label
     assert whole["body"] == payload.decode().split("\n---\n", 1)[1].lstrip("\n")
     slices = whole["body"].split("Source: <https://")
-    assert len(slices) == 4
-    for part in (1, 2, 3):
+    assert len(slices) == 5
+    for part in (1, 2, 3, 4):
         served = dataset.get_forarbeider(FIRST, part)
         assert served["historical_label"] == expected_label
         expected_slice = "Source: <https://" + slices[part]
-        if part < 3:
+        if part < 4:
             expected_slice = expected_slice.removesuffix("\n")
         opening = f"> {LABEL}\n\n" if marked else ""
         assert served["body"] == opening + expected_slice

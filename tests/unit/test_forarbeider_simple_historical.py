@@ -169,8 +169,9 @@ def test_the_renderer_refuses_a_label_it_cannot_fill_safely() -> None:
         {"historical_outcome": "adopted"},
         {**REPEAL, "historical_outcome": "not_adopted"},
     ):
-        with pytest.raises(ForarbeiderRefusedError, match="render_unsafe"):
-            render_published(checked.extraction, "a" * 64, policy, fields)
+        given = {**fields, "completeness": checked.completeness.model_dump(mode="json")}
+        with pytest.raises(ForarbeiderRefusedError, match="render_unsafe: historical"):
+            render_published(checked.extraction, "a" * 64, policy, given)
 
 
 def test_a_new_act_later_repealed_gets_its_own_label() -> None:
