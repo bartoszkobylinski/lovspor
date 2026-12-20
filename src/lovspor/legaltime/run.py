@@ -14,6 +14,7 @@ from typing import Any
 from lovspor.legaltime.actwide_decide import Context, decided, records
 from lovspor.legaltime.archive import Evidence, pins
 from lovspor.legaltime.baseline import Commencement, baseline_commencement
+from lovspor.legaltime.clause_units import dated_units
 from lovspor.legaltime.commencement import Decisions, resolve_timings
 from lovspor.legaltime.dated_titles import reading
 from lovspor.legaltime.document import Document
@@ -29,7 +30,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-54"  # #1196 B act-list substitution (53: #1371, 52: #1366)
+REPLAY_VERSION = "legaltime-replay-55"  # a clause dating listed units of the act (54: #1196 B)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -56,6 +57,7 @@ def _events_of(amender: Document, act: str | None, decisions: Decisions, start: 
     result = interpret(amender)
     regions = nesting(amender, result)  # #893: an item's date is its host's, not this law's
     timings = resolve_timings(amender, regions.clauses, result.operations, decisions)
+    timings = dated_units(amender, (regions.clauses, result.operations), decisions, timings)
     timings = floored(amender, (regions.clauses, result.operations), decisions, timings)  # 7b
     timings = nested_timings(regions, timings, decisions)
     ends = lapses(amender, regions.clauses, result.operations)  # #1116
