@@ -1,0 +1,426 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <sak_id>77395</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>40</antall_for>
+      <antall_mot>127</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14120</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 2 og 3 på vegne av Sp, SV og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:13:07.493</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>120</antall_for>
+      <antall_mot>49</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14121</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, Ny § 2-3a</votering_tema>
+      <votering_tid>2020-05-26T16:13:37.103</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>89</antall_for>
+      <antall_mot>80</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14122</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-2, § 2-3 første ledd</votering_tema>
+      <votering_tid>2020-05-26T16:14:17.467</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14124</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14123</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingens stor bokstav A, romertall I, § 2-6 første, tredje, fjerde og femte ledd, og forslag 4 fra Sp</votering_tema>
+      <votering_tid>2020-05-26T16:15:36.697</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14123</alternativ_votering_id>
+      <antall_for>78</antall_for>
+      <antall_mot>91</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14124</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingens stor bokstav A, romertall I, § 2-6 første, tredje, fjerde og femte ledd, og forslag 4 fra Sp</votering_tema>
+      <votering_tid>2020-05-26T16:15:36.697</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>101</antall_for>
+      <antall_mot>68</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14125</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-6 annet ledd</votering_tema>
+      <votering_tid>2020-05-26T16:16:07.86</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>89</antall_for>
+      <antall_mot>80</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14126</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-5 første og andre ledd, tredje ledd siste punktum og § 2-14 tredje ledd</votering_tema>
+      <votering_tid>2020-05-26T16:16:43.583</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>80</antall_for>
+      <antall_mot>89</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14127</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 7 på vegne av H, Sp, V og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:17:53.8</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>94</antall_for>
+      <antall_mot>75</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14128</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-18</votering_tema>
+      <votering_tid>2020-05-26T16:18:26.46</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>1</antall_for>
+      <antall_mot>168</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14129</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 8 på vegne av R.</votering_tema>
+      <votering_tid>2020-05-26T16:18:46.85</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>92</antall_for>
+      <antall_mot>77</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14130</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-4 og § 3-4 annet ledd</votering_tema>
+      <votering_tid>2020-05-26T16:19:18.137</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>93</antall_for>
+      <antall_mot>76</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14131</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-8, § 2-9, § 2-10, § 2-12 og § 2-19</votering_tema>
+      <votering_tid>2020-05-26T16:19:55.547</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14133</alternativ_votering_id>
+      <antall_for>92</antall_for>
+      <antall_mot>77</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14132</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingen stor bokstav A, romertall I § 2-7 og forslag 5 fra H, Sp, V og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:20:35.553</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14132</alternativ_votering_id>
+      <antall_for>77</antall_for>
+      <antall_mot>92</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14133</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingen stor bokstav A, romertall I § 2-7 og forslag 5 fra H, Sp, V og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:20:35.553</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14135</alternativ_votering_id>
+      <antall_for>89</antall_for>
+      <antall_mot>80</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14134</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingens stor bokstav A, romertall I, § 2-16 annet ledd og forslag 6 fra H, Sp, V og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:21:13.713</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14134</alternativ_votering_id>
+      <antall_for>80</antall_for>
+      <antall_mot>89</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14135</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Alternativ votering mellom innstillingens stor bokstav A, romertall I, § 2-16 annet ledd og forslag 6 fra H, Sp, V og KrF.</votering_tema>
+      <votering_tid>2020-05-26T16:21:13.713</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>92</antall_for>
+      <antall_mot>77</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14136</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-15.</votering_tema>
+      <votering_tid>2020-05-26T16:21:50.157</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>90</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14137</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 1 på vegne av FrP.</votering_tema>
+      <votering_tid>2020-05-26T16:22:15.63</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>142</antall_for>
+      <antall_mot>27</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14138</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 2-17.</votering_tema>
+      <votering_tid>2020-05-26T16:22:42.603</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>77</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14139</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>§ 2-11, § 2A-1 annet og tredje ledd, § 2A-2, § 2A-3, § 2A-4, § 2A-5, § 2A-6, § 2A-7, § 2A-9, § 3-2 annet ledd, § 3-4 første ledd, § 4-2 andre ledd, § 6-1, § 6-2 annet ledd, § 6-3.</votering_tema>
+      <votering_tid>2020-05-26T16:23:38.203</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14140</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav A, romertall I, § 7-1 første ledd</votering_tema>
+      <votering_tid>2020-05-26T16:24:01.767</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14141</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Resten av stor bokstav A, romertall I, samt romertall II</votering_tema>
+      <votering_tid>2020-05-26T16:24:13.66</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14143</alternativ_votering_id>
+      <antall_for>78</antall_for>
+      <antall_mot>91</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>14142</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>alternativ votering mellom innstillingens stor bokstav A romertall III, og forslag 9 og 10 fra A, FrP og SV.</votering_tema>
+      <votering_tid>2020-05-26T16:24:52.46</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>14142</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14143</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>alternativ votering mellom innstillingens stor bokstav A romertall III, og forslag 9 og 10 fra A, FrP og SV.</votering_tema>
+      <votering_tid>2020-05-26T16:24:52.46</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>140</antall_for>
+      <antall_mot>27</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14144</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Lovens overskrift og loven i sin helhet.</votering_tema>
+      <votering_tid>2020-05-26T16:25:14.997</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>90</antall_for>
+      <antall_mot>79</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14145</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall III</votering_tema>
+      <votering_tid>2020-05-26T16:25:44.403</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14146</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall VI og VII</votering_tema>
+      <votering_tid>2020-05-26T16:26:12.563</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>93</antall_for>
+      <antall_mot>76</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14147</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall VIII</votering_tema>
+      <votering_tid>2020-05-26T16:26:36.91</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14148</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall X</votering_tema>
+      <votering_tid>2020-05-26T16:27:00.477</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>90</antall_for>
+      <antall_mot>79</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14149</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall XII</votering_tema>
+      <votering_tid>2020-05-26T16:27:26.043</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>91</antall_for>
+      <antall_mot>78</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14150</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall XIII</votering_tema>
+      <votering_tid>2020-05-26T16:27:53.797</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>109</antall_for>
+      <antall_mot>60</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14151</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertall XIV</votering_tema>
+      <votering_tid>2020-05-26T16:28:14.86</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>90</antall_for>
+      <antall_mot>77</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14152</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Stor bokstav B, romertallene I, II, IX, XI, XV</votering_tema>
+      <votering_tid>2020-05-26T16:28:40.3</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14153</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Stor bokstav B, romertallene IV og V</votering_tema>
+      <votering_tid>2020-05-26T16:28:53.303</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>77395</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>14286</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Forslag nr. 1 på vegne av helse- og omsorgskomiteen.</votering_tema>
+      <votering_tid>2020-06-04T15:05:19.57</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>
