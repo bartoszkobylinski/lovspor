@@ -31,6 +31,7 @@ ROBOTS = "https://data.stortinget.no/robots.txt"
 BASE = "https://data.stortinget.no/eksport/"
 INNST = f"{BASE}publikasjon?publikasjonid=inns-202425-123l"
 INNST2 = f"{BASE}publikasjon?publikasjonid=inns-202425-1234l"
+VEDTAK = f"{BASE}publikasjon?publikasjonid=vedtak-202425-034"
 LISTING = f"{BASE}publikasjoner?publikasjontype=innstilling&sesjonid=2024-2025"
 CASE = f"{BASE}sak?sakid=104567"
 VOTES = f"{BASE}voteringer?sakid=104567"
@@ -82,13 +83,16 @@ def _requested(httpx_mock: HTTPXMock) -> list[str]:
         INNST,
         INNST2,
         f"{BASE}publikasjon?publikasjonid=inns-199900-001l",
+        VEDTAK,
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-1234",
+        f"{BASE}publikasjon?publikasjonid=vedtak-199900-001",
         LISTING,
         CASE,
         VOTES,
         f"{BASE}sak?sakid=1",
     ],
 )
-def test_the_grammar_accepts_the_four_endpoints(url: str) -> None:
+def test_the_grammar_accepts_the_five_endpoints(url: str) -> None:
     assert check_url(url) == url
 
 
@@ -107,6 +111,15 @@ def test_the_grammar_accepts_the_four_endpoints(url: str) -> None:
         f"{BASE}publikasjon?publikasjonid=inns-202425-123s",
         f"{BASE}publikasjon?publikasjonid=inns-202425-123",
         f"{BASE}publikasjon?publikasjonid=prop-202425-123l",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202426-034",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-34",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-0034",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-12345",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-000",
+        f"{BASE}publikasjon?publikasjonid=vedtak-202425-034l",
+        f"{BASE}publikasjon?publikasjonid=vedtak-\uff12\uff10\uff12\uff1425-034",
+        f"{BASE}publikasjon?publikasjonid=anmerk-202425-001",
+        VEDTAK + "&x=1",
         f"{BASE}publikasjon?publikasjonid=inns-\uff12\uff10\uff12\uff1425-123l",
         f"{BASE}publikasjoner?sesjonid=2024-2025&publikasjontype=innstilling",
         f"{BASE}publikasjoner?publikasjontype=innstilling&sesjonid=2024-2026",

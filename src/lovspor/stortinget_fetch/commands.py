@@ -68,8 +68,8 @@ def stortinget_fetch(
         Path,
         typer.Option(
             "--urls",
-            help="A text file: one data.stortinget.no Innst. L, listing, sak or voteringer "
-            "export URL per line.",
+            help="A text file: one data.stortinget.no Innst. L, Lovvedtak, listing, sak or "
+            "voteringer export URL per line.",
             readable=False,
         ),
     ],

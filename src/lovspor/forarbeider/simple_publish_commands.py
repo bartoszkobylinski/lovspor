@@ -84,15 +84,24 @@ def read_staged(directory: Path) -> StagedDocument:
         read_private(directory / name, MAX_HTML_BYTES)
         for name in ("manifest.json", "policy.json", "decision.json")
     )
-    sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
-    by_digest = {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
+    sources = staged_sources(directory)
     historical = _historical(directory)
     return StagedDocument(
-        manifest, policy, decision, by_digest, historical, _linking(directory / LINKING)
+        manifest, policy, decision, sources, historical, staged_linking(directory / LINKING)
     )
 
 
-def _linking(directory: Path) -> LinkingInput | None:
+def staged_sources(directory: Path) -> dict[str, bytes]:
+    """Every raw source under ``directory/pages/``, keyed by the sha256 of its bytes.
+
+    Raises:
+        ForarbeiderRefusedError: a file shared, too large or not regular; too many files.
+    """
+    sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
+    return {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
+
+
+def staged_linking(directory: Path) -> LinkingInput | None:
     """The stored linking bodies, folder by folder; ``None`` when nothing was staged."""
     if not _staged_folder(directory):
         return None
