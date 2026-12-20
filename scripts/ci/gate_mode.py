@@ -19,10 +19,9 @@ ruleset shape (2026-12-18).
 - none: neither. The verdict job is skipped, the required checks stay absent,
   and the PR stays blocked until a run is asked for.
 
-Fail closed: a draft, a retarget, label mode without the `merge-gate` label, a run
-with no PR (a fork's), an unreadable answer (a run id among them), a newer run that
-is red, cancelled or still running, a run whose own conclusion is not `success`, or
-expired evidence is `none`, never `carry`.
+Fail closed: a draft, a retarget, a run with no PR (a fork's), an unreadable answer
+(a run id among them), a newer run that is red, cancelled or still running, a run
+whose own conclusion is not `success`, or expired evidence is `none`, never `carry`.
 Writes `mode=` and `run_id=` to $GITHUB_OUTPUT, prints one JSON line.
 """
 
@@ -127,7 +126,8 @@ def _field(body: dict[str, object], key: str, name: str) -> object:
 
 
 def _not_ready(args: argparse.Namespace) -> str | None:
-    if args.merge_gate_mode not in GATE_MODES:
+    # GitHub's `==` ignores case, so test.yml does too: `Auto` is `auto` there.
+    if args.merge_gate_mode.lower() not in GATE_MODES:
         return "the merge gate is off (MERGE_GATE_MODE)"
     if args.pipeline_ready != "success" or args.pr is None or args.draft:
         return f"not ready on this head ({args.pipeline_ready})"
@@ -165,8 +165,6 @@ def decide_pipeline(args: argparse.Namespace, token: str | None) -> dict[str, ob
 def _decide_test(args: argparse.Namespace, token: str | None) -> dict[str, object]:
     if args.draft or args.retarget or args.pr is None:
         return {"mode": "none", "reason": "a draft, a retarget or no PR carries nothing"}
-    if not args.label_ok:
-        return {"mode": "none", "reason": "label mode and no merge-gate label: nothing carries"}
     try:
         run_id = carried_run(args, token)
     except published_sha.GitHubUnreadableError as error:
@@ -210,12 +208,6 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--draft", required=True, type=_flag, help="the PR is a draft: true|false")
     parser.add_argument(
         "--retarget", default=False, type=_flag, help="the base changed: true|false"
-    )
-    parser.add_argument(
-        "--label-ok",
-        default=True,
-        type=_flag,
-        help="false in label mode when the PR lacks the merge-gate label: true|false",
     )
     parser.add_argument(
         "--pipeline-ready", help="E9, in the PR Pipeline: the `ready` job's result on this run"

@@ -248,6 +248,19 @@ class TestPipelineMatrix:
         assert '--pipeline-ready "$READY" --merge-gate-mode "$MERGE_GATE_MODE"' in step["run"]
         assert "[ -x scripts/ci/gate_mode.py ]" in step["run"]
 
+    def test_a_fork_pr_is_told_its_matrix_will_not_start_by_itself(self) -> None:
+        """Review of E9: a fork never reaches `ready`, so it would wait with no reason."""
+        step = next(s for s in _pipeline()["jobs"]["decide"]["steps"] if s.get("id") == "mode")
+
+        assert step["env"]["FORK"] == (
+            "${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository }}"
+        )
+        assert "::warning::fork PR: no automatic matrix" in step["run"]
+
+    def test_ready_cannot_hold_the_matrix_for_six_hours(self) -> None:
+        assert _pipeline()["jobs"]["ready"]["timeout-minutes"] <= 15
+
     def test_no_metadata_event_can_start_a_newer_pipeline_run(self) -> None:
         """The ruleset reads the newest run of a workflow on a head (#1360). The
         pipeline listens to no edit or label event, so none hides its matrix."""

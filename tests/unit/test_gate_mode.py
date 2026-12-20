@@ -336,22 +336,6 @@ class TestWorkflowConclusion:
         assert _decide(api)["mode"] == "carry"
 
 
-class TestLabelRequired:
-    """Review of #1377 (P1): in label mode no label means no carry."""
-
-    def test_without_the_label_nothing_is_carried(self, github: Any) -> None:
-        api, routes = github
-        _serve(routes, [_run(7)], {7: _jobs()})
-        assert _decide(api, "--label-ok", "false")["mode"] == "none"
-
-    def test_with_the_label_or_in_the_default_mode_a_green_run_is_carried(
-        self, github: Any
-    ) -> None:
-        api, routes = github
-        _serve(routes, [_run(7)], {7: _jobs()})
-        assert _decide(api, "--label-ok", "true")["mode"] == "carry"
-
-
 def _pull(head: str = HEAD, base: str = "main", **over: Any) -> dict[str, Any]:
     pull = {"state": "open", "draft": False, "head": {"sha": head}, "base": {"ref": base}}
     pull.update(over)
@@ -368,7 +352,7 @@ def _pipeline(api: str, *extra: str, ready: str = "success", mode: str = "auto")
 class TestPipeline:
     """E9: the PR Pipeline runs the matrix after `ready`, on the PR's current head."""
 
-    @pytest.mark.parametrize("mode", ["auto", "label"])
+    @pytest.mark.parametrize("mode", ["auto", "label", "Auto", "LABEL"])
     def test_ready_on_the_current_head_of_a_pr_to_main_runs_the_matrix(
         self, github: Any, mode: str
     ) -> None:
@@ -376,7 +360,7 @@ class TestPipeline:
         routes[f"{REPO}/pulls/{PR}"] = _pull()
         assert _pipeline(api, mode=mode)["mode"] == "run"
 
-    @pytest.mark.parametrize("mode", ["", "legacy", "Auto"])
+    @pytest.mark.parametrize("mode", ["", "legacy", "autox"])
     def test_with_the_gate_off_the_pipeline_runs_no_matrix(self, mode: str) -> None:
         assert _pipeline("http://127.0.0.1:9", mode=mode)["mode"] == "none"
 

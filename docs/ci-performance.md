@@ -878,5 +878,13 @@ required matrix itself.
   that passed `ready` (one more per later push of new code), and one matrix on `main`.
 - **Reconciliation of PRs open at the switch.** Their `ready` ran under the old pipeline. A new
   push runs the new one; without a push, the fallback label runs test.yml's matrix once.
+- **Limits (independent review).**
+  - A fork PR never reaches `ready`, so its matrix never starts by itself; `decide` says so in
+    a warning and the job summary, and the owner adds the fallback label after review.
+  - A same-head PR Pipeline run whose `ready` fails (a reopen, say) hides that workflow's older
+    green matrix; re-running its failed jobs recovers it.
+  - A ready PR's run holds the PR's concurrency group through fast-ci, the author round and the
+    matrix, so a push made meanwhile waits (slower, never unsafe).
+  - The mode is read case-insensitively in both workflows.
 - **Rollback.** Unset `MERGE_GATE_MODE`: `decide` answers `none` in the pipeline and test.yml
   runs today's triggers. Or revert this change.

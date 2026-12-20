@@ -13,8 +13,9 @@ on:
   # suite on every interpreter, which catches the combined breakage of two PRs
   # that were each green alone; fast-ci here runs lint, types, the scans and the
   # policy checks. Its `Unit tests` step is skipped on this event: test.yml runs
-  # those same tests on the same commit. Only fast-ci and nothing else of this
-  # workflow runs on this event; every other job is gated on pull_request.
+  # those same tests on the same commit. Only fast-ci does work on this event:
+  # `decide` answers none (E9), so the matrix jobs report skipped entries, and
+  # every other job is gated on pull_request.
   push:
     branches: [main]
 
@@ -1689,6 +1690,9 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository)) &&
       needs.codex-tests.outputs.commit != 'true'
     runs-on: ubuntu-latest
+    # E9: the required matrix waits on this job, so it must not hang for GitHub's
+    # 6 h default. Its work is a few `gh` calls.
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
@@ -1794,8 +1798,15 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           READY: ${{ needs.ready.result }}
           MERGE_GATE_MODE: ${{ vars.MERGE_GATE_MODE }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
+          if [ "$FORK" = "true" ]; then
+            # A fork never reaches `ready` (no independent author round for fork
+            # code), so nothing starts its matrix. Say so where the owner looks.
+            echo "::warning::fork PR: no automatic matrix; after review the owner adds the merge-gate label (docs/ci-performance.md §25)"
+            echo "Fork PR: no automatic matrix. After review the owner adds the \`merge-gate\` label." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -x scripts/ci/gate_mode.py ]; then :; else
             echo "::error::scripts/ci/gate_mode.py is missing; nothing decides whether the matrix runs"
             exit 1
