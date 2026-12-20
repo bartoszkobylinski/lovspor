@@ -11,7 +11,17 @@ document directory:
   keyed by the sha256 of its bytes;
 - optionally ``historical.json`` (the historical marking, canonical bytes)
   with ``historical-source``, the source it rests on; one without the other
-  is refused (:mod:`lovspor.forarbeider.simple_historical`).
+  is refused (:mod:`lovspor.forarbeider.simple_historical`);
+- optionally, for an Innst. L, ``linking/`` with the stored API bodies its
+  link is read from (#1373): ``linking/cases/`` (``sak``), ``linking/votes/``
+  (``voteringer``) and ``linking/lovvedtak/`` (the Lovvedtak documents), each
+  file private and regular; a missing folder holds none. Without ``linking/``
+  the Innst. is published with adoption ``ikke fastslått``;
+- optionally ``privacy-clearance.json`` with its signature
+  ``privacy-clearance.json.sig``: the owner's signed privacy clearance of this
+  version's hits (#1373, :mod:`lovspor.forarbeider.privacy_clearance`),
+  verified against the same trust root at the same time as the D10 record.
+  Without it, any privacy hit refuses.
 
 It checks them (:mod:`lovspor.forarbeider.simple_publish`), renders the
 document and writes exactly one file, ``forarbeider/documents/<document_id>.md``,
@@ -34,8 +44,14 @@ import typer
 from lovspor.atomic_io import atomic_write_bytes
 from lovspor.forarbeider.commands import MAX_HTML_BYTES
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.innst_publication import LinkingInput
 from lovspor.forarbeider.policy_authorization import SignedRecord
 from lovspor.forarbeider.policy_trust import MAX_SIGNATURE_BYTES, load_trust_root
+from lovspor.forarbeider.privacy_clearance import (
+    ClearanceOffer,
+    VerifiedClearance,
+    verify_clearance,
+)
 from lovspor.forarbeider.simple_d10 import D10Offer, a3_verifier, record_digest
 from lovspor.forarbeider.simple_publish import StagedDocument, check_publishable, render
 from lovspor.forarbeider.staging import read_private
@@ -45,6 +61,10 @@ DATASET = "forarbeider"
 DOCUMENTS = "documents"
 PAGES = "pages"
 HISTORICAL = ("historical.json", "historical-source")
+LINKING = "linking"
+LINKING_FOLDERS = ("cases", "votes", "lovvedtak")
+#: The owner's signed privacy clearance in a staged directory (#1373); ``.sig`` beside it.
+PRIVACY_CLEARANCE = "privacy-clearance.json"
 _PUBLISHED_MODE = 0o644
 _MAX_PAGES = 512
 #: Why the commands stop at a local commit; forarbeider/ is admitted to the route (#1315).
@@ -66,7 +86,33 @@ def read_staged(directory: Path) -> StagedDocument:
     )
     sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
     by_digest = {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
-    return StagedDocument(manifest, policy, decision, by_digest, _historical(directory))
+    historical = _historical(directory)
+    return StagedDocument(
+        manifest, policy, decision, by_digest, historical, _linking(directory / LINKING)
+    )
+
+
+def _linking(directory: Path) -> LinkingInput | None:
+    """The stored linking bodies, folder by folder; ``None`` when nothing was staged."""
+    if not _staged_folder(directory):
+        return None
+    cases, votes, lovvedtak = (_bodies(directory / name) for name in LINKING_FOLDERS)
+    return LinkingInput(cases, votes, lovvedtak)
+
+
+def _bodies(directory: Path) -> tuple[bytes, ...]:
+    if not _staged_folder(directory):
+        return ()
+    return tuple(read_private(path, MAX_HTML_BYTES) for path in _pages(directory))
+
+
+def _staged_folder(directory: Path) -> bool:
+    """Whether ``directory`` was staged; a symlink or a file in its place is refused."""
+    if not (directory.exists() or directory.is_symlink()):
+        return False
+    if directory.is_symlink() or not directory.is_dir():
+        raise ForarbeiderRefusedError(RefusalReason.INPUT_UNREADABLE, str(directory))
+    return True
 
 
 def _historical(directory: Path) -> tuple[bytes, bytes] | None:
@@ -137,6 +183,20 @@ def d10_offer(record: Path, revocations: list[Path], at: datetime) -> D10Offer:
     return D10Offer(signed_record(record), revoked, load_trust_root(), at)
 
 
+def staged_clearance(staged: Path, offer: D10Offer) -> VerifiedClearance | None:
+    """The staged privacy clearance, verified with the D10 record's root and time; ``None``
+    when none is staged.
+
+    Raises:
+        ForarbeiderRefusedError: an unreadable record or signature, or one that does
+            not verify (``privacy_clearance:<reason>``).
+    """
+    path = staged / PRIVACY_CLEARANCE
+    if not (path.exists() or path.is_symlink()):
+        return None
+    return verify_clearance(ClearanceOffer(signed_record(path), offer.root, offer.at))
+
+
 def publish_impl(staged: Path, lovverk: Path, offer: D10Offer) -> str:
     """Check, render and write one document; the report and the operator's commands.
 
@@ -145,7 +205,8 @@ def publish_impl(staged: Path, lovverk: Path, offer: D10Offer) -> str:
     """
     _require_checkout(lovverk)
     verifier = a3_verifier(offer)
-    publishable = check_publishable(read_staged(staged), record_digest(offer), verifier)
+    cleared = staged_clearance(staged, offer)
+    publishable = check_publishable(read_staged(staged), record_digest(offer), verifier, cleared)
     decision = publishable.decision
     relative = document_path(decision.document_id)
     written = write_document(lovverk / relative, render(publishable))
