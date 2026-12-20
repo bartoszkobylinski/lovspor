@@ -16,7 +16,8 @@ omitted source text, never the text. The omitted share is counted over the
 main text, every part's spans and gap texts; the document's vedlegg are
 references, not main text. Above 30 % it is a coverage warning, never a
 refusal. A privacy hit or a page not fetched is no omission: the gate refuses
-those before anything here is computed.
+those before anything here is computed, unless the owner's signed clearance
+lists the hit (#1373), and then the span is published, not omitted.
 """
 
 from collections.abc import Iterator

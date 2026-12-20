@@ -37,6 +37,8 @@ from tests.unit.site_fixtures import (
 )
 
 PUBLISHED = "corpus.coverage.forarbeider.published"
+INNST = "corpus.coverage.forarbeider.by_type.innst-l"
+PROP_L = "corpus.coverage.forarbeider.by_type.prop-l"
 UNREADABLE = "corpus.coverage.forarbeider.unreadable"
 _STATUS_PAGES = ("/status/", "/en/status/", "/pl/status/")
 _COUNT_LABEL_ENDINGS = {
@@ -44,6 +46,17 @@ _COUNT_LABEL_ENDINGS = {
     "/en/status/": ("search_forarbeider</code>", "publication format"),
     "/pl/status/": ("search_forarbeider</code>", "formatu publikacji"),
 }
+
+
+def _types(**counts: int) -> dict[str, int]:
+    """Served documents per ``document_type``: each family the server knows, zero included."""
+    return {"prop-l": 0, "prop-ls": 0, "otprp": 0, "innst-l": 0, **counts}
+
+
+def _counted(published: int, unreadable: int) -> dict[str, object]:
+    """The manifest block of ``published`` Prop. L files and ``unreadable`` refused ones."""
+    by_type = _types(**{"prop-l": published})
+    return {"published": published, "unreadable": unreadable, "by_document_type": by_type}
 
 
 def _publish(corpus: Path, *document_ids: str) -> None:
@@ -77,13 +90,26 @@ class TestSharedPredicate:
 
         count = count_served(_folder(tmp_path))
 
-        assert count == ServedCount(
-            served=len(listing["documents"]), unreadable=len(listing["unreadable"])
+        assert (count.served, count.unreadable) == (
+            len(listing["documents"]),
+            len(listing["unreadable"]),
         )
-        assert count == ServedCount(served=2, unreadable=3)
+        assert count == ServedCount(
+            served=2, unreadable=3, by_document_type=_types(**{"prop-l": 2})
+        )
 
     def test_nothing_is_a_zero(self) -> None:
-        assert count_served([]) == ServedCount(served=0, unreadable=0)
+        assert count_served([]) == ServedCount(served=0, unreadable=0, by_document_type=_types())
+
+    def test_each_served_document_is_counted_under_its_own_type(self) -> None:
+        files = [
+            ("regjeringen-1.md", published(document_id="regjeringen-1")),
+            ("regjeringen-2.md", published(document_id="regjeringen-2", document_type="otprp")),
+            ("regjeringen-3.md", published(document_id="regjeringen-3", document_type="prop-ls")),
+        ]
+        count = count_served(files)
+        assert count.by_document_type == _types(**{"prop-l": 1, "otprp": 1, "prop-ls": 1})
+        assert sum(count.by_document_type.values()) == count.served == 3
 
 
 @pytest.fixture
@@ -99,24 +125,24 @@ def _block_at(corpus: Path) -> dict[str, Any]:
 
 class TestManifestBlock:
     def test_a_commit_without_the_folder_is_a_measured_zero(self, corpus: Path) -> None:
-        assert forarbeider_coverage(corpus, _head(corpus)) == {"published": 0, "unreadable": 0}
+        assert forarbeider_coverage(corpus, _head(corpus)) == _counted(0, 0)
 
     def test_one_published_document_is_counted(self, corpus: Path) -> None:
         _publish(corpus, "regjeringen-1")
 
-        assert _block_at(corpus)["forarbeider"] == {"published": 1, "unreadable": 0}
+        assert _block_at(corpus)["forarbeider"] == _counted(1, 0)
 
     def test_several_are_counted_and_malformed_files_are_excluded(self, corpus: Path) -> None:
         _publish(corpus, "regjeringen-1", "regjeringen-2", "regjeringen-3")
         _malformed(corpus)
 
-        assert _block_at(corpus)["forarbeider"] == {"published": 3, "unreadable": 2}
+        assert _block_at(corpus)["forarbeider"] == _counted(3, 2)
 
     def test_a_committed_symlink_is_not_served(self, corpus: Path) -> None:
         _publish(corpus, "regjeringen-1")
         (corpus / DOCUMENTS / "regjeringen-2.md").symlink_to("regjeringen-1.md")
 
-        assert _block_at(corpus)["forarbeider"] == {"published": 1, "unreadable": 1}
+        assert _block_at(corpus)["forarbeider"] == _counted(1, 1)
 
     def test_git_count_matches_listing_for_invalid_files_and_document_named_directory(
         self, corpus: Path
@@ -138,10 +164,9 @@ class TestManifestBlock:
 
         assert len(listing["documents"]) == 1
         assert len(listing["unreadable"]) == 3
-        assert forarbeider_coverage(corpus, sha) == {
-            "published": len(listing["documents"]),
-            "unreadable": len(listing["unreadable"]),
-        }
+        assert forarbeider_coverage(corpus, sha) == _counted(
+            len(listing["documents"]), len(listing["unreadable"])
+        )
 
     def test_the_pinned_commit_is_read_not_the_working_tree(self, corpus: Path) -> None:
         _publish(corpus, "regjeringen-1")
@@ -149,7 +174,7 @@ class TestManifestBlock:
         _publish(corpus, "regjeringen-2")
         (corpus / DOCUMENTS / "regjeringen-1.md").unlink()
 
-        assert forarbeider_coverage(corpus, sha) == {"published": 1, "unreadable": 0}
+        assert forarbeider_coverage(corpus, sha) == _counted(1, 0)
 
     def test_no_central_or_local_total_moves(self, corpus: Path) -> None:
         before = coverage_block(corpus, _head(corpus), CorpusSnapshot(corpus, _head(corpus)))
@@ -202,6 +227,20 @@ class TestFacts:
         facts = _facts(_block(forarbeider={"published": 4, "unreadable": 1}))
 
         assert (facts[PUBLISHED].value, facts[UNREADABLE].value) == (4, 1)
+
+    def test_a_block_from_before_the_split_reads_unknown_per_type(self) -> None:
+        facts = _facts(_block(forarbeider={"published": 4, "unreadable": 1}))
+
+        for fact_id in (INNST, PROP_L):
+            assert (facts[fact_id].value, facts[fact_id].unknown) == (None, "not_in_manifest")
+
+    def test_the_split_is_the_block_s_and_a_missing_type_is_a_measured_zero(self) -> None:
+        block = {"published": 3, "unreadable": 0, "by_document_type": {"innst-l": 1, "prop-l": 2}}
+        facts = _facts(_block(forarbeider=block))
+
+        assert (facts[INNST].value, facts[PROP_L].value) == (1, 2)
+        assert facts["corpus.coverage.forarbeider.by_type.otprp"].value == 0
+        assert facts[INNST].field == "coverage.forarbeider.by_document_type.innst-l"
 
 
 def _build(root: Path, prepare: Any = None) -> Path:
@@ -273,7 +312,9 @@ class TestBuild:
         assert facts[PUBLISHED]["unit"] == "published documents"
         assert facts[UNREADABLE]["value"] == 2
         assert coverage["release"]["corpus_commit"] == manifest["corpus_commit"]
-        assert manifest["coverage"]["forarbeider"] == {"published": 2, "unreadable": 2}
+        assert manifest["coverage"]["forarbeider"] == _counted(2, 2)
+        assert facts[PROP_L]["value"] == 2
+        assert (facts[INNST]["status"], facts[INNST]["value"]) == ("measured", 0)
 
     def test_the_central_counts_do_not_include_forarbeider(self, site: Path) -> None:
         manifest = _json(site.parent / "corpus-site", "site-manifest.json")

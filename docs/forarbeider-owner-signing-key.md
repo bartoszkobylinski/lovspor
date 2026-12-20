@@ -38,6 +38,24 @@ uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy
   legal-assessment-verify --record <digest> --at <signing time, UTC>
 ```
 
+## Clear a privacy false positive
+
+A privacy detector hit refuses the publication (owner decision 2026-12-19, #1373). When you have read every hit and judged each one a false alarm, clear exactly those hits of exactly that version. The record lists each hit by entry, detector, matched terms and text digest. A new version, or a changed or new hit, needs a new clearance.
+
+```sh
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+  privacy-clearance-prepare --document <staged dir> --reason "<why each hit is a false alarm>"
+less <ws>/privacy_clearances/<digest>.json
+ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy \
+  <ws>/privacy_clearances/<digest>.json
+uv run lovspor ops forarbeider-release --workspace <ws> --ledger <ledger> policy \
+  privacy-clearance-verify --record <digest> --at <now, UTC>
+install -m 600 <ws>/privacy_clearances/<digest>.json <staged dir>/privacy-clearance.json
+install -m 600 <ws>/privacy_clearances/<digest>.json.sig <staged dir>/privacy-clearance.json.sig
+```
+
+Then run `forarbeider-publish` as usual; the file's front matter names `privacy_clearance_sha256`. `--signed-at` (UTC) sets the time the record states; the default is now.
+
 ## Lost, leaked or expired
 
 Make a new key. Register its public line in a small PR that also updates the pin and its test, then re-sign the D10 assessment. A re-signed assessment is new bytes with a new digest, so anything that names the old digest fails closed until it is updated. A leaked key also goes into `trust/revoked-keys`, which fails every signature it made.

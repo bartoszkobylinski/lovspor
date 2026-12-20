@@ -59,6 +59,11 @@ from lovspor.forarbeider.policy_commands import (
     policy_sign_none_identified_impl,
     terms_search_impl,
 )
+from lovspor.forarbeider.privacy_clearance_commands import (
+    ClearanceRequest,
+    privacy_clearance_prepare_impl,
+    privacy_clearance_verify_impl,
+)
 from lovspor.forarbeider.publication import AttestRequest, attest_impl
 from lovspor.forarbeider.release_commands import (
     ChapterScope,
@@ -389,6 +394,33 @@ def policy_legal_assessment_verify(
     """Verify a signed D10 assessment against the engine's trust root. Never an authorization."""
     scope = click.get_current_context().obj
     _echo(lambda: legal_assessment_verify_impl(scope, record, at))
+
+
+@policy_app.command("privacy-clearance-prepare")
+def policy_privacy_clearance_prepare(
+    document: Annotated[
+        Path, typer.Option(help="The staged document directory forarbeider-publish reads.")
+    ],
+    reason: Annotated[str, typer.Option(help="Why every listed hit is a false alarm.")],
+    signed_at: Annotated[
+        str | None,
+        typer.Option(help="The time the record states it is signed, UTC; default now."),
+    ] = None,
+) -> None:
+    """Store the unsigned privacy clearance of this version's hits and print how to sign it."""
+    scope = click.get_current_context().obj
+    request = ClearanceRequest(document, reason, signed_at)
+    _echo(lambda: privacy_clearance_prepare_impl(scope, request))
+
+
+@policy_app.command("privacy-clearance-verify")
+def policy_privacy_clearance_verify(
+    record: _Digest,
+    at: Annotated[str, typer.Option(help="The check time, ISO 8601 with a UTC offset.")],
+) -> None:
+    """Verify a signed privacy clearance against the engine's trust root. Never a publication."""
+    scope = click.get_current_context().obj
+    _echo(lambda: privacy_clearance_verify_impl(scope, record, at))
 
 
 @policy_app.command("revoke")

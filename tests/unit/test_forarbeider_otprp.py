@@ -329,7 +329,8 @@ def test_the_count_serves_an_otprp_beside_a_prop_l(tmp_path: Path) -> None:
 
     count = count_served((path.name, path.read_bytes()) for path in folder)
 
-    assert count == ServedCount(served=2, unreadable=0)
+    types = {"prop-l": 1, "prop-ls": 0, "otprp": 1, "innst-l": 0}
+    assert count == ServedCount(served=2, unreadable=0, by_document_type=types)
 
 
 def test_the_committed_coverage_counts_an_otprp(tmp_path: Path) -> None:
@@ -338,4 +339,9 @@ def test_the_committed_coverage_counts_an_otprp(tmp_path: Path) -> None:
 
     sha = commit_all(corpus, "forarbeider")
 
-    assert forarbeider_coverage(corpus, sha) == {"published": 1, "unreadable": 0}
+    types = {"prop-l": 0, "prop-ls": 0, "otprp": 1, "innst-l": 0}
+    assert forarbeider_coverage(corpus, sha) == {
+        "published": 1,
+        "unreadable": 0,
+        "by_document_type": types,
+    }
