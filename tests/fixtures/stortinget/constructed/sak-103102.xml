@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <henvisning>Prop. 133 L (2024-2025), Innst. 37 L (2025-2026)</henvisning>
+  <id>103102</id>
+  <komite>
+    <id>ARBSOS</id>
+    <navn>Arbeids- og sosialkomiteen</navn>
+  </komite>
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <eksport_id i:nil="true" />
+      <lenke_tekst>Prop. 133 L (2024-2025)</lenke_tekst>
+      <lenke_url>http://www.regjeringen.no/id/PRP202420250133000DDDEPIS</lenke_url>
+      <type>regjering</type>
+      <undertype>proposisjon</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refe-202526-10-23</eksport_id>
+      <lenke_tekst>Stortingsreferat 23.10.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2025-2026/refs-202526-10-23/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>inns-202526-037l</eksport_id>
+      <lenke_tekst>Innst. 37 L (2025-2026)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2025-2026/inns-202526-037l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202526-12-02</eksport_id>
+      <lenke_tekst>Stortingsreferat 02.12.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2025-2026/refs-202526-12-02/4</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202526-12-02</eksport_id>
+      <lenke_tekst>Stortingsreferat 02.12.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2025-2026/refs-202526-12-02/voteringer#021225-4</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_sesjon>2024-2025</sak_sesjon>
+  <vedtakstekst>Vedtak i samsvar med innstillingen med avvik/tillegg</vedtakstekst>
+</detaljert_sak>

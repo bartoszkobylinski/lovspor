@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <sak_id>68175</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>10</antall_for>
+      <antall_mot>159</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>8828</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 4 på vegne av Sp.</votering_tema>
+      <votering_tid>2017-04-25T13:03:42.33</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>10</antall_for>
+      <antall_mot>156</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>8829</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 3 på vegne av Sp.</votering_tema>
+      <votering_tid>2017-04-25T13:09:44.307</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>8</antall_for>
+      <antall_mot>160</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>8830</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 2 på vegne av SV og MDG.</votering_tema>
+      <votering_tid>2017-04-25T13:10:02.76</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>17</antall_for>
+      <antall_mot>151</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>8831</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 1 på vegne av V, SV og MDG.</votering_tema>
+      <votering_tid>2017-04-25T13:10:22.287</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>146</antall_for>
+      <antall_mot>16</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>8832</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Romertallene I og II.</votering_tema>
+      <votering_tid>2017-04-25T13:10:48.57</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>150</antall_for>
+      <antall_mot>10</antall_mot>
+      <sak_id>68175</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>8833</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Romertall III.</votering_tema>
+      <votering_tid>2017-04-25T13:12:17.38</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>

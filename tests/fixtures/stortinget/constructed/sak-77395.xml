@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <henvisning>Prop. 34 L (2019-2020), Innst. 296 L (2019-2020), Lovvedtak 104 (2019-2020), Lovanmerkning 1 (2019-2020)</henvisning>
+  <id>77395</id>
+  <komite>
+    <id>HELSEOMS</id>
+    <navn>Helse- og omsorgskomiteen</navn>
+  </komite>
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <eksport_id i:nil="true" />
+      <lenke_tekst>Prop. 34 L (2019-2020)</lenke_tekst>
+      <lenke_url>http://www.regjeringen.no/id/PRP201920200034000DDDEPIS</lenke_url>
+      <type>regjering</type>
+      <undertype>proposisjon</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-12-17</eksport_id>
+      <lenke_tekst>Stortingsreferat 17.12.2019</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-12-17/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>inns-201920-296l</eksport_id>
+      <lenke_tekst>Innst. 296 L (2019-2020)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2019-2020/inns-201920-296l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-05-26</eksport_id>
+      <lenke_tekst>Stortingsreferat 26.05.2020</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-05-26/13</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>vedtak-201920-104</eksport_id>
+      <lenke_tekst>Lovvedtak 104 (2019-2020)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Lovvedtak/2019-2020/vedtak-201920-104/</lenke_url>
+      <type>lovvedtak</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-05-26</eksport_id>
+      <lenke_tekst>Stortingsreferat 26.05.2020</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-05-26/voteringer#260520-13</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-06-04</eksport_id>
+      <lenke_tekst>Stortingsreferat 04.06.2020</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-06-04/1</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>anmerk-201920-001</eksport_id>
+      <lenke_tekst>Lovanmerkning 1 (2019-2020)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Lovanmerkninger/2019-2020/anmerk-201920-001/</lenke_url>
+      <type>lovanmerkning</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-06-04</eksport_id>
+      <lenke_tekst>Stortingsreferat 04.06.2020</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-06-04/voteringer#040620-1</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201920-06-08</eksport_id>
+      <lenke_tekst>Stortingsreferat 08.06.2020</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2019-2020/refs-201920-06-08/1</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_sesjon>2019-2020</sak_sesjon>
+  <vedtakstekst>Vedtak i samsvar med innstillingen med avvik/tillegg</vedtakstekst>
+</detaljert_sak>
