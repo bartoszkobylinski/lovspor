@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Decide what the Test workflow does on this event: run, carry or none.
 
+In the PR Pipeline (E9, `--pipeline-ready`), decide whether the matrix runs after
+`ready`: see decide_pipeline.
+
 The ruleset reads the newest Test run on a PR head. A run whose matrix jobs are
 skipped before they expand reports no `test (3.x)` check, and it hides an older
 green run on the same head: a PR body edit after a push left green PRs BLOCKED
@@ -108,9 +111,58 @@ def carried_run(args: argparse.Namespace, token: str | None) -> int | None:
     return None
 
 
-def decide(args: argparse.Namespace, token: str | None) -> dict[str, object]:
-    if args.gate:
-        return {"mode": "run", "reason": "this event asks for the full matrix"}
+GATE_MODES = frozenset({"auto", "label"})
+
+
+def _current_pr(args: argparse.Namespace, token: str | None) -> dict[str, object]:
+    body = published_sha._get(f"{args.api}/repos/{args.repo}/pulls/{args.pr}", token)
+    if not isinstance(body, dict):
+        raise published_sha.GitHubUnreadableError(f"no pull request {args.pr}")
+    return body
+
+
+def _field(body: dict[str, object], key: str, name: str) -> object:
+    part = body.get(key)
+    return part.get(name) if isinstance(part, dict) else None
+
+
+def _not_ready(args: argparse.Namespace) -> str | None:
+    if args.merge_gate_mode not in GATE_MODES:
+        return "the merge gate is off (MERGE_GATE_MODE)"
+    if args.pipeline_ready != "success" or args.pr is None or args.draft:
+        return f"not ready on this head ({args.pipeline_ready})"
+    return None
+
+
+def _not_current(pr: dict[str, object], head: str) -> str | None:
+    if pr.get("state") != "open" or pr.get("draft") is True:
+        return "the PR is closed or a draft now"
+    if _field(pr, "head", "sha") != head:
+        return f"{head} is no longer the PR's head"
+    if _field(pr, "base", "ref") != "main":
+        return "the base is not main: the retarget runs the matrix"
+    return None
+
+
+def decide_pipeline(args: argparse.Namespace, token: str | None) -> dict[str, object]:
+    """E9: the PR Pipeline runs the matrix once `ready` passed, on the PR's current head.
+
+    A head a newer push superseded, a base other than main (a stacked PR: the matrix
+    runs on its retarget, in test.yml) and a draft run nothing. If GitHub cannot be read
+    the matrix runs: running is never a false green.
+    """
+    reason = _not_ready(args)
+    if reason is None:
+        try:
+            reason = _not_current(_current_pr(args, token), args.head)
+        except published_sha.GitHubUnreadableError as error:
+            return {"mode": "run", "reason": f"PR state unreadable, running anyway: {error}"}
+    if reason is not None:
+        return {"mode": "none", "reason": reason}
+    return {"mode": "run", "reason": f"ready passed on the current head {args.head}"}
+
+
+def _decide_test(args: argparse.Namespace, token: str | None) -> dict[str, object]:
     if args.draft or args.retarget or args.pr is None:
         return {"mode": "none", "reason": "a draft, a retarget or no PR carries nothing"}
     if not args.label_ok:
@@ -122,6 +174,14 @@ def decide(args: argparse.Namespace, token: str | None) -> dict[str, object]:
     if run_id is None:
         return {"mode": "none", "reason": f"no Test run to carry on {args.head}"}
     return {"mode": "carry", "run_id": run_id, "reason": f"run {run_id} passed on {args.head}"}
+
+
+def decide(args: argparse.Namespace, token: str | None) -> dict[str, object]:
+    if args.pipeline_ready is not None:
+        return decide_pipeline(args, token)
+    if args.gate:
+        return {"mode": "run", "reason": "this event asks for the full matrix"}
+    return _decide_test(args, token)
 
 
 def write_output(result: dict[str, object]) -> None:
@@ -156,6 +216,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
         default=True,
         type=_flag,
         help="false in label mode when the PR lacks the merge-gate label: true|false",
+    )
+    parser.add_argument(
+        "--pipeline-ready", help="E9, in the PR Pipeline: the `ready` job's result on this run"
+    )
+    parser.add_argument(
+        "--merge-gate-mode", default="", help="the MERGE_GATE_MODE variable (PR Pipeline only)"
     )
     parser.add_argument("--pr", type=int, help="the PR number; none on a push")
     parser.add_argument("--this-run", type=int, help="this run's id, never carried")

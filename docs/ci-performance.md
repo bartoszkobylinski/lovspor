@@ -834,3 +834,49 @@ before.
 - The verdict's rules are unchanged: a pre-existing test the PR broke blocks, a failure that
   also fails on the clean head is the head's (#1273), advisory proposals are rechecked.
 - Rollback: drop the `codex_targets.sh` calls; the guards then fall back to `tests/unit/`.
+
+## 25. Automatic merge gate: the matrix after `ready` (E9, 2026-12-20)
+
+The owner rejected the manual label of §23 as a workflow (2026-12-20): nobody should start CI.
+With `MERGE_GATE_MODE` = `auto` (or `label`, the name §23 used), the PR Pipeline runs the
+required matrix itself.
+
+- **How.** After `ready`, a `decide` job asks `scripts/ci/gate_mode.py --pipeline-ready`:
+  - `run` when `ready` passed, the PR is open and not a draft, this run's head is still the
+    PR's head, and its base is `main`;
+  - `none` otherwise. The checks stay absent, not red.
+
+  The `test-shard` and `test` jobs then run in the PR Pipeline; they are test.yml's byte for
+  byte (pinned). If GitHub cannot be read, `decide` runs the matrix: running is never a
+  false green, and a PR left waiting would be.
+- **Why native jobs.** Measured on the sandbox (2026-12-20):
+  - a label added by `GITHUB_TOKEN` starts no workflow;
+  - `test (3.x)` from a `workflow_dispatch` run is green on the head, yet the PR stays BLOCKED;
+  - an App with label rights would be a new permission;
+  - jobs of the PR Pipeline after `ready` satisfy the ruleset with no label;
+  - a newer Test run that skips its matrix does not hide them: hiding is per workflow (§23 saw
+    Test hide Test);
+  - a red `test (3.x)` from either workflow blocks the merge.
+- **The lifecycle.**
+  - A draft runs fast-ci only.
+  - A ready PR runs fast-ci and the author round, then the matrix if `ready` passes.
+  - A blocking author verdict skips `ready`, so no matrix runs; the fix's push runs it.
+  - The run that hands the agent's commit to codex-push makes no `ready`, so the superseded
+    head gets no matrix, and the agent's head gets it.
+  - Rapid pushes: the PR Pipeline's concurrency group keeps one pending run, so queued ones
+    coalesce, and a running one whose head moved on answers `none`.
+  - A body edit or a label starts no PR Pipeline run (it listens to neither), so nothing hides
+    its matrix.
+  - A stacked PR runs its matrix when retargeted to `main`, in test.yml (`edited` with a base
+    change).
+  - A push to `main` runs test.yml's matrix, as before; the PR Pipeline's `decide` answers
+    `none` there.
+- **Fallback label.** `merge-gate` still asks test.yml for the matrix on a PR's merge, for a
+  PR whose `ready` came before E9 (reconciliation) or a fork PR, which never reaches `ready`.
+  It no longer gates anything: removing it takes nothing away.
+- **Cost.** Per PR: fast-ci on each push, the scoped author round (E8), one matrix on the head
+  that passed `ready` (one more per later push of new code), and one matrix on `main`.
+- **Reconciliation of PRs open at the switch.** Their `ready` ran under the old pipeline. A new
+  push runs the new one; without a push, the fallback label runs test.yml's matrix once.
+- **Rollback.** Unset `MERGE_GATE_MODE`: `decide` answers `none` in the pipeline and test.yml
+  runs today's triggers. Or revert this change.
