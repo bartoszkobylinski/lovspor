@@ -291,8 +291,8 @@ def test_the_d10_covers_line_names_only_what_the_policy_can_clear(tmp_path: Path
     (found,) = re.findall(r"^classes (\S+)$", said, re.MULTILINE)
     (cover,) = _COVERS.findall(said)
     assert "unknown/insufficient" in found.split(",")
-    assert set(cover.split(",")) <= {"official_text/committee_authorship", "statute_text/structure"}
-    assert set(cover.split(",")) <= set(found.split(","))
+    clearable = {"official_text/committee_authorship", "statute_text/structure"}
+    assert set(cover.split(",")) == set(found.split(",")) & clearable
 
 
 def test_staging_the_same_body_twice_is_unchanged(tmp_path: Path) -> None:
