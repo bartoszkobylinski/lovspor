@@ -9,7 +9,8 @@
 - **front matter** (:func:`link_fields`): the case id, the committee FC5 proved
   from ``Doktit`` and ``Ingress``, the proposals by citation and URL as the
   Storting gives them, the Lovvedtak, the adoption state with the vote ids and
-  references it rests on, and the amended acts as candidates. Only C6 fields:
+  references it rests on, the amended acts as candidates, and the Innst.'s
+  stortinget.no page as the case's typed reference gives it (C2), or null. Only C6 fields:
   no vote count per member and no MP metadata reach the file;
 - **vedlegg** (:func:`vedlegg_references`): each vedlegg the FC7 decision
   allows as a reference, numbered in source order, at the URL the manifest
@@ -61,6 +62,7 @@ def link_fields(link: InnstillingLink, extraction: DocumentExtraction) -> dict[s
             include={"state", "vote_ids", "references", "votes", "record"}
         ),
         "amended_acts": list(link.amended_acts),
+        "stortinget_page_url": link.stortinget_page_url,
         "link_sources": [source.model_dump() for source in link.sources],
     }
 

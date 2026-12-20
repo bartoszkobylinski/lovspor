@@ -58,6 +58,11 @@ ID = "inns-202425-142l"
 DOCUMENT = f"stortinget-{ID}"
 TEXT = "e" * 64
 API = publication_url(ID)
+#: The case's typed reference gives the page scheme-relative; the file states it with https.
+PAGE = (
+    "https://www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger"
+    f"/Stortinget/2024-2025/{ID}/"
+)
 POLICY = PolicyReference(policy_id="p", policy_version=1, policy_sha256="f" * 64)
 LINKING = LinkingInput(
     ((FIXTURES / "sak-100890.xml").read_bytes(),),
@@ -254,6 +259,7 @@ def test_the_front_matter_states_the_basis_the_terms_and_the_link() -> None:
     assert all(entry["source"] in digests for entry in adoption["record"])
     assert not any("foedselsdato" in str(value) for value in fields.values())
     assert fields["amended_acts"] == ["LOV-1981-05-22-25", "LOV-2006-05-19-16"]
+    assert fields["stortinget_page_url"] == PAGE
     assert fields["attachments"] == [{"number": 1, "title": None, "url": OFFICIAL_PDF}]
     assert fields["completeness"]["omissions"]
 
@@ -289,6 +295,26 @@ def test_an_innst_without_an_adoption_state_is_not_rendered() -> None:
 
 
 @pytest.mark.parametrize(
+    "page",
+    [
+        PAGE.replace("www.stortinget.no", "example.org"),
+        PAGE.removeprefix("https:"),
+        f"{PAGE}> [x](javascript:alert(1))",
+        ["not", "a", "string"],
+    ],
+)
+def test_a_page_that_is_not_a_storting_innstillinger_page_is_not_rendered(page: object) -> None:
+    publishable = checked(given(ID))
+    provenance = {
+        "adoption": {"state": "vedtatt"},
+        "completeness": publishable.completeness.model_dump(mode="json"),
+        "stortinget_page_url": page,
+    }
+    with refused_with(RefusalReason.RENDER_UNSAFE):
+        render_published(publishable.extraction, "a" * 64, POLICY, provenance)
+
+
+@pytest.mark.parametrize(
     "value", ["1967-06-22", "Wold", "Morten", "MOW", "Buskerud", "mann", "antall_for"]
 )
 def test_no_member_data_reaches_the_file(value: str) -> None:
@@ -306,7 +332,7 @@ def test_the_notice_comes_first_then_the_attribution() -> None:
         "",
         quoted(INNST_NOTICE),
         "",
-        quoted(f"Kilde: Stortinget (data.stortinget.no), <{API}>"),
+        quoted(f"Kilde: Stortinget (data.stortinget.no), <{API}>, <{PAGE}>"),
         "",
     ]
     assert lines[5] == NOT_LAW
@@ -372,7 +398,9 @@ def test_without_linking_the_innst_is_published_undetermined() -> None:
         [],
     )
     assert fields["committee"] == "justiskomiteen"
+    assert fields["stortinget_page_url"] is None
     assert quoted(INNST_NOT_FOLLOWED) not in text
+    assert PAGE not in text
 
 
 def test_a_rejected_recommendation_carries_the_not_followed_label() -> None:
@@ -385,7 +413,7 @@ def test_a_rejected_recommendation_carries_the_not_followed_label() -> None:
         "",
         quoted(INNST_NOT_FOLLOWED),
         "",
-        quoted(f"Kilde: Stortinget (data.stortinget.no), <{API}>"),
+        quoted(f"Kilde: Stortinget (data.stortinget.no), <{API}>, <{PAGE}>"),
         "",
     ]
     assert label_of(lines[3]) == INNST_NOT_FOLLOWED

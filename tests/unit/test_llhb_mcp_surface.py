@@ -257,7 +257,7 @@ class TestToolConfig:
         assert names and all(re.match(pattern, name) for name in names)
 
     def test_the_frozen_surface_document_is_what_the_code_serves(self, tmp_path: Path) -> None:
-        """tool-surface-v14.json is the expectation check_fairness compares a
+        """tool-surface-v15.json is the expectation check_fairness compares a
         run's declaration against, so it must be the code's own account,
         re-derived here on every run. Two corpora with disjoint content are
         the witness that the surface comes from build_server, not from the
@@ -372,16 +372,23 @@ class TestToolConfig:
         body opens with it, and the three descriptions tell the client to
         repeat it. No tool name or input schema changes; taken between runs.
 
-        v1 through v13 stay committed untouched so the runs that recorded
+        v14 -> v15 (2026-12-19): issue #1373 — the forarbeider tools serve
+        a second family, Innst. L from data.stortinget.no. The notice and the
+        three descriptions name both families and the document_type values,
+        an Innst. L's status_notice, adoption, source_terms and
+        stortinget_page_url, and the snippet rule. No tool name or input
+        schema changes; taken between runs.
+
+        v1 through v14 stay committed untouched so the runs that recorded
         their hashes remain verifiable (check_fairness --surface-path);
-        this test guards the CURRENT apparatus, which v14 describes."""
+        this test guards the CURRENT apparatus, which v15 describes."""
         committed = json.loads(
             (
                 Path(__file__).resolve().parents[2]
                 / "benchmarks"
                 / "llhb"
                 / "runner"
-                / "tool-surface-v14.json"
+                / "tool-surface-v15.json"
             ).read_text(encoding="utf-8")
         )
         corpora = (
