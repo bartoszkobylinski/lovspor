@@ -2970,6 +2970,8 @@ are recorded only by the hosted server; `lovspor mcp` (stdio) records none.
 
 ## Innst. L: from the API to a published file (issue #1373)
 
+**Retention (owner decision O6, 2026-12-20).** The fetched bodies are private evidence, kept for at most 365 days from the fetch date and deleted earlier once no longer needed. That covers the fetch run directory and every copy `forarbeider-innst-link` makes into `S/linking/`, because the `sak` and `voteringer` bodies carry MP person metadata. Fetch into a directory named by the date (`$F/<yyyy-mm-dd>/`) and stage under the same date (`staged/<yyyy-mm-dd>/<id>/`), so a purge is one command per date: `rm -r $F/<date> ~/forarbeider-staging/staged/<date>/*/linking`. A copy is never kept past its fetch run. The published corpus and the minimised publication evidence (front-matter digests and facts) are outside this rule. The engine has no purge job yet.
+
 Every file `forarbeider-publish` reads for an Innst. L is written by a `lovspor` command; nothing in the staged directory is written by hand. Three steps are the owner's signature with the owner key (`docs/forarbeider-owner-signing-key.md`): the D10 record (step 4) and, for a document a privacy detector hits, its privacy clearance (step 8). **An agent never signs, never holds the key and never runs an `ssh-keygen -Y sign` line.** The publication policy (step 5) is not signed: on the simple path it rests on the signed D10 record it names, and the owner's policy approval (D6) stays paused. Everything after step 1 is offline. All paths below are examples; `S` is one document's staged directory. `W` (release workspace) and every staged directory are owner-only and outside every Git checkout.
 
 ```bash
