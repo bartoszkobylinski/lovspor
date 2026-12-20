@@ -399,6 +399,18 @@ class TestPipeline:
         argv += ["--pipeline-ready", "skipped", "--merge-gate-mode", "auto"]
         assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
 
+    def test_successful_ready_without_a_pr_still_runs_no_matrix(self) -> None:
+        argv = ["--head", HEAD, "--gate", "false", "--draft", "false"]
+        argv += ["--pipeline-ready", "success", "--merge-gate-mode", "auto"]
+        argv += ["--api", "http://127.0.0.1:9"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
+    def test_pipeline_decision_takes_precedence_over_test_workflow_gate(self) -> None:
+        argv = ["--head", HEAD, "--gate", "true", "--draft", "false", "--pr", str(PR)]
+        argv += ["--pipeline-ready", "failure", "--merge-gate-mode", "auto"]
+        argv += ["--api", "http://127.0.0.1:9"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
     @pytest.mark.parametrize("body", [[], "x"])
     def test_a_pr_answer_that_is_no_object_runs_the_matrix(self, github: Any, body: Any) -> None:
         api, routes = github
