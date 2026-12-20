@@ -34,6 +34,14 @@ match ``official_document_authorship``, and the decision echoes the policy's
 ``legal_assessment_sha256``. It still authorizes nothing: authorization against
 the signed D10 assessment is M11's. :func:`evaluate_policy` and its bytes are
 unchanged.
+
+An Innst. L (#1373) is evaluated under schema 2 only, from its
+:class:`~lovspor.forarbeider.version_manifest.StortingetEvidence`: the evidence
+type names the provider, so FC5 is the committee reading
+(:func:`~lovspor.forarbeider.span_assessment_innst.assess_innstilling_v2`) and
+FC6 the Storting manifest, never chosen by reading the bytes. A policy applies
+only to a document type it lists from the provider it names; anything else is
+``policy_not_applicable``. The decision record is the same model.
 """
 
 from collections import Counter
@@ -43,8 +51,10 @@ from typing import Annotated, Literal, NamedTuple, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lovspor.forarbeider.corpus_models import _loaded
+from lovspor.forarbeider.document_extract import extract_document
 from lovspor.forarbeider.document_models import text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.identity import SourceProvider
 from lovspor.forarbeider.publication_policy import (
     PublicationPolicy,
     PublicationPolicyV2,
@@ -55,6 +65,7 @@ from lovspor.forarbeider.span_assessment import (
     assess_document_v2,
     assessment_text,
 )
+from lovspor.forarbeider.span_assessment_innst import assess_innstilling_v2
 from lovspor.forarbeider.span_assessment_models import (
     EntryAssessment,
     Evidence,
@@ -64,7 +75,11 @@ from lovspor.forarbeider.span_assessment_models import (
     SpanAssessmentV2,
 )
 from lovspor.forarbeider.version_manifest import Evidence as SourceEvidence
-from lovspor.forarbeider.version_manifest import build_version_manifest
+from lovspor.forarbeider.version_manifest import (
+    StortingetEvidence,
+    build_version_manifest,
+    innstilling_extraction,
+)
 from lovspor.forarbeider.version_models import (
     AttachmentState,
     SourceState,
@@ -183,6 +198,8 @@ class _Finding(NamedTuple):
 
 _RANK = {"deny": 2, "unresolved": 1, "allow": 0}
 _Policy = PublicationPolicy | PublicationPolicyV2
+#: The raw evidence of either family: a Prop.'s pages or an Innst. L's API body.
+AnyEvidence = SourceEvidence | StortingetEvidence
 
 
 def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> PolicyDecision:
@@ -196,16 +213,35 @@ def evaluate_policy(evidence: SourceEvidence, policy: PublicationPolicy) -> Poli
     return PolicyDecision(**_fields(evidence, policy, assess_document(evidence)))
 
 
-def evaluate_policy_v2(evidence: SourceEvidence, policy: PublicationPolicyV2) -> PolicyDecisionV2:
+def evaluate_policy_v2(evidence: AnyEvidence, policy: PublicationPolicyV2) -> PolicyDecisionV2:
     """Schema 2: ``policy`` against FC5 schema 2; never an authorization (#1257 A2).
 
     Raises:
-        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6; ``schema_invalid`` for a
-            policy of another schema.
+        ForarbeiderRefusedError: the refusals of FC3, FC5 and FC6, or of the Innst. L
+            extractor; ``schema_invalid`` for a policy of another schema.
     """
     _require(policy, PublicationPolicyV2)
-    fields = _fields(evidence, policy, assess_document_v2(evidence))
+    fields = _fields(evidence, policy, assessment_v2(evidence))
     return PolicyDecisionV2(**fields, legal_assessment_sha256=policy.legal_assessment_sha256)
+
+
+def assessment_v2(evidence: AnyEvidence) -> SpanAssessmentV2:
+    """FC5 schema 2 of the evidence's family: an Innst. L's committee reading, else a Prop.'s."""
+    if isinstance(evidence, StortingetEvidence):
+        return assess_innstilling_v2(evidence)
+    return assess_document_v2(evidence)
+
+
+def evidence_provider(evidence: AnyEvidence) -> SourceProvider:
+    """The provider the evidence type names; a policy for another provider does not apply."""
+    return "data.stortinget.no" if isinstance(evidence, StortingetEvidence) else "regjeringen.no"
+
+
+def evidence_document_type(evidence: AnyEvidence) -> str:
+    """The document type the evidence's own extraction states."""
+    if isinstance(evidence, StortingetEvidence):
+        return innstilling_extraction(evidence).document_type
+    return extract_document(evidence.pages).document_type
 
 
 def _require(policy: object, model: type[_Policy]) -> None:
@@ -216,12 +252,12 @@ def _require(policy: object, model: type[_Policy]) -> None:
 
 
 def _fields(
-    evidence: SourceEvidence,
+    evidence: AnyEvidence,
     policy: PublicationPolicy | PublicationPolicyV2,
     assessment: SpanAssessment | SpanAssessmentV2,
 ) -> _Fields:
     manifest = build_version_manifest(evidence)
-    applicable = manifest.content.document.document_type in policy.document_types
+    applicable = _applies(policy, manifest, evidence_provider(evidence))
     entries = tuple(_entry(item, policy, applicable=applicable) for item in assessment.entries)
     attachments = tuple(_attachment(i, policy) for i in manifest.content.attachments.attachments)
     return _Fields(
@@ -238,6 +274,12 @@ def _fields(
         attachments=attachments,
         document=_document(manifest, assessment, (entries, attachments), applicable=applicable),
     )
+
+
+def _applies(policy: _Policy, manifest: VersionManifest, provider: SourceProvider) -> bool:
+    """A policy applies to a document type it lists, from the provider it names."""
+    listed = manifest.content.document.document_type in policy.document_types
+    return listed and provider == policy.source_provider
 
 
 def decision_text(decision: PolicyDecision | PolicyDecisionV2) -> str:
@@ -288,7 +330,7 @@ def verify_decision(
 
 
 def verify_decision_v2(
-    raw: bytes, evidence: SourceEvidence, policy: PublicationPolicyV2
+    raw: bytes, evidence: AnyEvidence, policy: PublicationPolicyV2
 ) -> PolicyDecisionV2:
     """The schema 2 record in ``raw``, when ``evidence`` and ``policy`` reproduce it exactly.
 

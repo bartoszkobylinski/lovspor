@@ -1,7 +1,9 @@
 """Privacy screening of one span or gap, apart from any rights question (#738, FC5; §3.5).
 
-Pattern-specific detectors, each named by a reason code; the matched text is
-never returned or stored. A hit means ``review_required``. Silence means
+Pattern-specific detectors, each named by a reason code; :func:`screen` never
+returns or stores the matched text. Only :func:`matched_terms` names it, for the
+owner's privacy clearance of one hit (#1373, owner decision 2026-12-19), and it
+changes nothing :func:`screen` says. A hit means ``review_required``. Silence means
 ``no_detector_hit``, which is not proof that no personal data is there. A gap,
 or a span of a part whose markup is unproved, is ``unresolved``: what it holds
 was not read as a span, so silence there says even less.
@@ -35,6 +37,12 @@ _SPECIAL = re.compile(
 )
 #: Phrases that name a topic of regulation, not a person's special-category data.
 _EXEMPT = re.compile(r"biometrisk(?:e)? risiko", re.IGNORECASE)
+_DIRECT = (
+    ("email_address", _EMAIL),
+    ("phone_number", _PHONE),
+    ("bank_account_number", _ACCOUNT),
+    ("street_address", _STREET),
+)
 _WEIGHTS = ((3, 7, 6, 1, 8, 9, 4, 5, 2), (5, 4, 3, 2, 7, 6, 5, 4, 3, 2))
 _ELEVEN_DIGITS = 11
 
@@ -61,17 +69,22 @@ def screen_gap(text: str | None, code: str) -> tuple[PrivacyState, tuple[str, ..
     return PrivacyState.UNRESOLVED, (f"extraction_gap:{code}",)
 
 
+def matched_terms(text: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Each detector that fires on ``text``, in :func:`screen`'s order, with the exact
+    substrings it matched, sorted and once each. ``in_quotation`` is no detector."""
+    return tuple((name, _terms(name, text)) for name in _hits(text))
+
+
+def _terms(name: str, text: str) -> tuple[str, ...]:
+    if name == "special_category_term":
+        pattern, subject = _SPECIAL, _EXEMPT.sub("", text)
+    else:
+        pattern, subject = dict(_DIRECT).get(name, _ELEVEN), text
+    return tuple(sorted({match.group(0) for match in pattern.finditer(subject)}))
+
+
 def _hits(text: str) -> list[str]:
-    found = [
-        name
-        for name, pattern in (
-            ("email_address", _EMAIL),
-            ("phone_number", _PHONE),
-            ("bank_account_number", _ACCOUNT),
-            ("street_address", _STREET),
-        )
-        if pattern.search(text)
-    ]
+    found = [name for name, pattern in _DIRECT if pattern.search(text)]
     found += _national_ids(text)
     if _SPECIAL.search(_EXEMPT.sub("", text)):
         found.append("special_category_term")
