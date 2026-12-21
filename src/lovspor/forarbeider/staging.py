@@ -134,7 +134,16 @@ def write_observation(path: Path, text: str) -> bool:
         ForarbeiderRefusedError: ``observation_exists``, ``observation_unsafe``, or
             ``output_write_failed``.
     """
-    payload = text.encode()
+    return write_observation_bytes(path, text.encode())
+
+
+def write_observation_bytes(path: Path, payload: bytes) -> bool:
+    """:func:`write_observation` for bytes that must land as they are, such as a stored body.
+
+    Raises:
+        ForarbeiderRefusedError: ``observation_exists``, ``observation_unsafe``, or
+            ``output_write_failed``.
+    """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         return _publish(path, payload)

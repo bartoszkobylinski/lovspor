@@ -20,6 +20,7 @@ from lovspor.crosswalk import commands as _crosswalk_commands  # noqa: F401
 from lovspor.embeddings import cache_cli as _embedding_cache_cli  # noqa: F401
 from lovspor.forarbeider import commands as _forarbeider_commands  # noqa: F401
 from lovspor.forarbeider import edition_commands as _forarbeider_edition  # noqa: F401
+from lovspor.forarbeider import innst_stage_commands as _forarbeider_innst_stage  # noqa: F401
 from lovspor.forarbeider import reader_cli as _forarbeider_reader  # noqa: F401
 from lovspor.forarbeider import release_cli as _forarbeider_release  # noqa: F401
 from lovspor.forarbeider import release_reader_cli as _forarbeider_release_read  # noqa: F401
