@@ -336,17 +336,95 @@ class TestWorkflowConclusion:
         assert _decide(api)["mode"] == "carry"
 
 
-class TestLabelRequired:
-    """Review of #1377 (P1): in label mode no label means no carry."""
+def _pull(head: str = HEAD, base: str = "main", **over: Any) -> dict[str, Any]:
+    pull = {"state": "open", "draft": False, "head": {"sha": head}, "base": {"ref": base}}
+    pull.update(over)
+    return pull
 
-    def test_without_the_label_nothing_is_carried(self, github: Any) -> None:
-        api, routes = github
-        _serve(routes, [_run(7)], {7: _jobs()})
-        assert _decide(api, "--label-ok", "false")["mode"] == "none"
 
-    def test_with_the_label_or_in_the_default_mode_a_green_run_is_carried(
-        self, github: Any
+def _pipeline(api: str, *extra: str, ready: str = "success", mode: str = "auto") -> Any:
+    argv = ["--head", HEAD, "--gate", "false", "--draft", "false", "--api", api]
+    argv += ["--repo", "bartoszkobylinski/lovspor", "--pr", str(PR)]
+    argv += ["--pipeline-ready", ready, "--merge-gate-mode", mode, *extra]
+    return gate_mode.decide(gate_mode.parse(argv), None)
+
+
+class TestPipeline:
+    """E9: the PR Pipeline runs the matrix after `ready`, on the PR's current head."""
+
+    @pytest.mark.parametrize("mode", ["auto", "label", "Auto", "LABEL"])
+    def test_ready_on_the_current_head_of_a_pr_to_main_runs_the_matrix(
+        self, github: Any, mode: str
     ) -> None:
         api, routes = github
-        _serve(routes, [_run(7)], {7: _jobs()})
-        assert _decide(api, "--label-ok", "true")["mode"] == "carry"
+        routes[f"{REPO}/pulls/{PR}"] = _pull()
+        assert _pipeline(api, mode=mode)["mode"] == "run"
+
+    @pytest.mark.parametrize("mode", ["", "legacy", "autox"])
+    def test_with_the_gate_off_the_pipeline_runs_no_matrix(self, mode: str) -> None:
+        assert _pipeline("http://127.0.0.1:9", mode=mode)["mode"] == "none"
+
+    @pytest.mark.parametrize("ready", ["skipped", "failure", "cancelled", ""])
+    def test_a_run_ready_did_not_pass_runs_no_matrix(self, ready: str) -> None:
+        """A draft, a blocking author verdict, the run that hands an agent commit."""
+        assert _pipeline("http://127.0.0.1:9", ready=ready)["mode"] == "none"
+
+    def test_a_superseded_head_runs_no_matrix(self, github: Any) -> None:
+        api, routes = github
+        routes[f"{REPO}/pulls/{PR}"] = _pull(head=OTHER)
+        result = _pipeline(api)
+        assert result["mode"] == "none"
+        assert "no longer the PR's head" in result["reason"]
+
+    def test_a_stacked_pr_runs_no_matrix_until_its_retarget(self, github: Any) -> None:
+        api, routes = github
+        routes[f"{REPO}/pulls/{PR}"] = _pull(base="feat/x")
+        assert _pipeline(api)["mode"] == "none"
+
+    @pytest.mark.parametrize("over", [{"state": "closed"}, {"draft": True}])
+    def test_a_closed_or_draft_pr_runs_no_matrix(self, github: Any, over: Any) -> None:
+        api, routes = github
+        routes[f"{REPO}/pulls/{PR}"] = _pull(**over)
+        assert _pipeline(api)["mode"] == "none"
+
+    def test_a_draft_event_runs_no_matrix_without_asking(self) -> None:
+        argv = ["--head", HEAD, "--gate", "false", "--draft", "true", "--pr", str(PR)]
+        argv += ["--pipeline-ready", "success", "--merge-gate-mode", "auto"]
+        argv += ["--api", "http://127.0.0.1:9"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
+    def test_a_push_to_main_runs_no_matrix_in_the_pipeline(self) -> None:
+        """test.yml runs the merge's matrix; the pipeline's would be a second one."""
+        argv = ["--head", HEAD, "--gate", "false", "--draft", "false"]
+        argv += ["--pipeline-ready", "skipped", "--merge-gate-mode", "auto"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
+    def test_successful_ready_without_a_pr_still_runs_no_matrix(self) -> None:
+        argv = ["--head", HEAD, "--gate", "false", "--draft", "false"]
+        argv += ["--pipeline-ready", "success", "--merge-gate-mode", "auto"]
+        argv += ["--api", "http://127.0.0.1:9"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
+    def test_pipeline_decision_takes_precedence_over_test_workflow_gate(self) -> None:
+        argv = ["--head", HEAD, "--gate", "true", "--draft", "false", "--pr", str(PR)]
+        argv += ["--pipeline-ready", "failure", "--merge-gate-mode", "auto"]
+        argv += ["--api", "http://127.0.0.1:9"]
+        assert gate_mode.decide(gate_mode.parse(argv), None)["mode"] == "none"
+
+    @pytest.mark.parametrize("body", [[], "x"])
+    def test_a_pr_answer_that_is_no_object_runs_the_matrix(self, github: Any, body: Any) -> None:
+        api, routes = github
+        routes[f"{REPO}/pulls/{PR}"] = body
+        assert _pipeline(api)["mode"] == "run"
+
+    @pytest.mark.parametrize("head", ["x", None, {"sha": OTHER}])
+    def test_a_malformed_head_is_not_this_head(self, github: Any, head: Any) -> None:
+        api, routes = github
+        routes[f"{REPO}/pulls/{PR}"] = {**_pull(), "head": head}
+        assert _pipeline(api)["mode"] == "none"
+
+    def test_an_unreachable_github_runs_the_matrix(self) -> None:
+        """Running is never a false green; a PR left without a matrix waits forever."""
+        result = _pipeline("http://127.0.0.1:9")
+        assert result["mode"] == "run"
+        assert result["reason"].startswith("PR state unreadable")

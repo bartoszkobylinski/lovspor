@@ -86,7 +86,7 @@ class TestGateFailsClosed:
         shard = _jobs()["test-shard"]
 
         assert shard["needs"] == "decide"
-        assert shard["if"] == "needs.decide.outputs.mode == 'run'"
+        assert shard["if"] == "${{ !cancelled() && needs.decide.outputs.mode == 'run' }}"
 
     def test_the_verdict_runs_whatever_the_shards_did_and_on_a_failed_decide(self) -> None:
         """Skipped only on `none`, before the matrix expands: no required context is
@@ -164,13 +164,14 @@ class TestRetarget:
             "ready_for_review",
             "edited",
             "labeled",
-            "unlabeled",
         }
 
 
 class TestMergeGate:
-    """MERGE_GATE_MODE (docs/ci-performance.md, "Merge gate"): unset keeps today's
-    behaviour; `label` runs the matrix only with the `merge-gate` label."""
+    """MERGE_GATE_MODE (docs/ci-performance.md §25): unset keeps today's behaviour;
+    `auto` (or `label`, its older name) leaves a PR's matrix to the PR Pipeline after
+    `ready` (E9), and this workflow runs it on a PR only for a retarget or the fallback
+    label."""
 
     def test_a_push_always_runs_the_matrix(self) -> None:
         assert _gate().startswith("${{ github.event_name != 'pull_request' ||")
@@ -178,27 +179,19 @@ class TestMergeGate:
     def test_a_draft_never_runs_the_matrix(self) -> None:
         assert "(github.event.pull_request.draft == false &&" in _gate()
 
-    def test_the_label_mode_needs_the_label_and_only_its_own_labeled_event(self) -> None:
+    def test_in_the_gate_modes_only_a_retarget_or_the_label_runs_the_matrix(self) -> None:
         assert (
-            "(vars.MERGE_GATE_MODE == 'label' && "
-            "contains(github.event.pull_request.labels.*.name, 'merge-gate') && "
-            "(github.event.action != 'labeled' || github.event.label.name == 'merge-gate'))"
+            "(((vars.MERGE_GATE_MODE == 'auto' || vars.MERGE_GATE_MODE == 'label') && "
+            "((github.event.action == 'edited' && github.event.changes.base != null) || "
+            "(github.event.action == 'labeled' && github.event.label.name == 'merge-gate'))) ||"
         ) in _gate()
 
-    def test_a_removed_label_never_runs_the_matrix(self) -> None:
-        assert "github.event.action != 'unlabeled' &&" in _gate()
-
-    def test_in_label_mode_a_pr_without_the_label_carries_nothing(self) -> None:
-        """Review of #1377 (P1): removing the label after green must block the merge."""
-        label_ok = _step("decide", "Run, carry or none")["env"]["LABEL_OK"]
-
-        assert " ".join(label_ok.split()) == (
-            "${{ vars.MERGE_GATE_MODE != 'label' || "
-            "contains(github.event.pull_request.labels.*.name, 'merge-gate') }}"
-        )
-
     def test_any_other_mode_is_todays_gate_and_ignores_labels(self) -> None:
-        assert "(vars.MERGE_GATE_MODE != 'label' && github.event.action != 'labeled')" in _gate()
+        assert (
+            "(vars.MERGE_GATE_MODE != 'auto' && vars.MERGE_GATE_MODE != 'label' && "
+            "(github.event.action != 'edited' || github.event.changes.base != null) && "
+            "github.event.action != 'labeled')"
+        ) in _gate()
 
     def test_decide_passes_the_gate_head_and_draft_to_the_script(self) -> None:
         step = _step("decide", "Run, carry or none")
@@ -206,15 +199,74 @@ class TestMergeGate:
         assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
         assert step["env"]["DRAFT"] == "${{ github.event.pull_request.draft == true }}"
         assert '--head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT"' in step["run"]
-        assert (
-            '--retarget "$RETARGET" --label-ok "$LABEL_OK" --this-run "$GITHUB_RUN_ID"'
-            in (step["run"])
-        )
+        assert '--retarget "$RETARGET" --this-run "$GITHUB_RUN_ID"' in step["run"]
         assert step["env"]["PR"] == "${{ github.event.pull_request.number }}"
         assert step["env"]["RETARGET"] == (
             "${{ github.event.action == 'edited' && github.event.changes.base != null }}"
         )
         assert "[ -x scripts/ci/gate_mode.py ]" in step["run"]
+
+
+PIPELINE = WORKFLOW.parent / "pr-pipeline.yml"
+
+
+def _pipeline() -> dict[str, Any]:
+    return yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
+
+
+class TestPipelineMatrix:
+    """E9: the PR Pipeline runs the required matrix after `ready`, with no label."""
+
+    def test_the_shard_and_verdict_jobs_are_test_yml_s_exactly(self) -> None:
+        jobs = _pipeline()["jobs"]
+
+        for job in ("test-shard", "test"):
+            assert jobs[job] == _jobs()[job], job
+
+    def test_the_shards_run_past_a_skipped_author_round(self) -> None:
+        """Sandbox, 2026-12-20: on a later push the author lane is skipped, and GitHub
+        skips every job below a skipped one unless its condition holds a status
+        function. Without `!cancelled()` the shards were skipped on mode=run and
+        `test (3.x)` turned red on every PR's second push."""
+        assert _pipeline()["jobs"]["test-shard"]["if"].startswith("${{ !cancelled() && ")
+
+    def test_decide_waits_for_ready_and_always_answers(self) -> None:
+        """`!cancelled()`: a skipped or failed `ready` must still reach a decision of
+        none, or the verdict would run on a failed `decide` and turn red."""
+        decide = _pipeline()["jobs"]["decide"]
+
+        assert decide["needs"] == ["ready"]
+        assert decide["if"] == "${{ !cancelled() }}"
+        assert decide["permissions"] == {"contents": "read", "pull-requests": "read"}
+
+    def test_decide_hands_the_script_ready_the_mode_and_the_head(self) -> None:
+        step = next(s for s in _pipeline()["jobs"]["decide"]["steps"] if s.get("id") == "mode")
+
+        assert step["env"]["READY"] == "${{ needs.ready.result }}"
+        assert step["env"]["MERGE_GATE_MODE"] == "${{ vars.MERGE_GATE_MODE }}"
+        assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+        assert '--pipeline-ready "$READY" --merge-gate-mode "$MERGE_GATE_MODE"' in step["run"]
+        assert "[ -x scripts/ci/gate_mode.py ]" in step["run"]
+
+    def test_a_fork_pr_is_told_its_matrix_will_not_start_by_itself(self) -> None:
+        """Review of E9: a fork never reaches `ready`, so it would wait with no reason."""
+        step = next(s for s in _pipeline()["jobs"]["decide"]["steps"] if s.get("id") == "mode")
+
+        assert step["env"]["FORK"] == (
+            "${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository }}"
+        )
+        assert "::warning::fork PR: no automatic matrix" in step["run"]
+
+    def test_ready_cannot_hold_the_matrix_for_six_hours(self) -> None:
+        assert _pipeline()["jobs"]["ready"]["timeout-minutes"] <= 15
+
+    def test_no_metadata_event_can_start_a_newer_pipeline_run(self) -> None:
+        """The ruleset reads the newest run of a workflow on a head (#1360). The
+        pipeline listens to no edit or label event, so none hides its matrix."""
+        types = set(_pipeline()[True]["pull_request"]["types"])
+
+        assert types == {"opened", "synchronize", "reopened", "ready_for_review"}
 
 
 class TestCarry:
