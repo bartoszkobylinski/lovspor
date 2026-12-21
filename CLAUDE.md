@@ -65,8 +65,10 @@ Before every push: `scripts/quality/verify-deep.sh` — green (the fast gate, th
    one repeats, and the ready run queues behind it.
 2. From ready, **GitHub Actions owns the handoff** (`docs/agentic-ci.md`): fast-ci, the
    sharded Test matrix (the whole suite on 3.12/3.13/3.14), and ONE round of an independent Codex test author on the
-   self-hosted runner run automatically. A PR that changes nothing outside `tests/` gets no
-   author round (#986). Mutation is not a PR check: it runs nightly on `main` and reports
+   self-hosted runner run automatically. With the merge gate on (`MERGE_GATE_MODE` = `auto`),
+   the matrix runs once, in the PR Pipeline after `ready` passes on the current head: never
+   start it by hand and never add the `merge-gate` label yourself (a fallback for the owner).
+   A PR that changes nothing outside `tests/` gets no author round (#986). Mutation is not a PR check: it runs nightly on `main` and reports
    in the `Nightly mutation` issue.
 3. Do not manually invoke Codex for PR testing. Do not run or wait for mutation locally.
 4. The pipeline ends READY TO MERGE (all checks green) or BLOCKED with a label:

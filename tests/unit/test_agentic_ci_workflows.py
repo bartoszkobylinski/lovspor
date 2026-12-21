@@ -857,7 +857,7 @@ def test_test_workflow_runs_the_whole_suite_on_every_push_to_main() -> None:
     assert "concurrency" not in shard
     gate = _named_step(workflow["jobs"]["decide"]["steps"], "Run, carry or none")["env"]["GATE"]
     assert str(gate).strip().startswith("${{ github.event_name != 'pull_request' ||")
-    assert shard["if"] == "needs.decide.outputs.mode == 'run'"
+    assert shard["if"] == "${{ !cancelled() && needs.decide.outputs.mode == 'run' }}"
     assert "needs.decide.outputs.mode == 'run'" in str(verdict["if"])
     assert not [step for step in shard["steps"] if "event_name" in str(step.get("if", ""))]
     assert re.search(
