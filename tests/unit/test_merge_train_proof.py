@@ -35,6 +35,17 @@ def _load() -> ModuleType:
 mt = _load()
 
 
+IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+
+
+def _try(cwd: Path, *argv: str) -> int:
+    """A git command that may fail (a merge that conflicts), with the test identity:
+    a runner has no global identity, and a merge without one stops before merging."""
+    return subprocess.run(
+        ["git", *IDENTITY, *argv], cwd=cwd, capture_output=True, check=False
+    ).returncode
+
+
 def _git(cwd: Path, *argv: str) -> str:
     done = subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *argv],
@@ -155,13 +166,7 @@ class TestRefresh:
     def test_a_refresh_after_main_changed_the_same_lines_is_refused(self, origin: Origin) -> None:
         """A conflict the author resolved by hand is a new change."""
         origin.on_main("m.py", BASE.replace("False", "None", 1))
-        merge = subprocess.run(
-            ["git", "merge", "-q", "--no-ff", "main"],
-            cwd=origin.path,
-            capture_output=True,
-            check=False,
-        )
-        assert merge.returncode != 0
+        assert _try(origin.path, "merge", "-q", "--no-ff", "main") != 0
         (origin.path / "m.py").write_text(BASE.replace("False", "True", 1))
         _git(origin.path, "commit", "-qam", "resolve")
         _, why = origin.prove()
@@ -247,13 +252,7 @@ class TestReviewThree:
         origin.commit(".gitattributes", "* merge=union\n", "attributes")
         approved = origin.publish()
         origin.on_main("m.py", BASE.replace("False", "None", 1))
-        merge = subprocess.run(
-            ["git", "merge", "-q", "--no-ff", "main"],
-            cwd=origin.path,
-            capture_output=True,
-            check=False,
-        )
-        if merge.returncode != 0:
+        if _try(origin.path, "merge", "-q", "--no-ff", "main") != 0:
             _git(origin.path, "commit", "-qam", "resolved by hand")
         item = mt.Item(1, approved, "auth-test", mt._now())
         _, why = mt.proven(origin.checkout, item, origin.publish())
@@ -288,13 +287,7 @@ class TestReviewFour:
 
     def _conflict_with_union(self, origin: Origin) -> tuple[object, str]:
         origin.on_main("m.py", BASE.replace("False", "None", 1))
-        merge = subprocess.run(
-            ["git", "merge", "-q", "--no-ff", "main"],
-            cwd=origin.path,
-            capture_output=True,
-            check=False,
-        )
-        if merge.returncode != 0:
+        if _try(origin.path, "merge", "-q", "--no-ff", "main") != 0:
             (origin.path / "m.py").write_text(BASE.replace("False", "True", 1) + "None\n")
             _git(origin.path, "commit", "-qam", "resolved by hand")
         return origin.item(), origin.publish()
