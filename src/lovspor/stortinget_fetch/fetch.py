@@ -4,7 +4,8 @@ The same policy model as :mod:`lovspor.regjeringen_fetch.fetch`, for the
 official Stortinget open-data API (terms: NLOD, Stortinget named as source;
 at most 100 calls a minute, 429 beyond):
 
-- **Only listed URLs, only the grammar.** One Innst. L publication, the
+- **Only listed URLs, only the grammar.** One Innst. L publication, one
+  Lovvedtak publication (``vedtak-…``, which an Innst. L's link reads), the
   Innst. listing of one session, one case or one case's votes, each over
   HTTPS on ``data.stortinget.no`` with its query exactly as written. Anything
   else refuses the whole list before a request is made. Nothing is discovered.
@@ -54,8 +55,11 @@ ROBOTS_MAX_BYTES = 512 * 1024
 FLOOR_SECONDS = 2.0
 _EXPORT = r"https://data\.stortinget\.no/eksport/"
 _PUBLICATION = re.compile(
-    _EXPORT + r"publikasjon\?publikasjonid=inns-([0-9]{4})([0-9]{2})-([0-9]{3}|[1-9][0-9]{3})l"
+    _EXPORT
+    + r"publikasjon\?publikasjonid=(inns|vedtak)-([0-9]{4})([0-9]{2})-([0-9]{3}|[1-9][0-9]{3})(l?)"
 )
+#: The family suffix each publication kind carries: an Innst. L's ``l``, none on a Lovvedtak.
+_SUFFIXES = {"inns": "l", "vedtak": ""}
 _LISTING = re.compile(
     _EXPORT + r"publikasjoner\?publikasjontype=innstilling&sesjonid=([0-9]{4})-([0-9]{4})"
 )
@@ -94,7 +98,7 @@ class _Session:
 
 
 def check_url(url: str) -> str:
-    """``url`` if it is one of the four allowed data.stortinget.no exports.
+    """``url`` if it is one of the five allowed data.stortinget.no exports.
 
     Raises:
         StortingetFetchError: ``url_not_allowed`` for anything else.
@@ -102,8 +106,9 @@ def check_url(url: str) -> str:
     publication = _PUBLICATION.fullmatch(url)
     listing = _LISTING.fullmatch(url)
     if publication is not None:
-        first, last, number = (int(group) for group in publication.groups())
-        allowed = last == (first + 1) % 100 and number > 0
+        kind, first, last, number, suffix = publication.groups()
+        session = int(last) == (int(first) + 1) % 100 and int(number) > 0
+        allowed = session and suffix == _SUFFIXES[kind]
     elif listing is not None:
         first, last = (int(group) for group in listing.groups())
         allowed = last == first + 1

@@ -242,6 +242,17 @@ def privacy_subject(staged: StagedDocument) -> ClearanceSubject:
     return _subject(_read(staged))
 
 
+def rebuilt_evidence(manifest: bytes, sources: Mapping[str, bytes]) -> AnyEvidence:
+    """The evidence a staged manifest is rebuilt from, before a policy or decision exists.
+
+    Raises:
+        ForarbeiderRefusedError: the manifest is not rebuilt from ``sources``, or a
+            listed page is missing or not fetched.
+    """
+    staged = StagedDocument(manifest, b"", b"", sources)
+    return _verified_evidence(staged, parse_version_manifest(manifest))
+
+
 def _read(staged: StagedDocument) -> _Read:
     manifest = parse_version_manifest(staged.manifest)
     evidence = _verified_evidence(staged, manifest)
