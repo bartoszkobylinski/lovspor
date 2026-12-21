@@ -18,8 +18,8 @@ from lovspor.crosswalk.check import check, fully_reproduced
 from lovspor.crosswalk.composition import load_captures
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.manifest import BLOCKERS_RC2, STORTINGET_SOURCE, build_manifest
-from lovspor.crosswalk.release import ineligibility, promote
-from tests.unit.crosswalk_rc2_support import Scene, approval, make_scene, rc2
+from lovspor.crosswalk.release import consent_of, ineligibility, parse_approval, promote
+from tests.unit.crosswalk_rc2_support import PINNED_SHA256, Scene, approval, make_scene, rc2
 from tests.unit.crosswalk_signing import Signing, approval_dir, new_signer, sign, trust
 from tests.unit.test_crosswalk_rc2_contract import besl_o_rc2
 
@@ -190,11 +190,12 @@ def test_an_approval_of_other_bytes_promotes_nothing(scene: Scene) -> None:
 
 def test_the_gate_refuses_a_record_breaking_the_release_invariants() -> None:
     record = besl_o_rc2()
-    assert ineligibility(record, FILE_BASES) is None
+    consent = consent_of(approval(b"", ruling="pinned"))
+    assert ineligibility(record, FILE_BASES, consent) is None
     record["evidence"][2]["parser_version"] = "besl-o-discovery-4"
-    assert ineligibility(record, FILE_BASES) == "breaks a 2.0.0-rc release invariant"
+    assert ineligibility(record, FILE_BASES, consent) == "breaks a 2.0.0-rc release invariant"
     record["status"] = "ambiguous"
-    assert ineligibility(record, FILE_BASES) == "not an active attested record"
+    assert ineligibility(record, FILE_BASES, consent) == "not an active attested record"
 
 
 @pytest.fixture
@@ -205,9 +206,9 @@ def signer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Signing:
 
 
 def _proof(scene: Scene, tmp_path: Path, signer: Signing) -> approvals.CandidateProof:
-    directory = approval_dir(tmp_path / "proof", scene.data, signer)
+    directory = approval_dir(tmp_path / "proof", scene.data, signer, PINNED_SHA256)
     raw = (directory / approvals.APPROVAL_FILE).read_bytes()
-    parsed = approvals.Approval.model_validate_json(raw)
+    parsed = parse_approval(raw)
     signed = approvals.signed_approval(raw, parsed, directory / "approval.json.sig", signer.signers)
     promoted, _ = promote(scene.data, parsed, scene.source())
     return approvals.prove_candidates(promoted, scene.data, signed, scene.source())
@@ -231,8 +232,13 @@ def test_the_release_manifest_is_version_2(scene: Scene, tmp_path: Path, signer:
     assert manifest["release_state"] == "release_candidate"
     assert STORTINGET_SOURCE in manifest["attribution"]["sources"]
     assert manifest["unresolved_blockers"] == BLOCKERS_RC2
-    assert any("ADR-0030 O3" in b for b in BLOCKERS_RC2)
-    assert any("ADR-0030 O5" in b for b in BLOCKERS_RC2)
+    assert any("ADR-0032" in b for b in BLOCKERS_RC2)
+    note = manifest["attribution"]["confirmations"]
+    assert "two records of Stortinget's one system" in note
+    assert "not two independent institutions" in note
+    assert manifest["besl_o_ruling"]["sha256"] == PINNED_SHA256
+    assert manifest["approval"]["besl_o_ruling_sha256"] == PINNED_SHA256
+    assert manifest["approval"]["pinned_besl_o_ruling_sha256"] == PINNED_SHA256
     assert manifest["approval"]["signer_principal"] == "test-owner@example.invalid"
 
 
@@ -267,10 +273,10 @@ def test_a_proof_replayed_against_another_composition_is_refused(
 
 
 def test_a_wrong_namespace_or_key_is_refused(scene: Scene, tmp_path: Path, signer: Signing) -> None:
-    directory = approval_dir(tmp_path / "proof", scene.data, signer)
+    directory = approval_dir(tmp_path / "proof", scene.data, signer, PINNED_SHA256)
     approval_file = directory / approvals.APPROVAL_FILE
     raw = approval_file.read_bytes()
-    parsed = approvals.Approval.model_validate_json(raw)
+    parsed = parse_approval(raw)
     approvals.signature_path(approval_file).unlink()
     sign(signer, approval_file, namespace="lovspor-other")
     with pytest.raises(CrosswalkError, match="refused"):
@@ -294,9 +300,9 @@ def test_a_release_candidate_revision_in_the_approved_input_is_refused(
     scene: Scene, tmp_path: Path, signer: Signing
 ) -> None:
     promoted, _ = _promoted(scene)
-    directory = approval_dir(tmp_path / "proof", promoted, signer)
+    directory = approval_dir(tmp_path / "proof", promoted, signer, PINNED_SHA256)
     raw = (directory / approvals.APPROVAL_FILE).read_bytes()
-    parsed = approvals.Approval.model_validate_json(raw)
+    parsed = parse_approval(raw)
     signed = approvals.signed_approval(raw, parsed, directory / "approval.json.sig", signer.signers)
     with pytest.raises(CrosswalkError, match="carries release_candidate revisions"):
         approvals.prove_candidates(promoted, promoted, signed, scene.source())

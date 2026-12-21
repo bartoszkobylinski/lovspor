@@ -9,7 +9,7 @@ import pytest
 from lovspor.crosswalk import approval as approvals
 from lovspor.crosswalk.canonical import parse_records
 from lovspor.crosswalk.errors import CrosswalkError
-from lovspor.crosswalk.release import Approval
+from lovspor.crosswalk.release import parse_approval
 from tests.unit.crosswalk_rc2_fixtures import DESCRIPTIONS, NOT_A_RELEASE, generate
 
 
@@ -24,7 +24,7 @@ def _verify(bundle: Path) -> approvals.SignedApproval:
     raw = (bundle / approvals.APPROVAL_FILE).read_bytes()
     signature = bundle / "approval.json.sig"
     return approvals.signed_approval(
-        raw, Approval.model_validate_json(raw), signature, bundle / "allowed_signers"
+        raw, parse_approval(raw), signature, bundle / "allowed_signers"
     )
 
 
@@ -84,3 +84,46 @@ def test_a_tampered_candidate_passes_the_file_pin_and_fails_the_derivation(
     assert candidate != good
     approved = (bundle / approvals.APPROVED_INPUT_FILE).read_bytes()
     assert approved == (bundles / "good" / approvals.APPROVED_INPUT_FILE).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("name", "besl_o"),
+    [
+        ("good", {"release_candidate": 2}),
+        ("ruled-but-field-missing", {"research_only": 2}),
+        ("field-with-wrong-digest", {"research_only": 2}),
+        ("incomplete-session", {"release_candidate": 1, "research_only": 1}),
+        ("unruled", {"research_only": 2}),
+    ],
+)
+def test_the_gate_bundles_hold_the_gate_s_own_output(
+    bundles: Path, name: str, besl_o: dict[str, int]
+) -> None:
+    manifest = json.loads((bundles / name / "release-candidate-manifest.json").read_bytes())
+    kinds = manifest["counts"]["decision_kinds"]
+    assert kinds["besl_o"]["attested"] == besl_o
+    assert kinds["lovvedtak"]["attested"] == {"release_candidate": 3}
+    assert (manifest["besl_o_ruling"] is None) == (name == "unruled")
+
+
+@pytest.mark.parametrize("name", ["besl-o-without-confirmation", "confirmation-from-wrong-parser"])
+def test_the_tampered_besl_o_bundles_promote_what_the_gate_withholds(
+    bundles: Path, name: str
+) -> None:
+    candidate = parse_records((bundles / name / "release-candidate.jsonl").read_bytes())
+    promoted = [
+        r
+        for r in candidate
+        if r["release_state"] == "release_candidate" and r["decision"]["kind"] == "besl_o"
+    ]
+    assert promoted
+    if name == "besl-o-without-confirmation":
+        assert all(r["second_confirmation"]["outcome"] == "UNVERIFIABLE" for r in promoted)
+    else:
+        parsers = {
+            e["parser_version"]
+            for r in promoted
+            for e in r["evidence"]
+            if e["role"] == "decision_confirmation"
+        }
+        assert "lagting-agenda-0" in parsers

@@ -12,7 +12,8 @@ from pytest_httpx import HTTPXMock
 from typer.testing import CliRunner
 
 from lovspor.cli import app
-from tests.unit.crosswalk_rc2_support import Scene, make_scene, parts, rc2
+from tests.unit.crosswalk_lagting_support import lagting_dir, scenario
+from tests.unit.crosswalk_rc2_support import PINNED_SHA256, Scene, make_scene, parts, rc2
 from tests.unit.crosswalk_signing import Signing, approval_dir, new_signer, trust
 from tests.unit.crosswalk_support import PRODUCER
 
@@ -64,7 +65,7 @@ def test_the_cli_composes_checks_promotes_and_describes(
     result = _cli(*scope, "check", "--input", str(out / "unified-input.jsonl"), "--strict")
     assert result.exit_code == 0, result.output
     assert "0 not reproduced" in result.output
-    proof = approval_dir(tmp_path / "proof", scene.data, signer)
+    proof = approval_dir(tmp_path / "proof", scene.data, signer, PINNED_SHA256)
     rc = tmp_path / "rc2.jsonl"
     result = _cli(
         *scope,
@@ -121,7 +122,7 @@ def test_the_plain_gate_refuses_a_2_0_0_rc_file(
 ) -> None:
     data = tmp_path / "b.jsonl"
     data.write_bytes(rc2(scene.captures.b))
-    proof = approval_dir(tmp_path / "proof", data.read_bytes(), signer)
+    proof = approval_dir(tmp_path / "proof", data.read_bytes(), signer, PINNED_SHA256)
     result = _cli(
         "release-candidate",
         "--input",
@@ -136,3 +137,15 @@ def test_the_plain_gate_refuses_a_2_0_0_rc_file(
     assert result.exit_code == 1
     assert "keeps every link of the deployed 1.0.0-rc release" in " ".join(result.output.split())
     assert not (tmp_path / "rc.jsonl").exists()
+
+
+def test_the_import_command_writes_a_new_capture(scene: Scene, tmp_path: Path) -> None:
+    lagting = lagting_dir(tmp_path / "private", scenario())
+    target = tmp_path / "imported"
+    args = ["--base", str(scene.captures.a), "--lagting", str(lagting), "--cache", str(target)]
+    result = _cli("import-lagting", *args)
+    assert result.exit_code == 0, result.output
+    assert f"imported {len(scenario())} Lagting bodies" in result.output
+    again = _cli("import-lagting", *args)
+    assert again.exit_code == 1
+    assert "refused" in again.output

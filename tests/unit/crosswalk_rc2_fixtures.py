@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -23,18 +24,26 @@ from typing import Any
 import httpx
 
 from lovspor.crosswalk import approval as approvals
+from lovspor.crosswalk import besl_o_ruling
 from lovspor.crosswalk import capture as cap
+from lovspor.crosswalk.besl_o_ruling import BESL_O_PUBLICATION_RULING, ruling_sha256
 from lovspor.crosswalk.build import BuildOptions, build
-from lovspor.crosswalk.canonical import parse_records
+from lovspor.crosswalk.canonical import parse_records, serialize_records
+from lovspor.crosswalk.check import current_records
 from lovspor.crosswalk.compose import Part, compose, render_composition
 from lovspor.crosswalk.composition import load_captures
+from lovspor.crosswalk.lagting_import import import_lagting
 from lovspor.crosswalk.manifest import _counts, _kinds, build_manifest, render_manifest
-from lovspor.crosswalk.release import Approval, promote
+from lovspor.crosswalk.release import parse_approval, promote
 from lovspor.sources.lovdata import LovdataClient
 from tests.unit import crosswalk_besl_o_support as besl
+from tests.unit import crosswalk_lagting_support as lagting
 from tests.unit import crosswalk_support as lov
+from tests.unit.crosswalk_lagting_support import lagting_dir
 
 PRINCIPAL = "throwaway-fixture-signer@example.invalid"
+assert BESL_O_PUBLICATION_RULING is not None
+PINNED_SHA256 = ruling_sha256(BESL_O_PUBLICATION_RULING)
 PRODUCER = "b" * 40
 NOT_A_RELEASE = "NOT-A-RELEASE: synthetic data, throwaway key, no owner approval"
 
@@ -98,14 +107,17 @@ def new_key(directory: Path, name: str) -> tuple[Path, Path]:
     return key, signers
 
 
-def approval_bytes(data: bytes, r2: str = "rejected") -> bytes:
+def approval_bytes(data: bytes, ruling: str | None = None) -> bytes:
+    """Five fields; for a 2.0.0-rc input the sixth signs a Besl. O. ruling digest."""
     body = {
         "input_sha256": sha256(data).hexdigest(),
         "approved_by": NOT_A_RELEASE,
         "approved_on": "2026-12-21",
         "R1": "approved",
-        "R2": r2,
+        "R2": "rejected",
     }
+    if ruling is not None:
+        body["besl_o_ruling_sha256"] = ruling
     return json.dumps(body, indent=2).encode() + b"\n"
 
 
@@ -114,29 +126,35 @@ def sign(key: Path, path: Path, namespace: str = approvals.NAMESPACE) -> None:
     _keygen("-Y", "sign", "-q", "-f", str(key), "-n", namespace, str(path))
 
 
-def _signed(work: Path, data: bytes, key: Path, signers: Path) -> approvals.SignedApproval:
-    path = work / "approval.json"
-    path.write_bytes(approval_bytes(data))
-    sign(key, path)
+@dataclass(frozen=True)
+class Run:
+    work: Path
+    key: Path
+    signers: Path
+
+
+def _signed(run: Run, data: bytes, ruling: str | None) -> approvals.SignedApproval:
+    path = run.work / "approval.json"
+    path.write_bytes(approval_bytes(data, ruling))
+    sign(run.key, path)
     raw = path.read_bytes()
-    parsed = Approval.model_validate_json(raw)
-    return approvals.signed_approval(raw, parsed, approvals.signature_path(path), signers)
+    parsed = parse_approval(raw)
+    return approvals.signed_approval(raw, parsed, approvals.signature_path(path), run.signers)
 
 
-def release(work: Path, data: bytes, keys: tuple[Path, Path], source: Any) -> dict[str, bytes]:
+def release(run: Run, data: bytes, source: Any, ruling: str | None) -> dict[str, bytes]:
     """The gate, its proof and the manifest under a throwaway approval of ``data``."""
-    key, signers = keys
-    signed = _signed(work, data, key, signers)
+    signed = _signed(run, data, ruling)
     candidate, _ = promote(data, signed.approval, source)
     proof = approvals.prove_candidates(candidate, data, signed, source)
     manifest = build_manifest(candidate, "release-candidate.jsonl", source, proof)
     return {
         approvals.APPROVED_INPUT_FILE: data,
-        approvals.APPROVAL_FILE: (work / "approval.json").read_bytes(),
-        "approval.json.sig": (work / "approval.json.sig").read_bytes(),
+        approvals.APPROVAL_FILE: (run.work / "approval.json").read_bytes(),
+        "approval.json.sig": (run.work / "approval.json.sig").read_bytes(),
         "release-candidate.jsonl": candidate,
         "release-candidate-manifest.json": render_manifest(manifest),
-        "allowed_signers": signers.read_bytes(),
+        "allowed_signers": run.signers.read_bytes(),
     }
 
 
@@ -194,7 +212,8 @@ def variants(
     work: Path, good: dict[str, bytes], stranger: Path, key: Path
 ) -> dict[str, dict[str, bytes]]:
     """One refusal each, all built from the good bundle."""
-    other = {**good, approvals.APPROVAL_FILE: approval_bytes(good["release-candidate.jsonl"])}
+    other_bytes = approval_bytes(good["release-candidate.jsonl"], PINNED_SHA256)
+    other = {**good, approvals.APPROVAL_FILE: other_bytes}
     altered = good[approvals.APPROVAL_FILE].replace(b"2026-12-21", b"2026-12-22")
     manifest = json.loads(good["release-candidate-manifest.json"])
     manifest["files"][0]["sha256"] = "0" * 64
@@ -218,7 +237,13 @@ def variants(
 
 
 DESCRIPTIONS = {
-    "good": "2.0.0-rc composed release of Lovvedtak and Besl. O.; R1 approved, R2 rejected",
+    "good": "2.0.0-rc release, ruled and consented: Lovvedtak and confirmed Besl. O. promoted",
+    "ruled-but-field-missing": "a five-field approval of a 2.0.0-rc input: Besl. O. withheld",
+    "field-with-wrong-digest": "the approval signs another ruling's digest: Besl. O. withheld",
+    "incomplete-session": "one Lagting agenda of 2001-2002 missing: that Besl. O. withheld",
+    "unruled": "the producer pinned no ruling: Besl. O. withheld whatever the approval signs",
+    "besl-o-without-confirmation": "Besl. O. promoted without any second confirmation; refuse",
+    "confirmation-from-wrong-parser": "a promoted Besl. O. confirmed by another parser; refuse",
     "rc1-1.0.0-rc": "a 1.0.0-rc release of capture A; an rc2 loader must refuse it",
     "research-2.0.0-research": "a 2.0.0-research file and its signed approval; never production",
     "wrong-key": "signed by a second throwaway key that allowed_signers does not name",
@@ -233,32 +258,120 @@ DESCRIPTIONS = {
 }
 
 
-def _bundles(work: Path) -> dict[str, dict[str, bytes]]:
-    a, b = captures(work)
+def _reparsed(candidate: bytes) -> bytes:
+    """A promoted Besl. O. whose agenda evidence names another parser than the ruled one."""
+    records = parse_records(candidate)
+    for record in records:
+        if (
+            record["release_state"] == "release_candidate"
+            and record["decision"]["kind"] == "besl_o"
+        ):
+            for item in record["evidence"]:
+                if item["role"] == "decision_confirmation":
+                    item["parser_version"] = "lagting-agenda-0"
+            break
+    return serialize_records(records)
+
+
+def _unconfirmed(candidate: bytes) -> bytes:
+    """Every attested Besl. O. promoted, though none carries its second confirmation."""
+    records = parse_records(candidate)
+    held = [
+        {**r, "release_state": "release_candidate", "record_revision": r["record_revision"] + 1}
+        for r in current_records(records).values()
+        if r["release_state"] == "research_only"
+        and r["status"] == "attested"
+        and r["decision"]["kind"] == "besl_o"
+    ]
+    return serialize_records(records + held)
+
+
+def _lagting(work: Path, base: Path, bodies: dict[str, bytes]) -> Path:
+    name = f"lagting-{len(list(work.glob('lagting-*')))}"
+    cache = work / f"capture-b-{name}"
+    import_lagting(base, lagting_dir(work / name, bodies), cache)
+    return cache
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """A composed input, its composition and the source the gate replays it against."""
+
+    data: bytes
+    composition: bytes
+    source: Any
+
+
+def _composed(a: Path, b: Path, baseline: bytes) -> Inputs:
     rc2 = BuildOptions(PRODUCER, contract="2.0.0-rc")
     parts = [Part(build(a, rc2), a, ("lovvedtak",)), Part(build(b, rc2), b, ("besl_o",))]
+    composed = compose(parts, baseline)
+    composition = render_composition(composed.composition)
+    return Inputs(composed.data, composition, load_captures(composition, [a, b], baseline))
+
+
+def _bundle(run: Run, inputs: Inputs, ruling: str | None, baseline: bytes) -> dict[str, bytes]:
+    return {
+        **release(run, inputs.data, inputs.source, ruling),
+        "composition.json": inputs.composition,
+        "baseline-release-candidate.jsonl": baseline,
+    }
+
+
+def _unruled(run: Run, inputs: Inputs, baseline: bytes) -> dict[str, bytes]:
+    """The gate's output when the code that runs pins no ruling.
+
+    Test-only: the module attribute is replaced in this process and restored at
+    once. No CLI option, environment variable or file reaches it; that is the point.
+    """
+    kept = besl_o_ruling.BESL_O_PUBLICATION_RULING
+    besl_o_ruling.BESL_O_PUBLICATION_RULING = None
+    try:
+        return _bundle(run, inputs, PINNED_SHA256, baseline)
+    finally:
+        besl_o_ruling.BESL_O_PUBLICATION_RULING = kept
+
+
+def _gated(run: Run, a: Path, b: Path, rc1: bytes) -> dict[str, dict[str, bytes]]:
+    full = _composed(a, _lagting(run.work, b, lagting.scenario()), rc1)
+    partial = {k: v for k, v in lagting.scenario().items() if k != lagting.agenda_url(1002)}
+    incomplete = _composed(a, _lagting(run.work, b, partial), rc1)
+    plain = _composed(a, b, rc1)
+    good = _bundle(run, full, PINNED_SHA256, rc1)
+    without = _bundle(run, plain, PINNED_SHA256, rc1)
+    other = BESL_O_PUBLICATION_RULING.model_copy(update={"adr_text_sha256": "0" * 64})
+    return {
+        "good": good,
+        "ruled-but-field-missing": _bundle(run, full, None, rc1),
+        "field-with-wrong-digest": _bundle(run, full, ruling_sha256(other), rc1),
+        "incomplete-session": _bundle(run, incomplete, PINNED_SHA256, rc1),
+        "unruled": _unruled(run, full, rc1),
+        "besl-o-without-confirmation": _redescribed(
+            without, _unconfirmed(without["release-candidate.jsonl"])
+        ),
+        "confirmation-from-wrong-parser": _redescribed(
+            good, _reparsed(good["release-candidate.jsonl"])
+        ),
+    }
+
+
+def _bundles(work: Path) -> dict[str, dict[str, bytes]]:
+    a, b = captures(work)
     key, signers = new_key(work, "signer")
     stranger, _ = new_key(work, "stranger")
-    one = build(a, BuildOptions(PRODUCER))
-    rc1 = release(work, one, (key, signers), a)
-    composed = compose(parts, rc1["release-candidate.jsonl"])
-    composition = render_composition(composed.composition)
-    source = load_captures(composition, [a, b], rc1["release-candidate.jsonl"])
-    good = {
-        **release(work, composed.data, (key, signers), source),
-        "composition.json": composition,
-        "baseline-release-candidate.jsonl": rc1["release-candidate.jsonl"],
-    }
+    run = Run(work, key, signers)
+    rc1 = release(run, build(a, BuildOptions(PRODUCER)), a, None)
+    gated = _gated(run, a, b, rc1["release-candidate.jsonl"])
     research = build(b, BuildOptions(PRODUCER, besl_o=True))
-    _signed(work, research, key, signers)
+    _signed(run, research, PINNED_SHA256)
     research_files = {
         approvals.APPROVED_INPUT_FILE: research,
         approvals.APPROVAL_FILE: (work / "approval.json").read_bytes(),
         "approval.json.sig": (work / "approval.json.sig").read_bytes(),
         "allowed_signers": signers.read_bytes(),
     }
-    found = {"good": good, "rc1-1.0.0-rc": rc1, "research-2.0.0-research": research_files}
-    return {**found, **variants(work, good, stranger, key)}
+    found = {**gated, "rc1-1.0.0-rc": rc1, "research-2.0.0-research": research_files}
+    return {**found, **variants(work, gated["good"], stranger, key)}
 
 
 def generate(out: Path, producer_commit: str) -> dict[str, Any]:

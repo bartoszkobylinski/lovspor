@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Lovspor legislative crosswalk record, 2.0.0-rc (release candidate contract for Lovvedtak and Besl. O. chains; E19.01)",
-  "description": "Release-candidate successor of 1.0.0-rc and 2.0.0-research (E19.01). It admits attested Lovvedtak and Besl. O. chains: a decision is identified by kind, session and number; an attested Besl. O. case rests on its saker listing hints and its typed case, and its decision records the Innst. O. proposal read from the act's own header. 1.0.0-rc and 2.0.0-research stay frozen; 2.0.0-research is never a release candidate. Cross-field invariants (parser per role and kind, both hint sessions) are enforced by lovspor.crosswalk.contract. No field states a division, a representative, a paragraph or a vote. Structure is not verification of primary-source bytes, origin or rights.",
+  "description": "Release-candidate successor of 1.0.0-rc and 2.0.0-research (E19.01). It admits attested Lovvedtak and Besl. O. chains: a decision is identified by kind, session and number; an attested Besl. O. case rests on its saker listing hints and its typed case, and its decision records the Innst. O. proposal read from the act's own header. 1.0.0-rc and 2.0.0-research stay frozen; 2.0.0-research is never a release candidate. An attested Besl. O. case also carries its second confirmation from the Lagting agendas (ADR-0032): two records of Stortinget's one system, not two independent institutions. Cross-field invariants (parser per role and kind, both hint sessions, the confirmation's session) are enforced by lovspor.crosswalk.contract. No field states a division, a representative, a paragraph or a vote. Structure is not verification of primary-source bytes, origin or rights.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -143,6 +143,55 @@
     },
     "source_pins": {
       "$ref": "#/$defs/source_pins"
+    },
+    "second_confirmation": {
+      "description": "The second confirmation of an attested Besl. O. case (ADR-0032 D-A2, D-A3), from the Lagting agendas: CONFIRMED_TWICE is the only outcome the release gate admits. The case export and the agenda are two records of Stortinget's one system, not two independent institutions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "parser_version"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "CONFIRMED_TWICE",
+            "SINGLE_SOURCE",
+            "CONFLICT",
+            "UNVERIFIABLE"
+          ]
+        },
+        "parser_version": {
+          "const": "lagting-agenda-1"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "CONFIRMED_TWICE"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ]
     }
   },
   "$defs": {
@@ -264,12 +313,14 @@
       ],
       "properties": {
         "role": {
-          "description": "decision_publication: the session's Lovvedtak publication list (data.stortinget.no eksport/publikasjoner); mandatory for an attested decision_case edge. decision_hint: the data.stortinget.no saker listing (eksport/saker) whose henvisning proposed the case of a Besl. O. decision; a hint, never the confirmation, and mandatory for an attested Besl. O. case edge.",
+          "description": "decision_publication: the session's Lovvedtak publication list (data.stortinget.no eksport/publikasjoner); mandatory for an attested decision_case edge. decision_hint: the data.stortinget.no saker listing (eksport/saker) whose henvisning proposed the case of a Besl. O. decision; a hint, never the confirmation, and mandatory for an attested Besl. O. case edge. decision_confirmation: one Lagting agenda item (data.stortinget.no eksport/dagsorden) whose head reference is the record's Besl. O.; the second confirmation (ADR-0032 D-A1), read by lagting-agenda-1. confirmation_session: the session's meeting listing (eksport/moter), whose Lagting meetings' agendas were all captured (lagting-meetings-1).",
           "enum": [
             "law_identity",
             "law_decision_pair",
             "decision_publication",
             "decision_hint",
+            "decision_confirmation",
+            "confirmation_session",
             "decision_case",
             "correction"
           ]
@@ -283,9 +334,9 @@
           "const": "raw_body_captured"
         },
         "upstream_id": {
-          "description": "<archive>!<member> for a Lovdata archive member, sak/<id> for a Stortinget case, publikasjoner/<session> for a Lovvedtak publication list, saker/<session> for a saker listing used as a Besl. O. decision hint.",
+          "description": "<archive>!<member> for a Lovdata archive member, sak/<id> for a Stortinget case, publikasjoner/<session> for a Lovvedtak publication list, saker/<session> for a saker listing used as a Besl. O. decision hint. dagsorden/<meeting id> for a Lagting agenda, moter/<session> for a session's meeting listing.",
           "type": "string",
-          "pattern": "^(?:lovtidend-avd1-(?:2001-2025|[0-9]{4})\\.tar\\.bz2![a-z0-9/._-]+\\.xml|sak/[1-9][0-9]*|publikasjoner/[0-9]{4}-[0-9]{4}|saker/[0-9]{4}-[0-9]{4})$"
+          "pattern": "^(?:lovtidend-avd1-(?:2001-2025|[0-9]{4})\\.tar\\.bz2![a-z0-9/._-]+\\.xml|sak/[1-9][0-9]*|publikasjoner/[0-9]{4}-[0-9]{4}|saker/[0-9]{4}-[0-9]{4}|dagsorden/[1-9][0-9]*|moter/[0-9]{4}-[0-9]{4})$"
         },
         "body_sha256": {
           "description": "Provenance: which bytes this run read. Not the comparison key across captures.",
@@ -398,6 +449,54 @@
               },
               "upstream_id": {
                 "pattern": "^saker/[0-9]{4}-[0-9]{4}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "decision_confirmation"
+                ]
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "then": {
+            "properties": {
+              "source_url": {
+                "pattern": "^https://data\\.stortinget\\.no/eksport/dagsorden\\?moteid=[1-9][0-9]*$"
+              },
+              "upstream_id": {
+                "pattern": "^dagsorden/[1-9][0-9]*$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "confirmation_session"
+                ]
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "then": {
+            "properties": {
+              "source_url": {
+                "pattern": "^https://data\\.stortinget\\.no/eksport/moter\\?sesjonid=[0-9]{4}-[0-9]{4}$"
+              },
+              "upstream_id": {
+                "pattern": "^moter/[0-9]{4}-[0-9]{4}$"
               }
             }
           }
@@ -932,6 +1031,112 @@
               "required": [
                 "proposal"
               ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "besl_o"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "edge_status": {
+            "properties": {
+              "decision_case": {
+                "const": "attested"
+              }
+            }
+          }
+        },
+        "required": [
+          "decision",
+          "edge_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "second_confirmation"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "second_confirmation"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "second_confirmation": {
+            "properties": {
+              "outcome": {
+                "const": "CONFIRMED_TWICE"
+              }
+            }
+          }
+        },
+        "required": [
+          "second_confirmation"
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "role": {
+                      "const": "decision_confirmation"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "role": {
+                      "const": "confirmation_session"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "evidence": {
+            "not": {
+              "contains": {
+                "properties": {
+                  "role": {
+                    "const": "decision_confirmation"
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
             }
           }
         }

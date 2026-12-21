@@ -22,6 +22,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from lovspor.crosswalk.canonical import Record, record_key
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
+from lovspor.lagting_agenda import LAGTING_AGENDA_PARSER_VERSION, LAGTING_MEETINGS_PARSER_VERSION
 from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
     ODELSTING_PARSER_VERSION,
@@ -264,6 +265,8 @@ RC2_PARSERS = {
         "law_decision_pair": ODELSTING_PARSER_VERSION,
         "decision_hint": BESL_O_COMPETITOR_PARSER_VERSION,
         "decision_case": BESL_O_CASE_PARSER_VERSION,
+        "confirmation_session": LAGTING_MEETINGS_PARSER_VERSION,
+        "decision_confirmation": LAGTING_AGENDA_PARSER_VERSION,
     },
     None: {"law_identity": CHAIN_PARSER_VERSION},
 }
@@ -294,7 +297,16 @@ def _hint_sessions(record: Record) -> list[str]:
     return [] if read == wanted else [f"decision_hint evidence {read} is not {wanted}"]
 
 
-_RC2_INVARIANTS = (_parsers_bound, _hint_sessions)
+def _confirmation_session(record: Record) -> list[str]:
+    """2.0.0-rc: the second confirmation's completeness is that of the decision session."""
+    found = [item["upstream_id"] for item in _by_role(record, "confirmation_session")]
+    if not found:
+        return []
+    wanted = f"moter/{record['decision']['session_id']}"
+    return [] if found == [wanted] else [f"confirmation_session evidence {found} is not {wanted}"]
+
+
+_RC2_INVARIANTS = (_parsers_bound, _hint_sessions, _confirmation_session)
 
 
 def rc2_problems(record: Record) -> list[str]:

@@ -32,6 +32,7 @@ from lovspor.crosswalk.canonical import (
     serialize_records,
 )
 from lovspor.crosswalk.capture import checked_scope
+from lovspor.crosswalk.confirmation import attach_confirmations
 from lovspor.crosswalk.contract import (
     RC2_SCHEMA_VERSION,
     RESEARCH_SCHEMA_VERSION,
@@ -144,8 +145,7 @@ def derive_records(cache: Path, manifest: Manifest, options: BuildOptions) -> li
     found = [discovery_record(cache, manifest, decision) for decision in decisions]
     attach_discovery(laws, found)
     if besl_o:
-        reader = RELEASE_READER if version == RC2_SCHEMA_VERSION else RESEARCH_READER
-        attach_besl_o(cache, manifest, laws, reader)
+        _attach_besl_o(cache, manifest, laws, version)
     ctx = Context(
         pins=archive_pins(manifest),
         commits=(lovverk_commit, options.producer_commit),
@@ -155,6 +155,15 @@ def derive_records(cache: Path, manifest: Manifest, options: BuildOptions) -> li
         schema_version=version,
     )
     return [build_record(law, ctx) for law in laws]
+
+
+def _attach_besl_o(cache: Path, manifest: Manifest, laws: list[Entry], version: str) -> None:
+    """Besl. O. chains; under 2.0.0-rc also the #1405 reading and the second confirmation."""
+    if version != RC2_SCHEMA_VERSION:
+        attach_besl_o(cache, manifest, laws, RESEARCH_READER)
+        return
+    attach_besl_o(cache, manifest, laws, RELEASE_READER)
+    attach_confirmations(cache, manifest, laws)
 
 
 def has_besl_o_sources(manifest: Manifest) -> bool:

@@ -1,5 +1,6 @@
 """``lovspor ops crosswalk compose`` and ``... composed``: inputs of several captures (E19.01).
 
+``import-lagting`` brings a private Lagting capture into a new capture offline.
 ``compose`` writes one 2.0.0-rc input from verified parts. ``composed`` runs the
 existing check, gate and manifest against such an input: its options name the
 composition and each part's capture (and the baseline it keeps), its commands are
@@ -28,6 +29,7 @@ from lovspor.crosswalk.commands import (
 from lovspor.crosswalk.compose import Part, compose, render_composition
 from lovspor.crosswalk.composition import Captures, DecisionKind, load_captures
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
+from lovspor.crosswalk.lagting_import import import_lagting
 from lovspor.errors import LovsporError
 
 UNIFIED_FILE = "unified-input.jsonl"
@@ -92,6 +94,23 @@ def compose_command(
     """Offline: one 2.0.0-rc input from verified parts; refuses any conflict or lost link."""
     try:
         typer.echo(compose_impl(part, part_cache, baseline, output_dir))
+    except LovsporError as error:
+        raise _fail(error) from error
+
+
+@crosswalk_app.command("import-lagting")
+def import_lagting_command(
+    base: Annotated[Path, typer.Option("--base", help="An existing capture; only read.")],
+    lagting: Annotated[
+        Path, typer.Option("--lagting", help="Lagting bodies and capture-manifest.jsonl.")
+    ],
+    cache: Annotated[Path, typer.Option("--cache", help="A new, empty capture directory.")],
+) -> None:
+    """Offline (ADR-0032): a new capture, the base plus verified Lagting agendas; no fetch."""
+    try:
+        manifest = import_lagting(base, lagting, cache)
+        bodies = manifest["lagting_import"]["bodies"]
+        typer.echo(f"imported {bodies} Lagting bodies into {cache}")
     except LovsporError as error:
         raise _fail(error) from error
 

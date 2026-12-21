@@ -25,6 +25,7 @@ from functools import partial
 from hashlib import sha256
 
 from lovspor.crosswalk.approval import CandidateProof
+from lovspor.crosswalk.besl_o_ruling import pinned, ruling_sha256
 from lovspor.crosswalk.canonical import Record, canonical_json, canonical_record, parse_records
 from lovspor.crosswalk.check import (
     CheckReport,
@@ -228,7 +229,7 @@ NO_PROOF = (
 
 def _approval_block(
     data: bytes, report: CheckReport, cache: Source | None, proof: CandidateProof | None
-) -> dict[str, dict[str, str]]:
+) -> dict[str, dict[str, str | None]]:
     """The approval a release_candidate file was proven against; nothing for research files."""
     if not _candidates(report):
         return {}
@@ -287,25 +288,39 @@ MANIFEST_VERSION_RC2 = 2
 STORTINGET_SOURCE = {
     "source": "Stortinget",
     "licensor": "Stortinget",
-    "dataset": "data.stortinget.no eksport: sak, saker, publikasjoner",
+    "dataset": "data.stortinget.no eksport: sak, saker, publikasjoner, moter, dagsorden",
     "source_url": "https://data.stortinget.no/eksport/",
     "licence": "NLOD (current version; the terms name none)",
     "terms_url": "https://data.stortinget.no/om-datatjenesten/bruksvilkar/",
 }
-ATTRIBUTION_RC2 = {**ATTRIBUTION, "sources": [LOVDATA_SOURCE, STORTINGET_SOURCE]}
+CONFIRMATIONS = (
+    "A Besl. O. link rests on two records of Stortinget's one system: the case export "
+    "(eksport/sak) and the Lagting agenda (eksport/dagsorden). They are not two independent "
+    "institutions, and a shared origin in Stortinget's case database is not excluded "
+    "(ADR-0032 A1, a risk the owner accepted in O-A1). The links are derived by Lovspor, "
+    "case-level only: no vote, division, representative or paragraph is inferred from them. "
+    "No raw Stortinget body is published."
+)
+ATTRIBUTION_RC2 = {
+    **ATTRIBUTION,
+    "sources": [LOVDATA_SOURCE, STORTINGET_SOURCE],
+    "confirmations": CONFIRMATIONS,
+}
 BLOCKERS_RC2 = [
     *BLOCKERS,
     (
-        'ADR-0030 O3 (owner ruling, verbatim): "nie akceptuję ryzyka publikacji Besl. O. bez '
-        'drugiego niezależnego potwierdzenia. Publikacja wymaga osobnego ADR i zgody." A Besl. O. '
-        "chain rests on one confirmation, its typed case; no Besl. O. link is published before "
-        "that ADR and consent"
-    ),
-    (
-        "ADR-0030 O5: Stortinget eksport/saker and eksport/sak are approved for research only; "
-        "publishing the links that rest on them needs the owner's rights ruling for this input"
+        "Besl. O.: publication is governed by ADR-0032 (accepted 2026-12-21); a Besl. O. "
+        "record is a release candidate only under the ruling pinned in the producer and an "
+        "owner approval that signs its digest (besl_o_ruling_sha256)"
     ),
 ]
+
+
+def _ruling() -> dict[str, object] | None:
+    ruling = pinned()
+    if ruling is None:
+        return None
+    return {"value": ruling.model_dump(mode="json"), "sha256": ruling_sha256(ruling)}
 
 
 def _kinds(records: list[Record]) -> dict[str, dict[str, dict[str, int]]]:
@@ -382,6 +397,7 @@ def _manifest_rc2(
         "unresolved_blockers": BLOCKERS_RC2,
         "composition": _composition(cache),
         "baseline": _baseline(cache),
+        "besl_o_ruling": _ruling(),
     }
 
 

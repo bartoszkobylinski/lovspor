@@ -23,12 +23,14 @@ from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
 from lovspor.stortinget_besl_o import BESL_O_CASE_PARSER_VERSION, BESL_O_COMPETITOR_PARSER_VERSION
 from tests.unit.crosswalk_support import ARCHIVE, ARCHIVE_URL, attested, besl_o, evidence
 
-RC2_SCHEMA_SHA256 = "fd96afff458319f9c3517b4af33d4c1570c4f34edeae95441bb2b183d6e15026"
+RC2_SCHEMA_SHA256 = "ca9b20059fdbde574696256b1f0c1c8bd0b9f00bab8e3c5fac99704299947eb1"
 RESEARCH_SCHEMA_SHA256 = "50276d0749e512def44ab5637ff2a5bc05345198b7e20fb8656bd6bfd0cef043"
 RC_SCHEMA_SHA256 = "6462e99921f0a2cd8002933c6531dba4c89f44703ea64ac892dec72957e95509"
 HINT = "https://data.stortinget.no/eksport/saker?sesjonid={}"
 CASE_URL = "https://data.stortinget.no/eksport/sak?sakid=41000"
 MEMBER = "lti/2009/nl-20090619-107.xml"
+MOTER_URL = "https://data.stortinget.no/eksport/moter?sesjonid=2008-2009"
+AGENDA_URL = "https://data.stortinget.no/eksport/dagsorden?moteid=3002"
 PROPOSAL = {"kind": "innst_o", "session_id": "2008-2009", "number": 77}
 Record = dict[str, Any]
 
@@ -70,7 +72,13 @@ def besl_o_rc2() -> Record:
         _hint("2007-2008"),
         _hint("2008-2009"),
         evidence("decision_case", CASE_URL, "sak/41000", BESL_O_CASE_PARSER_VERSION),
+        evidence("confirmation_session", MOTER_URL, "moter/2008-2009", "lagting-meetings-1"),
+        evidence("decision_confirmation", AGENDA_URL, "dagsorden/3002", "lagting-agenda-1"),
     ]
+    record["second_confirmation"] = {
+        "outcome": "CONFIRMED_TWICE",
+        "parser_version": "lagting-agenda-1",
+    }
     return record
 
 
@@ -165,6 +173,34 @@ SCHEMA_REFUSALS = {
         lambda r: r.update(evidence=[e for e in r["evidence"] if e["role"] != "decision_hint"]),
     ),
     "a released state": (besl_o_rc2, lambda r: r.update(release_state="released")),
+    "besl_o without its second confirmation": (besl_o_rc2, lambda r: r.pop("second_confirmation")),
+    "a lovvedtak with a second confirmation": (
+        lovvedtak_rc2,
+        lambda r: r.update(
+            second_confirmation={"outcome": "CONFIRMED_TWICE", "parser_version": "lagting-agenda-1"}
+        ),
+    ),
+    "CONFIRMED_TWICE without its agenda item": (
+        besl_o_rc2,
+        lambda r: r.update(
+            evidence=[e for e in r["evidence"] if e["role"] != "decision_confirmation"]
+        ),
+    ),
+    "an agenda item for a SINGLE_SOURCE record": (
+        besl_o_rc2,
+        lambda r: r["second_confirmation"].update(outcome="SINGLE_SOURCE", reason="x"),
+    ),
+    "an outcome short of CONFIRMED_TWICE without a reason": (
+        besl_o_rc2,
+        lambda r: r.update(
+            second_confirmation={"outcome": "CONFLICT", "parser_version": "lagting-agenda-1"},
+            evidence=[e for e in r["evidence"] if e["role"] != "decision_confirmation"],
+        ),
+    ),
+    "another confirmation parser named": (
+        besl_o_rc2,
+        lambda r: r["second_confirmation"].update(parser_version="lagting-agenda-2"),
+    ),
 }
 
 
@@ -182,6 +218,8 @@ def test_a_non_attested_besl_o_record_carries_no_proposal() -> None:
     record = _mutated(besl_o_rc2, unresolved)
     assert schema_problems(record)
     _drop_proposal(record)
+    assert schema_problems(record)
+    record.pop("second_confirmation")
     assert record_problems(record) == []
 
 
@@ -230,6 +268,34 @@ INVARIANT_REFUSALS = {
         ),
     ),
     "a hint of a third session": (besl_o_rc2, _replace_role("decision_hint", _hint("2006-2007"))),
+    "an agenda of another endpoint": (
+        besl_o_rc2,
+        _replace_role(
+            "decision_confirmation",
+            evidence(
+                "decision_confirmation",
+                "https://data.stortinget.no/eksport/sak?sakid=41000",
+                "dagsorden/3002",
+                "lagting-agenda-1",
+            ),
+        ),
+    ),
+    "an agenda read by another parser": (
+        besl_o_rc2,
+        _parser("decision_confirmation", "sak-besl-o-1"),
+    ),
+    "the session listing of another session": (
+        besl_o_rc2,
+        _replace_role(
+            "confirmation_session",
+            evidence(
+                "confirmation_session",
+                "https://data.stortinget.no/eksport/moter?sesjonid=2007-2008",
+                "moter/2007-2008",
+                "lagting-meetings-1",
+            ),
+        ),
+    ),
     "a case that is not the record's sak": (
         besl_o_rc2,
         _replace_role(

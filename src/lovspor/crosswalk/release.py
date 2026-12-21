@@ -25,6 +25,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lovspor.crosswalk.besl_o_gate import Consent, besl_o_ineligibility
+from lovspor.crosswalk.besl_o_ruling import pinned
 from lovspor.crosswalk.canonical import Record, serialize_records
 from lovspor.crosswalk.check import CheckReport, check, current_records, require_passed
 from lovspor.crosswalk.composition import Source, require_baseline
@@ -56,6 +58,29 @@ class Approval(BaseModel):
     r2: Literal["approved", "rejected"] = Field(alias="R2")
 
 
+class BeslOApproval(Approval):
+    """A 2.0.0-rc approval that also signs the pinned Besl. O. ruling (ADR-0032 C2).
+
+    The five fields of `Approval` are unchanged; a 1.0.0-rc input refuses this model.
+    """
+
+    besl_o_ruling_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def parse_approval(raw: bytes) -> Approval:
+    """The five-field approval, or the 2.0.0-rc one when it names a Besl. O. ruling."""
+    named = b'"besl_o_ruling_sha256"' in raw
+    return (BeslOApproval if named else Approval).model_validate_json(raw)
+
+
+def consent_of(approval: Approval) -> Consent:
+    """The ruling pinned in this code and the ruling digest the approval signed, if any."""
+    return Consent(pinned(), getattr(approval, "besl_o_ruling_sha256", None))
+
+
+UNRULED = Consent(None, None)
+
+
 def accepted_bases(approval: Approval) -> frozenset[str]:
     """R2 rules only the endpoint statement; the dataset-level basis rests on ADR-0021."""
     if approval.r2 == "approved":
@@ -75,13 +100,13 @@ def cited_archives(record: Record) -> set[str]:
     return cited
 
 
-def ineligibility(record: Record, bases: frozenset[str]) -> str | None:
+def ineligibility(record: Record, bases: frozenset[str], consent: Consent = UNRULED) -> str | None:
     """Why a current record stays research_only, or None when it may be promoted."""
     if record["release_state"] != "research_only":
         return "already a release candidate"
     if record["status"] != "attested" or record["record_state"] != "active":
         return "not an active attested record"
-    return _source_ineligibility(record, bases)
+    return _source_ineligibility(record, bases) or besl_o_ineligibility(record, consent)
 
 
 def _source_ineligibility(record: Record, bases: frozenset[str]) -> str | None:
@@ -109,10 +134,12 @@ def _unproven(report: CheckReport, law_id: str) -> str | None:
     return None
 
 
-def _promotions(report: CheckReport, bases: frozenset[str]) -> tuple[list[Record], dict[str, int]]:
+def _promotions(
+    report: CheckReport, bases: frozenset[str], consent: Consent
+) -> tuple[list[Record], dict[str, int]]:
     appended, counts = [], {"promoted": 0}
     for law_id, record in sorted(current_records(report.records).items()):
-        why = _unproven(report, law_id) or ineligibility(record, bases)
+        why = _unproven(report, law_id) or ineligibility(record, bases, consent)
         if why is not None:
             counts[why] = counts.get(why, 0) + 1
             continue
@@ -124,6 +151,13 @@ def _promotions(report: CheckReport, bases: frozenset[str]) -> tuple[list[Record
     return appended, counts
 
 
+def _require_five_fields(records: list[Record], approval: Approval) -> None:
+    if isinstance(approval, BeslOApproval) and any(
+        r["schema_version"] != "2.0.0-rc" for r in records
+    ):
+        raise CrosswalkError("an approval of a 1.0.0-rc input has exactly five fields")
+
+
 def promote(data: bytes, approval: Approval, cache: Source) -> tuple[bytes, dict[str, int]]:
     """The input plus one promoted revision per eligible record; counts per outcome."""
     if sha256(data).hexdigest() != approval.input_sha256:
@@ -132,7 +166,8 @@ def promote(data: bytes, approval: Approval, cache: Source) -> tuple[bytes, dict
     require_passed(report)
     require_release_schema(report.records)
     require_baseline(report.records, cache)
-    appended, counts = _promotions(report, accepted_bases(approval))
+    _require_five_fields(report.records, approval)
+    appended, counts = _promotions(report, accepted_bases(approval), consent_of(approval))
     records = report.records + appended
     validate_records(records)
     return serialize_records(records), counts

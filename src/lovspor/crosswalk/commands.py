@@ -26,7 +26,7 @@ from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
 from lovspor.crosswalk.manifest import build_manifest, render_manifest
 from lovspor.crosswalk.paths import writable_target
-from lovspor.crosswalk.release import Approval, promote
+from lovspor.crosswalk.release import Approval, parse_approval, promote
 from lovspor.errors import LovsporError
 from lovspor.ops.commands import ops_app
 
@@ -291,7 +291,7 @@ def read_approval(path: Path) -> Approval:
 
 def _parse_approval(raw: bytes) -> Approval:
     try:
-        return Approval.model_validate_json(raw)
+        return parse_approval(raw)
     except ValidationError as exc:
         # Approval is flat, so each error's location is one top-level field, or
         # none when the document itself is not a JSON object.

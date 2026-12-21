@@ -12,6 +12,7 @@ from typing import Any
 
 from lovspor.crosswalk.besl_o import besl_o_evidence
 from lovspor.crosswalk.cache import Entry
+from lovspor.crosswalk.confirmation import confirmation_evidence, confirmation_field
 from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, SCHEMA_VERSION
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.identity import (
@@ -257,8 +258,12 @@ def build_record(law: Entry, ctx: Context) -> Record:
     record = _skeleton(law, ctx, edges)
     if (innst := proposal(law, ctx, edges)) is not None:
         record["decision"] = {**record["decision"], "proposal": innst}
+        verdict = law["second_confirmation"]
+        record["second_confirmation"] = confirmation_field(verdict)
     record["sanction_events"] = sanction_events(law, ctx)
     record["evidence"] = law_evidence(law) + _decision_evidence(law, ctx, edges)
+    if "second_confirmation" in record:
+        record["evidence"] += confirmation_evidence(law["second_confirmation"])
     if record["status"] != "attested":
         record["reason"], record["reason_code"] = reason(law, edges)
     record["observed_on"] = observed_on(record)

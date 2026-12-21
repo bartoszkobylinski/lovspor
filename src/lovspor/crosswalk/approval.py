@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from lovspor.crosswalk.besl_o_ruling import pinned, ruling_sha256
 from lovspor.crosswalk.canonical import parse_records
 from lovspor.crosswalk.composition import Source, source_sha256
 from lovspor.crosswalk.errors import CrosswalkError
@@ -152,7 +153,16 @@ class CandidateProof:
 
     candidate_sha256: str
     capture_manifest_sha256: str
-    block: dict[str, str]
+    block: dict[str, str | None]
+
+
+def _ruling_block(signed: SignedApproval) -> dict[str, str | None]:
+    """2.0.0-rc only: the ruling digest the approval signed and the one pinned in this code."""
+    ruling = pinned()
+    return {
+        "besl_o_ruling_sha256": getattr(signed.approval, "besl_o_ruling_sha256", None),
+        "pinned_besl_o_ruling_sha256": None if ruling is None else ruling_sha256(ruling),
+    }
 
 
 def prove_candidates(
@@ -164,14 +174,15 @@ def prove_candidates(
     carries would pass through the gate unchanged and so look proven by this
     approval, which never authorized it.
     """
-    if any(r["release_state"] != "research_only" for r in parse_records(approved_input)):
+    records = parse_records(approved_input)
+    if any(r["release_state"] != "research_only" for r in records):
         raise CrosswalkError(CARRIED)
     replayed, _ = promote(approved_input, signed.approval, cache)
     if replayed != data:
         raise CrosswalkError(
             "release candidates are not the gate's output for this approval and input"
         )
-    block = {
+    block: dict[str, str | None] = {
         "approved_input_sha256": signed.approval.input_sha256,
         "approval_sha256": signed.approval_sha256,
         "signature_sha256": signed.signature_sha256,
@@ -179,4 +190,6 @@ def prove_candidates(
         "signer_principal": signed.signer.principal,
         "trusted_signers_sha256": signed.signer.signers_sha256,
     }
+    if any(r["schema_version"] == "2.0.0-rc" for r in records):
+        block.update(_ruling_block(signed))
     return CandidateProof(sha256(data).hexdigest(), source_sha256(cache), block)
