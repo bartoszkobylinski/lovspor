@@ -433,3 +433,34 @@ def test_every_replayed_state_of_the_report_carries_the_problem() -> None:
     report = build_report(_evidence(CHAINED), [date(2009, 7, 1), date(2026, 11, 6)], None, [])
     for state in report["states"]:
         assert _owed(UNDER, "VIII", 1) in state["act_level_problems"]
+
+
+def test_collect_terminates_on_a_cycle_and_excludes_a_disconnected_cycle(tmp_path: Path) -> None:
+    """Only laws reachable from an amender belong to the chain, even with cycles."""
+    cycle_amender = _xml(LAW, LAW_TITLE, (ACT, LATER), "2009-06-19 12:00", "".join(AMENDS))
+    unrelated_a = _xml(
+        "lov/2017-01-06-7",
+        "Lov om endring",
+        ("lov/2018-01-05-8",),
+        "2017-01-06 12:00",
+        _p(DIRECT),
+    )
+    unrelated_b = _xml(
+        "lov/2018-01-05-8",
+        "Lov om endring",
+        ("lov/2017-01-06-7",),
+        "2018-01-05 12:00",
+        _p(DIRECT),
+    )
+    layout = {
+        **LAYOUT,
+        "lti/2009/nl-20090619-074.xml": cycle_amender,
+        "lti/2017/nl-20170106-007.xml": unrelated_a,
+        "lti/2018/nl-20180105-008.xml": unrelated_b,
+    }
+    evidence = _collected(tmp_path, layout)
+    assert [d.member for d in evidence.chained] == [
+        LATER_MEMBER,
+        "lti/2012/nl-20120106-002.xml",
+        "lti/2013/nl-20130104-003.xml",
+    ]
