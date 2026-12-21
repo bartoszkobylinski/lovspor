@@ -345,19 +345,34 @@ def latest_runs(gh: GitHub, head: str) -> dict[str, dict[str, object]]:
     return newest
 
 
-def verdict(gh: GitHub, head: str, labels: list[str]) -> tuple[str, str]:
-    """pass, wait or fail, with the reason: every required check and `ready` on `head`."""
+def verdict(gh: GitHub, head: str, labels: list[str]) -> tuple[str, str, bool]:
+    """pass, wait or fail, with the reason, for every required check and `ready` on
+    `head`; and whether the matrix has stalled (see matrix_stalled)."""
     runs = latest_runs(gh, head)
     blocking = sorted(set(labels) & BLOCKING_LABELS)
     if blocking:
-        return "fail", f"labelled {', '.join(blocking)}"
+        return "fail", f"labelled {', '.join(blocking)}", False
     for name in [*required_contexts(gh), "ready"]:
         run = runs.get(name)
         if run is None or run.get("status") != "completed":
-            return "wait", f"{name} not completed on {head[:8]}"
+            return "wait", f"{name} not completed on {head[:8]}", matrix_stalled(runs)
         if run.get("conclusion") != "success":
-            return "fail", f"{name} concluded {run.get('conclusion')} on {head[:8]}"
-    return "pass", f"every required check and ready passed on {head[:8]}"
+            return "fail", f"{name} concluded {run.get('conclusion')} on {head[:8]}", False
+    return "pass", f"every required check and ready passed on {head[:8]}", False
+
+
+def matrix_stalled(runs: dict[str, dict[str, object]]) -> bool:
+    """`ready` passed FALLBACK_AFTER_MINUTES ago and not one matrix job exists on the
+    head: nothing is going to start it (a PR whose ready came before E9, a pipeline
+    that answered none). While the PR Pipeline is still on its way to `ready`, or its
+    matrix is queued or running, it has not stalled."""
+    ready = runs.get("ready")
+    if not ready or ready.get("conclusion") != "success" or not ready.get("completed_at"):
+        return False
+    if any(name.startswith(("test (", "test shard (")) for name in runs):
+        return False
+    done = datetime.strptime(str(ready["completed_at"]), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    return datetime.now(UTC) - done > timedelta(minutes=FALLBACK_AFTER_MINUTES)
 
 
 # --- one step of one PR ---------------------------------------------------
@@ -410,11 +425,11 @@ def _on_main(gh: GitHub, item: Item, pr: dict[str, object]) -> Step:
     if fresh is not None:
         return fresh
     labels = [label["name"] for label in pr.get("labels", [])]  # type: ignore[union-attr,index]
-    outcome, why = verdict(gh, head, labels)
+    outcome, why, stalled = verdict(gh, head, labels)
     if outcome == "fail":
         return Step("blocked", why)
     if outcome == "wait":
-        return _waiting(item, head, why)
+        return _waiting(item, head, why, stalled)
     if fingerprint(gh, "main", head) != item.fingerprint:
         why = f"the change differs from the approved one at {head[:8]}: needs re-authorisation"
         return Step("blocked", why)
@@ -460,11 +475,11 @@ def _waited(item: Item, head: str) -> float:
     return (datetime.now(UTC) - _parse_time(since)).total_seconds() / 60
 
 
-def _waiting(item: Item, head: str, why: str) -> Step:
+def _waiting(item: Item, head: str, why: str, stalled: bool) -> Step:
     waited = _waited(item, head)
     if waited > CHECK_WAIT_MINUTES:
         return Step("blocked", f"{why} after {round(waited)} min")
-    if waited > FALLBACK_AFTER_MINUTES and not item.fallback_label and why.startswith("test ("):
+    if stalled and not item.fallback_label:
         return Step(
             "validating", f"{why}: asking for the matrix with the fallback label", act="label"
         )

@@ -605,17 +605,55 @@ class TestWaiting:
 
         mt.mutate(gh, change)
 
-    def test_a_matrix_that_never_starts_gets_the_fallback_label_once(self, repo: Any) -> None:
+    @staticmethod
+    def _ready(minutes_ago: int) -> dict[str, Any]:
+        done = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "id": 1,
+            "name": "ready",
+            "status": "completed",
+            "conclusion": "success",
+            "completed_at": done,
+            "app": {"id": 15368},
+        }
+
+    def test_a_matrix_that_never_starts_after_ready_gets_the_fallback_label_once(
+        self, repo: Any
+    ) -> None:
         gh, github = repo
         github.pr(1, H1, mergeable_state="blocked")
-        github.checks[H1] = []
+        github.checks[H1] = [self._ready(int(mt.FALLBACK_AFTER_MINUTES) + 1)]
         _queue(gh, 1)
-        _adv(gh, 1)
-        self._stale(gh, 1, mt.FALLBACK_AFTER_MINUTES + 1)
         _adv(gh, 1)
         _adv(gh, 1)
         labels = [c for c in github.calls if "/labels" in c[1]]
         assert labels == [("POST", "/issues/1/labels", {"labels": ["merge-gate"]})]
+
+    def test_no_fallback_while_the_pipeline_has_not_reached_ready(self, repo: Any) -> None:
+        """Sandbox, 2026-12-21: a time-based fallback fired while E9's own matrix was
+        on its way, and a second matrix ran for nothing."""
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="blocked")
+        github.checks[H1] = [
+            {"id": 1, "name": "fast-ci", "status": "in_progress", "app": {"id": 15368}}
+        ]
+        _queue(gh, 1)
+        _adv(gh, 1)
+        self._stale(gh, 1, int(mt.FALLBACK_AFTER_MINUTES) + 5)
+        _adv(gh, 1)
+        assert not [c for c in github.calls if "/labels" in c[1]]
+
+    @pytest.mark.parametrize("name", ["test shard (3.12, 1/4)", "test (3.12)"])
+    def test_no_fallback_while_the_matrix_is_queued_or_running(self, repo: Any, name: str) -> None:
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="blocked")
+        github.checks[H1] = [
+            self._ready(int(mt.FALLBACK_AFTER_MINUTES) + 5),
+            {"id": 2, "name": name, "status": "queued", "app": {"id": 15368}},
+        ]
+        _queue(gh, 1)
+        _adv(gh, 1)
+        assert not [c for c in github.calls if "/labels" in c[1]]
 
     def test_checks_that_never_finish_end_in_blocked(self, repo: Any) -> None:
         gh, github = repo
