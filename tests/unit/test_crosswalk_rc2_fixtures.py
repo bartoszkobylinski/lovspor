@@ -1,6 +1,7 @@
 """The Politik fixture generator runs lovspor's own path and its refusals hold (E19.01, D7)."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -56,10 +57,30 @@ def test_the_signature_variants_are_refused(bundles: Path, name: str) -> None:
         _verify(bundles / name)
 
 
-def test_the_other_variants_differ_from_the_good_bundle_in_one_file(bundles: Path) -> None:
+def test_the_manifest_pin_variant_differs_in_the_manifest_alone(bundles: Path) -> None:
     good = {p.name: p.read_bytes() for p in (bundles / "good").iterdir()}
-    for name in ("forged-body-digest", "forged-parsed-identity", "manifest-pin-mismatch"):
-        mine = {p.name: p.read_bytes() for p in (bundles / name).iterdir()}
-        assert sorted(k for k in good if good[k] != mine.get(k)) != []
-        assert len([k for k in good if good[k] != mine.get(k)]) == 1
+    mine = {p.name: p.read_bytes() for p in (bundles / "manifest-pin-mismatch").iterdir()}
+    assert [k for k in sorted(good) if good[k] != mine.get(k)] == [
+        "release-candidate-manifest.json"
+    ]
     assert not (bundles / "unsigned" / "approval.json.sig").exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["forged-body-digest", "forged-parsed-identity", "withheld-promotion"]
+)
+def test_a_tampered_candidate_passes_the_file_pin_and_fails_the_derivation(
+    bundles: Path, name: str
+) -> None:
+    bundle = bundles / name
+    candidate = (bundle / "release-candidate.jsonl").read_bytes()
+    manifest = json.loads((bundle / "release-candidate-manifest.json").read_bytes())
+    assert manifest["files"][0] == {
+        "name": "release-candidate.jsonl",
+        "sha256": sha256(candidate).hexdigest(),
+        "size_bytes": len(candidate),
+    }
+    good = (bundles / "good" / "release-candidate.jsonl").read_bytes()
+    assert candidate != good
+    approved = (bundle / approvals.APPROVED_INPUT_FILE).read_bytes()
+    assert approved == (bundles / "good" / approvals.APPROVED_INPUT_FILE).read_bytes()

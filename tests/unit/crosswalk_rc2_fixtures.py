@@ -25,9 +25,10 @@ import httpx
 from lovspor.crosswalk import approval as approvals
 from lovspor.crosswalk import capture as cap
 from lovspor.crosswalk.build import BuildOptions, build
+from lovspor.crosswalk.canonical import parse_records
 from lovspor.crosswalk.compose import Part, compose, render_composition
 from lovspor.crosswalk.composition import load_captures
-from lovspor.crosswalk.manifest import build_manifest, render_manifest
+from lovspor.crosswalk.manifest import _counts, _kinds, build_manifest, render_manifest
 from lovspor.crosswalk.release import Approval, promote
 from lovspor.sources.lovdata import LovdataClient
 from tests.unit import crosswalk_besl_o_support as besl
@@ -170,6 +171,25 @@ def _withheld(candidate: bytes) -> bytes:
     return b"".join(lines[:index] + lines[index + 1 :])
 
 
+def _redescribed(good: dict[str, bytes], candidate: bytes) -> dict[str, bytes]:
+    """A tampered candidate whose manifest describes it, so the file pin is not what refuses it.
+
+    The manifest's file pin and counts are recomputed for the tampered bytes; everything
+    else (approval block, provenance) stays the good bundle's, so a reader must reach
+    the derivation it re-runs to refuse it.
+    """
+    manifest = json.loads(good["release-candidate-manifest.json"])
+    manifest["files"][0].update(sha256=sha256(candidate).hexdigest(), size_bytes=len(candidate))
+    records = parse_records(candidate)
+    manifest["counts"] = {**_counts(records), "decision_kinds": _kinds(records)}
+    rendered = (json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+    return {
+        **good,
+        "release-candidate.jsonl": candidate,
+        "release-candidate-manifest.json": rendered,
+    }
+
+
 def variants(
     work: Path, good: dict[str, bytes], stranger: Path, key: Path
 ) -> dict[str, dict[str, bytes]]:
@@ -186,21 +206,14 @@ def variants(
         "altered-approval": {**good, approvals.APPROVAL_FILE: altered},
         "altered-input-sha": _resigned(work, other, key, approvals.NAMESPACE),
         "unsigned": unsigned,
-        "forged-body-digest": {
-            **good,
-            "release-candidate.jsonl": _forged(good["release-candidate.jsonl"], "body_sha256"),
-        },
-        "forged-parsed-identity": {
-            **good,
-            "release-candidate.jsonl": _forged(
-                good["release-candidate.jsonl"], "parsed_identity_sha256"
-            ),
-        },
+        "forged-body-digest": _redescribed(
+            good, _forged(good["release-candidate.jsonl"], "body_sha256")
+        ),
+        "forged-parsed-identity": _redescribed(
+            good, _forged(good["release-candidate.jsonl"], "parsed_identity_sha256")
+        ),
         "manifest-pin-mismatch": {**good, "release-candidate-manifest.json": pinned},
-        "withheld-promotion": {
-            **good,
-            "release-candidate.jsonl": _withheld(good["release-candidate.jsonl"]),
-        },
+        "withheld-promotion": _redescribed(good, _withheld(good["release-candidate.jsonl"])),
     }
 
 
@@ -213,10 +226,10 @@ DESCRIPTIONS = {
     "altered-approval": "approval.json changed after it was signed",
     "altered-input-sha": "a signed approval of other bytes than approved-input.jsonl",
     "unsigned": "no approval.json.sig",
-    "forged-body-digest": "one candidate evidence body_sha256 replaced",
-    "forged-parsed-identity": "one candidate evidence parsed_identity_sha256 replaced",
+    "forged-body-digest": "one candidate body_sha256 replaced; the manifest describes the bytes",
+    "forged-parsed-identity": "one candidate parsed identity replaced; manifest describes it",
     "manifest-pin-mismatch": "the manifest's file sha256 is not the candidate's",
-    "withheld-promotion": "one eligible Besl. O. promotion removed from the candidate",
+    "withheld-promotion": "one Besl. O. promotion removed; the manifest describes the bytes",
 }
 
 
