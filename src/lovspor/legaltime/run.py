@@ -30,7 +30,9 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-55"  # a clause dating listed units of the act (54: #1196 B)
+REPLAY_VERSION = (
+    "legaltime-replay-58"  # #1402: footnotes and Rettelser are not decision text (55: listed units)
+)
 
 
 def _stamp(value: datetime | None) -> str | None:
