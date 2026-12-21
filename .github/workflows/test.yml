@@ -24,14 +24,14 @@ on:
   # the merge the checks stand for, so the suite runs again on it; any other
   # edit (title, body) does not run it (`decide`, below). The independent
   # test author asked for this on #1158.
-  # labeled, unlabeled: with the repository variable MERGE_GATE_MODE = label,
-  # the `merge-gate` label asks for the full matrix (docs/ci-performance.md,
-  # "Merge gate"), and removing it takes the result away: the run it triggers
-  # carries nothing, and as the newest Test run on the head it hides the green
-  # one, so the PR cannot merge without the label. Any other label, and every
-  # label in the default mode, runs nothing new.
+  # labeled: the `merge-gate` label is a manual fallback (docs/ci-performance.md
+  # §25): it asks this workflow for the full matrix on the PR's merge. Any other
+  # label runs nothing new.
+  # With MERGE_GATE_MODE = auto (or label, its older name), a PR's matrix is the
+  # PR Pipeline's, after `ready` (E9): this workflow then runs it on a PR only
+  # for a retarget or the fallback label, and carries on any other event.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
 
 permissions:
   contents: read
@@ -52,11 +52,11 @@ jobs:
   #   ruleset reads the newest Test run on a head, and one with no
   #   `test (3.x)` hid the older green one (#1360, a body edit after a push);
   # - none: the required checks stay absent, so the PR stays blocked.
-  # The gate, by MERGE_GATE_MODE (unset = today's behaviour): not a draft, not
-  # an edit that leaves the base alone, not a label removed, and either `label`
-  # with the `merge-gate` label on the PR (a `labeled` event only for that
-  # label) or any other mode with no `labeled` event. In `label` mode a PR
-  # without the label carries nothing either (LABEL_OK).
+  # The gate, by MERGE_GATE_MODE:
+  # - auto or label (E9): a retarget (a base change) or the `merge-gate` label
+  #   being added, on a PR that is not a draft. Every other PR event carries.
+  # - unset or anything else: today's triggers, not a draft and not an edit that
+  #   leaves the base alone, and no label event.
   decide:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -80,18 +80,15 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft == true }}
           PR: ${{ github.event.pull_request.number }}
           RETARGET: ${{ github.event.action == 'edited' && github.event.changes.base != null }}
-          LABEL_OK: >-
-            ${{ vars.MERGE_GATE_MODE != 'label' ||
-            contains(github.event.pull_request.labels.*.name, 'merge-gate') }}
           GATE: >-
             ${{ github.event_name != 'pull_request' ||
             (github.event.pull_request.draft == false &&
-             (github.event.action != 'edited' || github.event.changes.base != null) &&
-             github.event.action != 'unlabeled' &&
-             ((vars.MERGE_GATE_MODE == 'label' &&
-               contains(github.event.pull_request.labels.*.name, 'merge-gate') &&
-               (github.event.action != 'labeled' || github.event.label.name == 'merge-gate')) ||
-              (vars.MERGE_GATE_MODE != 'label' && github.event.action != 'labeled'))) }}
+             (((vars.MERGE_GATE_MODE == 'auto' || vars.MERGE_GATE_MODE == 'label') &&
+               ((github.event.action == 'edited' && github.event.changes.base != null) ||
+                (github.event.action == 'labeled' && github.event.label.name == 'merge-gate'))) ||
+              (vars.MERGE_GATE_MODE != 'auto' && vars.MERGE_GATE_MODE != 'label' &&
+               (github.event.action != 'edited' || github.event.changes.base != null) &&
+               github.event.action != 'labeled'))) }}
         run: |
           set -euo pipefail
           if [ -x scripts/ci/gate_mode.py ]; then :; else
@@ -101,12 +98,12 @@ jobs:
           pr=()
           if [ -n "$PR" ]; then pr=(--pr "$PR"); fi
           python3 scripts/ci/gate_mode.py --head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT" \
-            --retarget "$RETARGET" --label-ok "$LABEL_OK" --this-run "$GITHUB_RUN_ID" "${pr[@]}"
+            --retarget "$RETARGET" --this-run "$GITHUB_RUN_ID" "${pr[@]}"
 
   test-shard:
     name: test shard (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: decide
-    if: needs.decide.outputs.mode == 'run'
+    if: ${{ !cancelled() && needs.decide.outputs.mode == 'run' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
