@@ -77,6 +77,9 @@ now; pass `--cache` outside the checkout.
 | Build | `lovspor ops crosswalk build --cache DIR --output FILE [--previous FILE]` | none | one new canonical JSONL file |
 | Research capture | `lovspor ops crosswalk capture --besl-o --cache DIR --laws FILE --lovverk-commit SHA` | as Capture, plus `data.stortinget.no/eksport` saker listings and cases for Besl. O. | a new, empty cache directory (write-once); research only, see "Besl. O. research build" |
 | Research build | `lovspor ops crosswalk build-research --cache DIR --output FILE [--producer-commit SHA]` | none | one new `2.0.0-research` JSONL file; never a release input |
+| Release build, 2.0.0-rc | `lovspor ops crosswalk build-rc2 --cache DIR --output FILE [--previous FILE] [--producer-commit SHA]` | none | one new `2.0.0-rc` JSONL file; see "2.0.0-rc release contract" |
+| Compose | `lovspor ops crosswalk compose --part KINDS=FILE --part-cache DIR ... --output-dir DIR [--baseline FILE]` | none | `unified-input.jsonl`, `composition.json`, `compose-report.json` (each write-once) |
+| Composed check, gate, manifest | `lovspor ops crosswalk composed --composition FILE --part-cache DIR ... [--baseline FILE] check\|release-candidate\|manifest ...` | none | as the single-capture command |
 | Check | `lovspor ops crosswalk check --input FILE [--previous FILE] [--cache DIR [--strict]]` | none | nothing; exit 1 on any problem |
 | Release candidate | `lovspor ops crosswalk release-candidate --input FILE --approval FILE --cache DIR --output FILE` (signature in `FILE.sig`) | none | one new JSONL file |
 | Manifest | `lovspor ops crosswalk manifest --input FILE --output FILE [--cache DIR [--approval-proof DIR]]` | none | one new manifest file |
@@ -247,10 +250,15 @@ never compared. `lovspor.crosswalk.identity` builds each one, and
 | `sak-xml-2` | `decision_case` | `sak_id`, `sak_sesjon`, `lovvedtak` |
 | `lovvedtak-discovery-2` | `decision_publication` | `session_id`, `lovvedtak` |
 | `besl-o-discovery-4` | `decision_hint` | `session_id`, `innst_o_parser_version`, `proposals` |
+| `besl-o-discovery-5` | `decision_hint` | `session_id`, `innst_o_parser_version`, `proposals` |
 | `sak-besl-o-1` | `decision_case` | `sak_id`, `typed_besl_o` |
 <!-- parsed-identities:end -->
 
-The last two exist only in a `2.0.0-research` file. For `besl-o-discovery-4`,
+`besl-o-discovery-4` exists only in a `2.0.0-research` file, `besl-o-discovery-5`
+only in a `2.0.0-rc` file; `sak-besl-o-1` in either. `besl-o-discovery-5` hashes
+the same fields as version 4, but each proposal's `sak_ids` are the cases whose
+`henvisning` names that Innst. O. or the act's Besl. O. anywhere in its text
+(#1405), not only as a whole comma-separated item. For `besl-o-discovery-4`,
 `session_id` is the session of the saker listing, `innst_o_parser_version` is the
 version of the parser that read the act's Innst. O. references from its Lovtidend
 header (`innst-o-header-1`), and `proposals` has one item
@@ -349,7 +357,8 @@ release step, and nothing here asks for publication.
   for every act whose header cites exactly one Besl. O. and no Lovvedtak, the
   data.stortinget.no `eksport/saker` listings of the decision session and the one
   before, and every case (`eksport/sak`) whose `henvisning` in those listings
-  names exactly one of the header's Innst. O. The manifest records
+  names one of the header's Innst. O. or its Besl. O. anywhere in its text
+  (#1405; a superset of the cases the research reading proposes). The manifest records
   `"decision_kinds": ["lovvedtak", "besl_o"]`. A capture without `--besl-o`
   fetches no Besl. O. source and reads no Innst. O.
 - **Build: `lovspor ops crosswalk build-research`.** Offline, from a `--besl-o`
@@ -380,9 +389,12 @@ release step, and nothing here asks for publication.
   `retrieved_at` as in "Parsed identities" above. A record that is not attested
   carries no hint or case evidence; its `reason` says why.
 - **Isolation from release.** `release-candidate`, `manifest` and promotion
-  read `1.0.0-rc` only and refuse a `2.0.0-research` file ("research only and
-  never a release candidate"); a research file is also refused as `--previous`
-  of a default build, because records may not mix schema versions.
+  read the release contracts `1.0.0-rc` and `2.0.0-rc` only and refuse a
+  `2.0.0-research` file ("research only and never a release candidate"); a
+  research file is also refused as `--previous` of a default build, because
+  records may not mix schema versions. The research build keeps the
+  `besl-o-discovery-4` reading and its bytes; the release reading is
+  `2.0.0-rc`'s (below).
 - **Verification.** `lovspor ops crosswalk check --input FILE --cache DIR
   --strict` rebuilds every record from the capture's bytes and fails unless the
   evidence identities, the record's substance (its verdict included) and the raw
@@ -390,3 +402,72 @@ release step, and nothing here asks for publication.
   `--strict` whenever `--cache` is given.
 - **Determinism.** The same capture and the same `--producer-commit` give a
   byte-identical file.
+
+## 2.0.0-rc release contract (E19.01)
+
+A separate, versioned release contract that admits both decision kinds. It is a
+new schema file (`legislative-crosswalk-2.0.0-rc.schema.json`), never
+`2.0.0-research` renamed: research stays `research_only` and refused by every
+release path, and the `1.0.0-rc` and `2.0.0-research` schema files are unchanged
+byte for byte (both pinned by `tests/unit/test_crosswalk_rc2_contract.py`).
+Nothing here signs, promotes or publishes: an owner approval of a `2.0.0-rc`
+input is a separate owner step, and ADR-0030 O3 and O5 stand until a new ADR.
+
+- **Records.** `schema_version` is `2.0.0-rc`; `release_state` is
+  `research_only` or `release_candidate`, never `released`. A decision is
+  `{kind, session_id, number}` with `kind` `lovvedtak` or `besl_o`. An attested
+  Besl. O. chain also records the Innst. O. its own Lovtidend header cites:
+  `decision.proposal = {"kind": "innst_o", "session_id", "number"}`. It enters
+  the record's substance, so `check` reproduces it; a Lovvedtak decision and a
+  Besl. O. decision whose case is not attested carry none. No field states a
+  division, a representative, a paragraph or a vote (`additionalProperties:
+  false` throughout).
+- **Invariants** (`lovspor.crosswalk.contract.rc2_problems`, `2.0.0-rc` only).
+  Every evidence item is read by its kind's parser for its role: Lovvedtak
+  `lovtidend-identity-1` (identity and pair), `lovvedtak-discovery-2`
+  (publication), `sak-xml-2` (case); Besl. O. `lovtidend-identity-1` (identity),
+  `besl-o-header-1` (pair), `besl-o-discovery-5` (hint), `sak-besl-o-1` (case).
+  So a Besl. O. record never carries a publication list and a Lovvedtak record
+  never a hint. An attested Besl. O. case rests on exactly the two listings of
+  its session and the one before, and its case evidence is the record's own sak.
+- **Build: `lovspor ops crosswalk build-rc2`.** As `build`, writing
+  `2.0.0-rc`. Besl. O. chains are read only from a capture with the Besl. O.
+  opt-in; from any other capture the file holds Lovvedtak chains only and a
+  Besl. O. act stays `unsupported`. The Besl. O. reading is `besl-o-discovery-5`
+  (#1405): a sak whose listing item names the Innst. O. or the Besl. O.
+  anywhere is a candidate, so a competitor the capture never read leaves the
+  chain `unresolved` ("candidate saker not read"), and one that types the same
+  decision makes it `ambiguous`. A confirmed case attests only when the header
+  cites exactly one Innst. O., the proposal it records.
+- **Compose: `lovspor ops crosswalk compose`.** One unified input from several
+  verified captures, no new fetch. Each `--part KINDS=FILE` is a fresh
+  `2.0.0-rc` build (revision 1, `research_only`) and its `--part-cache`; it must
+  pass `check --strict` against that capture first. A part contributes the acts
+  whose decision kind it names. An act a later part also holds must have the same
+  substance there (everything but its revision, pins and capture-specific bytes
+  and times), or nothing is written; the first part keeps it. With `--baseline`,
+  every current candidate of that `1.0.0-rc` release must be in the result with
+  the same act, decision (kind `lovvedtak`, session, number), `sak_id` and
+  attested edges, or nothing is written. `composition.json` names per part the
+  file and capture manifest digests, the commits and the act ids taken, and the
+  baseline's digest and preserved count; `compose-report.json` gives the per-part
+  counts, duplicates, conflicts, the union and its counts per kind and status.
+- **Composed check, gate and manifest: `lovspor ops crosswalk composed`.** The
+  group's options name the composition, each part's capture in its order, and the
+  baseline it names (required when it names one). Every act is rebuilt from its
+  own part's capture; an act no part names, or one the composition names that is
+  not in the file, is a problem; the baseline's links are compared again. The
+  approval model, namespace and trusted signers are unchanged: an approval binds
+  the input's SHA-256, whose every record says `2.0.0-rc`, so a `1.0.0-rc`
+  approval can never promote a `2.0.0-rc` input. The gate runs the same rules in
+  the same order for both kinds and adds the release invariants as a last check
+  ("breaks a 2.0.0-rc release invariant"). The proof of a composed release names
+  the composition's digest where a single-capture proof names the capture's.
+- **Manifest, `manifest_version` 2** (`2.0.0-rc` only; a `1.0.0-rc` manifest is
+  unchanged byte for byte). It adds `schema_version` read from the file, counts
+  per decision kind, status and release state, the capture manifest digests and
+  the composition, Stortinget among the attributed sources, the baseline release
+  digest and preserved count, and in `unresolved_blockers` ADR-0030 O3 (one
+  confirmation per Besl. O. chain; publication needs a separate ADR and consent)
+  and O5 (Stortinget `eksport/saker` and `eksport/sak` approved for research
+  only).
