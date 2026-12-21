@@ -281,3 +281,58 @@ class TestReviewThree:
     ) -> None:
         mirror = mt.ensure_mirror(tmp_path / "m2.git", "https://github.com/o/r.git")
         assert mt.git(mirror, "remote", "get-url", "origin")[1] == "https://github.com/o/r.git"
+
+
+class TestReviewFour:
+    """Fourth review: nothing local to the machine may steer the proof."""
+
+    def _conflict_with_union(self, origin: Origin) -> tuple[object, str]:
+        origin.on_main("m.py", BASE.replace("False", "None", 1))
+        merge = subprocess.run(
+            ["git", "merge", "-q", "--no-ff", "main"],
+            cwd=origin.path,
+            capture_output=True,
+            check=False,
+        )
+        if merge.returncode != 0:
+            (origin.path / "m.py").write_text(BASE.replace("False", "True", 1) + "None\n")
+            _git(origin.path, "commit", "-qam", "resolved by hand")
+        return origin.item(), origin.publish()
+
+    def test_attributes_in_the_trains_home_are_ignored(self, origin: Origin) -> None:
+        attributes = origin.checkout.parent / ".home" / ".config" / "git" / "attributes"
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text("* merge=union\n")
+        item, head = self._conflict_with_union(origin)
+        assert "conflict" in str(mt.proven(origin.checkout, item, head)[1])
+
+    def test_a_mirror_with_local_attributes_is_refused(self, origin: Origin) -> None:
+        (origin.checkout / "info").mkdir(exist_ok=True)
+        (origin.checkout / "info" / "attributes").write_text("* merge=union\n")
+        with pytest.raises(mt.TrainError, match="info/attributes"):
+            mt.ensure_mirror(origin.checkout, str(origin.path))
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "url.https://evil/.insteadOf",
+            "merge.union.driver",
+            "core.attributesFile",
+            "include.path",
+        ],
+    )
+    def test_a_mirror_with_risky_local_configuration_is_refused(
+        self, origin: Origin, key: str
+    ) -> None:
+        mt.git(origin.checkout, "config", "--local", key, "x")
+        with pytest.raises(mt.TrainError, match="local configuration"):
+            mt.ensure_mirror(origin.checkout, str(origin.path))
+
+    def test_a_directory_the_train_did_not_make_is_refused(
+        self, origin: Origin, tmp_path: Path
+    ) -> None:
+        with pytest.raises(mt.TrainError, match="not a mirror the train made"):
+            mt.ensure_mirror(origin.path / ".git", str(origin.path))
+        (tmp_path / "plain").mkdir()
+        with pytest.raises(mt.TrainError, match="not a mirror the train made"):
+            mt.ensure_mirror(tmp_path / "plain", str(origin.path))

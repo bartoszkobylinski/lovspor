@@ -67,6 +67,8 @@ LOG_KEEP = 200
 MAX_BACKOFF_SECONDS = 900.0
 MAX_PAGES = 5
 MAX_ERRORS = 3
+MAX_OUTAGES = 30  # passes in a row on which GitHub or git could not be reached
+LEASE_MARGIN = timedelta(minutes=min(1.0, LEASE_MINUTES / 4))  # lease left to act
 MAX_CHAIN = 10  # consecutive refreshes followed back to the approved head
 TERMINAL = frozenset({"merged", "blocked", "revoked", "dropped"})
 MERGEABLE = frozenset({"clean", "has_hooks"})
@@ -174,6 +176,7 @@ class Item:
     fallback_label: bool = False
     merged_as: str | None = None
     errors: int = 0
+    outages: int = 0
     verified_heads: list[str] = field(default_factory=list)
     refreshed_from: list[str] = field(default_factory=list)
 
@@ -300,22 +303,32 @@ GIT_ENV = {
 }
 
 
+MARKER = "merge-train-mirror"
+RISKY_LOCAL = (
+    r"^(url\.|merge\.|include|includeif|core\.attributesfile|core\.hookspath|filter\.|diff\.)"
+)
+
+
+def _env(mirror: Path) -> dict[str, str]:
+    """A git environment of the train's own: an empty HOME next to the mirror (no
+    ~/.config/git/attributes or config), no global or system configuration."""
+    home = mirror.parent / ".home"
+    home.mkdir(parents=True, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home), **GIT_ENV}
+
+
 def git(mirror: Path, *args: str) -> tuple[int, str]:
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(Path.home()), **GIT_ENV}
     done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "--git-dir", str(mirror), *args],  # noqa: S607 - git from PATH
+        ["git", "--git-dir", str(mirror), "-c", "core.attributesFile=/dev/null", *args],  # noqa: S607
         capture_output=True,
         text=True,
         check=False,
-        env=env,
+        env=_env(mirror),
     )
     return done.returncode, done.stdout.strip()
 
 
-def ensure_mirror(mirror: Path, url: str) -> Path:
-    """The train's own bare repository for proofs, never a session's clone: no working
-    tree whose `.gitattributes` or configuration could change a merge, and an `origin`
-    that is the repository the train merges into (from --repo, not from a checkout)."""
+def _git_version() -> None:
     version = subprocess.run(
         ["git", "version"],  # noqa: S607 - git from PATH
         capture_output=True,
@@ -325,18 +338,42 @@ def ensure_mirror(mirror: Path, url: str) -> Path:
     found = re.search(r"(\d+)\.(\d+)", version)
     if not found or (int(found.group(1)), int(found.group(2))) < MIN_GIT:
         raise TrainError(f"git 2.42 or later is needed (merge-tree, attr.tree), found {version!r}")
-    if not (mirror / "HEAD").exists():
+
+
+def ensure_mirror(mirror: Path, url: str) -> Path:
+    """The train's own bare repository for proofs, never a session's clone: no working
+    tree whose `.gitattributes` or configuration could change a merge, and an `origin`
+    that is the repository the train merges into (from --repo, not from a checkout).
+
+    A directory that exists but is not one the train made (its marker, bare) is
+    refused rather than adopted, and so is a mirror with local attributes or with
+    local configuration that could rewrite URLs, merges, filters or hooks."""
+    _git_version()
+    if not mirror.exists():
         mirror.parent.mkdir(parents=True, exist_ok=True)
         done = subprocess.run(  # noqa: S603 - fixed argv
-            ["git", "init", "--quiet", "--bare", str(mirror)],  # noqa: S607
-            capture_output=True, check=False, env={**os.environ, **GIT_ENV},
+            ["git", "init", "--quiet", "--bare", "--template=", str(mirror)],  # noqa: S607
+            capture_output=True, check=False, env=_env(mirror),
         )  # fmt: skip
         if done.returncode != 0:
             raise TrainError(f"git cannot create the mirror at {mirror}")
+        (mirror / MARKER).write_text("created by scripts/ops/merge_train.py\n")
+    _refuse_foreign(mirror)
     git(mirror, "remote", "remove", "origin")
     if git(mirror, "remote", "add", "origin", url)[0] != 0:
         raise TrainError(f"git cannot point the mirror at {url}")
     return mirror
+
+
+def _refuse_foreign(mirror: Path) -> None:
+    if not (mirror / MARKER).is_file() or git(mirror, "config", "core.bare")[1] != "true":
+        raise TrainError(f"{mirror} is not a mirror the train made; refusing to use it")
+    if (mirror / "info" / "attributes").exists():
+        raise TrainError(f"{mirror}/info/attributes exists; refusing to compute merges there")
+    keys = git(mirror, "config", "--local", "--name-only", "--list")[1].splitlines()
+    risky = [k for k in keys if re.match(RISKY_LOCAL, k)]
+    if risky:
+        raise TrainError(f"{mirror} has local configuration {risky}; refusing to use it")
 
 
 def _parents(mirror: Path, commit: str) -> list[str]:
@@ -693,7 +730,8 @@ def _claim(pr: int, holder: str, step: Step, approved: str) -> object:
         item, lease = state.item(pr), state.lease or {}
         if item is None or item.status in TERMINAL or item.approved_head != approved:
             raise AbortError(f"#{pr} was revoked, finished or re-authorised meanwhile")
-        live = lease.get("holder") == holder and _parse_time(lease["expires"]) > datetime.now(UTC)
+        left = _parse_time(lease["expires"]) - datetime.now(UTC) if lease.get("expires") else None
+        live = lease.get("holder") == holder and left is not None and left > LEASE_MARGIN
         if not live:
             raise AbortError("this runner no longer holds the lease")
         item.refreshes += step.act == "refresh"
@@ -743,7 +781,7 @@ def _still_authorised(gh: GitHub, item: Item) -> bool:
     now, lease = state.item(item.pr), state.lease or {}
     if now is None or now.status in TERMINAL or now.approved_head != item.approved_head:
         return False
-    live = lease.get("expires") and _parse_time(lease["expires"]) > datetime.now(UTC)
+    live = lease.get("expires") and _parse_time(lease["expires"]) > datetime.now(UTC) + LEASE_MARGIN
     return bool(live) and lease.get("holder") == gh.holder
 
 
@@ -774,7 +812,7 @@ def _apply(item: Item, step: Step, head: str, done: str) -> None:
     item.note = f"{step.note}; {done}" if done else step.note
     merged = step.act == "merge" and done.startswith("merged")
     item.status = "merged" if merged else step.status
-    item.errors = 0
+    item.errors = item.outages = 0
     item.verified_heads = [
         *item.verified_heads,
         *(h for h in step.proven if h not in item.verified_heads),
@@ -795,7 +833,10 @@ def _failed(pr: int, error: TrainError) -> object:
         if item is None or item.status in TERMINAL:
             return
         if _transient(error):
-            item.note = f"GitHub unavailable, retried later: {error}"
+            item.outages += 1
+            item.note = f"unavailable {item.outages}/{MAX_OUTAGES}, retried later: {error}"
+            if item.outages >= MAX_OUTAGES:
+                item.status = "blocked"
             state.note(f"#{pr} {item.note}")
             return
         item.errors += 1

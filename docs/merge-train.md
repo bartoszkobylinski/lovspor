@@ -41,7 +41,12 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
   (`refs/merge-train/*`), so no tag or branch named `origin/main` can stand in. The merge
   is computed with no attributes (`attr.tree` = the empty tree) and no global or system
   git configuration, so no `.gitattributes` merge driver or local setting can turn a
-  conflict into a clean merge. Git 2.42 or later is required. The conditions:
+  conflict into a clean merge. Git runs there with a HOME of the train's own and
+  `core.attributesFile=/dev/null`. The train refuses a mirror it did not create (marker
+  file, bare), one with `info/attributes`, and one with local configuration that could
+  rewrite URLs, merges, filters or hooks. Someone who can write the machine's files can
+  still replace git itself; this protects proofs from sessions and repositories, not
+  from the machine's owner. Git 2.42 or later is required. The conditions:
   - it is a merge commit whose first parent is the approved head or a head already
     proven, and whose second parent is a commit of `main`;
   - its tree is exactly the tree `git merge-tree --write-tree` computes from those two
@@ -202,8 +207,9 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 - A PR on a CODEOWNERS path stops as `blocked: a required review?` (see above).
 - API error bodies are not stored: notes keep the status code only.
 - `--dry-run` reads only: no lease, no state, no PR. It shows what the next pass would do.
-- A GitHub outage is noted and retried on the next pass. Only errors that persist (a
-  missing PR, a refusal) count; after three the PR is blocked.
+- A GitHub outage or a failed fetch is noted and retried on the next pass; after 30
+  passes in a row the PR is blocked. Errors that persist (a missing PR, a refusal) block
+  after three.
 - A refresh attempt counts towards the limit of 3 even when GitHub refuses it.
 
 ## Rollback

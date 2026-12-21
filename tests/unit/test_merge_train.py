@@ -794,6 +794,14 @@ class TestResilience:
         assert _item(gh, 1).status == "queued"
         assert _item(gh, 1).errors == 0
 
+    def test_an_outage_that_never_ends_blocks_eventually(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        _queue(gh, 1)
+        for _ in range(mt.MAX_OUTAGES):
+            mt.mutate(gh, mt._failed(1, mt.TrainError("git could not fetch main (retried later)")))
+        assert _item(gh, 1).status == "blocked"
+
     def test_a_rate_limit_waits_for_retry_after_and_retries(self, repo: Any) -> None:
         gh, github = repo
         github.fail_next = [429]
@@ -955,11 +963,11 @@ class TestCli:
         assert mt.parse(["--api", "http://127.0.0.1:1", "status"]).command == "status"
 
     def test_a_busy_train_exits_3_and_an_error_2(
-        self, repo: Any, monkeypatch: pytest.MonkeyPatch
+        self, repo: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         gh, _ = repo
         mt.mutate(gh, mt.take_lease("elsewhere"))
-        argv = ["--api", gh.api, "--repo", "o/r", "run"]
+        argv = ["--api", gh.api, "--repo", "o/r", "--mirror", str(tmp_path / "m.git"), "run"]
         assert mt.main(argv) == 3
         assert mt.main(["--api", "http://127.0.0.1:9", "--repo", "o/r", "status"]) == 2
 
