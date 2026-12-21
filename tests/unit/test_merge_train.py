@@ -643,6 +643,23 @@ class TestWaiting:
         _adv(gh, 1)
         assert not [c for c in github.calls if "/labels" in c[1]]
 
+    def test_fallback_waits_for_ready_to_age_even_if_head_waited_longer(self) -> None:
+        item = mt.Item(1, H1, "fingerprint", "owner", mt._now())
+        item.waiting_head = H1
+        item.waiting_since = (
+            datetime.now(UTC) - timedelta(minutes=mt.FALLBACK_AFTER_MINUTES + 5)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stalled = mt.matrix_stalled({"ready": self._ready(0)})
+        step = mt._waiting(item, H1, "matrix missing", stalled)
+        assert step.status == "validating"
+        assert step.act is None
+
+    @pytest.mark.parametrize("conclusion", ["failure", "cancelled", None])
+    def test_unsuccessful_ready_never_requests_fallback(self, conclusion: str | None) -> None:
+        ready = self._ready(int(mt.FALLBACK_AFTER_MINUTES) + 5)
+        ready["conclusion"] = conclusion
+        assert not mt.matrix_stalled({"ready": ready})
+
     @pytest.mark.parametrize("name", ["test shard (3.12, 1/4)", "test (3.12)"])
     def test_no_fallback_while_the_matrix_is_queued_or_running(self, repo: Any, name: str) -> None:
         gh, github = repo
