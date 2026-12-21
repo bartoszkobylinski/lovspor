@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lovspor.crosswalk.cache import MANIFEST
-from lovspor.crosswalk.canonical import Record
+from lovspor.crosswalk.canonical import Record, serialize_records
 from lovspor.crosswalk.errors import CrosswalkError
 
 COMPOSITION_VERSION: Literal[1] = 1
@@ -34,14 +34,29 @@ class _Frozen(BaseModel):
 
 
 class CompositionPart(_Frozen):
-    """One capture and the acts of the unified file it alone reproduces."""
+    """One capture and the acts of the unified file it alone reproduces.
 
-    file_sha256: str = Field(pattern=_SHA256)
+    Every field but the capture digest is recomputed from the file it describes:
+    `records_sha256` is the canonical serialization of the part's research_only
+    records, `decision_kinds` the kinds of its acts, the commits their pins.
+    """
+
     capture_manifest_sha256: str = Field(pattern=_SHA256)
-    decision_kinds: list[DecisionKind] = Field(min_length=1)
+    records_sha256: str = Field(pattern=_SHA256)
+    decision_kinds: list[DecisionKind]
     producer_commits: list[str]
     lovverk_commits: list[str]
     act_ids: list[str]
+
+
+class ExcludedAct(_Frozen):
+    """An act a part holds that the unified file leaves out, and why."""
+
+    act_id: str
+    part: int = Field(ge=1)
+    decision_kind: DecisionKind | None
+    status: str
+    reason: str
 
 
 class Baseline(_Frozen):
@@ -58,6 +73,7 @@ class Composition(_Frozen):
     output_sha256: str = Field(pattern=_SHA256)
     parts: list[CompositionPart] = Field(min_length=1)
     baseline: Baseline | None
+    excluded: list[ExcludedAct]
 
 
 def capture_sha256(cache: Path) -> str:
@@ -174,3 +190,71 @@ def baseline_problems(current: dict[str, Record], baseline: list[Record]) -> lis
         elif link(record) != wanted or link(mine) != wanted:
             problems.append(f"{law_id}: a link of the baseline release is changed")
     return problems
+
+
+def research_sha256(records: Iterable[Record]) -> str:
+    """The canonical bytes of the research_only revisions: the input any promotion started from."""
+    kept = [r for r in records if r["release_state"] == "research_only"]
+    return sha256(serialize_records(kept)).hexdigest()
+
+
+def _kind(record: Record) -> str | None:
+    decision = record["decision"]
+    return str(decision["kind"]) if decision else None
+
+
+def part_facts(records: list[Record]) -> dict[str, object]:
+    """What a part's entry states about its records, recomputed from them."""
+    pins = [r["source_pins"] for r in records]
+    return {
+        "records_sha256": research_sha256(records),
+        "decision_kinds": sorted({k for r in records if (k := _kind(r)) is not None}),
+        "producer_commits": sorted({p["producer_commit"] for p in pins}),
+        "lovverk_commits": sorted({p["lovverk_commit"] for p in pins}),
+    }
+
+
+def _part_problems(part: CompositionPart, records: list[Record], index: int) -> list[str]:
+    facts = part_facts(records)
+    stated = part.model_dump(include=set(facts))
+    return [
+        f"part {index + 1}: its {name} is not its records'"
+        for name in sorted(facts)
+        if stated[name] != facts[name]
+    ]
+
+
+def composition_problems(records: list[Record], captures: Captures) -> list[str]:
+    """Every fact the composition states about the file, recomputed from the file."""
+    composition, owners = captures.composition, captures.owners()
+    found = []
+    if research_sha256(records) != composition.output_sha256:
+        found.append("the composition's output_sha256 is not this file's research input")
+    for index, part in enumerate(composition.parts):
+        mine = [r for r in records if owners.get(r["amending_lov_id"]) == index]
+        found += _part_problems(part, mine, index)
+    acts = {r["amending_lov_id"] for r in records}
+    found += [
+        f"{x.act_id}: listed as excluded, but in the file"
+        for x in composition.excluded
+        if x.act_id in acts
+    ]
+    return found
+
+
+NO_BASELINE = (
+    "a 2.0.0-rc release keeps every link of the deployed 1.0.0-rc release: promote it "
+    "through `composed` with a composition that names the baseline, and give --baseline"
+)
+
+
+def require_baseline(records: list[Record], source: Source | None) -> None:
+    """A 2.0.0-rc candidate is made or described only against a verified baseline (fail closed).
+
+    `check` compared the baseline link by link when the source carries one; a single
+    capture, or a composition naming none, never meets one, so it is refused here.
+    """
+    if not any(r.get("schema_version") == "2.0.0-rc" for r in records):
+        return
+    if not isinstance(source, Captures) or source.baseline is None:
+        raise CrosswalkError(NO_BASELINE)

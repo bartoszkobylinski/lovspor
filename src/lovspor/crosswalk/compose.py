@@ -11,7 +11,7 @@ be in the result unchanged (act, decision, case, edges), or nothing is written.
 """
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 
@@ -24,9 +24,11 @@ from lovspor.crosswalk.composition import (
     Composition,
     CompositionPart,
     DecisionKind,
+    ExcludedAct,
     baseline_candidates,
     baseline_problems,
     capture_sha256,
+    part_facts,
 )
 from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
@@ -83,6 +85,21 @@ class _Union:
     owner: dict[str, int]
     duplicates: list[str]
     conflicts: list[str]
+    left_out: dict[str, ExcludedAct] = field(default_factory=dict)
+
+
+def _left_out(record: Record, kinds: tuple[DecisionKind, ...], index: int) -> ExcludedAct:
+    kind = _kind(record)
+    why = "no single decision" if kind is None else f"decision kind {kind} not taken"
+    return ExcludedAct.model_validate(
+        {
+            "act_id": record["amending_lov_id"],
+            "part": index + 1,
+            "decision_kind": kind,
+            "status": record["status"],
+            "reason": f"{why} by part {index + 1} (kinds {', '.join(kinds)})",
+        }
+    )
 
 
 def _baseline(union: _Union, baseline: bytes | None) -> Baseline | None:
@@ -103,9 +120,10 @@ def _baseline(union: _Union, baseline: bytes | None) -> Baseline | None:
     )
 
 
-def _take(union: _Union, records: list[Record], kinds: tuple[DecisionKind, ...], index: int) -> int:
+def _take(
+    union: _Union, records: list[Record], kinds: tuple[DecisionKind, ...], index: int
+) -> None:
     """Take the part's acts of these kinds; compare every act an earlier part already holds."""
-    excluded = 0
     for record in records:
         law_id = record["amending_lov_id"]
         kept = union.taken.get(law_id)
@@ -114,21 +132,16 @@ def _take(union: _Union, records: list[Record], kinds: tuple[DecisionKind, ...],
             (union.duplicates if same else union.conflicts).append(law_id)
         elif _kind(record) in kinds:
             union.taken[law_id], union.owner[law_id] = record, index
+            union.left_out.pop(law_id, None)
         else:
-            excluded += 1
-    return excluded
+            union.left_out.setdefault(law_id, _left_out(record, kinds, index))
 
 
 def _entry(part: Part, union: _Union, index: int) -> CompositionPart:
     mine = sorted(law for law, owner in union.owner.items() if owner == index)
-    pins = [union.taken[law]["source_pins"] for law in mine]
-    return CompositionPart(
-        file_sha256=sha256(part.data).hexdigest(),
-        capture_manifest_sha256=capture_sha256(part.cache),
-        decision_kinds=list(part.kinds),
-        producer_commits=sorted({p["producer_commit"] for p in pins}),
-        lovverk_commits=sorted({p["lovverk_commit"] for p in pins}),
-        act_ids=mine,
+    facts = part_facts([union.taken[law] for law in mine])
+    return CompositionPart.model_validate(
+        {**facts, "capture_manifest_sha256": capture_sha256(part.cache), "act_ids": mine}
     )
 
 
@@ -139,13 +152,17 @@ def _by_kind(records: list[Record]) -> dict[str, dict[str, int]]:
     return {kind: dict(sorted(c.items())) for kind, c in sorted(found.items())}
 
 
-def _part_report(records: list[Record], union: _Union, index: int, excluded: int) -> Record:
+def _part_report(part: Part, records: list[Record], union: _Union, index: int) -> Record:
     acts = {r["amending_lov_id"] for r in records}
+    taken = sum(owner == index for owner in union.owner.values())
+    held = len(acts & set(union.duplicates + union.conflicts))
     return {
+        "file_sha256": sha256(part.data).hexdigest(),
+        "kinds_asked": list(part.kinds),
         "records": len(records),
-        "taken": sum(owner == index for owner in union.owner.values()),
-        "held_by_an_earlier_part": len(acts & set(union.duplicates + union.conflicts)),
-        "not_of_its_kinds": excluded,
+        "taken": taken,
+        "held_by_an_earlier_part": held,
+        "not_of_its_kinds": len(records) - taken - held,
     }
 
 
@@ -154,8 +171,8 @@ def compose(parts: list[Part], baseline: bytes | None = None) -> Composed:
     union, reports = _Union({}, {}, [], []), []
     for index, part in enumerate(parts):
         records = verified_part(part, index)
-        excluded = _take(union, records, part.kinds, index)
-        reports.append(_part_report(records, union, index, excluded))
+        _take(union, records, part.kinds, index)
+        reports.append(_part_report(part, records, union, index))
     if union.conflicts:
         raise CrosswalkContractError(
             [f"{law}: the parts disagree on this act" for law in sorted(union.conflicts)]
@@ -176,6 +193,7 @@ def _composition(
         output_sha256=sha256(data).hexdigest(),
         parts=[_entry(part, union, index) for index, part in enumerate(parts)],
         baseline=kept,
+        excluded=[union.left_out[law] for law in sorted(union.left_out)],
     )
 
 
@@ -188,6 +206,7 @@ def _report(union: _Union, parts: list[Record], kept: Baseline | None) -> dict[s
         "union": len(current),
         "by_kind_status": _by_kind(current),
         "baseline": None if kept is None else kept.model_dump(),
+        "excluded": [union.left_out[law].model_dump() for law in sorted(union.left_out)],
     }
 
 

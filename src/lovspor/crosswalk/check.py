@@ -31,7 +31,12 @@ from lovspor.crosswalk.canonical import (
     parse_records,
     record_key,
 )
-from lovspor.crosswalk.composition import Captures, Source, baseline_problems
+from lovspor.crosswalk.composition import (
+    Captures,
+    Source,
+    baseline_problems,
+    composition_problems,
+)
 from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, RESEARCH_SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError
 
@@ -172,6 +177,8 @@ def _baseline_kept(records: list[Record], baseline: bytes) -> list[str]:
 def composed_provenance(records: list[Record], captures: Captures) -> Provenance:
     """Each act rebuilt from its own part's capture; the baseline links kept (E19.01, D5)."""
     found = Provenance(problems=_coverage(records, captures))
+    if not found.problems:
+        found.problems = composition_problems(records, captures)
     if captures.baseline is not None:
         found.problems += _baseline_kept(records, captures.baseline)
     if found.problems:

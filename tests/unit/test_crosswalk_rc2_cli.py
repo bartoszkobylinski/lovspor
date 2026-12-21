@@ -114,3 +114,25 @@ def test_the_build_rc2_command_writes_the_release_contract(scene: Scene, tmp_pat
     result = CliRunner().invoke(app, ["ops", "crosswalk", "build-rc2", *args])
     assert result.exit_code == 0, result.output
     assert out.read_bytes() == rc2(scene.captures.b)
+
+
+def test_the_plain_gate_refuses_a_2_0_0_rc_file(
+    scene: Scene, tmp_path: Path, signer: Signing
+) -> None:
+    data = tmp_path / "b.jsonl"
+    data.write_bytes(rc2(scene.captures.b))
+    proof = approval_dir(tmp_path / "proof", data.read_bytes(), signer)
+    result = _cli(
+        "release-candidate",
+        "--input",
+        str(data),
+        "--approval",
+        str(proof / "approval.json"),
+        "--cache",
+        str(scene.captures.b),
+        "--output",
+        str(tmp_path / "rc.jsonl"),
+    )
+    assert result.exit_code == 1
+    assert "keeps every link of the deployed 1.0.0-rc release" in " ".join(result.output.split())
+    assert not (tmp_path / "rc.jsonl").exists()

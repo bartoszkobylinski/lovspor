@@ -38,6 +38,7 @@ from lovspor.crosswalk.composition import (
     Source,
     baseline_candidates,
     capture_sha256,
+    require_baseline,
     source_sha256,
 )
 from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, SCHEMA_VERSION, require_release_schema
@@ -250,6 +251,8 @@ def build_manifest(
     _require_verified_candidates(report, cache)
     _refuse_historical_candidates(report)
     approval = _approval_block(data, report, cache, proof)
+    if _candidates(report):
+        require_baseline(report.records, cache)
     if report.records and report.records[0]["schema_version"] == RC2_SCHEMA_VERSION:
         return {**approval, **_manifest_rc2(data, filename, report, cache)}
     records = [canonical_record(r) for r in report.records]
@@ -341,7 +344,7 @@ def _composition(cache: Source | None) -> dict[str, object] | None:
         return None
     parts = [
         {
-            "file_sha256": part.file_sha256,
+            "records_sha256": part.records_sha256,
             "capture_manifest_sha256": part.capture_manifest_sha256,
             "decision_kinds": part.decision_kinds,
             "acts": len(part.act_ids),

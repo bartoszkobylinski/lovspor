@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lovspor.crosswalk.canonical import Record, serialize_records
 from lovspor.crosswalk.check import CheckReport, check, current_records, require_passed
-from lovspor.crosswalk.composition import Source
+from lovspor.crosswalk.composition import Source, require_baseline
 from lovspor.crosswalk.contract import (
     ARCHIVE_URL,
     archive_member,
@@ -131,6 +131,7 @@ def promote(data: bytes, approval: Approval, cache: Source) -> tuple[bytes, dict
     report = check(data, cache=cache)
     require_passed(report)
     require_release_schema(report.records)
+    require_baseline(report.records, cache)
     appended, counts = _promotions(report, accepted_bases(approval))
     records = report.records + appended
     validate_records(records)

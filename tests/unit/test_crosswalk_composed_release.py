@@ -19,7 +19,7 @@ from lovspor.crosswalk.composition import load_captures
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.manifest import BLOCKERS_RC2, STORTINGET_SOURCE, build_manifest
 from lovspor.crosswalk.release import ineligibility, promote
-from tests.unit.crosswalk_rc2_support import Scene, approval, make_scene
+from tests.unit.crosswalk_rc2_support import Scene, approval, make_scene, rc2
 from tests.unit.crosswalk_signing import Signing, approval_dir, new_signer, sign, trust
 from tests.unit.test_crosswalk_rc2_contract import besl_o_rc2
 
@@ -68,13 +68,86 @@ def test_an_act_no_part_names_is_a_problem(scene: Scene) -> None:
     assert any("no part of the composition reproduces it" in p for p in report.problems)
 
 
-def test_an_act_moved_to_the_other_part_is_not_reproduced(scene: Scene) -> None:
+def test_an_act_moved_to_the_other_part_is_refused(scene: Scene) -> None:
     def move(doc: dict[str, Any]) -> None:
         doc["parts"][0]["act_ids"].append(doc["parts"][1]["act_ids"].pop())
 
     report = check(scene.data, cache=scene.source(_edited(scene.composition, move)))
-    assert report.passed
-    assert report.unverified
+    assert "part 1: its decision_kinds is not its records'" in report.problems
+    assert "part 2: its records_sha256 is not its records'" in report.problems
+
+
+def _forged(doc: dict[str, Any]) -> None:
+    """The review probe of PR #1409: no baseline, garbage digests, a mislabelled part."""
+    doc["baseline"] = None
+    doc["output_sha256"] = "0" * 64
+    for part in doc["parts"]:
+        part["records_sha256"] = "1" * 64
+    doc["parts"][0]["decision_kinds"] = ["besl_o"]
+    doc["parts"][0]["producer_commits"] = ["forged"]
+
+
+def test_the_review_probe_composition_is_refused(scene: Scene) -> None:
+    raw = _edited(scene.composition, _forged)
+    source = load_captures(raw, [scene.captures.a, scene.captures.b])
+    report = check(scene.data, cache=source)
+    assert set(report.problems) >= {
+        "the composition's output_sha256 is not this file's research input",
+        "part 1: its decision_kinds is not its records'",
+        "part 1: its producer_commits is not its records'",
+        "part 1: its records_sha256 is not its records'",
+        "part 2: its records_sha256 is not its records'",
+    }
+    with pytest.raises(CrosswalkError):
+        promote(scene.data, approval(scene.data), source)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["output_sha256", "records_sha256", "decision_kinds", "producer_commits", "lovverk_commits"],
+)
+def test_each_stated_fact_is_recomputed(scene: Scene, field: str) -> None:
+    def change(doc: dict[str, Any]) -> None:
+        if field == "output_sha256":
+            doc[field] = "0" * 64
+        else:
+            doc["parts"][1][field] = (
+                ["lovvedtak"]
+                if field == "decision_kinds"
+                else ("2" * 64 if field == "records_sha256" else ["c" * 40])
+            )
+
+    report = check(scene.data, cache=scene.source(_edited(scene.composition, change)))
+    assert not report.passed
+
+
+def test_an_excluded_act_that_is_in_the_file_is_refused(scene: Scene) -> None:
+    def claim(doc: dict[str, Any]) -> None:
+        doc["excluded"][0]["act_id"] = doc["parts"][1]["act_ids"][0]
+
+    report = check(scene.data, cache=scene.source(_edited(scene.composition, claim)))
+    assert any("listed as excluded, but in the file" in p for p in report.problems)
+
+
+def test_a_composition_without_a_baseline_never_promotes(scene: Scene) -> None:
+    raw = _edited(scene.composition, lambda d: d.__setitem__("baseline", None))
+    source = load_captures(raw, [scene.captures.a, scene.captures.b])
+    assert check(scene.data, cache=source).passed
+    with pytest.raises(CrosswalkError, match="keeps every link of the deployed 1.0.0-rc"):
+        promote(scene.data, approval(scene.data), source)
+
+
+def test_a_single_capture_2_0_0_rc_file_never_promotes(scene: Scene) -> None:
+    data = rc2(scene.captures.b)
+    assert check(data, cache=scene.captures.b).passed
+    with pytest.raises(CrosswalkError, match="keeps every link of the deployed 1.0.0-rc"):
+        promote(data, approval(data), scene.captures.b)
+
+
+def test_a_single_capture_2_0_0_rc_research_manifest_is_still_written(scene: Scene) -> None:
+    data = rc2(scene.captures.b)
+    manifest = build_manifest(data, "b.jsonl", scene.captures.b)
+    assert (manifest["manifest_version"], manifest["release_state"]) == (2, "research_only")
 
 
 def test_an_act_named_twice_refuses_the_composition(scene: Scene) -> None:

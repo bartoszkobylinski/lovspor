@@ -449,14 +449,26 @@ input is a separate owner step, and ADR-0030 O3 and O5 stand until a new ADR.
   every current candidate of that `1.0.0-rc` release must be in the result with
   the same act, decision (kind `lovvedtak`, session, number), `sak_id` and
   attested edges, or nothing is written. `composition.json` names per part the
-  file and capture manifest digests, the commits and the act ids taken, and the
-  baseline's digest and preserved count; `compose-report.json` gives the per-part
-  counts, duplicates, conflicts, the union and its counts per kind and status.
+  capture manifest digest, the act ids taken, and facts recomputed from those
+  records whenever the composition is read: their canonical digest
+  (`records_sha256`), the decision kinds actually taken and the commits they
+  pin; and the unified input's digest, the baseline's digest and preserved count,
+  and every act a part held that the file leaves out (`excluded`: act, part,
+  kind, status, reason). `compose-report.json` gives each part file's digest, the
+  per-part counts, duplicates, conflicts, the union and its counts per kind and
+  status, and the same excluded list.
 - **Composed check, gate and manifest: `lovspor ops crosswalk composed`.** The
   group's options name the composition, each part's capture in its order, and the
   baseline it names (required when it names one). Every act is rebuilt from its
   own part's capture; an act no part names, or one the composition names that is
-  not in the file, is a problem; the baseline's links are compared again. The
+  not in the file, is a problem; every fact the composition states about the
+  file (input digest, per-part records digest, kinds, commits, excluded acts) is
+  recomputed and a difference is a problem; the baseline's links are compared
+  again. A `2.0.0-rc` candidate is made or described only through `composed`
+  with a composition that names the baseline and the baseline given: the
+  single-capture `release-candidate` and a candidate `manifest` refuse a
+  `2.0.0-rc` file ("keeps every link of the deployed 1.0.0-rc release"), so no
+  release can skip the link-by-link baseline rule. The
   approval model, namespace and trusted signers are unchanged: an approval binds
   the input's SHA-256, whose every record says `2.0.0-rc`, so a `1.0.0-rc`
   approval can never promote a `2.0.0-rc` input. The gate runs the same rules in
