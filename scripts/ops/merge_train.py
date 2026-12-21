@@ -60,12 +60,15 @@ CHECK_WAIT_MINUTES = float(os.environ.get("MERGE_TRAIN_CHECK_WAIT_MINUTES", "120
 FALLBACK_AFTER_MINUTES = float(os.environ.get("MERGE_TRAIN_FALLBACK_MINUTES", "20"))
 MAX_REFRESHES = 3
 LOG_KEEP = 200
+MAX_BACKOFF_SECONDS = 900.0
+MAX_PAGES = 5
+MAX_ERRORS = 3
 MAX_FILES = 300  # GitHub's compare answer lists at most this many files
 TERMINAL = frozenset({"merged", "blocked", "revoked", "dropped"})
+MERGEABLE = frozenset({"clean", "has_hooks"})
 BLOCKING_LABELS = frozenset({"needs-implementation-fix", "needs-human:pipeline"})
 FALLBACK_LABEL = "merge-gate"
 LOCAL = frozenset({"127.0.0.1", "localhost"})
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
 
 
 class TrainError(Exception):
@@ -96,9 +99,9 @@ class GitHub:
             try:
                 return self._once(method, path, body)
             except TrainError as error:
-                if attempt == self.retries or not _transient(error):
+                if attempt == self.retries or not _transient(error, method):
                     raise
-                time.sleep(self.pause * (2**attempt))
+                time.sleep(_backoff(error, self.pause * (2**attempt)))
         raise TrainError("unreachable")  # pragma: no cover
 
     def _once(self, method: str, path: str, body: object) -> object:
@@ -113,20 +116,36 @@ class GitHub:
             with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
                 raw = response.read()
         except urllib.error.HTTPError as error:
-            raise TrainError(
-                f"{method} {path}: HTTP {error.code} {error.read()[:200]!r}"
-            ) from error
+            raise TrainError(_http_error(method, path, error)) from error
         except (OSError, http.client.HTTPException) as error:
             raise TrainError(f"{method} {path}: {error}") from error
         return json.loads(raw) if raw else None
 
 
-def _transient(error: TrainError) -> bool:
-    """Worth a retry: a server error, a rate limit or no answer at all."""
+def _http_error(method: str, path: str, error: urllib.error.HTTPError) -> str:
+    text = f"{method} {path}: HTTP {error.code} {error.read()[:200]!r}"
+    retry = error.headers.get("Retry-After") if error.headers else None
+    if not retry and error.headers and error.headers.get("X-RateLimit-Remaining") == "0":
+        reset = error.headers.get("X-RateLimit-Reset", "0")
+        retry = str(max(1, int(reset) - int(time.time()))) if reset.isdigit() else "60"
+    return f"{text} rate limit retry-after={retry}" if retry else text
+
+
+def _backoff(error: TrainError, default: float) -> float:
+    match = re.search(r"retry-after=(\d+)", str(error))
+    return min(float(match.group(1)), MAX_BACKOFF_SECONDS) if match else default
+
+
+def _transient(error: TrainError, method: str = "GET") -> bool:
+    """Worth a retry: a server error or a rate limit; no answer at all only for a read.
+
+    A write that got no answer may have happened (a merge, a refresh), so it is not
+    sent again: the next pass reads what GitHub holds.
+    """
     text = str(error)
     if re.search(r"HTTP (5\d\d|429)\b", text) or "rate limit" in text.lower():
         return True
-    return "HTTP " not in text
+    return "HTTP " not in text and method == "GET"
 
 
 # --- state ----------------------------------------------------------------
@@ -147,6 +166,7 @@ class Item:
     waiting_head: str | None = None
     fallback_label: bool = False
     merged_as: str | None = None
+    errors: int = 0
 
 
 @dataclass
@@ -257,11 +277,11 @@ def drop_lease(holder: str) -> object:
 
 
 def fingerprint(gh: GitHub, base: str, head: str) -> str:
-    """The PR's own change: its diff against the merge base, hunk positions removed.
+    """The PR's own change: the lines its diff against the merge base adds and removes.
 
-    A refresh that only brings `main` in leaves it unchanged (positions move, lines do
-    not). A file GitHub sends without a patch (binary, too large) is identified by its
-    blob at the head, so any change to it reads as a change of the PR.
+    A refresh that only brings `main` in leaves it unchanged (positions and context
+    move, the PR's own lines do not). A file GitHub sends without a patch (binary, too
+    large) is identified by its blob at the head, so any change to it reads as a change.
     """
     compare = gh.call("GET", f"/compare/{urllib.parse.quote(base)}...{head}?per_page={MAX_FILES}")
     files = compare.get("files") if isinstance(compare, dict) else None
@@ -270,9 +290,20 @@ def fingerprint(gh: GitHub, base: str, head: str) -> str:
     digest = hashlib.sha256()
     for entry in sorted(files, key=lambda f: f["filename"]):
         patch = entry.get("patch")
-        body = HUNK.sub("@@", patch) if isinstance(patch, str) else f"blob {entry.get('sha')}"
-        digest.update(f"{entry['filename']}\0{entry['status']}\0{body}\0".encode())
+        body = _own_lines(patch) if isinstance(patch, str) else f"blob {entry.get('sha')}"
+        name = f"{entry.get('previous_filename', '')}\0{entry['filename']}\0{entry['status']}"
+        digest.update(f"{name}\0{body}\0".encode())
     return digest.hexdigest()
+
+
+def _own_lines(patch: str) -> str:
+    """The lines the PR adds and removes. Context lines and hunk headers move when
+    `main` edits nearby lines, so they are not the PR's change."""
+    return "\n".join(
+        line
+        for line in patch.splitlines()
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    )
 
 
 # --- checks ---------------------------------------------------------------
@@ -293,10 +324,16 @@ def required_contexts(gh: GitHub) -> list[str]:
 
 def latest_runs(gh: GitHub, head: str) -> dict[str, dict[str, object]]:
     """The newest Actions check run per name on `head`."""
-    body = gh.call("GET", f"/commits/{head}/check-runs?filter=latest&per_page=100")
-    runs = body.get("check_runs") if isinstance(body, dict) else None
-    if not isinstance(runs, list):
-        raise TrainError(f"no check runs list for {head}")
+    runs: list[dict[str, object]] = []
+    for page in range(1, MAX_PAGES + 1):
+        url = f"/commits/{head}/check-runs?filter=latest&per_page=100&page={page}"
+        body = gh.call("GET", url)
+        batch = body.get("check_runs") if isinstance(body, dict) else None
+        if not isinstance(batch, list):
+            raise TrainError(f"no check runs list for {head}")
+        runs += batch
+        if len(batch) < 100:  # noqa: PLR2004 - the page size asked for
+            break
     newest: dict[str, dict[str, object]] = {}
     for run in runs:
         if run.get("app", {}).get("id") != ACTIONS_APP:
@@ -377,23 +414,37 @@ def _on_main(gh: GitHub, item: Item, pr: dict[str, object]) -> Step:
     if fingerprint(gh, "main", head) != item.fingerprint:
         why = f"the change differs from the approved one at {head[:8]}: needs re-authorisation"
         return Step("blocked", why)
-    if pr.get("mergeable_state") != "clean":
-        return Step("validating", f"checks passed, GitHub says {pr.get('mergeable_state')}")
-    return Step("validating", why, act="merge")
+    return _mergeable(pr.get("mergeable_state"), why)
+
+
+def _mergeable(mergeable: object, why: str) -> Step:
+    """Every check passed: what GitHub's own merge state still says."""
+    if mergeable in MERGEABLE:
+        return Step("validating", why, act="merge")
+    if mergeable == "blocked":
+        # Every required check passed, so a rule other than checks holds it: a
+        # required review (a CODEOWNERS path of a PR the owner's account wrote).
+        return Step("blocked", "checks passed but GitHub still blocks: a required review?")
+    return Step("blocked", f"checks passed but GitHub says {mergeable}: needs the owner")
+
+
+STOPS = {
+    "dirty": "conflicts with main: needs the author",
+    "unstable": "a check outside the required ones failed: needs the owner",
+    "draft": "the PR is a draft again",
+}
 
 
 def _freshness(item: Item, mergeable: object, head: str) -> Step | None:
     """What the PR's place against main says before any check is read."""
-    if mergeable == "dirty":
-        return Step("blocked", "conflicts with main: needs the author")
+    if isinstance(mergeable, str) and mergeable in STOPS:
+        return Step("blocked", STOPS[mergeable])
     if mergeable == "behind":
         if item.refreshes >= MAX_REFRESHES:
             return Step("blocked", f"main moved {MAX_REFRESHES} times during validation")
         return Step("validating", f"behind main at {head[:8]}: refresh", act="refresh")
     if mergeable in (None, "unknown"):
         return Step("validating", "GitHub is computing mergeability")
-    if mergeable == "unstable":
-        return Step("blocked", "a check outside the required ones failed: needs the owner")
     return None
 
 
@@ -442,22 +493,70 @@ def candidates(state: State) -> list[Item]:
     return ready
 
 
-def advance(gh: GitHub, pr: int, dry_run: bool) -> Step:
+class AbortError(TrainError):
+    """The step no longer applies: the PR's authorisation, head or this lease moved."""
+
+
+def advance(gh: GitHub, pr: int, holder: str) -> Step:
+    """One step of one PR: plan it, claim it in the state, act, record the outcome.
+
+    The claim is a write to the state before any action on GitHub: it fails if the
+    PR was revoked, re-authorised or finished meanwhile, or if this runner no longer
+    holds the lease. A merge re-reads the PR just before it and goes ahead only on
+    the same head, still mergeable.
+    """
     state, _ = read_state(gh)
     item = state.item(pr)
     if item is None or item.status in TERMINAL:
         return Step(item.status if item else "dropped", "nothing to do")
     step, raw = plan(gh, item, state)
     head = raw.get("head", {}).get("sha", "")  # type: ignore[union-attr]
-    done = "" if dry_run or step.act is None else act(gh, item, step, head)
+    done = ""
+    if step.act is not None:
+        mutate(gh, _claim(pr, holder, step, item.approved_head))
+        done = _act_checked(gh, item, step, head)
+        if not done:
+            step = Step("validating", "the PR changed just before the merge; re-reading")
     mutate(gh, _record(pr, step, head, done))
     return step
+
+
+def _claim(pr: int, holder: str, step: Step, approved: str) -> object:
+    def change(state: State) -> None:
+        item, lease = state.item(pr), state.lease or {}
+        if item is None or item.status in TERMINAL or item.approved_head != approved:
+            raise AbortError(f"#{pr} was revoked, finished or re-authorised meanwhile")
+        live = lease.get("holder") == holder and _parse_time(lease["expires"]) > datetime.now(UTC)
+        if not live:
+            raise AbortError("this runner no longer holds the lease")
+        item.refreshes += step.act == "refresh"
+        item.fallback_label = item.fallback_label or step.act == "label"
+        state.note(f"#{pr} acting: {step.act}")
+
+    return change
+
+
+def _act_checked(gh: GitHub, item: Item, step: Step, head: str) -> str:
+    if step.act == "merge":
+        now = gh.call("GET", f"/pulls/{item.pr}")
+        same = isinstance(now, dict) and now.get("head", {}).get("sha") == head  # type: ignore[union-attr]
+        if not same or now.get("mergeable_state") not in MERGEABLE:  # type: ignore[union-attr]
+            return ""
+    try:
+        return act(gh, item, step, head)
+    except TrainError:
+        if step.act != "merge":
+            raise
+        after = gh.call("GET", f"/pulls/{item.pr}")
+        if isinstance(after, dict) and after.get("merged"):
+            return f"merged {head[:8]} as {after.get('merge_commit_sha')}"
+        raise
 
 
 def _record(pr: int, step: Step, head: str, done: str) -> object:
     def change(state: State) -> None:
         item = state.item(pr)
-        if item is None:
+        if item is None or (item.status in TERMINAL and not done.startswith("merged")):
             return
         _apply(item, step, head, done)
         state.note(f"#{pr} {item.status}: {item.note}")
@@ -467,25 +566,41 @@ def _record(pr: int, step: Step, head: str, done: str) -> object:
 
 def _apply(item: Item, step: Step, head: str, done: str) -> None:
     item.note = f"{step.note}; {done}" if done else step.note
-    item.status = "merged" if step.act == "merge" and done else step.status
-    if step.act == "merge" and done:
+    merged = step.act == "merge" and done.startswith("merged")
+    item.status = "merged" if merged else step.status
+    item.errors = 0
+    if merged:
         item.merged_as = done.rsplit(" ", 1)[-1]
-    if step.act == "refresh" and done:
-        item.refreshes += 1
-    if step.act == "label" and done:
-        item.fallback_label = True
-    if item.waiting_head != head:
+    if item.status == "queued":
+        item.waiting_head = item.waiting_since = None
+    elif item.waiting_head != head:
         item.waiting_head, item.waiting_since = head, _now()
 
 
+def _failed(pr: int, error: TrainError) -> object:
+    def change(state: State) -> None:
+        item = state.item(pr)
+        if item is None or item.status in TERMINAL:
+            return
+        item.errors += 1
+        item.note = f"error {item.errors}/{MAX_ERRORS}: {error}"
+        if item.errors >= MAX_ERRORS:
+            item.status = "blocked"
+        state.note(f"#{pr} {item.note}")
+
+    return change
+
+
 def run(gh: GitHub, args: argparse.Namespace) -> int:
+    if args.dry_run:
+        return preview(gh)
     holder = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     mutate(gh, take_lease(holder))
     deadline = time.monotonic() + args.max_minutes * 60
     try:
         while time.monotonic() < deadline:
-            busy = cycle(gh, mutate(gh, take_lease(holder)), args)
-            if busy is None or args.dry_run or args.once:
+            busy = cycle(gh, mutate(gh, take_lease(holder)), holder)
+            if busy is None or args.once:
                 break
             if busy:
                 time.sleep(args.poll)
@@ -494,20 +609,38 @@ def run(gh: GitHub, args: argparse.Namespace) -> int:
     return 0
 
 
-def cycle(gh: GitHub, state: State, args: argparse.Namespace) -> bool | None:
+def preview(gh: GitHub) -> int:
+    """--dry-run: what the next pass would do. Reads only: no lease, no state, no PR."""
+    state, _ = read_state(gh)
+    for item in candidates(state):
+        step, _raw = plan(gh, item, state)
+        print(f"#{item.pr} would be {step.status}: {step.note} (act: {step.act})", flush=True)
+    return 0
+
+
+def cycle(gh: GitHub, state: State, holder: str) -> bool | None:
     """One pass: the first PR in queue order that can move, moved one step.
 
     A PR waiting for something outside the train (its base, a predecessor) yields to
-    the next. Returns None when nothing is left, True when a PR is being validated
-    (wait before the next pass), False when the pass changed something.
+    the next, and so does one whose step failed: after MAX_ERRORS failures in a row
+    it is blocked. Returns None when nothing is left, True when a PR is being
+    validated (wait before the next pass), False when the pass changed something.
     """
     offered = candidates(state)
     if not offered:
         return None
     for item in offered:
-        step = advance(gh, item.pr, args.dry_run)
+        try:
+            step = advance(gh, item.pr, holder)
+        except AbortError as error:
+            print(f"#{item.pr} skipped: {error}", flush=True)
+            return False
+        except TrainError as error:
+            mutate(gh, _failed(item.pr, error))
+            print(f"#{item.pr} error: {error}", flush=True)
+            continue
         print(f"#{item.pr} {step.status}: {step.note}", flush=True)
-        if step.status == "queued":
+        if step.status in ("queued", "blocked"):
             continue
         return step.status == "validating" and step.act != "merge"
     return True

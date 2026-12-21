@@ -131,7 +131,12 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("/repos/o/r", 1)[1]
         repo.calls.append((method, path, body))
         if repo.fail_next:
-            self._send(repo.fail_next.pop(0), {"message": "injected"})
+            code = repo.fail_next.pop(0)
+            self.send_response(code)
+            if code == 429:
+                self.send_header("Retry-After", "0")
+            self.end_headers()
+            self.wfile.write(b'{"message": "injected"}')
             return
         for pattern, handler in ROUTES:
             match = re.fullmatch(pattern[1], path)
@@ -189,8 +194,9 @@ def _pull(repo: Repo, _: Any, number: str) -> tuple[int, Any]:
     return (200, pull) if pull else (404, {})
 
 
-def _checks(repo: Repo, _: Any, head: str) -> tuple[int, Any]:
-    return 200, {"check_runs": repo.checks.get(head, [])}
+def _checks(repo: Repo, _: Any, head: str, page: str) -> tuple[int, Any]:
+    start = (int(page) - 1) * 100
+    return 200, {"check_runs": repo.checks.get(head, [])[start : start + 100]}
 
 
 def _rules(repo: Repo, _: Any) -> tuple[int, Any]:
@@ -216,7 +222,10 @@ def _update_branch(repo: Repo, body: Any, number: str) -> tuple[int, Any]:
 
 def _merge(repo: Repo, body: Any, number: str) -> tuple[int, Any]:
     pull = repo.pulls[int(number)]
-    if body.get("sha") != pull["head"]["sha"] or pull["mergeable_state"] != "clean":
+    if body.get("sha") != pull["head"]["sha"] or pull["mergeable_state"] not in (
+        "clean",
+        "has_hooks",
+    ):
         return 409, {"message": "Head branch was modified"}
     pull["merged"], pull["state"] = True, "closed"
     return 200, {"sha": sha("merged" + number), "merged": True}
@@ -236,7 +245,7 @@ ROUTES = [
     (("POST", r"/git/refs"), _create_ref),
     (("PATCH", r"/git/refs/(.+)"), _update_ref),
     (("GET", r"/pulls/(\d+)"), _pull),
-    (("GET", r"/commits/(\w+)/check-runs\?.*"), _checks),
+    (("GET", r"/commits/(\w+)/check-runs\?.*page=(\d+)"), _checks),
     (("GET", r"/rules/branches/main"), _rules),
     (("GET", r"/compare/([^.]+)\.\.\.(\w+)\?.*"), _compare),
     (("PUT", r"/pulls/(\d+)/update-branch"), _update_branch),
@@ -277,6 +286,15 @@ def _queue(gh: Any, *prs: int, chain: bool = False) -> None:
 
 def _item(gh: Any, pr: int) -> Any:
     return mt.read_state(gh)[0].item(pr)
+
+
+def _adv(gh: Any, pr: int) -> Any:
+    """One step as a runner holding the lease."""
+    mt.mutate(gh, mt.take_lease("t"))
+    try:
+        return mt.advance(gh, pr, "t")
+    finally:
+        mt.mutate(gh, mt.drop_lease("t"))
 
 
 class TestState:
@@ -416,7 +434,7 @@ class TestMerge:
         gh, github = repo
         github.pr(1, H1, mergeable_state="behind")
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert ("PUT", "/pulls/1/update-branch", {"expected_head_sha": H1}) in github.calls
         assert _item(gh, 1).refreshes == 1
 
@@ -424,7 +442,7 @@ class TestMerge:
         gh, github = repo
         github.pr(1, H1, mergeable_state="behind")
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         new = github.pulls[1]["head"]["sha"]
         github.compare[new] = [
             dict(f, patch=f["patch"].replace("-1,2 +1,2", "-40,2 +41,2"))
@@ -432,7 +450,7 @@ class TestMerge:
         ]
         github.pulls[1]["mergeable_state"] = "clean"
         github.green(new)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "merged"
 
     def test_a_changed_implementation_stops_for_re_authorisation(self, repo: Any) -> None:
@@ -444,19 +462,20 @@ class TestMerge:
             {"filename": "src/f1.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+evil"}
         ]
         github.green(H2)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         item = _item(gh, 1)
         assert item.status == "blocked"
         assert "needs re-authorisation" in item.note
         assert not [c for c in github.calls if c[1].endswith("/merge")]
 
-    def test_dry_run_decides_but_touches_no_pr(self, repo: Any) -> None:
+    def test_dry_run_reads_only(self, repo: Any) -> None:
         gh, github = repo
         github.pr(1, H1)
         github.green(H1)
         _queue(gh, 1)
+        before = len(github.calls)
         mt.run(gh, _args(dry_run=True))
-        assert not [c for c in github.calls if c[0] in ("PUT",) or "/labels" in c[1]]
+        assert all(c[0] == "GET" for c in github.calls[before:])
 
 
 class TestNeverMergesWithoutEvidence:
@@ -471,7 +490,7 @@ class TestNeverMergesWithoutEvidence:
         github.pr(1, H1)
         github.green(H1, **{name: conclusion})
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
         assert not [c for c in github.calls if c[1].endswith("/merge")]
 
@@ -489,7 +508,7 @@ class TestNeverMergesWithoutEvidence:
             }
         ]
         _queue(gh, 1)
-        step = mt.advance(gh, 1, dry_run=False)
+        step = _adv(gh, 1)
         assert (step.status, step.act) == ("validating", None)
 
     def test_a_check_from_another_app_is_no_evidence(self, repo: Any) -> None:
@@ -498,7 +517,7 @@ class TestNeverMergesWithoutEvidence:
         github.green(H1)
         github.checks[H1][0]["app"] = {"id": 1}
         _queue(gh, 1)
-        assert mt.advance(gh, 1, dry_run=False).act is None
+        assert _adv(gh, 1).act is None
 
     def test_the_newest_run_of_a_name_decides(self, repo: Any) -> None:
         gh, github = repo
@@ -514,7 +533,7 @@ class TestNeverMergesWithoutEvidence:
             }
         )
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
 
     @pytest.mark.parametrize("label", sorted(mt.BLOCKING_LABELS))
@@ -523,7 +542,7 @@ class TestNeverMergesWithoutEvidence:
         github.pr(1, H1, labels=[{"name": label}])
         github.green(H1)
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
 
     @pytest.mark.parametrize(
@@ -537,7 +556,7 @@ class TestNeverMergesWithoutEvidence:
         github.pr(1, H1, mergeable_state=state)
         github.green(H1)
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == status
         assert not [c for c in github.calls if c[1].endswith("/merge")]
 
@@ -547,9 +566,29 @@ class TestNeverMergesWithoutEvidence:
         _queue(gh, 1)
         for _ in range(mt.MAX_REFRESHES + 1):
             github.pulls[1]["mergeable_state"] = "behind"
-            mt.advance(gh, 1, dry_run=False)
+            _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
         assert len([c for c in github.calls if c[1].endswith("/update-branch")]) == mt.MAX_REFRESHES
+
+
+class TestRequiredReview:
+    def test_blocked_with_every_check_green_stops_at_once_and_says_why(self, repo: Any) -> None:
+        """A CODEOWNERS path of a PR the owner's account wrote: GitHub waits for a review
+        the author cannot give. It must not hold the train for hours."""
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="blocked")
+        github.green(H1)
+        _queue(gh, 1)
+        _adv(gh, 1)
+        assert _item(gh, 1).status == "blocked"
+        assert "required review" in _item(gh, 1).note
+
+    def test_has_hooks_is_mergeable(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="has_hooks")
+        github.green(H1)
+        _queue(gh, 1)
+        assert _adv(gh, 1).act == "merge"
 
 
 class TestWaiting:
@@ -566,10 +605,10 @@ class TestWaiting:
         github.pr(1, H1, mergeable_state="blocked")
         github.checks[H1] = []
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         self._stale(gh, 1, mt.FALLBACK_AFTER_MINUTES + 1)
-        mt.advance(gh, 1, dry_run=False)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
+        _adv(gh, 1)
         labels = [c for c in github.calls if "/labels" in c[1]]
         assert labels == [("POST", "/issues/1/labels", {"labels": ["merge-gate"]})]
 
@@ -577,9 +616,9 @@ class TestWaiting:
         gh, github = repo
         github.pr(1, H1, mergeable_state="blocked")
         _queue(gh, 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         self._stale(gh, 1, mt.CHECK_WAIT_MINUTES + 1)
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
 
 
@@ -589,7 +628,7 @@ class TestQueue:
         github.pr(1, H1)
         _queue(gh, 1)
         github.pulls[1].update(merged=True, state="closed", merge_commit_sha="abc")
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "merged"
 
     def test_a_closed_pr_is_dropped(self, repo: Any) -> None:
@@ -597,7 +636,7 @@ class TestQueue:
         github.pr(1, H1)
         _queue(gh, 1)
         github.pulls[1]["state"] = "closed"
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         assert _item(gh, 1).status == "dropped"
 
     def test_a_blocked_first_pr_does_not_starve_the_next(self, repo: Any) -> None:
@@ -627,7 +666,7 @@ class TestQueue:
         github.green(H2)
         _queue(gh, 1, 2, chain=True)
         assert mt.candidates(mt.read_state(gh)[0])[0].pr == 1
-        mt.advance(gh, 1, dry_run=False)
+        _adv(gh, 1)
         github.pulls[2]["base"] = {"ref": "main"}
         mt.run(gh, _args())
         merges = [c[1] for c in github.calls if c[1].endswith("/merge")]
@@ -653,6 +692,40 @@ class TestFingerprint:
             {"filename": "a", "status": "modified", "patch": "@@ -90,2 +93,2 @@\n-x\n+y"}
         ]
         assert mt.fingerprint(gh, "main", H1) == mt.fingerprint(gh, "main", H2)
+
+    def test_context_lines_do_not_count(self, repo: Any) -> None:
+        gh, github = repo
+        github.compare[H1] = [
+            {"filename": "a", "status": "modified", "patch": "@@ -1,3 +1,3 @@ def f\n ctx\n-x\n+y"}
+        ]
+        github.compare[H2] = [
+            {
+                "filename": "a",
+                "status": "modified",
+                "patch": "@@ -9,3 +9,3 @@ def g\n other\n-x\n+y",
+            }
+        ]
+        assert mt.fingerprint(gh, "main", H1) == mt.fingerprint(gh, "main", H2)
+
+    def test_a_changed_line_counts(self, repo: Any) -> None:
+        gh, github = repo
+        github.compare[H1] = [
+            {"filename": "a", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+y"}
+        ]
+        github.compare[H2] = [
+            {"filename": "a", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+z"}
+        ]
+        assert mt.fingerprint(gh, "main", H1) != mt.fingerprint(gh, "main", H2)
+
+    def test_a_rename_source_counts(self, repo: Any) -> None:
+        gh, github = repo
+        github.compare[H1] = [
+            {"filename": "b", "previous_filename": "a", "status": "renamed", "patch": ""}
+        ]
+        github.compare[H2] = [
+            {"filename": "b", "previous_filename": "c", "status": "renamed", "patch": ""}
+        ]
+        assert mt.fingerprint(gh, "main", H1) != mt.fingerprint(gh, "main", H2)
 
     def test_a_file_without_a_patch_counts_by_its_blob(self, repo: Any) -> None:
         gh, github = repo
@@ -696,14 +769,139 @@ class TestResilience:
     def test_what_is_worth_a_retry(self, text: str, transient: bool) -> None:
         assert mt._transient(mt.TrainError(text)) is transient
 
-    def test_the_lease_is_released_when_a_step_fails(self, repo: Any) -> None:
+    def test_a_pr_that_keeps_failing_is_blocked_and_the_next_one_merges(self, repo: Any) -> None:
         gh, github = repo
         github.pr(1, H1)
-        _queue(gh, 1)
+        github.pr(2, H2)
+        github.green(H2)
+        _queue(gh, 1, 2)
         del github.pulls[1]
-        with pytest.raises(mt.TrainError):
-            mt.run(gh, _args())
+        mt.run(gh, _args())
+        assert (_item(gh, 1).status, _item(gh, 2).status) == ("blocked", "merged")
         assert mt.read_state(gh)[0].lease is None
+
+    def test_a_rate_limit_waits_for_retry_after_and_retries(self, repo: Any) -> None:
+        gh, github = repo
+        github.fail_next = [429]
+        assert mt.read_state(gh)[1] is None
+
+    def test_a_write_without_an_answer_is_not_sent_again(self) -> None:
+        assert mt._transient(mt.TrainError("PUT /pulls/1/merge: timed out"), "PUT") is False
+        assert mt._transient(mt.TrainError("GET /pulls/1: timed out"), "GET") is True
+
+    def test_a_refresh_counts_even_if_the_runner_dies_after_it(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="behind")
+        _queue(gh, 1)
+        real = mt.act
+
+        def crash(*_: Any) -> str:
+            raise mt.TrainError("PUT update-branch: HTTP 422 b''")
+
+        mt.act = crash
+        try:
+            with pytest.raises(mt.TrainError):
+                _adv(gh, 1)
+        finally:
+            mt.act = real
+        assert _item(gh, 1).refreshes == 1
+
+    def test_check_runs_beyond_the_first_page_count(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        github.checks[H1] = [
+            {
+                "id": i,
+                "name": f"other {i}",
+                "status": "completed",
+                "conclusion": "success",
+                "app": {"id": 15368},
+            }
+            for i in range(100, 200)
+        ]
+        github.checks[H1] += [
+            {
+                "id": 900 + i,
+                "name": n,
+                "status": "completed",
+                "conclusion": "success",
+                "app": {"id": 15368},
+            }
+            for i, n in enumerate([*REQUIRED, "ready"])
+        ]
+        _queue(gh, 1)
+        assert _adv(gh, 1).act == "merge"
+
+
+class TestRaces:
+    """Independent review of the first draft: a revoke or a new head between plan and act."""
+
+    def test_a_revoke_during_the_plan_stops_the_merge(
+        self, repo: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        github.green(H1)
+        _queue(gh, 1)
+        real = mt.plan
+
+        def revoke_meanwhile(*a: Any) -> Any:
+            out = real(*a)
+            mt.revoke(gh, _args(pr=[1], reason="owner withdrew"))
+            return out
+
+        monkeypatch.setattr(mt, "plan", revoke_meanwhile)
+        mt.mutate(gh, mt.take_lease("t"))
+        with pytest.raises(mt.AbortError):
+            mt.advance(gh, 1, "t")
+        assert not [c for c in github.calls if c[1].endswith("/merge")]
+        assert _item(gh, 1).status == "revoked"
+
+    def test_a_new_head_just_before_the_merge_stops_it(
+        self, repo: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        github.green(H1)
+        _queue(gh, 1)
+        real = mt.plan
+
+        def push_meanwhile(*a: Any) -> Any:
+            out = real(*a)
+            github.pulls[1]["head"]["sha"] = H2
+            return out
+
+        monkeypatch.setattr(mt, "plan", push_meanwhile)
+        step = _adv(gh, 1)
+        assert step.status == "validating"
+        assert not [c for c in github.calls if c[1].endswith("/merge")]
+
+    def test_a_runner_that_lost_its_lease_does_not_act(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        github.green(H1)
+        _queue(gh, 1)
+        mt.mutate(gh, mt.take_lease("other"))
+        with pytest.raises(mt.AbortError):
+            mt.advance(gh, 1, "t")
+        assert not [c for c in github.calls if c[1].endswith("/merge")]
+
+    def test_a_merge_whose_answer_was_lost_is_recorded_from_github(
+        self, repo: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        github.green(H1)
+        _queue(gh, 1)
+        real = mt.act
+
+        def lost(gh_: Any, item: Any, step: Any, head: str) -> str:
+            real(gh_, item, step, head)
+            raise mt.TrainError("PUT merge: timed out")
+
+        monkeypatch.setattr(mt, "act", lost)
+        _adv(gh, 1)
+        assert _item(gh, 1).status == "merged"
 
 
 class TestCli:

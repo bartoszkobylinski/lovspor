@@ -13,7 +13,9 @@ required checks belong to that head. Every merge makes every other open PR BEHIN
 each refresh is a new head that needs the whole required matrix again (E9 runs it after
 `ready`). Sessions that refresh and merge on their own race each other: with N PRs
 approved at once, up to N(N+1)/2 final matrices, most on a base that is gone minutes
-later. The train refreshes a PR only at its turn: one final matrix per PR.
+later. The train refreshes a PR only at its turn: one final matrix per PR, plus one
+for each time `main` moves under it during its own validation (an external merge; at
+most 3 refreshes, then it stops).
 
 It does not make merges faster. Under `strict` final validations are serial whatever
 runs them (about 35 minutes each here: refresh, fast-ci, matrix).
@@ -33,13 +35,28 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
 
 ## What it checks before every merge
 
-The repository and the PR; base `main`; the PR's current head; that GitHub calls it
-mergeable `clean` (fresh against `main`, nothing failing); every check the `main`
-ruleset requires, read from the ruleset, completed `success` on that exact head as the
-newest GitHub Actions run of its name (a green workflow with a skipped matrix is no
-evidence); `ready` `success` on that head (the independent author round); no
-`needs-implementation-fix` or `needs-human:pipeline` label; the fingerprint. The merge
-is a squash pinned to that head (`sha`), never `--admin`, never a bypass.
+- The repository and the PR, and that its base is `main`.
+- The PR's current head, and that GitHub calls it mergeable `clean` (or `has_hooks`).
+  Both are read once more right before the merge.
+- Every check the `main` ruleset requires, read from the ruleset: each must be completed
+  `success` on that exact head, as the newest GitHub Actions run of its name. A green
+  workflow with a skipped matrix is no evidence.
+- `ready` `success` on that head (the independent author round).
+- No `needs-implementation-fix` or `needs-human:pipeline` label.
+- The fingerprint.
+
+The merge is a squash pinned to that head (`sha`), never `--admin`.
+
+These checks are the gate, not GitHub's rules. The owner's account is a bypass actor,
+and on the sandbox a REST merge by a bypass actor merged a PR that was BEHIND
+(2026-12-20). Rules do not stop that account, so the train refuses anything but
+`clean` itself.
+
+A PR whose every check passed but which GitHub still reports `blocked` is waiting for a
+rule other than checks: a required review. A PR on a CODEOWNERS path is written by the
+owner's own account, which cannot approve it. The train stops such a PR at once with
+that reason and moves on. The owner merges it, or the ruleset changes (a separate
+workstream).
 
 ## Lifecycle of one PR
 
@@ -51,8 +68,11 @@ is a squash pinned to that head (`sha`), never `--admin`, never a bypass.
    the `merge-gate` fallback label once. Then `blocked` with the reason.
 4. All passed and `clean`: merged. Merged outside the train: recorded. Closed: dropped.
 
-A blocked or waiting PR does not hold the others up: the next one in queue order moves.
-A chain stops at a predecessor that ended without merging.
+A blocked PR, a PR waiting for its base or predecessor, and a PR whose step failed
+(three times in a row, then blocked) do not hold the others up: the next one in queue
+order moves. A PR whose checks are running does hold the train: that is the serial
+final validation, bounded by the 120-minute wait. A chain stops at a predecessor that
+ended without merging.
 
 ## Commands
 
@@ -80,6 +100,16 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 - One runner at a time: a lease (holder, expiry, 15 minutes, renewed every pass) in the
   same document. A second `run` exits 3. A crashed runner's lease expires and the next
   `run` takes over where the state says.
+- Every action on GitHub (refresh, label, merge) is first claimed in the state. The
+  claim fails if the PR was revoked, re-authorised or finished meanwhile, or if this
+  runner lost its lease, so a revoke always wins against a step in flight.
+- If a runner dies after an action and before recording it, the next pass reads the
+  outcome from GitHub: a merge shows as "merged outside the train", and a refresh
+  shows as a new head. A write that got no answer is not sent again, and the refresh
+  count was raised by the claim.
+- Leases compare expiry on each machine's clock. A clock more than 15 minutes ahead
+  could take over a live lease; the claim before each action still refuses the old
+  holder.
 - No service: a session runs `run` when the owner names PRs and it ends when the queue is
   empty or its time is up. If no session runs it, nothing merges and nothing breaks:
   E9 validation is unaffected.
@@ -96,6 +126,8 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 - External merges and pushes are handled (re-evaluated every pass), but each one that
   lands during a validation costs that PR a refresh and a matrix.
 - A fork PR never reaches `ready`, so the train blocks it after 120 minutes.
+- A PR on a CODEOWNERS path stops as `blocked: a required review?` (see above).
+- `--dry-run` reads only: no lease, no state, no PR. It shows what the next pass would do.
 
 ## Rollback
 
