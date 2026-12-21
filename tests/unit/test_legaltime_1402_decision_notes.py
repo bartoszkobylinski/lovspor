@@ -83,3 +83,15 @@ def test_a_part_merely_titled_like_a_correction_elsewhere_in_the_label_is_read()
         '<article class="legalP">Loven trer i kraft 1. januar 2017.</article></section>'
     )
     assert _sentences(_decision(body)) == ["Loven trer i kraft 1. januar 2017."]
+
+
+UTGATT = (
+    '<article class="gazettenote" data-gazette-note-type="utgått">'
+    '<article class="defaultP">Loven trer i kraft 1. juli 2016.</article></article>'
+)
+
+
+def test_a_gazette_note_outside_rettelser_is_read_as_before() -> None:
+    """An utgått notice is not C0's: dropping it dated operations from a withdrawn decision."""
+    decision = _decision(UTGATT)
+    assert _sentences(decision) == ["Loven trer i kraft 1. juli 2016."]
