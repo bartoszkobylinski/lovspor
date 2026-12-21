@@ -21,6 +21,8 @@ from lovspor.crosswalk.approval import CandidateProof, SignedApproval
 from lovspor.crosswalk.build import BuildOptions, build
 from lovspor.crosswalk.capture import REAL_SOURCES, Sources, capture, capture_with_besl_o
 from lovspor.crosswalk.check import check, require_reproduced
+from lovspor.crosswalk.composition import Source
+from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
 from lovspor.crosswalk.manifest import build_manifest, render_manifest
 from lovspor.crosswalk.paths import writable_target
@@ -256,6 +258,30 @@ def build_research_command(
         raise typer.Exit(code=1) from error
 
 
+@crosswalk_app.command("build-rc2")
+def build_rc2_command(
+    cache: _ReadCache,
+    output: Annotated[Path, typer.Option("--output", help="New JSONL file; never overwritten.")],
+    previous: Annotated[
+        Path | None, typer.Option("--previous", help="The previous 2.0.0-rc JSONL, if any.")
+    ] = None,
+    producer_commit: Annotated[
+        str | None, typer.Option("--producer-commit", help="Defaults to this checkout's HEAD.")
+    ] = None,
+) -> None:
+    """Offline (E19.01): contract 2.0.0-rc; Besl. O. chains only from a --besl-o capture."""
+    try:
+        options = BuildOptions(
+            producer_commit=producer_commit or engine_commit(),
+            previous=read_previous(previous),
+            contract=RC2_SCHEMA_VERSION,
+        )
+        typer.echo(build_impl(cache, output, options))
+    except LovsporError as error:
+        typer.echo(f"refused: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+
 MAX_APPROVAL_BYTES = 64 * 1024
 
 
@@ -274,7 +300,7 @@ def _parse_approval(raw: bytes) -> Approval:
 
 
 def check_impl(
-    data_path: Path, previous: Path | None, cache: Path | None, strict: bool = False
+    data_path: Path, previous: Path | None, cache: Source | None, strict: bool = False
 ) -> str:
     """One line per problem, then a verdict; raises when anything failed.
 
@@ -305,7 +331,7 @@ def read_signed_approval(path: Path) -> SignedApproval:
     )
 
 
-def release_candidate_impl(data_path: Path, approval: Path, cache: Path, output: Path) -> str:
+def release_candidate_impl(data_path: Path, approval: Path, cache: Source, output: Path) -> str:
     data = read_bounded(data_path, MAX_PREVIOUS_BYTES, "crosswalk file")
     signed = read_signed_approval(approval)
     promoted, counts = promote(data, signed.approval, cache)
@@ -359,7 +385,7 @@ def release_candidate_command(
         raise typer.Exit(code=1) from error
 
 
-def read_proof(data: bytes, proof_dir: Path, cache: Path | None) -> CandidateProof:
+def read_proof(data: bytes, proof_dir: Path, cache: Source | None) -> CandidateProof:
     """Replay the gate from the approval directory: signed approval and approved input."""
     if cache is None:
         raise CrosswalkError("--approval-proof replays the gate against a capture: give --cache")
@@ -370,7 +396,7 @@ def read_proof(data: bytes, proof_dir: Path, cache: Path | None) -> CandidatePro
 
 
 def manifest_impl(
-    data_path: Path, output: Path, cache: Path | None = None, proof_dir: Path | None = None
+    data_path: Path, output: Path, cache: Source | None = None, proof_dir: Path | None = None
 ) -> str:
     data = read_bounded(data_path, MAX_PREVIOUS_BYTES, "crosswalk file")
     proof = None if proof_dir is None else read_proof(data, proof_dir, cache)
