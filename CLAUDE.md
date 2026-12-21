@@ -77,7 +77,7 @@ Before every push: `scripts/quality/verify-deep.sh` — green (the fast gate, th
 7. **Only the user merges.** Never merge on your own judgment, never with `gh pr merge`.
    When the owner names PRs to merge ("merge #1401 and #1402 when ready"), queue exactly
    those, `scripts/ops/merge_train.py enqueue --pr ...` (`--chain` for a stacked chain),
-   then `merge_train.py run`, from a clone of the repository: the train refreshes, waits
+   then `merge_train.py run` (it proves refreshes in its own bare mirror): the train refreshes, waits
    for the required checks and merges one at a time, pinned to the validated head
    (docs/merge-train.md). Never write the owner's words into the repository: the queue
    stores only structured metadata (`--private-note` keeps the words outside it). A

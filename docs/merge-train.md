@@ -35,7 +35,13 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
   `~/lovspor-ops/merge-train/authorisations.jsonl` on the machine, outside the
   repository.
 - **The approved head is pinned.** A later head is accepted only when git proves it a
-  mechanical refresh, checked on a local clone (`--checkout`):
+  mechanical refresh. The proof runs in the train's own bare repository
+  (`~/lovspor-ops/merge-train/mirrors/<owner>__<repo>.git`, from `--repo`, never a
+  session's clone). `main` and the PR head are fetched into the train's own refs
+  (`refs/merge-train/*`), so no tag or branch named `origin/main` can stand in. The merge
+  is computed with no attributes (`attr.tree` = the empty tree) and no global or system
+  git configuration, so no `.gitattributes` merge driver or local setting can turn a
+  conflict into a clean merge. Git 2.42 or later is required. The conditions:
   - it is a merge commit whose first parent is the approved head or a head already
     proven, and whose second parent is a commit of `main`;
   - its tree is exactly the tree `git merge-tree --write-tree` computes from those two
@@ -44,9 +50,11 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
 
   Anything else needs a new `enqueue`: a new commit, a force-push, a conflict the
   author resolved, a merge with an extra edit in it, a merge of a branch other than
-  `main`. Mode changes, renames and binary changes fall under the same rule, because
-  any tree other than the clean merge is refused. A head git cannot read or fetch is
-  refused too.
+  `main`, an octopus merge. Mode changes, renames and binary changes fall under the
+  same rule, because any tree other than the clean merge is refused. A fetch that fails,
+  or a PR ref that does not yet point at the head GitHub reports, is retried on a later
+  pass; a commit git cannot read after a successful fetch is refused. A merge of an
+  older `main` commit is mechanical too: it brings in nothing but `main`.
 - **Why not a diff fingerprint.** The first version hashed the PR's added and removed
   lines. Review (2026-12-21) showed `return True` in a() and in b() hash alike; that
   test is now a regression case.
@@ -54,25 +62,33 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
 
 ## What it checks before every merge
 
-Each step's plan, and again right before the merge call:
-- the PR is open and not a draft, and its base is `main`;
-- its head is the one validated, and it is the approved head or a proven refresh;
-- GitHub calls it mergeable `clean` (or `has_hooks`);
-- no `needs-implementation-fix` or `needs-human:pipeline` label;
-- every check the `main` ruleset requires, read from the ruleset, is completed
-  `success` on that exact head, as the newest GitHub Actions run of its name (a green
-  workflow with a skipped matrix is no evidence), and so is `ready` (the independent
-  author round);
-- freshness, read directly (`compare main...head`, `behind_by` 0), because GitHub's
-  merge state lags after `main` moves;
-- the authorisation is still active, and this runner holds the lease (the claim).
+When it plans the step:
+- the head is the approved head or a proven refresh (before any refresh is spent on it).
+
+Right before the merge call, in this order:
+1. The PR, re-read: open, not a draft, base `main`, the same head, GitHub calls it
+   mergeable `clean` (or `has_hooks`), no `needs-implementation-fix` or
+   `needs-human:pipeline` label.
+2. Every check the `main` ruleset requires (read from the ruleset), and `ready` (the
+   independent author round): completed `success` on that exact head, as the newest
+   GitHub Actions run of its name. A green workflow with a skipped matrix is no
+   evidence.
+3. Freshness, read directly (`compare main...head`, `behind_by` 0), because GitHub's
+   merge state lags after `main` moves.
+4. The queue state, re-read last: the PR is still authorised at the same approval, and
+   this runner still holds a live lease.
+
+Approval by review is not read separately: GitHub's `clean` stands for it, and a PR
+waiting for a review shows `blocked`.
 
 The merge is a squash pinned to that head (`sha`), never `--admin`.
 
 ## Base freshness: what the train cannot guarantee
 
-The final check and the merge call are two requests. The merge endpoint pins the
-head (`sha`), not the base. Measured on the sandbox (2026-12-21):
+The final checks and the merge call are separate requests: several reads (PR, check
+runs, ruleset, compare, state), each with bounded retries, then the merge. The merge
+endpoint pins the head (`sha`), not the base. Observed on the sandbox, one run each
+(2026-12-21):
 
 - **With the owner as bypass actor on the ruleset that holds the checks** (production
   today): the final check passed, an outside merge landed in between, and the train's
@@ -80,7 +96,7 @@ head (`sha`), not the base. Measured on the sandbox (2026-12-21):
   REST merge overrides `strict`.
 - **Without a bypass on that ruleset:** the same sequence was refused by GitHub, at the
   moment of the merge (`5 of 5 required status checks are expected`). Only then is
-  freshness enforced atomically.
+  freshness enforced at the moment of the merge, in that run.
 
 So with today's ruleset the window is small (one request) but real, and it depends on
 the agents' credentials. **The production prerequisite is the split-ruleset model,
@@ -150,10 +166,9 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
   `run` takes over where the state says.
 - Every action on GitHub (refresh, label, merge) is first claimed in the state. The
   claim fails if the PR was revoked, re-authorised or finished meanwhile, or if this
-  runner lost its lease. A revoke therefore wins against any step that has not been
-  claimed yet. Its one residual window is a merge already claimed: the PR re-read and the
-  merge call that follow (about a second). A revoke landing there is late, and the merge
-  is recorded as what happened. A step planned for an earlier authorisation never
+  runner lost its lease. The state is read once more as the last check before the merge
+  call. A revoke landing after that read and before the merge call is late, and the
+  merge is recorded as what happened. That window is one request. A step planned for an earlier authorisation never
   overwrites a newer one.
 - If a runner dies after an action and before recording it, the next pass reads the
   outcome from GitHub: a merge shows as "found merged on GitHub", and a refresh
@@ -170,6 +185,12 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 
 ## Limits and remaining redundancy
 
+- The queue state lives in a git ref of the repository, which no ruleset protects: any
+  credential that can write the repository's contents could edit an authorisation. The
+  same credentials can merge directly, so the ref adds no new power; it is a record of
+  agents' assertions, not a security boundary.
+- The lease holder is a random id (the state is public: no host or user name).
+
 - One development matrix (E9, after `ready`) plus one final matrix per PR whenever
   `main` moved between them, which at 8.6 merges a day is the usual case. Removing it
   needs reuse of a green result by tree identity across SHAs, or skipping the
@@ -179,6 +200,7 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
   lands during a validation costs that PR a refresh and a matrix.
 - A fork PR never reaches `ready`, so the train blocks it after 120 minutes.
 - A PR on a CODEOWNERS path stops as `blocked: a required review?` (see above).
+- API error bodies are not stored: notes keep the status code only.
 - `--dry-run` reads only: no lease, no state, no PR. It shows what the next pass would do.
 - A GitHub outage is noted and retried on the next pass. Only errors that persist (a
   missing PR, a refusal) count; after three the PR is blocked.

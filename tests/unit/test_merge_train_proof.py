@@ -5,7 +5,7 @@ the same value for `return True` in a() and in b(), so an approval covered a
 different implementation (evidence: lovspor-private, e10-fingerprint-red.txt). The
 train now accepts a head other than the approved one only when git proves it a
 mechanical refresh. These tests build real repositories: an `origin` with `main` and
-`refs/pull/1/head`, and the train's checkout, a clone of it.
+`refs/pull/1/head`, and the train's own bare mirror of it.
 """
 
 from __future__ import annotations
@@ -57,8 +57,7 @@ class Origin:
         _git(self.path, "checkout", "-qb", "pr")
         self.approved = self.commit("m.py", BASE.replace("False", "True", 1), "PR: a() is True")
         self.publish()
-        self.checkout = tmp_path / "checkout"
-        _git(tmp_path, "clone", "-q", str(self.path), str(self.checkout))
+        self.checkout = mt.ensure_mirror(tmp_path / "mirror.git", str(self.path))
 
     def commit(self, name: str, text: str | bytes, message: str) -> str:
         target = self.path / name
@@ -201,7 +200,7 @@ class TestTrain:
     def test_a_proven_head_is_remembered_and_an_unproven_one_blocks(self, origin: Origin) -> None:
         origin.on_main("other.txt", "main 1\n")
         head = origin.refresh()
-        gh = mt.GitHub("http://127.0.0.1:9", "o/r", None, checkout=origin.checkout)
+        gh = mt.GitHub("http://127.0.0.1:9", "o/r", None, mirror=origin.checkout)
         item = origin.item()
         assert mt._proof(gh, item, head) == ([head], None)
         origin.commit("m.py", BASE.replace("False", "True"), "after the refresh")
@@ -212,10 +211,73 @@ class TestTrain:
         gh = mt.GitHub("http://127.0.0.1:9", "o/r", None)
         origin.on_main("other.txt", "main 1\n")
         _, why = mt._proof(gh, origin.item(), origin.refresh())
-        assert "no checkout" in str(why)
+        assert "no mirror" in str(why)
 
-    def test_a_fetch_that_fails_refuses(self, origin: Origin, tmp_path: Path) -> None:
-        _git(origin.checkout, "remote", "set-url", "origin", str(tmp_path / "gone"))
+    def test_a_fetch_that_fails_is_retried_not_blocked(
+        self, origin: Origin, tmp_path: Path
+    ) -> None:
+        mt.ensure_mirror(origin.checkout, str(tmp_path / "gone"))
         origin.on_main("other.txt", "main 1\n")
-        _, why = origin.prove(origin.refresh())
-        assert "could not fetch" in str(why)
+        head = origin.refresh()
+        with pytest.raises(mt.TrainError, match="retried later"):
+            origin.prove(head)
+
+    def test_a_pull_ref_behind_the_reported_head_is_retried(self, origin: Origin) -> None:
+        origin.on_main("other.txt", "main 1\n")
+        head = origin.refresh()
+        _git(origin.path, "update-ref", "refs/pull/1/head", origin.approved)
+        with pytest.raises(mt.TrainError, match="retried later"):
+            mt.proven(origin.checkout, origin.item(), head)
+
+
+class TestReviewThree:
+    """Third review of E10: names, attributes and configuration must not steer the proof."""
+
+    def test_a_tag_named_origin_main_cannot_stand_in_for_main(self, origin: Origin) -> None:
+        _git(origin.path, "checkout", "-qb", "evil", "main")
+        evil = origin.commit("m.py", BASE.replace("False", "True"), "unapproved")
+        _git(origin.path, "tag", "origin/main", evil)
+        _git(origin.path, "tag", "main", evil)
+        _git(origin.path, "checkout", "-q", "pr")
+        _git(origin.path, "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge evil", "evil")
+        _, why = origin.prove()
+        assert "not on main" in str(why)
+
+    def test_merge_attributes_in_the_pr_do_not_turn_a_conflict_clean(self, origin: Origin) -> None:
+        origin.commit(".gitattributes", "* merge=union\n", "attributes")
+        approved = origin.publish()
+        origin.on_main("m.py", BASE.replace("False", "None", 1))
+        merge = subprocess.run(
+            ["git", "merge", "-q", "--no-ff", "main"],
+            cwd=origin.path,
+            capture_output=True,
+            check=False,
+        )
+        if merge.returncode != 0:
+            _git(origin.path, "commit", "-qam", "resolved by hand")
+        item = mt.Item(1, approved, "auth-test", mt._now())
+        _, why = mt.proven(origin.checkout, item, origin.publish())
+        assert "conflict" in str(why)
+
+    def test_an_octopus_merge_is_refused(self, origin: Origin) -> None:
+        origin.on_main("other.txt", "main 1\n")
+        _git(origin.path, "checkout", "-qb", "side", "main")
+        origin.commit("side.txt", "s\n", "side")
+        _git(origin.path, "checkout", "-q", "pr")
+        _git(origin.path, "merge", "-q", "--no-ff", "-m", "octopus", "main", "side")
+        parents = _git(origin.path, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+        _, why = origin.prove()
+        assert why is not None, parents
+
+    def test_a_refresh_from_an_older_main_commit_is_still_mechanical(self, origin: Origin) -> None:
+        older = origin.on_main("other.txt", "main 1\n")
+        origin.on_main("other.txt", "main 2\n")
+        _git(origin.path, "merge", "-q", "--no-ff", "-m", "merge older main", older)
+        head = origin.publish()
+        assert origin.prove(head) == ([head], None)
+
+    def test_the_mirror_points_at_the_repository_it_is_given(
+        self, origin: Origin, tmp_path: Path
+    ) -> None:
+        mirror = mt.ensure_mirror(tmp_path / "m2.git", "https://github.com/o/r.git")
+        assert mt.git(mirror, "remote", "get-url", "origin")[1] == "https://github.com/o/r.git"

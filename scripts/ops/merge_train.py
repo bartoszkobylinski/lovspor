@@ -41,7 +41,6 @@ import itertools
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -98,7 +97,8 @@ class GitHub:
     token: str | None
     retries: int = 4
     pause: float = 2.0
-    checkout: Path | None = None  # a local clone of the repository, for git proofs
+    mirror: Path | None = None  # the train's bare repository, for git proofs
+    holder: str | None = None  # this runner's lease holder, once it runs
 
     def call(self, method: str, path: str, body: object = None) -> object:
         for attempt in range(self.retries + 1):
@@ -129,7 +129,9 @@ class GitHub:
 
 
 def _http_error(method: str, path: str, error: urllib.error.HTTPError) -> str:
-    text = f"{method} {path}: HTTP {error.code} {error.read()[:200]!r}"
+    # Only the status: the state that may record this message is public, and an API
+    # body can echo text from elsewhere.
+    text = f"{method} {path}: HTTP {error.code}"
     retry = error.headers.get("Retry-After") if error.headers else None
     if not retry and error.headers and error.headers.get("X-RateLimit-Remaining") == "0":
         reset = error.headers.get("X-RateLimit-Reset", "0")
@@ -285,65 +287,123 @@ def drop_lease(holder: str) -> object:
 # --- the PR's own change --------------------------------------------------
 
 
-def git(checkout: Path, *args: str) -> tuple[int, str]:
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+MIN_GIT = (2, 42)  # merge-tree --write-tree (2.38) and attr.tree (2.42)
+MAIN_REF = "refs/merge-train/main"
+MIRRORS = Path.home() / "lovspor-ops" / "merge-train" / "mirrors"
+GIT_ENV = {
+    # No global or system configuration: no merge driver, rerere or alias of the
+    # machine's or a session's may change what git computes here.
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def git(mirror: Path, *args: str) -> tuple[int, str]:
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(Path.home()), **GIT_ENV}
     done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "-C", str(checkout), *args],  # noqa: S607 - git from PATH, as every tool here
+        ["git", "--git-dir", str(mirror), *args],  # noqa: S607 - git from PATH
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     return done.returncode, done.stdout.strip()
 
 
-def _parents(checkout: Path, commit: str) -> list[str]:
-    code, out = git(checkout, "rev-list", "--parents", "-n", "1", commit)
+def ensure_mirror(mirror: Path, url: str) -> Path:
+    """The train's own bare repository for proofs, never a session's clone: no working
+    tree whose `.gitattributes` or configuration could change a merge, and an `origin`
+    that is the repository the train merges into (from --repo, not from a checkout)."""
+    version = subprocess.run(
+        ["git", "version"],  # noqa: S607 - git from PATH
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    found = re.search(r"(\d+)\.(\d+)", version)
+    if not found or (int(found.group(1)), int(found.group(2))) < MIN_GIT:
+        raise TrainError(f"git 2.42 or later is needed (merge-tree, attr.tree), found {version!r}")
+    if not (mirror / "HEAD").exists():
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(  # noqa: S603 - fixed argv
+            ["git", "init", "--quiet", "--bare", str(mirror)],  # noqa: S607
+            capture_output=True, check=False, env={**os.environ, **GIT_ENV},
+        )  # fmt: skip
+        if done.returncode != 0:
+            raise TrainError(f"git cannot create the mirror at {mirror}")
+    git(mirror, "remote", "remove", "origin")
+    if git(mirror, "remote", "add", "origin", url)[0] != 0:
+        raise TrainError(f"git cannot point the mirror at {url}")
+    return mirror
+
+
+def _parents(mirror: Path, commit: str) -> list[str]:
+    code, out = git(mirror, "rev-list", "--parents", "-n", "1", commit)
     if code != 0:
         raise TrainError(f"git cannot read {commit}")
     return out.split()[1:]
 
 
-def _mechanical(checkout: Path, commit: str, accepted: set[str]) -> str | None:
+def _mechanical(mirror: Path, commit: str, accepted: set[str]) -> str | None:
     """Why `commit` is not a mechanical refresh of an accepted head, or None if it is."""
-    parents = _parents(checkout, commit)
+    parents = _parents(mirror, commit)
     if len(parents) != 2:  # noqa: PLR2004 - a merge commit has exactly two parents
         return f"{commit[:8]} is not a merge of main"
     head, base = parents
     if head not in accepted:
         return f"{commit[:8]} does not build on an approved or verified head"
-    if git(checkout, "merge-base", "--is-ancestor", base, "origin/main")[0] != 0:
+    if git(mirror, "merge-base", "--is-ancestor", base, MAIN_REF)[0] != 0:
         return f"{commit[:8]} merged {base[:8]}, which is not on main"
-    code, tree = git(checkout, "merge-tree", "--write-tree", "--no-messages", head, base)
+    code, tree = git(
+        mirror,
+        "-c",
+        f"attr.tree={EMPTY_TREE}",
+        "merge-tree",
+        "--write-tree",
+        "--no-messages",
+        head,
+        base,
+    )
     if code != 0:
         return f"{commit[:8]} needed a conflict resolution"
-    if git(checkout, "rev-parse", f"{commit}^{{tree}}")[1] != tree.splitlines()[0]:
+    if git(mirror, "rev-parse", f"{commit}^{{tree}}")[1] != tree.splitlines()[0]:
         return f"{commit[:8]} holds a tree other than the clean merge of its parents"
     return None
 
 
-def proven(checkout: Path, item: Item, head: str) -> tuple[list[str], str | None]:
+def proven(mirror: Path, item: Item, head: str) -> tuple[list[str], str | None]:
     """The heads from the approved one to `head`, each a mechanical refresh of the one
-    before, and why not if the chain breaks. Fetches `main` and the PR's head first."""
+    before, and why not if the chain breaks. `main` and the PR's head are fetched into
+    the train's own refs first, so no tag or branch named like them can stand in.
+
+    A fetch that fails, or a PR ref that does not yet point at `head`, raises: that
+    is GitHub or the network, retried on a later pass, not a reason to block."""
     accepted = {item.approved_head, *item.verified_heads}
     if head in accepted:
         return [], None
-    fetched = git(checkout, "fetch", "--quiet", "origin", "main", f"refs/pull/{item.pr}/head")
-    if fetched[0] != 0:
-        return [], "git could not fetch main and the PR's head"
+    pull = f"refs/merge-train/pull/{item.pr}"
+    specs = [f"+refs/heads/main:{MAIN_REF}", f"+refs/pull/{item.pr}/head:{pull}"]
+    if git(mirror, "fetch", "--quiet", "--no-tags", "origin", *specs)[0] != 0:
+        raise TrainError("git could not fetch main and the PR's head (retried later)")
+    if git(mirror, "rev-parse", pull)[1] != head:
+        raise TrainError(f"refs/pull/{item.pr}/head is not {head[:8]} yet (retried later)")
     try:
-        chain = _walk(checkout, accepted, head)
+        chain = _walk(mirror, accepted, head)
     except TrainError as error:
         return [], str(error)
     if isinstance(chain, str):
         return [], chain
-    return _check_chain(checkout, accepted, chain)
+    return _check_chain(mirror, accepted, chain)
 
 
-def _walk(checkout: Path, accepted: set[str], head: str) -> list[str] | str:
+def _walk(mirror: Path, accepted: set[str], head: str) -> list[str] | str:
     """The commits from `head` back to the first one built on an accepted head."""
     chain, cursor = [], head
     for _ in range(MAX_CHAIN):
         chain.append(cursor)
-        parents = _parents(checkout, cursor)
+        parents = _parents(mirror, cursor)
         if parents and parents[0] in accepted:
             break
         if len(parents) != 2:  # noqa: PLR2004 - a merge commit has exactly two parents
@@ -355,11 +415,14 @@ def _walk(checkout: Path, accepted: set[str], head: str) -> list[str] | str:
 
 
 def _check_chain(
-    checkout: Path, accepted: set[str], chain: list[str]
+    mirror: Path, accepted: set[str], chain: list[str]
 ) -> tuple[list[str], str | None]:
     proven_heads: list[str] = []
     for commit in reversed(chain):
-        why = _mechanical(checkout, commit, accepted | set(proven_heads))
+        try:
+            why = _mechanical(mirror, commit, accepted | set(proven_heads))
+        except TrainError as error:
+            return [], str(error)
         if why is not None:
             return [], why
         proven_heads.append(commit)
@@ -481,18 +544,23 @@ def _base(pr: dict[str, object]) -> str | None:
 
 def _on_main(gh: GitHub, item: Item, pr: dict[str, object]) -> Step:
     head = pr["head"]["sha"]  # type: ignore[index]
+    # The head is proven before anything is spent on it: an unapproved change is
+    # stopped before a refresh would run the whole matrix for it.
+    heads, unproven = _proof(gh, item, head)
+    if unproven is not None:
+        return Step("blocked", f"{unproven}: needs re-authorisation")
     fresh = _freshness(item, pr.get("mergeable_state"), head)
     if fresh is not None:
+        fresh.proven = heads
         return fresh
     labels = [label["name"] for label in pr.get("labels", [])]  # type: ignore[union-attr,index]
     outcome, why, stalled = verdict(gh, head, labels)
     if outcome == "fail":
         return Step("blocked", why)
     if outcome == "wait":
-        return _waiting(item, head, why, stalled)
-    heads, unproven = _proof(gh, item, head)
-    if unproven is not None:
-        return Step("blocked", f"{unproven}: needs re-authorisation")
+        step = _waiting(item, head, why, stalled)
+        step.proven = heads
+        return step
     step = _mergeable(pr.get("mergeable_state"), why, _waited(item, head))
     step.proven = heads
     return step
@@ -503,9 +571,9 @@ def _proof(gh: GitHub, item: Item, head: str) -> tuple[list[str], str | None]:
     it a mechanical refresh of it; else the reason."""
     if head == item.approved_head or head in item.verified_heads:
         return [], None
-    if gh.checkout is None:
-        return [], f"{head[:8]} is not the approved head and no checkout can prove a refresh"
-    return proven(gh.checkout, item, head)
+    if gh.mirror is None:
+        return [], f"{head[:8]} is not the approved head and no mirror can prove a refresh"
+    return proven(gh.mirror, item, head)
 
 
 def _mergeable(mergeable: object, why: str, waited: float) -> Step:
@@ -603,6 +671,7 @@ def advance(gh: GitHub, pr: int, holder: str) -> Step:
     holds the lease. A merge re-reads the PR just before it and goes ahead only on
     the same head, still mergeable.
     """
+    gh.holder = holder
     state, _ = read_state(gh)
     item = state.item(pr)
     if item is None or item.status in TERMINAL:
@@ -635,7 +704,9 @@ def _claim(pr: int, holder: str, step: Step, approved: str) -> object:
 
 
 def _act_checked(gh: GitHub, item: Item, step: Step, head: str) -> str:
-    if step.act == "merge" and not _still_mergeable(gh, item.pr, head):
+    if step.act == "merge" and not (
+        _still_mergeable(gh, item.pr, head) and _still_authorised(gh, item)
+    ):
         return ""
     try:
         return act(gh, item, step, head)
@@ -663,6 +734,17 @@ def _still_mergeable(gh: GitHub, pr: int, head: str) -> bool:
         return False
     compare = gh.call("GET", f"/compare/main...{head}?per_page=1")
     return isinstance(compare, dict) and compare.get("behind_by") == 0
+
+
+def _still_authorised(gh: GitHub, item: Item) -> bool:
+    """Read last, right before the merge call: the PR is still authorised at the same
+    approval, and this runner still holds a live lease."""
+    state, _ = read_state(gh)
+    now, lease = state.item(item.pr), state.lease or {}
+    if now is None or now.status in TERMINAL or now.approved_head != item.approved_head:
+        return False
+    live = lease.get("expires") and _parse_time(lease["expires"]) > datetime.now(UTC)
+    return bool(live) and lease.get("holder") == gh.holder
 
 
 def _same_pr(now: dict[str, object], head: str) -> bool:
@@ -728,7 +810,9 @@ def _failed(pr: int, error: TrainError) -> object:
 def run(gh: GitHub, args: argparse.Namespace) -> int:
     if args.dry_run:
         return preview(gh)
-    holder = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    # Random, nothing about the machine: the state is public.
+    holder = f"runner-{uuid.uuid4().hex[:12]}"
+    gh.holder = holder
     mutate(gh, take_lease(holder))
     deadline = time.monotonic() + args.max_minutes * 60
     try:
@@ -861,6 +945,9 @@ def revoke(gh: GitHub, args: argparse.Namespace) -> int:
                 state.note(f"#{pr} revoked")
                 _revoke_grant(state, item.authorisation, pr)
 
+    if args.reason:
+        print(f"revoked {args.pr}: {args.reason} (not stored)", flush=True)
+
     mutate(gh, change)
     return 0
 
@@ -896,7 +983,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPO))
     parser.add_argument("--api", default=os.environ.get("GITHUB_API_URL", API))
     parser.add_argument(
-        "--checkout", type=Path, default=Path.cwd(), help="a local clone, for git proofs"
+        "--mirror", type=Path, help=f"the train's bare repository (default under {MIRRORS})"
     )
     commands = parser.add_subparsers(dest="command", required=True)
     queue = commands.add_parser("enqueue", help="authorise and queue PRs, in this order")
@@ -908,7 +995,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     queue.add_argument("--chain", action="store_true", help="each PR waits for the one before")
     stop = commands.add_parser("revoke", help="withdraw the authorisation of PRs")
     stop.add_argument("--pr", type=int, nargs="+", required=True)
-    stop.add_argument("--reason", default="", help="for the console only; not stored")
+    stop.add_argument("--reason", default="", help="printed, never stored")
     show = commands.add_parser("status", help="print the queue (read-only)")
     show.add_argument("--json", action="store_true")
     go = commands.add_parser("run", help="process the queue, one PR at a time")
@@ -929,7 +1016,10 @@ COMMANDS = {"enqueue": enqueue, "revoke": revoke, "status": status, "run": run}
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
-    gh = GitHub(args.api, args.repo, os.environ.get("GH_TOKEN") or None, checkout=args.checkout)
+    gh = GitHub(args.api, args.repo, os.environ.get("GH_TOKEN") or None)
+    if args.command == "run":
+        path = args.mirror or MIRRORS / f"{args.repo.replace('/', '__')}.git"
+        gh.mirror = ensure_mirror(path, f"https://github.com/{args.repo}.git")
     try:
         return COMMANDS[args.command](gh, args)
     except BusyError as error:

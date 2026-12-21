@@ -460,6 +460,17 @@ class TestMerge:
         assert "needs re-authorisation" in _item(gh, 1).note
         assert not [c for c in github.calls if c[1].endswith("/merge")]
 
+    def test_an_unproven_head_is_stopped_before_any_refresh(self, repo: Any) -> None:
+        """Sandbox, 2026-12-21 (#69): a PR with new code was refreshed first and refused
+        after, spending a matrix on a change nobody approved."""
+        gh, github = repo
+        github.pr(1, H1)
+        _queue(gh, 1)
+        github.pulls[1].update(head={"sha": H2}, mergeable_state="behind")
+        _adv(gh, 1)
+        assert _item(gh, 1).status == "blocked"
+        assert not [c for c in github.calls if c[1].endswith("/update-branch")]
+
     def test_dry_run_reads_only(self, repo: Any) -> None:
         gh, github = repo
         github.pr(1, H1)
@@ -557,6 +568,9 @@ class TestNeverMergesWithoutEvidence:
         github.pr(1, H1, mergeable_state="behind")
         _queue(gh, 1)
         for _ in range(mt.MAX_REFRESHES + 1):
+            # The refresh's own head is proven in test_merge_train_proof.py; here only
+            # the count matters, so the head stays the approved one.
+            github.pulls[1]["head"]["sha"] = H1
             github.pulls[1]["mergeable_state"] = "behind"
             _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
