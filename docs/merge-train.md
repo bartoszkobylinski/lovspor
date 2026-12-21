@@ -22,37 +22,81 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
 
 ## Authorisation
 
-- Only `enqueue` grants it, for the PRs the owner named, with the owner's words
-  recorded verbatim (`--authorised-by`). A green or ready PR is never merged because
-  it is green; a PR nobody queued is never touched.
-- At `enqueue` the train records the approved head and a fingerprint of the PR's own
-  change (its diff against its base, hunk positions removed).
-- A refresh that only brings `main` in leaves the fingerprint unchanged and needs no
-  new word. Any other change (a new commit, a conflict resolution, an agent commit
-  after approval) stops the PR as `blocked: needs re-authorisation`; the owner's new
-  word is a new `enqueue`.
-- `revoke` withdraws it. Merge authorisation is otherwise unchanged: the owner's.
+- Only `enqueue` grants it, for the PRs the owner named. A green or ready PR is never
+  merged because it is green; a PR nobody queued is never touched.
+- **It is the enqueuing agent's assertion that the owner said so.** Nothing in the train
+  authenticates the owner: the agents use the owner's account. Treat a recorded
+  authorisation as an agent's claim unless it is checked against the conversation.
+- **What is stored, in this public repository:** an authorisation id, the repository,
+  the PR numbers, the approved head of each, the time, the scope (merge, or merge as a
+  chain), the status (active, revoked) and the source ("asserted by the enqueuing agent
+  session, not authenticated"). Never the owner's words. A session that must keep them
+  passes `--private-note`, which appends them, with the authorisation id, to
+  `~/lovspor-ops/merge-train/authorisations.jsonl` on the machine, outside the
+  repository.
+- **The approved head is pinned.** A later head is accepted only when git proves it a
+  mechanical refresh, checked on a local clone (`--checkout`):
+  - it is a merge commit whose first parent is the approved head or a head already
+    proven, and whose second parent is a commit of `main`;
+  - its tree is exactly the tree `git merge-tree --write-tree` computes from those two
+    parents;
+  - a chain of such merges (several refreshes in a row) is followed back, at most 10.
+
+  Anything else needs a new `enqueue`: a new commit, a force-push, a conflict the
+  author resolved, a merge with an extra edit in it, a merge of a branch other than
+  `main`. Mode changes, renames and binary changes fall under the same rule, because
+  any tree other than the clean merge is refused. A head git cannot read or fetch is
+  refused too.
+- **Why not a diff fingerprint.** The first version hashed the PR's added and removed
+  lines. Review (2026-12-21) showed `return True` in a() and in b() hash alike; that
+  test is now a regression case.
+- `revoke` withdraws an authorisation, and the record shows which PRs were revoked.
 
 ## What it checks before every merge
 
-- The repository and the PR, and that its base is `main`.
-- The PR's current head, and that GitHub calls it mergeable `clean` (or `has_hooks`).
-  Both are read once more right before the merge. Freshness is also read directly
-  then (`compare main...head`, `behind_by` 0), because GitHub's merge state lags for a
-  few seconds after `main` moves.
-- Every check the `main` ruleset requires, read from the ruleset: each must be completed
-  `success` on that exact head, as the newest GitHub Actions run of its name. A green
-  workflow with a skipped matrix is no evidence.
-- `ready` `success` on that head (the independent author round).
-- No `needs-implementation-fix` or `needs-human:pipeline` label.
-- The fingerprint.
+Each step's plan, and again right before the merge call:
+- the PR is open and not a draft, and its base is `main`;
+- its head is the one validated, and it is the approved head or a proven refresh;
+- GitHub calls it mergeable `clean` (or `has_hooks`);
+- no `needs-implementation-fix` or `needs-human:pipeline` label;
+- every check the `main` ruleset requires, read from the ruleset, is completed
+  `success` on that exact head, as the newest GitHub Actions run of its name (a green
+  workflow with a skipped matrix is no evidence), and so is `ready` (the independent
+  author round);
+- freshness, read directly (`compare main...head`, `behind_by` 0), because GitHub's
+  merge state lags after `main` moves;
+- the authorisation is still active, and this runner holds the lease (the claim).
 
 The merge is a squash pinned to that head (`sha`), never `--admin`.
 
-These checks are the gate, not GitHub's rules. The owner's account is a bypass actor,
-and on the sandbox a REST merge by a bypass actor merged a PR that was BEHIND
-(2026-12-20). Rules do not stop that account, so the train refuses anything but
-`clean` itself.
+## Base freshness: what the train cannot guarantee
+
+The final check and the merge call are two requests. The merge endpoint pins the
+head (`sha`), not the base. Measured on the sandbox (2026-12-21):
+
+- **With the owner as bypass actor on the ruleset that holds the checks** (production
+  today): the final check passed, an outside merge landed in between, and the train's
+  merge then merged the stale head. The ruleset did not stop it, because a bypass actor's
+  REST merge overrides `strict`.
+- **Without a bypass on that ruleset:** the same sequence was refused by GitHub, at the
+  moment of the merge (`5 of 5 required status checks are expected`). Only then is
+  freshness enforced atomically.
+
+So with today's ruleset the window is small (one request) but real, and it depends on
+the agents' credentials. **The production prerequisite is the split-ruleset model,
+measured on the sandbox:**
+
+- ruleset A on `main`: required checks, `strict`, squash only, **no bypass actor**;
+- ruleset B on `main`: the pull-request rule with code-owner review, **owner bypass in
+  `pull_request` mode**.
+
+On the sandbox:
+- a fresh, green owner PR on a CODEOWNERS path merged (B's review bypassed);
+- the same kind of PR, BEHIND `main`, was refused by A despite B's bypass;
+- an ordinary PR merged.
+
+Changing the production rulesets is the owner's decision and is not part of this
+change.
 
 A PR whose every check passed but which GitHub still reports `blocked` after a 5-minute
 grace (GitHub recomputes its merge state once the last check ends) is waiting for a rule
@@ -81,11 +125,12 @@ ended without merging.
 
 ```bash
 export GH_TOKEN="$(gh auth token)"
-# the owner said: "merge #1401, #1402 and #1403 when ready"
-uv run python scripts/ops/merge_train.py enqueue --pr 1401 1402 1403 \
-  --authorised-by 'owner, 2026-12-21: "merge #1401, #1402 and #1403 when ready"'
+# the owner said "merge #1401, #1402 and #1403 when ready"
+uv run python scripts/ops/merge_train.py enqueue --pr 1401 1402 1403
+# keep the owner's words outside the repository, if needed
+uv run python scripts/ops/merge_train.py enqueue --pr 1404 --private-note '<the words>'
 # a stacked chain, merged in this order
-uv run python scripts/ops/merge_train.py enqueue --chain --pr 1404 1405 --authorised-by '...'
+uv run python scripts/ops/merge_train.py enqueue --chain --pr 1405 1406
 uv run python scripts/ops/merge_train.py run            # bounded: --max-minutes 360
 uv run python scripts/ops/merge_train.py run --dry-run  # decide and report, touch no PR
 uv run python scripts/ops/merge_train.py status         # read-only

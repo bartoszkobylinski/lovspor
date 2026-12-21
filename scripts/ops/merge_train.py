@@ -9,14 +9,17 @@ the PRs the owner authorised and brings one at a time to `main`: refresh it if i
 behind, wait for its required checks on that head, merge it pinned to that head, then
 the next. A queued PR is not refreshed before its turn, so no matrix runs for a base
 that is about to move. The owner says "merge #1401, #1402 and #1403"; a session runs
-`enqueue` with those numbers and that sentence, then `run`.
+`enqueue` with those numbers, then `run`.
 
-Authorisation. Only `enqueue` grants it, for a PR the owner named, with the owner's
-words recorded verbatim. A green or ready PR is never merged because it is green.
-The train records the PR's own change at that moment (a fingerprint of its diff
-against its base) and merges only while the change is the same: a refresh that only
-brings `main` in is mechanical and needs no new word; anything else stops the PR
-with `needs re-authorisation`.
+Authorisation. Only `enqueue` grants it, for the PRs the owner named. It is an agent's
+assertion that the owner said so, recorded as structured metadata only (an id, the
+PRs, their approved heads, a time, a status); the owner's words never enter this
+public repository. A green or ready PR is never merged because it is green. The
+approved head is pinned. A later head is accepted only when git proves it is a
+mechanical refresh: a merge commit whose first parent is an accepted head, whose
+second parent is a commit of `main`, and whose tree is exactly the tree `git
+merge-tree` computes from those two parents. Anything else, a conflict resolution
+included, stops the PR with `needs re-authorisation`.
 
 State. One JSON document in the git ref `refs/merge-train/state` of the repository,
 each version a commit whose parent is the previous one. A write is a fast-forward
@@ -33,13 +36,13 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import http.client
 import itertools
 import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -48,6 +51,7 @@ import urllib.request
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 API = "https://api.github.com"
 REPO = "bartoszkobylinski/lovspor"
@@ -64,7 +68,7 @@ LOG_KEEP = 200
 MAX_BACKOFF_SECONDS = 900.0
 MAX_PAGES = 5
 MAX_ERRORS = 3
-MAX_FILES = 300  # GitHub's compare answer lists at most this many files
+MAX_CHAIN = 10  # consecutive refreshes followed back to the approved head
 TERMINAL = frozenset({"merged", "blocked", "revoked", "dropped"})
 MERGEABLE = frozenset({"clean", "has_hooks"})
 BLOCKING_LABELS = frozenset({"needs-implementation-fix", "needs-human:pipeline"})
@@ -94,6 +98,7 @@ class GitHub:
     token: str | None
     retries: int = 4
     pause: float = 2.0
+    checkout: Path | None = None  # a local clone of the repository, for git proofs
 
     def call(self, method: str, path: str, body: object = None) -> object:
         for attempt in range(self.retries + 1):
@@ -156,8 +161,7 @@ def _transient(error: TrainError, method: str = "GET") -> bool:
 class Item:
     pr: int
     approved_head: str
-    fingerprint: str
-    authorised_by: str
+    authorisation: str
     authorised_at: str
     after: int | None = None
     status: str = "queued"
@@ -168,6 +172,8 @@ class Item:
     fallback_label: bool = False
     merged_as: str | None = None
     errors: int = 0
+    verified_heads: list[str] = field(default_factory=list)
+    refreshed_from: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -175,6 +181,7 @@ class State:
     items: list[Item] = field(default_factory=list)
     lease: dict[str, str] | None = None
     log: list[str] = field(default_factory=list)
+    authorisations: list[dict[str, object]] = field(default_factory=list)
 
     def item(self, pr: int) -> Item | None:
         return next((i for i in self.items if i.pr == pr), None)
@@ -195,7 +202,8 @@ def state_from(data: dict[str, object]) -> State:
     items = [Item(**i) for i in data.get("items", [])]  # type: ignore[union-attr,arg-type]
     lease = data.get("lease")
     log = data.get("log", [])
-    return State(items, lease if isinstance(lease, dict) else None, list(log))  # type: ignore[arg-type]
+    grants = data.get("authorisations", [])
+    return State(items, lease if isinstance(lease, dict) else None, list(log), list(grants))  # type: ignore[arg-type]
 
 
 def read_state(gh: GitHub) -> tuple[State, str | None]:
@@ -277,34 +285,85 @@ def drop_lease(holder: str) -> object:
 # --- the PR's own change --------------------------------------------------
 
 
-def fingerprint(gh: GitHub, base: str, head: str) -> str:
-    """The PR's own change: the lines its diff against the merge base adds and removes.
-
-    A refresh that only brings `main` in leaves it unchanged (positions and context
-    move, the PR's own lines do not). A file GitHub sends without a patch (binary, too
-    large) is identified by its blob at the head, so any change to it reads as a change.
-    """
-    compare = gh.call("GET", f"/compare/{urllib.parse.quote(base)}...{head}?per_page={MAX_FILES}")
-    files = compare.get("files") if isinstance(compare, dict) else None
-    if not isinstance(files, list) or len(files) >= MAX_FILES:
-        raise TrainError(f"compare {base}...{head} is not readable in one answer")
-    digest = hashlib.sha256()
-    for entry in sorted(files, key=lambda f: f["filename"]):
-        patch = entry.get("patch")
-        body = _own_lines(patch) if isinstance(patch, str) else f"blob {entry.get('sha')}"
-        name = f"{entry.get('previous_filename', '')}\0{entry['filename']}\0{entry['status']}"
-        digest.update(f"{name}\0{body}\0".encode())
-    return digest.hexdigest()
-
-
-def _own_lines(patch: str) -> str:
-    """The lines the PR adds and removes. Context lines and hunk headers move when
-    `main` edits nearby lines, so they are not the PR's change."""
-    return "\n".join(
-        line
-        for line in patch.splitlines()
-        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+def git(checkout: Path, *args: str) -> tuple[int, str]:
+    done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        ["git", "-C", str(checkout), *args],  # noqa: S607 - git from PATH, as every tool here
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    return done.returncode, done.stdout.strip()
+
+
+def _parents(checkout: Path, commit: str) -> list[str]:
+    code, out = git(checkout, "rev-list", "--parents", "-n", "1", commit)
+    if code != 0:
+        raise TrainError(f"git cannot read {commit}")
+    return out.split()[1:]
+
+
+def _mechanical(checkout: Path, commit: str, accepted: set[str]) -> str | None:
+    """Why `commit` is not a mechanical refresh of an accepted head, or None if it is."""
+    parents = _parents(checkout, commit)
+    if len(parents) != 2:  # noqa: PLR2004 - a merge commit has exactly two parents
+        return f"{commit[:8]} is not a merge of main"
+    head, base = parents
+    if head not in accepted:
+        return f"{commit[:8]} does not build on an approved or verified head"
+    if git(checkout, "merge-base", "--is-ancestor", base, "origin/main")[0] != 0:
+        return f"{commit[:8]} merged {base[:8]}, which is not on main"
+    code, tree = git(checkout, "merge-tree", "--write-tree", "--no-messages", head, base)
+    if code != 0:
+        return f"{commit[:8]} needed a conflict resolution"
+    if git(checkout, "rev-parse", f"{commit}^{{tree}}")[1] != tree.splitlines()[0]:
+        return f"{commit[:8]} holds a tree other than the clean merge of its parents"
+    return None
+
+
+def proven(checkout: Path, item: Item, head: str) -> tuple[list[str], str | None]:
+    """The heads from the approved one to `head`, each a mechanical refresh of the one
+    before, and why not if the chain breaks. Fetches `main` and the PR's head first."""
+    accepted = {item.approved_head, *item.verified_heads}
+    if head in accepted:
+        return [], None
+    fetched = git(checkout, "fetch", "--quiet", "origin", "main", f"refs/pull/{item.pr}/head")
+    if fetched[0] != 0:
+        return [], "git could not fetch main and the PR's head"
+    try:
+        chain = _walk(checkout, accepted, head)
+    except TrainError as error:
+        return [], str(error)
+    if isinstance(chain, str):
+        return [], chain
+    return _check_chain(checkout, accepted, chain)
+
+
+def _walk(checkout: Path, accepted: set[str], head: str) -> list[str] | str:
+    """The commits from `head` back to the first one built on an accepted head."""
+    chain, cursor = [], head
+    for _ in range(MAX_CHAIN):
+        chain.append(cursor)
+        parents = _parents(checkout, cursor)
+        if parents and parents[0] in accepted:
+            break
+        if len(parents) != 2:  # noqa: PLR2004 - a merge commit has exactly two parents
+            return f"{cursor[:8]} is a new commit on the PR, not a refresh"
+        cursor = parents[0]
+    else:
+        return f"no approved head within {MAX_CHAIN} commits of {head[:8]}"
+    return chain
+
+
+def _check_chain(
+    checkout: Path, accepted: set[str], chain: list[str]
+) -> tuple[list[str], str | None]:
+    proven_heads: list[str] = []
+    for commit in reversed(chain):
+        why = _mechanical(checkout, commit, accepted | set(proven_heads))
+        if why is not None:
+            return [], why
+        proven_heads.append(commit)
+    return proven_heads, None
 
 
 # --- checks ---------------------------------------------------------------
@@ -383,6 +442,7 @@ class Step:
     status: str
     note: str
     act: str | None = None  # refresh | merge | label | None
+    proven: list[str] = field(default_factory=list)  # heads git proved mechanical
 
 
 def plan(gh: GitHub, item: Item, state: State) -> tuple[Step, dict[str, object]]:
@@ -430,10 +490,22 @@ def _on_main(gh: GitHub, item: Item, pr: dict[str, object]) -> Step:
         return Step("blocked", why)
     if outcome == "wait":
         return _waiting(item, head, why, stalled)
-    if fingerprint(gh, "main", head) != item.fingerprint:
-        why = f"the change differs from the approved one at {head[:8]}: needs re-authorisation"
-        return Step("blocked", why)
-    return _mergeable(pr.get("mergeable_state"), why, _waited(item, head))
+    heads, unproven = _proof(gh, item, head)
+    if unproven is not None:
+        return Step("blocked", f"{unproven}: needs re-authorisation")
+    step = _mergeable(pr.get("mergeable_state"), why, _waited(item, head))
+    step.proven = heads
+    return step
+
+
+def _proof(gh: GitHub, item: Item, head: str) -> tuple[list[str], str | None]:
+    """The newly proven heads and None when `head` is the approved head or git proves
+    it a mechanical refresh of it; else the reason."""
+    if head == item.approved_head or head in item.verified_heads:
+        return [], None
+    if gh.checkout is None:
+        return [], f"{head[:8]} is not the approved head and no checkout can prove a refresh"
+    return proven(gh.checkout, item, head)
 
 
 def _mergeable(mergeable: object, why: str, waited: float) -> Step:
@@ -577,16 +649,30 @@ def _act_checked(gh: GitHub, item: Item, step: Step, head: str) -> str:
 
 
 def _still_mergeable(gh: GitHub, pr: int, head: str) -> bool:
-    """Same head, still mergeable and, read directly rather than from GitHub's cached
-    merge state, containing `main`'s tip. The owner's account bypasses `strict`, so
-    this is what keeps a stale head out of `main`."""
+    """Everything the merge rests on, read once more right before it: open, not a draft,
+    base `main`, the same head, no blocking label, mergeable, every required check and
+    `ready` passed on that head, and, read directly rather than from GitHub's cached
+    merge state, the head containing `main`'s tip. The owner's account bypasses
+    `strict`, so this is what keeps a stale head out of `main`. It is not atomic with
+    the merge call that follows (docs/merge-train.md, "Base freshness")."""
     now = gh.call("GET", f"/pulls/{pr}")
-    if not isinstance(now, dict) or now.get("head", {}).get("sha") != head:  # type: ignore[union-attr]
+    if not isinstance(now, dict) or not _same_pr(now, head):
         return False
-    if now.get("mergeable_state") not in MERGEABLE:
+    labels = [label["name"] for label in now.get("labels", [])]  # type: ignore[union-attr,index]
+    if verdict(gh, head, labels)[0] != "pass":
         return False
     compare = gh.call("GET", f"/compare/main...{head}?per_page=1")
     return isinstance(compare, dict) and compare.get("behind_by") == 0
+
+
+def _same_pr(now: dict[str, object], head: str) -> bool:
+    return (
+        now.get("state") == "open"
+        and not now.get("draft")
+        and now.get("base", {}).get("ref") == "main"  # type: ignore[union-attr]
+        and now.get("head", {}).get("sha") == head  # type: ignore[union-attr]
+        and now.get("mergeable_state") in MERGEABLE
+    )
 
 
 def _record(pr: int, step: Step, head: str, done: str, approved: str) -> object:
@@ -607,6 +693,12 @@ def _apply(item: Item, step: Step, head: str, done: str) -> None:
     merged = step.act == "merge" and done.startswith("merged")
     item.status = "merged" if merged else step.status
     item.errors = 0
+    item.verified_heads = [
+        *item.verified_heads,
+        *(h for h in step.proven if h not in item.verified_heads),
+    ]
+    if step.act == "refresh" and done:
+        item.refreshed_from = [*item.refreshed_from, head]
     if merged:
         item.merged_as = done.rsplit(" ", 1)[-1]
     if item.status == "queued":
@@ -692,28 +784,56 @@ def cycle(gh: GitHub, state: State, holder: str) -> bool | None:
 
 
 def enqueue(gh: GitHub, args: argparse.Namespace) -> int:
-    if not args.authorised_by.strip():
-        raise TrainError("--authorised-by must quote the owner's instruction")
-    entries = [_entry(gh, pr, args) for pr in args.pr]
+    """Record that the owner authorised these PRs at their current heads.
+
+    It is the calling agent's assertion: nothing here authenticates the owner. Only
+    structured metadata is stored (this repository is public); the session keeps the
+    owner's words, if it must, outside the repository (--private-note).
+    """
+    grant = f"auth-{uuid.uuid4().hex[:12]}"
+    entries = [_entry(gh, pr, grant) for pr in args.pr]
     if args.chain:
         for before, after in itertools.pairwise(entries):
             after.after = before.pr
-    mutate(gh, _add(entries))
+    record = {
+        "id": grant,
+        "repository": gh.repo,
+        "prs": [e.pr for e in entries],
+        "approved_heads": {str(e.pr): e.approved_head for e in entries},
+        "at": _now(),
+        "scope": "merge" + (" as a chain" if args.chain else ""),
+        "status": "active",
+        "source": "asserted by the enqueuing agent session, not authenticated",
+    }
+    mutate(gh, _add(entries, record))
+    _private_note(args.private_note, grant, args.pr)
     for entry in entries:
-        print(f"#{entry.pr} queued at {entry.approved_head[:8]}", flush=True)
+        print(f"#{entry.pr} queued at {entry.approved_head[:8]} under {grant}", flush=True)
     return 0
 
 
-def _entry(gh: GitHub, pr: int, args: argparse.Namespace) -> Item:
+PRIVATE_NOTES = Path.home() / "lovspor-ops" / "merge-train" / "authorisations.jsonl"
+
+
+def _private_note(note: str | None, grant: str, prs: list[int]) -> None:
+    """The owner's words, if given, go to a file outside the repository, never to it."""
+    if not note:
+        return
+    PRIVATE_NOTES.parent.mkdir(parents=True, exist_ok=True)
+    with PRIVATE_NOTES.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"id": grant, "prs": prs, "at": _now(), "note": note}) + "\n")
+
+
+def _entry(gh: GitHub, pr: int, grant: str) -> Item:
     raw = gh.call("GET", f"/pulls/{pr}")
     if not isinstance(raw, dict) or raw.get("state") != "open":
         raise TrainError(f"#{pr} is not an open pull request")
-    head, base = raw["head"]["sha"], raw["base"]["ref"]
-    return Item(pr, head, fingerprint(gh, base, head), args.authorised_by.strip(), _now())
+    return Item(pr, raw["head"]["sha"], grant, _now())
 
 
-def _add(entries: list[Item]) -> object:
+def _add(entries: list[Item], record: dict[str, object]) -> object:
     def change(state: State) -> None:
+        added = False
         for entry in entries:
             known = state.item(entry.pr)
             if (
@@ -724,7 +844,10 @@ def _add(entries: list[Item]) -> object:
                 state.note(f"#{entry.pr} already queued at {entry.approved_head[:8]}")
                 continue
             state.items = [i for i in state.items if i.pr != entry.pr] + [entry]
-            state.note(f"#{entry.pr} authorised: {entry.authorised_by}")
+            state.note(f"#{entry.pr} authorised under {record['id']} at {entry.approved_head[:8]}")
+            added = True
+        if added:
+            state.authorisations = [*state.authorisations, record]
 
     return change
 
@@ -734,11 +857,21 @@ def revoke(gh: GitHub, args: argparse.Namespace) -> int:
         for pr in args.pr:
             item = state.item(pr)
             if item and item.status not in TERMINAL:
-                item.status, item.note = "revoked", args.reason or "authorisation revoked"
+                item.status, item.note = "revoked", "authorisation revoked"
                 state.note(f"#{pr} revoked")
+                _revoke_grant(state, item.authorisation, pr)
 
     mutate(gh, change)
     return 0
+
+
+def _revoke_grant(state: State, grant: str, pr: int) -> None:
+    for record in state.authorisations:
+        if record.get("id") == grant:
+            revoked = [*record.get("revoked_prs", []), pr]  # type: ignore[misc]
+            record["revoked_prs"] = revoked
+            if set(revoked) >= set(record.get("prs", [])):  # type: ignore[arg-type]
+                record["status"] = "revoked"
 
 
 def status(gh: GitHub, args: argparse.Namespace) -> int:
@@ -762,14 +895,20 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPO))
     parser.add_argument("--api", default=os.environ.get("GITHUB_API_URL", API))
+    parser.add_argument(
+        "--checkout", type=Path, default=Path.cwd(), help="a local clone, for git proofs"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     queue = commands.add_parser("enqueue", help="authorise and queue PRs, in this order")
     queue.add_argument("--pr", type=int, nargs="+", required=True)
-    queue.add_argument("--authorised-by", required=True, help="the owner's instruction, verbatim")
+    queue.add_argument(
+        "--private-note",
+        help=f"the owner's words, kept outside the repository ({PRIVATE_NOTES})",
+    )
     queue.add_argument("--chain", action="store_true", help="each PR waits for the one before")
     stop = commands.add_parser("revoke", help="withdraw the authorisation of PRs")
     stop.add_argument("--pr", type=int, nargs="+", required=True)
-    stop.add_argument("--reason", default="")
+    stop.add_argument("--reason", default="", help="for the console only; not stored")
     show = commands.add_parser("status", help="print the queue (read-only)")
     show.add_argument("--json", action="store_true")
     go = commands.add_parser("run", help="process the queue, one PR at a time")
@@ -790,7 +929,7 @@ COMMANDS = {"enqueue": enqueue, "revoke": revoke, "status": status, "run": run}
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
-    gh = GitHub(args.api, args.repo, os.environ.get("GH_TOKEN") or None)
+    gh = GitHub(args.api, args.repo, os.environ.get("GH_TOKEN") or None, checkout=args.checkout)
     try:
         return COMMANDS[args.command](gh, args)
     except BusyError as error:

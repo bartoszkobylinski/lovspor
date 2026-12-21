@@ -269,7 +269,7 @@ def repo() -> Iterator[tuple[Any, Repo]]:
 def _args(**over: Any) -> argparse.Namespace:
     base = {
         "pr": [],
-        "authorised_by": "owner: merge them",
+        "private_note": None,
         "chain": False,
         "reason": "",
         "json": False,
@@ -366,22 +366,29 @@ class TestLease:
 
 
 class TestAuthorisation:
-    def test_enqueue_records_the_owners_words_and_the_approved_head(self, repo: Any) -> None:
+    def test_enqueue_records_structured_metadata_and_the_approved_head(self, repo: Any) -> None:
         gh, github = repo
         github.pr(1, H1)
         _queue(gh, 1)
-        item = _item(gh, 1)
-        assert (item.approved_head, item.authorised_by, item.status) == (
-            H1,
-            "owner: merge them",
-            "queued",
-        )
+        state = mt.read_state(gh)[0]
+        item = state.item(1)
+        grant = state.authorisations[0]
+        assert (item.approved_head, item.status) == (H1, "queued")
+        assert item.authorisation == grant["id"]
+        assert grant["prs"] == [1] and grant["approved_heads"] == {"1": H1}
+        assert grant["status"] == "active" and "not authenticated" in grant["source"]
 
-    def test_no_words_no_authorisation(self, repo: Any) -> None:
+    def test_the_owners_words_never_enter_the_public_state(
+        self, repo: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         gh, github = repo
         github.pr(1, H1)
-        with pytest.raises(mt.TrainError):
-            mt.enqueue(gh, _args(pr=[1], authorised_by="  "))
+        monkeypatch.setattr(mt, "PRIVATE_NOTES", tmp_path / "notes.jsonl")
+        secret = "owner: merge #1, and the private reason is XYZZY"
+        mt.enqueue(gh, _args(pr=[1], private_note=secret))
+        public = json.dumps(list(github.objects.values()))
+        assert "XYZZY" not in public
+        assert "XYZZY" in (tmp_path / "notes.jsonl").read_text()
 
     def test_a_closed_pr_cannot_be_authorised(self, repo: Any) -> None:
         gh, github = repo
@@ -410,7 +417,10 @@ class TestAuthorisation:
         github.pr(1, H1)
         _queue(gh, 1)
         mt.revoke(gh, _args(pr=[1], reason="owner withdrew"))
-        assert (_item(gh, 1).status, _item(gh, 1).note) == ("revoked", "owner withdrew")
+        state = mt.read_state(gh)[0]
+        assert state.item(1).status == "revoked"
+        assert state.authorisations[0]["status"] == "revoked"
+        assert "owner withdrew" not in json.dumps(mt.asdict(state))
 
     def test_a_green_pr_nobody_queued_is_never_touched(self, repo: Any) -> None:
         gh, github = repo
@@ -439,34 +449,15 @@ class TestMerge:
         assert ("PUT", "/pulls/1/update-branch", {"expected_head_sha": H1}) in github.calls
         assert _item(gh, 1).refreshes == 1
 
-    def test_a_refresh_that_only_brings_main_in_needs_no_new_word(self, repo: Any) -> None:
-        gh, github = repo
-        github.pr(1, H1, mergeable_state="behind")
-        _queue(gh, 1)
-        _adv(gh, 1)
-        new = github.pulls[1]["head"]["sha"]
-        github.compare[new] = [
-            dict(f, patch=f["patch"].replace("-1,2 +1,2", "-40,2 +41,2"))
-            for f in github.compare[H1]
-        ]
-        github.pulls[1]["mergeable_state"] = "clean"
-        github.green(new)
-        _adv(gh, 1)
-        assert _item(gh, 1).status == "merged"
-
-    def test_a_changed_implementation_stops_for_re_authorisation(self, repo: Any) -> None:
+    def test_a_new_head_without_a_checkout_to_prove_it_stops(self, repo: Any) -> None:
         gh, github = repo
         github.pr(1, H1)
         _queue(gh, 1)
         github.pulls[1]["head"]["sha"] = H2
-        github.compare[H2] = [
-            {"filename": "src/f1.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+evil"}
-        ]
         github.green(H2)
         _adv(gh, 1)
-        item = _item(gh, 1)
-        assert item.status == "blocked"
-        assert "needs re-authorisation" in item.note
+        assert _item(gh, 1).status == "blocked"
+        assert "needs re-authorisation" in _item(gh, 1).note
         assert not [c for c in github.calls if c[1].endswith("/merge")]
 
     def test_dry_run_reads_only(self, repo: Any) -> None:
@@ -644,7 +635,7 @@ class TestWaiting:
         assert not [c for c in github.calls if "/labels" in c[1]]
 
     def test_fallback_waits_for_ready_to_age_even_if_head_waited_longer(self) -> None:
-        item = mt.Item(1, H1, "fingerprint", "owner", mt._now())
+        item = mt.Item(1, H1, "auth-test", mt._now())
         item.waiting_head = H1
         item.waiting_since = (
             datetime.now(UTC) - timedelta(minutes=mt.FALLBACK_AFTER_MINUTES + 5)
@@ -740,66 +731,6 @@ class TestQueue:
         _queue(gh, 1, 2)
         mt.run(gh, _args(max_minutes=0.005))
         assert (_item(gh, 1).status, _item(gh, 2).status) == ("queued", "merged")
-
-
-class TestFingerprint:
-    def test_hunk_positions_do_not_count(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [
-            {"filename": "a", "status": "modified", "patch": "@@ -1,2 +1,2 @@\n-x\n+y"}
-        ]
-        github.compare[H2] = [
-            {"filename": "a", "status": "modified", "patch": "@@ -90,2 +93,2 @@\n-x\n+y"}
-        ]
-        assert mt.fingerprint(gh, "main", H1) == mt.fingerprint(gh, "main", H2)
-
-    def test_context_lines_do_not_count(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [
-            {"filename": "a", "status": "modified", "patch": "@@ -1,3 +1,3 @@ def f\n ctx\n-x\n+y"}
-        ]
-        github.compare[H2] = [
-            {
-                "filename": "a",
-                "status": "modified",
-                "patch": "@@ -9,3 +9,3 @@ def g\n other\n-x\n+y",
-            }
-        ]
-        assert mt.fingerprint(gh, "main", H1) == mt.fingerprint(gh, "main", H2)
-
-    def test_a_changed_line_counts(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [
-            {"filename": "a", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+y"}
-        ]
-        github.compare[H2] = [
-            {"filename": "a", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+z"}
-        ]
-        assert mt.fingerprint(gh, "main", H1) != mt.fingerprint(gh, "main", H2)
-
-    def test_a_rename_source_counts(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [
-            {"filename": "b", "previous_filename": "a", "status": "renamed", "patch": ""}
-        ]
-        github.compare[H2] = [
-            {"filename": "b", "previous_filename": "c", "status": "renamed", "patch": ""}
-        ]
-        assert mt.fingerprint(gh, "main", H1) != mt.fingerprint(gh, "main", H2)
-
-    def test_a_file_without_a_patch_counts_by_its_blob(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [{"filename": "a.bin", "status": "modified", "sha": "1"}]
-        github.compare[H2] = [{"filename": "a.bin", "status": "modified", "sha": "2"}]
-        assert mt.fingerprint(gh, "main", H1) != mt.fingerprint(gh, "main", H2)
-
-    def test_a_compare_too_large_for_one_answer_is_unreadable(self, repo: Any) -> None:
-        gh, github = repo
-        github.compare[H1] = [
-            {"filename": str(i), "status": "added", "patch": ""} for i in range(300)
-        ]
-        with pytest.raises(mt.TrainError):
-            mt.fingerprint(gh, "main", H1)
 
 
 class TestResilience:
@@ -927,7 +858,7 @@ class TestRaces:
             out = real(*a)
             github.pulls[1]["head"]["sha"] = H2
             github.pr(1, H2, mergeable_state="dirty")
-            mt.enqueue(gh, _args(pr=[1], authorised_by="owner: merge it again"))
+            mt.enqueue(gh, _args(pr=[1]))
             return out
 
         monkeypatch.setattr(mt, "plan", reauthorise_meanwhile)

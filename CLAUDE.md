@@ -76,11 +76,13 @@ Before every push: `scripts/quality/verify-deep.sh` — green (the fast gate, th
 6. A BLOCKED result is a required escalation, not permission to guess.
 7. **Only the user merges.** Never merge on your own judgment, never with `gh pr merge`.
    When the owner names PRs to merge ("merge #1401 and #1402 when ready"), queue exactly
-   those with their words, `scripts/ops/merge_train.py enqueue --pr ... --authorised-by '<the
-   owner's words>'` (`--chain` for a stacked chain), then `merge_train.py run`: the train
-   refreshes, waits for the required checks and merges one at a time, pinned to the
-   validated head (docs/merge-train.md). A green PR nobody named is not authorised; a PR
-   whose change differs from the approved one stops for a new word.
+   those, `scripts/ops/merge_train.py enqueue --pr ...` (`--chain` for a stacked chain),
+   then `merge_train.py run`, from a clone of the repository: the train refreshes, waits
+   for the required checks and merges one at a time, pinned to the validated head
+   (docs/merge-train.md). Never write the owner's words into the repository: the queue
+   stores only structured metadata (`--private-note` keeps the words outside it). A
+   green PR nobody named is not authorised; a head git cannot prove a mechanical refresh
+   of the approved one stops for a new word.
 8. After merge: provide deploy + log commands.
 
 ### Finding = issue (mandatory)
