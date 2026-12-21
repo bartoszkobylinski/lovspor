@@ -33,11 +33,15 @@ but `test.yml` used to filter on `branches: [main]`, so on a stacked PR the `tes
 checks never existed and the PR stayed BLOCKED until closed and reopened. `push` stays
 limited to `main`. Pinned by `tests/unit/test_agentic_ci_workflows.py`.
 
-With the repository variable `MERGE_GATE_MODE` = `label`, `test (3.x)` runs on a PR only
-while it carries the `merge-gate` label (docs/ci-performance.md §23). The owner adds it
-when the PR is otherwise done; **agents never add or remove it**. An event that asks for no
-run (a body edit, another label) re-checks the evidence of the last full run on the same
-head instead of hiding it (#1360).
+With the repository variable `MERGE_GATE_MODE` = `auto` (or `label`, its older name), the
+PR Pipeline runs the required `test (3.x)` matrix itself, once `ready` passed on the PR's
+current head (E9, docs/ci-performance.md §25). Nobody starts it: no label, no command. A
+draft, a run `ready` did not pass (a blocking author verdict, the run that hands an agent
+commit), a superseded head and a stacked PR run none; a stacked PR gets its matrix in
+`test.yml` when it is retargeted to `main`. The `merge-gate` label is only a fallback,
+for a PR whose readiness came before E9 or a fork PR; agents add it only on the owner's
+word. An event that asks for no run (a body edit, another label) re-checks the evidence of
+the last full Test run on the same head instead of hiding it (#1360).
 
 ### The gate was decorative until 2026-08-24 (issue #163)
 
