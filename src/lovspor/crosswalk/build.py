@@ -16,7 +16,7 @@ import copy
 from dataclasses import dataclass
 from pathlib import Path
 
-from lovspor.crosswalk.besl_o import attach_besl_o
+from lovspor.crosswalk.besl_o import RELEASE_READER, RESEARCH_READER, attach_besl_o
 from lovspor.crosswalk.cache import (
     Entry,
     Manifest,
@@ -32,7 +32,12 @@ from lovspor.crosswalk.canonical import (
     serialize_records,
 )
 from lovspor.crosswalk.capture import checked_scope
-from lovspor.crosswalk.contract import RESEARCH_SCHEMA_VERSION, SCHEMA_VERSION, validate_records
+from lovspor.crosswalk.contract import (
+    RC2_SCHEMA_VERSION,
+    RESEARCH_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+    validate_records,
+)
 from lovspor.crosswalk.discovery import attach_discovery, discovery_record
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.records import Context, Record, build_record, decision_key
@@ -51,6 +56,9 @@ class BuildOptions:
     law_ids: tuple[str, ...] | None = None
     previous: bytes | None = None
     besl_o: bool = False
+    # E19.01: 2.0.0-rc reads Besl. O. chains only from a capture that opted in to
+    # their sources; None keeps the 1.0.0-rc or the research build as before.
+    contract: str | None = None
 
 
 def _agree(given: object, recorded: object, name: str) -> None:
@@ -108,29 +116,53 @@ def _publications(
     return {s: parsed_listing(cache, manifest, "publikasjoner", s) for s in sessions}
 
 
+def schema_version_of(options: BuildOptions) -> str:
+    """The contract a build writes: 1.0.0-rc unless research or 2.0.0-rc is asked for."""
+    if options.contract not in (None, RC2_SCHEMA_VERSION):
+        raise CrosswalkError(f"no build writes contract {options.contract}")
+    if options.contract is not None and options.besl_o:
+        raise CrosswalkError("a research build writes 2.0.0-research, never another contract")
+    if options.besl_o:
+        return RESEARCH_SCHEMA_VERSION
+    return options.contract or SCHEMA_VERSION
+
+
+def _reads_besl_o(manifest: Manifest, options: BuildOptions, version: str) -> bool:
+    if options.besl_o:
+        _require_besl_o_sources(manifest)
+        return True
+    return version == RC2_SCHEMA_VERSION and has_besl_o_sources(manifest)
+
+
 def derive_records(cache: Path, manifest: Manifest, options: BuildOptions) -> list[Record]:
     """Revision-1 records of every act in scope, attested or not: no act is dropped."""
     law_ids, lovverk_commit = _scope(manifest, options)
-    laws = law_records(cache, manifest["lovdata"], law_ids, innst_o=options.besl_o)
+    version = schema_version_of(options)
+    besl_o = _reads_besl_o(manifest, options, version)
+    laws = law_records(cache, manifest["lovdata"], law_ids, innst_o=besl_o)
     decisions = cited_decisions(laws)
     found = [discovery_record(cache, manifest, decision) for decision in decisions]
     attach_discovery(laws, found)
-    if options.besl_o:
-        _require_besl_o_sources(manifest)
-        attach_besl_o(cache, manifest, laws)
+    if besl_o:
+        reader = RELEASE_READER if version == RC2_SCHEMA_VERSION else RESEARCH_READER
+        attach_besl_o(cache, manifest, laws, reader)
     ctx = Context(
         pins=archive_pins(manifest),
         commits=(lovverk_commit, options.producer_commit),
         sanctioned=_sanctioned(laws),
         discoveries={decision_key(d["decision"]): d for d in found},
         publications=_publications(cache, manifest, decisions),
-        schema_version=RESEARCH_SCHEMA_VERSION if options.besl_o else SCHEMA_VERSION,
+        schema_version=version,
     )
     return [build_record(law, ctx) for law in laws]
 
 
+def has_besl_o_sources(manifest: Manifest) -> bool:
+    return "besl_o" in (manifest.get("scope") or {}).get("decision_kinds", ())
+
+
 def _require_besl_o_sources(manifest: Manifest) -> None:
-    if "besl_o" not in (manifest.get("scope") or {}).get("decision_kinds", ()):
+    if not has_besl_o_sources(manifest):
         raise CrosswalkError("this capture holds no Besl. O. sources: recapture it with --besl-o")
 
 

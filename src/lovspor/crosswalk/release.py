@@ -21,16 +21,17 @@ rewrites nothing. Every other record stays `research_only`. There is no
 
 from datetime import date
 from hashlib import sha256
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from lovspor.crosswalk.canonical import Record, serialize_records
 from lovspor.crosswalk.check import CheckReport, check, current_records, require_passed
+from lovspor.crosswalk.composition import Source
 from lovspor.crosswalk.contract import (
     ARCHIVE_URL,
     archive_member,
+    rc2_problems,
     require_release_schema,
     validate_records,
 )
@@ -80,6 +81,11 @@ def ineligibility(record: Record, bases: frozenset[str]) -> str | None:
         return "already a release candidate"
     if record["status"] != "attested" or record["record_state"] != "active":
         return "not an active attested record"
+    return _source_ineligibility(record, bases)
+
+
+def _source_ineligibility(record: Record, bases: frozenset[str]) -> str | None:
+    """The rest of the rules, in the same order for every contract and decision kind."""
     if any(item["role"] == "correction" for item in record["evidence"]):
         return "carries a correction (R4 is blocked)"
     pins = {p["source_url"]: p["licence_basis"] for p in record["source_pins"]["lovdata_archives"]}
@@ -87,7 +93,7 @@ def ineligibility(record: Record, bases: frozenset[str]) -> str | None:
         return "rests on an archive whose licence basis is not accepted"
     if not all(within_dataset(*found) for found in _cited_members(record)):
         return "cites a member outside its archive's dataset"
-    return None
+    return "breaks a 2.0.0-rc release invariant" if rc2_problems(record) else None
 
 
 def _cited_members(record: Record) -> list[tuple[str, str]]:
@@ -118,7 +124,7 @@ def _promotions(report: CheckReport, bases: frozenset[str]) -> tuple[list[Record
     return appended, counts
 
 
-def promote(data: bytes, approval: Approval, cache: Path) -> tuple[bytes, dict[str, int]]:
+def promote(data: bytes, approval: Approval, cache: Source) -> tuple[bytes, dict[str, int]]:
     """The input plus one promoted revision per eligible record; counts per outcome."""
     if sha256(data).hexdigest() != approval.input_sha256:
         raise CrosswalkError("the approval names other bytes than this input")

@@ -23,11 +23,9 @@ import json
 from collections import Counter
 from functools import partial
 from hashlib import sha256
-from pathlib import Path
 
 from lovspor.crosswalk.approval import CandidateProof
-from lovspor.crosswalk.cache import MANIFEST
-from lovspor.crosswalk.canonical import Record, canonical_json, canonical_record
+from lovspor.crosswalk.canonical import Record, canonical_json, canonical_record, parse_records
 from lovspor.crosswalk.check import (
     CheckReport,
     check,
@@ -35,7 +33,14 @@ from lovspor.crosswalk.check import (
     fully_reproduced,
     require_passed,
 )
-from lovspor.crosswalk.contract import SCHEMA_VERSION, require_release_schema
+from lovspor.crosswalk.composition import (
+    Captures,
+    Source,
+    baseline_candidates,
+    capture_sha256,
+    source_sha256,
+)
+from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, SCHEMA_VERSION, require_release_schema
 from lovspor.crosswalk.errors import CrosswalkError
 
 MANIFEST_VERSION = 1
@@ -155,13 +160,14 @@ def _release_state(records: list[Record]) -> str:
     return "release_candidate" if "release_candidate" in states else "research_only"
 
 
-def _provenance(report: CheckReport, cache: Path | None) -> dict[str, object]:
+def _provenance(report: CheckReport, cache: Source | None) -> dict[str, object]:
     if cache is None:
         return UNVERIFIED
     return {
         "verified": True,
         "fully_reproduced": fully_reproduced(report),
-        "capture_manifest_sha256": sha256((cache / MANIFEST).read_bytes()).hexdigest(),
+        # check refuses a composition below 2.0.0-rc, so this is one capture's manifest.
+        "capture_manifest_sha256": source_sha256(cache),
         "not_reproduced": report.unverified,
         "raw_bytes_not_in_capture": report.drifted,
     }
@@ -195,7 +201,7 @@ def _refuse_historical_candidates(report: CheckReport) -> None:
         raise CrosswalkError(HISTORICAL.format(", ".join(sorted(past))))
 
 
-def _require_verified_candidates(report: CheckReport, cache: Path | None) -> None:
+def _require_verified_candidates(report: CheckReport, cache: Source | None) -> None:
     candidates = _candidates(report)
     if candidates and cache is None:
         raise CrosswalkError(
@@ -220,7 +226,7 @@ NO_PROOF = (
 
 
 def _approval_block(
-    data: bytes, report: CheckReport, cache: Path | None, proof: CandidateProof | None
+    data: bytes, report: CheckReport, cache: Source | None, proof: CandidateProof | None
 ) -> dict[str, dict[str, str]]:
     """The approval a release_candidate file was proven against; nothing for research files."""
     if not _candidates(report):
@@ -229,13 +235,13 @@ def _approval_block(
         raise CrosswalkError(NO_PROOF)
     if proof.candidate_sha256 != sha256(data).hexdigest():
         raise CrosswalkError("the approval proof is for other bytes than this file")
-    if proof.capture_manifest_sha256 != sha256((cache / MANIFEST).read_bytes()).hexdigest():
+    if proof.capture_manifest_sha256 != source_sha256(cache):
         raise CrosswalkError("the approval proof was replayed against another capture")
     return {"approval": proof.block}
 
 
 def build_manifest(
-    data: bytes, filename: str, cache: Path | None = None, proof: CandidateProof | None = None
+    data: bytes, filename: str, cache: Source | None = None, proof: CandidateProof | None = None
 ) -> dict[str, object]:
     """The manifest of one checked file; refuses a file that does not pass `check`."""
     report = check(data, cache=cache)
@@ -244,6 +250,8 @@ def build_manifest(
     _require_verified_candidates(report, cache)
     _refuse_historical_candidates(report)
     approval = _approval_block(data, report, cache, proof)
+    if report.records and report.records[0]["schema_version"] == RC2_SCHEMA_VERSION:
+        return {**approval, **_manifest_rc2(data, filename, report, cache)}
     records = [canonical_record(r) for r in report.records]
     return {
         **approval,
@@ -267,6 +275,110 @@ def _described(records: list[Record]) -> dict[str, object]:
         "attribution": ATTRIBUTION,
         "unresolved_blockers": BLOCKERS,
         "coverage": COVERAGE,
+    }
+
+
+# --- manifest_version 2: the 2.0.0-rc contract (E19.01, D6) -------------------------
+
+MANIFEST_VERSION_RC2 = 2
+STORTINGET_SOURCE = {
+    "source": "Stortinget",
+    "licensor": "Stortinget",
+    "dataset": "data.stortinget.no eksport: sak, saker, publikasjoner",
+    "source_url": "https://data.stortinget.no/eksport/",
+    "licence": "NLOD (current version; the terms name none)",
+    "terms_url": "https://data.stortinget.no/om-datatjenesten/bruksvilkar/",
+}
+ATTRIBUTION_RC2 = {**ATTRIBUTION, "sources": [LOVDATA_SOURCE, STORTINGET_SOURCE]}
+BLOCKERS_RC2 = [
+    *BLOCKERS,
+    (
+        'ADR-0030 O3 (owner ruling, verbatim): "nie akceptuję ryzyka publikacji Besl. O. bez '
+        'drugiego niezależnego potwierdzenia. Publikacja wymaga osobnego ADR i zgody." A Besl. O. '
+        "chain rests on one confirmation, its typed case; no Besl. O. link is published before "
+        "that ADR and consent"
+    ),
+    (
+        "ADR-0030 O5: Stortinget eksport/saker and eksport/sak are approved for research only; "
+        "publishing the links that rest on them needs the owner's rights ruling for this input"
+    ),
+]
+
+
+def _kinds(records: list[Record]) -> dict[str, dict[str, dict[str, int]]]:
+    """Current acts by decision kind, then status, then release state."""
+    found: dict[str, dict[str, Counter[str]]] = {}
+    for r in current_records(records).values():
+        kind = (r["decision"] or {}).get("kind", "none")
+        found.setdefault(kind, {}).setdefault(r["status"], Counter())[r["release_state"]] += 1
+    return {
+        kind: {status: dict(sorted(c.items())) for status, c in sorted(by_status.items())}
+        for kind, by_status in sorted(found.items())
+    }
+
+
+def _captures_of(cache: Source) -> list[str]:
+    if isinstance(cache, Captures):
+        return [part.capture_manifest_sha256 for part in cache.composition.parts]
+    return [capture_sha256(cache)]
+
+
+def _provenance_rc2(report: CheckReport, cache: Source | None) -> dict[str, object]:
+    if cache is None:
+        return UNVERIFIED
+    return {
+        "verified": True,
+        "fully_reproduced": fully_reproduced(report),
+        "capture_manifest_sha256s": _captures_of(cache),
+        "composition_sha256": cache.composition_sha256 if isinstance(cache, Captures) else None,
+        "not_reproduced": report.unverified,
+        "raw_bytes_not_in_capture": report.drifted,
+    }
+
+
+def _composition(cache: Source | None) -> dict[str, object] | None:
+    if not isinstance(cache, Captures):
+        return None
+    parts = [
+        {
+            "file_sha256": part.file_sha256,
+            "capture_manifest_sha256": part.capture_manifest_sha256,
+            "decision_kinds": part.decision_kinds,
+            "acts": len(part.act_ids),
+        }
+        for part in cache.composition.parts
+    ]
+    return {"sha256": cache.composition_sha256, "parts": parts}
+
+
+def _baseline(cache: Source | None) -> dict[str, object] | None:
+    """The deployed release whose links the file keeps; check compared them link by link."""
+    if not isinstance(cache, Captures) or cache.baseline is None:
+        return None
+    named = cache.composition.baseline
+    kept = len(baseline_candidates(parse_records(cache.baseline)))
+    if named is None or named.preserved_acts != kept:
+        raise CrosswalkError("the composition misstates the baseline links it keeps")
+    return {**named.model_dump(), "preserved_acts": kept}
+
+
+def _manifest_rc2(
+    data: bytes, filename: str, report: CheckReport, cache: Source | None
+) -> dict[str, object]:
+    records = [canonical_record(r) for r in report.records]
+    described = _described(records)
+    return {
+        **described,
+        "manifest_version": MANIFEST_VERSION_RC2,
+        "schema_version": RC2_SCHEMA_VERSION,
+        "release_state": _release_state(records),
+        "provenance": _provenance_rc2(report, cache),
+        "files": [{"name": filename, "sha256": sha256(data).hexdigest(), "size_bytes": len(data)}],
+        "counts": {**_counts(records), "decision_kinds": _kinds(records)},
+        "attribution": ATTRIBUTION_RC2,
+        "unresolved_blockers": BLOCKERS_RC2,
+        "composition": _composition(cache),
+        "baseline": _baseline(cache),
     }
 
 

@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from lovspor.crosswalk.cache import MANIFEST
 from lovspor.crosswalk.canonical import parse_records
+from lovspor.crosswalk.composition import Source, source_sha256
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.release import Approval, promote
 from lovspor.ssh_signature import run_trusted_ssh_keygen
@@ -156,7 +156,7 @@ class CandidateProof:
 
 
 def prove_candidates(
-    data: bytes, approved_input: bytes, signed: SignedApproval, cache: Path
+    data: bytes, approved_input: bytes, signed: SignedApproval, cache: Source
 ) -> CandidateProof:
     """Replay the gate: the file must be exactly what this approval makes of the approved input.
 
@@ -179,5 +179,4 @@ def prove_candidates(
         "signer_principal": signed.signer.principal,
         "trusted_signers_sha256": signed.signer.signers_sha256,
     }
-    capture = sha256((cache / MANIFEST).read_bytes()).hexdigest()
-    return CandidateProof(sha256(data).hexdigest(), capture, block)
+    return CandidateProof(sha256(data).hexdigest(), source_sha256(cache), block)

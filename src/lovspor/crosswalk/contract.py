@@ -22,8 +22,14 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from lovspor.crosswalk.canonical import Record, record_key
 from lovspor.crosswalk.errors import CrosswalkContractError, CrosswalkError
-from lovspor.legislative_chain import member_names_law
-from lovspor.stortinget_discovery import previous_session
+from lovspor.legislative_chain import (
+    CHAIN_PARSER_VERSION,
+    ODELSTING_PARSER_VERSION,
+    member_names_law,
+)
+from lovspor.stortinget_besl_o import BESL_O_CASE_PARSER_VERSION, BESL_O_COMPETITOR_PARSER_VERSION
+from lovspor.stortinget_case_source import SAK_PARSER_VERSION
+from lovspor.stortinget_discovery import DISCOVERY_PARSER_VERSION, previous_session
 
 SCHEMA_VERSION = "1.0.0-rc"
 SCHEMA_RESOURCE = "legislative-crosswalk-1.0.0-rc.schema.json"
@@ -31,10 +37,15 @@ SCHEMA_RESOURCE = "legislative-crosswalk-1.0.0-rc.schema.json"
 # decision is never attested; an attested case rests on the Lovvedtak list), so
 # they get a separate major version that is research only and never released.
 RESEARCH_SCHEMA_VERSION = "2.0.0-research"
+# E19.01: the release contract that admits both decision kinds. A new file, never
+# 2.0.0-research renamed: research stays refused by every release path.
+RC2_SCHEMA_VERSION = "2.0.0-rc"
 SCHEMA_RESOURCES = {
     SCHEMA_VERSION: SCHEMA_RESOURCE,
     RESEARCH_SCHEMA_VERSION: "legislative-crosswalk-2.0.0-research.schema.json",
+    RC2_SCHEMA_VERSION: "legislative-crosswalk-2.0.0-rc.schema.json",
 }
+RELEASE_SCHEMA_VERSIONS = frozenset({SCHEMA_VERSION, RC2_SCHEMA_VERSION})
 ARCHIVE_URL = "https://api.lovdata.no/v1/publicData/get/{}"
 _MEMBER_ID = re.compile(r"(?P<archive>[^!]+)!(?P<member>[^!]+)")
 
@@ -239,12 +250,66 @@ _INVARIANTS = (
 )
 
 
+# 2.0.0-rc binds each evidence role to the one parser that reads it for the
+# decision's kind; a role absent here is not evidence of that kind at all.
+RC2_PARSERS = {
+    "lovvedtak": {
+        "law_identity": CHAIN_PARSER_VERSION,
+        "law_decision_pair": CHAIN_PARSER_VERSION,
+        "decision_publication": DISCOVERY_PARSER_VERSION,
+        "decision_case": SAK_PARSER_VERSION,
+    },
+    "besl_o": {
+        "law_identity": CHAIN_PARSER_VERSION,
+        "law_decision_pair": ODELSTING_PARSER_VERSION,
+        "decision_hint": BESL_O_COMPETITOR_PARSER_VERSION,
+        "decision_case": BESL_O_CASE_PARSER_VERSION,
+    },
+    None: {"law_identity": CHAIN_PARSER_VERSION},
+}
+
+
+def _kind(record: Record) -> str | None:
+    decision = record["decision"]
+    return str(decision["kind"]) if decision else None
+
+
+def _parsers_bound(record: Record) -> list[str]:
+    """2.0.0-rc: every evidence item is read by its kind's parser for that role."""
+    bound = RC2_PARSERS[_kind(record)]
+    return [
+        f"{item['role']} evidence by {item['parser_version']} is not {_kind(record)} evidence"
+        for item in record["evidence"]
+        if item["role"] != "correction" and bound.get(item["role"]) != item["parser_version"]
+    ]
+
+
+def _hint_sessions(record: Record) -> list[str]:
+    """2.0.0-rc: an attested Besl. O. case rests on both listings, S and the session before."""
+    if _kind(record) != "besl_o" or record["edge_status"]["decision_case"] != "attested":
+        return []
+    session = record["decision"]["session_id"]
+    wanted = sorted(f"saker/{s}" for s in (session, previous_session(session)))
+    read = sorted(item["upstream_id"] for item in _by_role(record, "decision_hint"))
+    return [] if read == wanted else [f"decision_hint evidence {read} is not {wanted}"]
+
+
+_RC2_INVARIANTS = (_parsers_bound, _hint_sessions)
+
+
+def rc2_problems(record: Record) -> list[str]:
+    """The release invariants 2.0.0-rc adds; none for a record of another schema."""
+    if record.get("schema_version") != RC2_SCHEMA_VERSION:
+        return []
+    return [problem for check in _RC2_INVARIANTS for problem in check(record)]
+
+
 def record_problems(record: object) -> list[str]:
     """Schema problems; and only when there are none, the invariant problems."""
     found = schema_problems(record)
     if found or not isinstance(record, dict):
         return found
-    return [problem for check in _INVARIANTS for problem in check(record)]
+    return [problem for check in _INVARIANTS for problem in check(record)] + rc2_problems(record)
 
 
 def history_problems(records: Iterable[Record]) -> list[str]:
@@ -283,7 +348,7 @@ def _mixed_versions(records: list[Record]) -> list[str]:
 
 
 def require_release_schema(records: list[Record]) -> None:
-    """Release tooling reads 1.0.0-rc only: a research schema is never a candidate."""
-    others = sorted({str(r.get("schema_version")) for r in records} - {SCHEMA_VERSION})
+    """Release tooling reads the release contracts only: research is never a candidate."""
+    others = sorted({str(r.get("schema_version")) for r in records} - RELEASE_SCHEMA_VERSIONS)
     if others:
         raise CrosswalkError(f"schema {others} is research only and never a release candidate")
