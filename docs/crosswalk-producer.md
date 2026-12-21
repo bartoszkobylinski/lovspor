@@ -78,6 +78,7 @@ now; pass `--cache` outside the checkout.
 | Research capture | `lovspor ops crosswalk capture --besl-o --cache DIR --laws FILE --lovverk-commit SHA` | as Capture, plus `data.stortinget.no/eksport` saker listings and cases for Besl. O. | a new, empty cache directory (write-once); research only, see "Besl. O. research build" |
 | Research build | `lovspor ops crosswalk build-research --cache DIR --output FILE [--producer-commit SHA]` | none | one new `2.0.0-research` JSONL file; never a release input |
 | Release build, 2.0.0-rc | `lovspor ops crosswalk build-rc2 --cache DIR --output FILE [--previous FILE] [--producer-commit SHA]` | none | one new `2.0.0-rc` JSONL file; see "2.0.0-rc release contract" |
+| Lagting import | `lovspor ops crosswalk import-lagting --base DIR --lagting DIR --cache DIR` | none | a new capture: the base copied byte for byte plus the verified Lagting meetings and agendas (stage `confirmation`) |
 | Compose | `lovspor ops crosswalk compose --part KINDS=FILE --part-cache DIR ... --output-dir DIR [--baseline FILE]` | none | `unified-input.jsonl`, `composition.json`, `compose-report.json` (each write-once) |
 | Composed check, gate, manifest | `lovspor ops crosswalk composed --composition FILE --part-cache DIR ... [--baseline FILE] check\|release-candidate\|manifest ...` | none | as the single-capture command |
 | Check | `lovspor ops crosswalk check --input FILE [--previous FILE] [--cache DIR [--strict]]` | none | nothing; exit 1 on any problem |
@@ -252,6 +253,8 @@ never compared. `lovspor.crosswalk.identity` builds each one, and
 | `besl-o-discovery-4` | `decision_hint` | `session_id`, `innst_o_parser_version`, `proposals` |
 | `besl-o-discovery-5` | `decision_hint` | `session_id`, `innst_o_parser_version`, `proposals` |
 | `sak-besl-o-1` | `decision_case` | `sak_id`, `typed_besl_o` |
+| `lagting-meetings-1` | `confirmation_session` | `session_id`, `lagting_meetings` |
+| `lagting-agenda-1` | `decision_confirmation` | `decision`, `sak_id`, `innst_o`, `mote_id`, `item_number` |
 <!-- parsed-identities:end -->
 
 `besl-o-discovery-4` exists only in a `2.0.0-research` file, `besl-o-discovery-5`
@@ -483,3 +486,92 @@ input is a separate owner step, and ADR-0030 O3 and O5 stand until a new ADR.
   confirmation per Besl. O. chain; publication needs a separate ADR and consent)
   and O5 (Stortinget `eksport/saker` and `eksport/sak` approved for research
   only).
+
+## Besl. O. publication gate (ADR-0032)
+
+ADR-0032 (lovspor-notebook, accepted 2026-12-21) rules Besl. O. publication
+(ADR-0030 O3, O5). This section states how the producer enforces it. Nothing
+here signs or publishes.
+
+- **Second confirmation, `lagting-agenda-1`** (`lovspor.lagting_agenda`). A new
+  parser of a separate record. It shares no code or identity with
+  `sak-besl-o-1`, `besl-o-discovery-*` or `besl-o-header-1`.
+  - It reads `eksport/moter`: the Lagting meetings of a session
+    (`mote_ting = lagting`, `lagting-meetings-1`).
+  - It reads `eksport/dagsorden`: one meeting's agenda, refused unless it is
+    that Lagting meeting's own.
+  - An item counts only if its type is `Besl.` and its `henvisning` opens with
+    "Besl. O. nr. N (S)". A "jf." cross-reference, a date, a title or a URL
+    never counts (O-A2). Every Innst. O. that the item names is read.
+  - The case export and the agenda are **two records of Stortinget's one
+    system**, not two independent institutions. A shared origin in
+    Stortinget's case database is not excluded; this is the risk the owner
+    accepted in O-A1.
+- **Capture.** The agendas were captured once, privately (E19.02).
+  `import-lagting` brings them into a new capture with no fetch:
+  - the base capture is copied byte for byte;
+  - every Lagting body is re-hashed against its line in the private
+    `capture-manifest.jsonl` and stored under its digest;
+  - each body keeps its original URL and retrieval time;
+  - the new manifest names the digests of both manifests;
+  - the base capture is never changed.
+
+  Raw bodies stay outside every repository and every release (O-B2).
+- **Outcome per attested Besl. O. chain** (D-A2, D-A3), recorded as
+  `second_confirmation {outcome, parser_version, reason?}`:
+  - `UNVERIFIABLE`: the decision session is not complete. A session is
+    complete when its listing parses and names Lagting meetings, and every
+    such meeting's agenda is captured and parses.
+  - `SINGLE_SOURCE`: the session is complete and no item heads this Besl. O.
+  - `CONFLICT`: an item heads it with another sak, another Innst. O. or
+    several, or the item is on the agenda of a meeting of another session.
+  - `CONFIRMED_TWICE`: every heading item has the record's sak and exactly
+    one Innst. O., which is the record's `decision.proposal`.
+
+  Nothing is chosen.
+- **Evidence** (2.0.0-rc):
+  - `confirmation_session`: the decision session's `eksport/moter` listing
+    (`moter/<S>`, `lagting-meetings-1`, identity `session_id`,
+    `lagting_meetings`), present once completeness is established;
+  - `decision_confirmation`: one per heading item, present only for
+    `CONFIRMED_TWICE` (`dagsorden/<meeting>`, `lagting-agenda-1`, identity
+    `decision`, `sak_id`, `innst_o`, `mote_id`, `item_number`).
+
+  The digest of every agenda is in the capture manifest, which the
+  composition and the manifest name. Both items are part of the substance, so
+  `check --strict` reproduces them.
+- **The ruling, pinned in code** (`lovspor.crosswalk.besl_o_ruling`). One
+  frozen value holds:
+  - the ADR's path, its notebook merge commit and the SHA-256 of its text;
+  - the date it was accepted and the rulings;
+  - the parser name and the SHA-256 of its source;
+  - the endpoints `eksport/saker`, `eksport/sak` (O-B1), `eksport/moter` and
+    `eksport/dagsorden` (O-B2);
+  - the sessions 2000-2001 to 2008-2009.
+
+  Its canonical JSON digest is the ruling digest. No environment variable, CLI
+  option or file sets or overrides it.
+- **Approval.** For a 2.0.0-rc input, the owner's approval may carry a sixth
+  field, `besl_o_ruling_sha256`. It is signed with the same key in the same
+  namespace. A 1.0.0-rc input refuses it, so its approval stays exactly five
+  fields.
+- **Gate.** After every other rule, and for 2.0.0-rc `besl_o` records only, a
+  record is withheld when any of these holds, checked in this order:
+  1. no ruling is pinned ("Besl. O. publication is not ruled (ADR-0030
+     O3/O5)");
+  2. the running parser's source is not the ruled one;
+  3. the approval does not sign the pinned ruling's digest;
+  4. the record lacks an admissible second confirmation ("has no second
+     confirmation"). Admissible means `CONFIRMED_TWICE` with
+     `decision_confirmation` from the ruled parser, the session's listing
+     present, the session among the ruled sessions, and every Stortinget
+     source among the ruled endpoints.
+
+  Lovvedtak records are promoted as before. A signature alone authorises
+  nothing.
+- **Manifest version 2.** It also states:
+  - the pinned ruling and its digest (`besl_o_ruling`);
+  - in the approval block, the signed and the pinned ruling digests;
+  - the confirmations note: two records of Stortinget's one system, the
+    accepted correlation risk, links derived by Lovspor, no vote inferred, no
+    raw body published.
