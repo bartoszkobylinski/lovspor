@@ -37,7 +37,9 @@ runs them (about 35 minutes each here: refresh, fast-ci, matrix).
 
 - The repository and the PR, and that its base is `main`.
 - The PR's current head, and that GitHub calls it mergeable `clean` (or `has_hooks`).
-  Both are read once more right before the merge.
+  Both are read once more right before the merge. Freshness is also read directly
+  then (`compare main...head`, `behind_by` 0), because GitHub's merge state lags for a
+  few seconds after `main` moves.
 - Every check the `main` ruleset requires, read from the ruleset: each must be completed
   `success` on that exact head, as the newest GitHub Actions run of its name. A green
   workflow with a skipped matrix is no evidence.
@@ -52,8 +54,9 @@ and on the sandbox a REST merge by a bypass actor merged a PR that was BEHIND
 (2026-12-20). Rules do not stop that account, so the train refuses anything but
 `clean` itself.
 
-A PR whose every check passed but which GitHub still reports `blocked` is waiting for a
-rule other than checks: a required review. A PR on a CODEOWNERS path is written by the
+A PR whose every check passed but which GitHub still reports `blocked` after a 5-minute
+grace (GitHub recomputes its merge state once the last check ends) is waiting for a rule
+other than checks: a required review. A PR on a CODEOWNERS path is written by the
 owner's own account, which cannot approve it. The train stops such a PR at once with
 that reason and moves on. The owner merges it, or the ruleset changes (a separate
 workstream).
@@ -102,9 +105,13 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
   `run` takes over where the state says.
 - Every action on GitHub (refresh, label, merge) is first claimed in the state. The
   claim fails if the PR was revoked, re-authorised or finished meanwhile, or if this
-  runner lost its lease, so a revoke always wins against a step in flight.
+  runner lost its lease. A revoke therefore wins against any step that has not been
+  claimed yet. Its one residual window is a merge already claimed: the PR re-read and the
+  merge call that follow (about a second). A revoke landing there is late, and the merge
+  is recorded as what happened. A step planned for an earlier authorisation never
+  overwrites a newer one.
 - If a runner dies after an action and before recording it, the next pass reads the
-  outcome from GitHub: a merge shows as "merged outside the train", and a refresh
+  outcome from GitHub: a merge shows as "found merged on GitHub", and a refresh
   shows as a new head. A write that got no answer is not sent again, and the refresh
   count was raised by the claim.
 - Leases compare expiry on each machine's clock. A clock more than 15 minutes ahead
@@ -128,6 +135,9 @@ Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 - A fork PR never reaches `ready`, so the train blocks it after 120 minutes.
 - A PR on a CODEOWNERS path stops as `blocked: a required review?` (see above).
 - `--dry-run` reads only: no lease, no state, no PR. It shows what the next pass would do.
+- A GitHub outage is noted and retried on the next pass. Only errors that persist (a
+  missing PR, a refusal) count; after three the PR is blocked.
+- A refresh attempt counts towards the limit of 3 even when GitHub refuses it.
 
 ## Rollback
 

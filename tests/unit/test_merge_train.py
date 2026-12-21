@@ -59,6 +59,7 @@ class Repo:
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
     fail_next: list[int] = field(default_factory=list)
     parents: dict[str, list[str]] = field(default_factory=dict)
+    behind: dict[str, int] = field(default_factory=dict)
 
     def pr(self, number: int, head: str, **over: Any) -> None:
         pull = {
@@ -207,7 +208,7 @@ def _rules(repo: Repo, _: Any) -> tuple[int, Any]:
 
 
 def _compare(repo: Repo, _: Any, base: str, head: str) -> tuple[int, Any]:
-    return 200, {"files": repo.compare.get(head, [])}
+    return 200, {"files": repo.compare.get(head, []), "behind_by": repo.behind.get(head, 0)}
 
 
 def _update_branch(repo: Repo, body: Any, number: str) -> tuple[int, Any]:
@@ -572,13 +573,17 @@ class TestNeverMergesWithoutEvidence:
 
 
 class TestRequiredReview:
-    def test_blocked_with_every_check_green_stops_at_once_and_says_why(self, repo: Any) -> None:
+    def test_blocked_with_every_check_green_waits_briefly_then_says_why(self, repo: Any) -> None:
         """A CODEOWNERS path of a PR the owner's account wrote: GitHub waits for a review
-        the author cannot give. It must not hold the train for hours."""
+        the author cannot give. After a short grace (GitHub recomputes its merge state
+        once the last check ends) the PR stops with the reason instead of holding the
+        train for hours."""
         gh, github = repo
         github.pr(1, H1, mergeable_state="blocked")
         github.green(H1)
         _queue(gh, 1)
+        assert _adv(gh, 1).status == "validating"
+        TestWaiting._stale(None, gh, 1, int(mt.BLOCKED_GRACE_MINUTES) + 1)  # type: ignore[arg-type]
         _adv(gh, 1)
         assert _item(gh, 1).status == "blocked"
         assert "required review" in _item(gh, 1).note
@@ -780,6 +785,15 @@ class TestResilience:
         assert (_item(gh, 1).status, _item(gh, 2).status) == ("blocked", "merged")
         assert mt.read_state(gh)[0].lease is None
 
+    def test_an_outage_does_not_block_the_queue(self, repo: Any) -> None:
+        gh, github = repo
+        github.pr(1, H1)
+        _queue(gh, 1)
+        for _ in range(mt.MAX_ERRORS + 1):
+            mt.mutate(gh, mt._failed(1, mt.TrainError("GET /pulls/1: HTTP 502 b''")))
+        assert _item(gh, 1).status == "queued"
+        assert _item(gh, 1).errors == 0
+
     def test_a_rate_limit_waits_for_retry_after_and_retries(self, repo: Any) -> None:
         gh, github = repo
         github.fail_next = [429]
@@ -835,6 +849,36 @@ class TestResilience:
 
 class TestRaces:
     """Independent review of the first draft: a revoke or a new head between plan and act."""
+
+    def test_a_stale_clean_answer_does_not_merge_a_head_behind_main(self, repo: Any) -> None:
+        """GitHub's merge state lags after main moves; the bypass would merge anyway."""
+        gh, github = repo
+        github.pr(1, H1)
+        github.green(H1)
+        github.behind[H1] = 1
+        _queue(gh, 1)
+        assert _adv(gh, 1).status == "validating"
+        assert not [c for c in github.calls if c[1].endswith("/merge")]
+
+    def test_a_late_step_does_not_end_a_fresh_authorisation(
+        self, repo: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh, github = repo
+        github.pr(1, H1, mergeable_state="dirty")
+        _queue(gh, 1)
+        real = mt.plan
+
+        def reauthorise_meanwhile(*a: Any) -> Any:
+            out = real(*a)
+            github.pulls[1]["head"]["sha"] = H2
+            github.pr(1, H2, mergeable_state="dirty")
+            mt.enqueue(gh, _args(pr=[1], authorised_by="owner: merge it again"))
+            return out
+
+        monkeypatch.setattr(mt, "plan", reauthorise_meanwhile)
+        _adv(gh, 1)
+        item = _item(gh, 1)
+        assert (item.approved_head, item.status) == (H2, "queued")
 
     def test_a_revoke_during_the_plan_stops_the_merge(
         self, repo: Any, monkeypatch: pytest.MonkeyPatch

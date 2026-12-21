@@ -58,6 +58,7 @@ ACTIONS_APP = 15368
 LEASE_MINUTES = float(os.environ.get("MERGE_TRAIN_LEASE_MINUTES", "15"))
 CHECK_WAIT_MINUTES = float(os.environ.get("MERGE_TRAIN_CHECK_WAIT_MINUTES", "120"))
 FALLBACK_AFTER_MINUTES = float(os.environ.get("MERGE_TRAIN_FALLBACK_MINUTES", "20"))
+BLOCKED_GRACE_MINUTES = float(os.environ.get("MERGE_TRAIN_BLOCKED_GRACE_MINUTES", "5"))
 MAX_REFRESHES = 3
 LOG_KEEP = 200
 MAX_BACKOFF_SECONDS = 900.0
@@ -374,7 +375,10 @@ def plan(gh: GitHub, item: Item, state: State) -> tuple[Step, dict[str, object]]
     if not isinstance(pr, dict):
         raise TrainError(f"pull request {item.pr} unreadable")
     if pr.get("merged"):
-        return Step("merged", f"merged outside the train as {pr.get('merge_commit_sha')}"), pr
+        return Step(
+            "merged",
+            f"found merged on GitHub as {pr.get('merge_commit_sha')} (by another run or by hand)",
+        ), pr
     if pr.get("state") != "open":
         return Step("dropped", "closed without merge"), pr
     waiting = _dependency(state, item) or _base(pr)
@@ -414,16 +418,18 @@ def _on_main(gh: GitHub, item: Item, pr: dict[str, object]) -> Step:
     if fingerprint(gh, "main", head) != item.fingerprint:
         why = f"the change differs from the approved one at {head[:8]}: needs re-authorisation"
         return Step("blocked", why)
-    return _mergeable(pr.get("mergeable_state"), why)
+    return _mergeable(pr.get("mergeable_state"), why, _waited(item, head))
 
 
-def _mergeable(mergeable: object, why: str) -> Step:
+def _mergeable(mergeable: object, why: str, waited: float) -> Step:
     """Every check passed: what GitHub's own merge state still says."""
     if mergeable in MERGEABLE:
         return Step("validating", why, act="merge")
     if mergeable == "blocked":
-        # Every required check passed, so a rule other than checks holds it: a
-        # required review (a CODEOWNERS path of a PR the owner's account wrote).
+        if waited < BLOCKED_GRACE_MINUTES:  # GitHub recomputes after the last check
+            return Step("validating", "checks passed; GitHub still recomputing the merge state")
+        # Still blocked: a rule other than checks holds it, a required review (a
+        # CODEOWNERS path of a PR the owner's account wrote).
         return Step("blocked", "checks passed but GitHub still blocks: a required review?")
     return Step("blocked", f"checks passed but GitHub says {mergeable}: needs the owner")
 
@@ -448,9 +454,14 @@ def _freshness(item: Item, mergeable: object, head: str) -> Step | None:
     return None
 
 
-def _waiting(item: Item, head: str, why: str) -> Step:
+def _waited(item: Item, head: str) -> float:
+    """Minutes this head has been waited on (0 for a head seen the first time)."""
     since = item.waiting_since if item.waiting_head == head and item.waiting_since else _now()
-    waited = (datetime.now(UTC) - _parse_time(since)).total_seconds() / 60
+    return (datetime.now(UTC) - _parse_time(since)).total_seconds() / 60
+
+
+def _waiting(item: Item, head: str, why: str) -> Step:
+    waited = _waited(item, head)
     if waited > CHECK_WAIT_MINUTES:
         return Step("blocked", f"{why} after {round(waited)} min")
     if waited > FALLBACK_AFTER_MINUTES and not item.fallback_label and why.startswith("test ("):
@@ -517,7 +528,7 @@ def advance(gh: GitHub, pr: int, holder: str) -> Step:
         done = _act_checked(gh, item, step, head)
         if not done:
             step = Step("validating", "the PR changed just before the merge; re-reading")
-    mutate(gh, _record(pr, step, head, done))
+    mutate(gh, _record(pr, step, head, done, item.approved_head))
     return step
 
 
@@ -537,11 +548,8 @@ def _claim(pr: int, holder: str, step: Step, approved: str) -> object:
 
 
 def _act_checked(gh: GitHub, item: Item, step: Step, head: str) -> str:
-    if step.act == "merge":
-        now = gh.call("GET", f"/pulls/{item.pr}")
-        same = isinstance(now, dict) and now.get("head", {}).get("sha") == head  # type: ignore[union-attr]
-        if not same or now.get("mergeable_state") not in MERGEABLE:  # type: ignore[union-attr]
-            return ""
+    if step.act == "merge" and not _still_mergeable(gh, item.pr, head):
+        return ""
     try:
         return act(gh, item, step, head)
     except TrainError:
@@ -553,11 +561,26 @@ def _act_checked(gh: GitHub, item: Item, step: Step, head: str) -> str:
         raise
 
 
-def _record(pr: int, step: Step, head: str, done: str) -> object:
+def _still_mergeable(gh: GitHub, pr: int, head: str) -> bool:
+    """Same head, still mergeable and, read directly rather than from GitHub's cached
+    merge state, containing `main`'s tip. The owner's account bypasses `strict`, so
+    this is what keeps a stale head out of `main`."""
+    now = gh.call("GET", f"/pulls/{pr}")
+    if not isinstance(now, dict) or now.get("head", {}).get("sha") != head:  # type: ignore[union-attr]
+        return False
+    if now.get("mergeable_state") not in MERGEABLE:
+        return False
+    compare = gh.call("GET", f"/compare/main...{head}?per_page=1")
+    return isinstance(compare, dict) and compare.get("behind_by") == 0
+
+
+def _record(pr: int, step: Step, head: str, done: str, approved: str) -> object:
     def change(state: State) -> None:
         item = state.item(pr)
         if item is None or (item.status in TERMINAL and not done.startswith("merged")):
             return
+        if item.approved_head != approved and not done.startswith("merged"):
+            return  # re-authorised meanwhile: this step was about the old approval
         _apply(item, step, head, done)
         state.note(f"#{pr} {item.status}: {item.note}")
 
@@ -581,6 +604,10 @@ def _failed(pr: int, error: TrainError) -> object:
     def change(state: State) -> None:
         item = state.item(pr)
         if item is None or item.status in TERMINAL:
+            return
+        if _transient(error):
+            item.note = f"GitHub unavailable, retried later: {error}"
+            state.note(f"#{pr} {item.note}")
             return
         item.errors += 1
         item.note = f"error {item.errors}/{MAX_ERRORS}: {error}"
