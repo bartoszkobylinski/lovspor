@@ -95,3 +95,29 @@ def test_a_gazette_note_outside_rettelser_is_read_as_before() -> None:
     """An utgått notice is not C0's: dropping it dated operations from a withdrawn decision."""
     decision = _decision(UTGATT)
     assert _sentences(decision) == ["Loven trer i kraft 1. juli 2016."]
+
+
+STRAY = (
+    '<article class="gazettenote" data-gazette-note-date="2020-07-01" '
+    'data-gazette-note-type="rettelse"><article class="defaultP">Loven trer i kraft '
+    "1. juli 2020.</article></article>"
+)
+
+
+def test_a_correction_note_outside_a_rettelser_section_is_left_out_too() -> None:
+    """Seven pinned members print a typed correction note outside any Rettelser section."""
+    own = "Loven trer i kraft 1. januar 2017."
+    decision = _decision(f'<article class="legalP">{own}</article>{STRAY}')
+    assert _sentences(decision) == [own]
+
+
+def test_the_rettelser_heading_with_a_colon_is_a_rettelser_section() -> None:
+    own = "Loven trer i kraft 1. januar 2017."
+    colon = RETTELSER.replace("<h2>Rettelser</h2>", "<h2>Rettelser:</h2>")
+    assert _sentences(_decision(f'<article class="legalP">{own}</article>{colon}')) == [own]
+
+
+def test_a_note_keeps_its_printed_type_on_the_parsed_node() -> None:
+    decision = _decision(f"{STRAY}{UTGATT}")
+    types = [n.note_type for part in decision.parts for n in part.nodes if n.note_type]
+    assert types == ["rettelse", "utgått"]
