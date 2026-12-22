@@ -26,13 +26,13 @@ from lovspor.legaltime.localized import localize
 from lovspor.legaltime.nesting import nesting
 from lovspor.legaltime.replay import Event, ReplayState, replay
 from lovspor.legaltime.silence import Silence, blanket, silences
+from lovspor.legaltime.silence_chain import chain
+from lovspor.legaltime.silence_intermediate import intermediate_silences
 from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = (
-    "legaltime-replay-57"  # #1403: unread effect not bounded by publication (55: listed units)
-)
+REPLAY_VERSION = "legaltime-replay-57"  # #1403: unread effect not bounded (56: #1109 chained)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -116,8 +116,12 @@ def commencement_for(evidence: Evidence, events: list[Event]) -> Commencement:
 
 
 def silences_for(evidence: Evidence, every: list[Event]) -> list[Silence]:
-    """ADR-0020 D7 (#1097): what members listing the act owe it when not read for it."""
-    return silences(evidence.act, evidence.amenders, every, evidence.baseline.header.title)
+    """ADR-0020 D7 (#1097): what members listing the act owe it when not read for it, and what
+    laws reached only through its amenders owe it at every date (#1109)."""
+    title = evidence.baseline.header.title
+    ties = chain(evidence.act, title, evidence.amenders, every)
+    found = silences(evidence.act, evidence.amenders, every, title)
+    return [*found, *intermediate_silences(ties, evidence.chained)]
 
 
 def state_at(evidence: Evidence, events: list[Event], at: date) -> ReplayState:
@@ -214,7 +218,9 @@ def _member_record(document: Document, role: str) -> dict[str, Any]:
         "title": document.header.title,
         "date_in_force": document.header.date_in_force,
         "published_at": _stamp(document.header.published_at),
-        "unattributed_operations": _unattributed(document) if role == "amending" else 0,
+        "unattributed_operations": _unattributed(document)
+        if role in ("amending", "chained")
+        else 0,
     }
 
 
@@ -223,6 +229,7 @@ def _members(evidence: Evidence) -> list[dict[str, Any]]:
         _member_record(evidence.baseline, "enacting"),
         *(_member_record(d, "amending") for d in evidence.amenders),
         *(_member_record(d, "decision") for d in evidence.decisions),
+        *(_member_record(d, "chained") for d in evidence.chained),
     ]
 
 
