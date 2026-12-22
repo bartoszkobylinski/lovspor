@@ -34,10 +34,10 @@ import hashlib
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Final, NamedTuple
+from typing import Annotated, Final, Literal, NamedTuple
 
 import typer
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lovspor.atomic_io import atomic_write_bytes
 from lovspor.forarbeider.commands import MAX_HTML_BYTES
@@ -158,7 +158,8 @@ class InnstPolicyRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     policy_id: str
-    policy_version: int = Field(ge=1)
+    #: 1: the committee and draft-law rules; 2: plus verified quotations (#1391). No other.
+    policy_version: Literal[1, 2]
     drafted_by: str
     drafted_on: date
     basis: tuple[str, ...]

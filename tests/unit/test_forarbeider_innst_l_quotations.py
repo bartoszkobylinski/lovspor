@@ -677,6 +677,18 @@ def test_policy_version_2_needs_a_d10_covering_both_quotation_pairs(
     assert parse_policy_v2(out.read_bytes()).rights_rules == INNST_RULES
 
 
+@pytest.mark.parametrize("version", [0, 3, 99])
+def test_a_policy_version_other_than_1_or_2_is_refused(
+    owner_key: Key, trust: TrustRoot, tmp_path: Path, version: int
+) -> None:
+    desk = operator_path.Desk(tmp_path / "desk")
+    wide = operator_path.d10(desk, owner_key, [*V1_PAIRS, *QUOTED_PAIRS])
+    said, out = _policy_command(desk, wide, version)
+    assert said.exit_code == 1
+    assert "schema_invalid" in said.output
+    assert not out.exists()
+
+
 def test_policy_version_2_writes_the_rules_that_clear_verified_quotations(
     owner_key: Key, trust: TrustRoot, tmp_path: Path
 ) -> None:
