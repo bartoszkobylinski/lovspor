@@ -19,6 +19,12 @@ reach it):
   the document's quotations name, read from committed versions of a lovverk
   checkout only, become ``quotations.json`` (#1391), which FC5 checks the
   quotations against every time it is rebuilt;
+- ``forarbeider-innst-announcements``
+  (:mod:`lovspor.forarbeider.innst_announcement_commands`): the provisions of
+  the named acts as the pinned Lovtidend avd. I archive (2001-2025) announced
+  them become ``announcements.json`` (#1391 variant D), which FC5 checks a
+  statute quotation's announced wording against when its wording in force is
+  not proved;
 - ``forarbeider-innst-policy``: the ``innst-l`` publication policy (schema 2)
   for ``data.stortinget.no``, naming the digest of the signed D10 record;
 - ``forarbeider-decide``: the FC7 v2 decision of the staged version under that
@@ -31,6 +37,7 @@ record is reproduced again from the raw body when ``forarbeider-publish`` runs.
 """
 
 import hashlib
+from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
@@ -46,7 +53,7 @@ from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.innst_publication import LinkingInput, innstilling_link
 from lovspor.forarbeider.legal_assessment import assessment_digest
 from lovspor.forarbeider.legal_assessment_models import LegalAssessment
-from lovspor.forarbeider.policy_evaluation import decision_text, evaluate_policy_v2
+from lovspor.forarbeider.policy_evaluation import AnyEvidence, decision_text, evaluate_policy_v2
 from lovspor.forarbeider.publication_policy import (
     PublicationPolicyV2,
     RightsRuleV2,
@@ -63,13 +70,14 @@ from lovspor.forarbeider.simple_publish_commands import (
     LINKING_FOLDERS,
     PAGES,
     QUOTATIONS,
+    staged_announcements,
     staged_linking,
     staged_quotations,
     staged_sources,
 )
 from lovspor.forarbeider.span_assessment import assessment_text
 from lovspor.forarbeider.span_assessment_innst import assess_innstilling_v2
-from lovspor.forarbeider.span_assessment_models import Evidence, RightsClass
+from lovspor.forarbeider.span_assessment_models import Evidence, RightsClass, SpanAssessmentV2
 from lovspor.forarbeider.staging import (
     checked_directory,
     checked_output,
@@ -219,7 +227,7 @@ def stage_impl(request: StageRequest) -> str:
     record = fetched_record(read_run(request.run), payload)
     evidence = innst_evidence(payload, record, request.pdf_url)
     manifest = build_version_manifest(evidence)
-    target = _private_directory(request.out)
+    target = private_directory(request.out)
     digest = hashlib.sha256(payload).hexdigest()
     ensure_private_directory(target / PAGES)
     write_observation_bytes(target / PAGES / f"{digest}.xml", payload)
@@ -240,7 +248,7 @@ def _stage_report(evidence: StortingetEvidence, version_id: str, target: Path) -
     )
 
 
-def _private_directory(raw: Path) -> Path:
+def private_directory(raw: Path) -> Path:
     path = checked_directory(raw, forbidden_trees())
     ensure_private_directory(path)
     return path
@@ -265,7 +273,7 @@ def link_impl(staged: Path, run: Path, bodies: Iterable[Path]) -> str:
         ForarbeiderRefusedError: an unsafe target, a body the run did not store or
             that is not a linking export, or one the linking readers refuse.
     """
-    target = _private_directory(staged)
+    target = private_directory(staged)
     publication_id = _staged_publication(target)
     recorded = read_run(run)
     for body in bodies:
@@ -354,7 +362,7 @@ def policy_impl(request: Path, d10_record: Path, out: Path) -> str:
     d10 = hashlib.sha256(record).hexdigest()
     policy = innst_policy(fields, d10)
     target = checked_output(out, forbidden_trees())
-    _replace_private(target, policy_text(policy).encode())
+    replace_private(target, policy_text(policy).encode())
     return f"policy {policy_digest(policy)} innst-l data.stortinget.no; d10 {d10}; unsigned"
 
 
@@ -375,7 +383,7 @@ def _require_quotations_covered(record: bytes) -> None:
         raise _refused(RefusalReason.RELEASE_INVALID, f"d10 does not cover {','.join(missing)}")
 
 
-def _replace_private(target: Path, payload: bytes) -> None:
+def replace_private(target: Path, payload: bytes) -> None:
     try:
         require_replaceable(target)
         atomic_write_bytes(target, payload, mode=_PRIVATE)
@@ -390,20 +398,42 @@ def decide_impl(staged: Path, policy: Path) -> str:
         ForarbeiderRefusedError: an unsafe target, a manifest not rebuilt from the
             staged pages, or a policy that is not canonical schema 2.
     """
-    target = _private_directory(staged)
+    target = private_directory(staged)
     raw_policy = read_private(policy, MAX_HTML_BYTES)
     parsed = parse_policy_v2(raw_policy)
-    manifest = read_private(target / MANIFEST, MAX_HTML_BYTES)
-    evidence = rebuilt_evidence(manifest, staged_sources(target), staged_quotations(target))
+    evidence = staged_evidence(target)
     decision = evaluate_policy_v2(evidence, parsed)
-    _replace_private(target / POLICY, raw_policy)
-    _replace_private(target / DECISION, decision_text(decision).encode())
+    replace_private(target / POLICY, raw_policy)
+    replace_private(target / DECISION, decision_text(decision).encode())
     allowed = sum(entry.decision == "allow" for entry in decision.entries)
     return (
         f"decided {decision.document_id} version {decision.version_id} "
         f"policy {decision.policy_sha256}: allow {allowed} of {len(decision.entries)}; "
         f"blockers {','.join(decision.document.blockers) or 'none'}"
     )
+
+
+def staged_evidence(target: Path) -> AnyEvidence:
+    """The staged document's evidence with every staged quotation source, rebuilt.
+
+    Raises:
+        ForarbeiderRefusedError: the refusals of :func:`rebuilt_evidence`.
+    """
+    manifest = read_private(target / MANIFEST, MAX_HTML_BYTES)
+    quotations, announcements = staged_quotations(target), staged_announcements(target)
+    return rebuilt_evidence(manifest, staged_sources(target), quotations, announcements)
+
+
+def staged_innstilling(target: Path) -> StortingetEvidence:
+    """:func:`staged_evidence`, which must be an Innst. L's.
+
+    Raises:
+        ForarbeiderRefusedError: its refusals; ``unsupported_document_type`` for a Prop.
+    """
+    evidence = staged_evidence(target)
+    if not isinstance(evidence, StortingetEvidence):
+        raise _refused(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, "not an Innst. L")
+    return evidence
 
 
 def quotations_impl(staged: Path, lovverk: Path) -> str:
@@ -413,7 +443,7 @@ def quotations_impl(staged: Path, lovverk: Path) -> str:
         ForarbeiderRefusedError: an unsafe target, a manifest not rebuilt from the
             staged body or not an Innst. L, or a ``lovverk`` that is no Git checkout.
     """
-    target = _private_directory(staged)
+    target = private_directory(staged)
     manifest = read_private(target / MANIFEST, MAX_HTML_BYTES)
     evidence = rebuilt_evidence(manifest, staged_sources(target))
     if not isinstance(evidence, StortingetEvidence):
@@ -421,19 +451,28 @@ def quotations_impl(staged: Path, lovverk: Path) -> str:
     if not (lovverk / ".git").exists():
         raise _refused(RefusalReason.INPUT_UNREADABLE, f"not a lovverk checkout: {lovverk}")
     sources = gather_sources(innstilling_extraction(evidence), lovverk)
-    _replace_private(target / QUOTATIONS, sources_text(sources).encode())
-    assessment = assess_innstilling_v2(evidence._replace(quotations=sources))
-    verified = sum(e.evidence is Evidence.VERIFIED_QUOTATION for e in assessment.entries)
-    found = {f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries}
+    replace_private(target / QUOTATIONS, sources_text(sources).encode())
+    assessment = assess_innstilling_v2(staged_innstilling(target))
     return (
         f"quotations {assessment.document_id}: {len(sources.statutes)} statute versions, "
-        f"{len(sources.documents)} documents; verified {verified} spans; "
+        f"{len(sources.documents)} documents; {quotation_report(assessment)}"
+    )
+
+
+def quotation_report(assessment: SpanAssessmentV2) -> str:
+    """The verified spans by rule, the FC5 digest and the pairs the D10 request covers."""
+    rules = Counter(e.quotation.rule for e in assessment.entries if e.quotation is not None)
+    verified = sum(rules.values())
+    by_rule = ", ".join(f"{rule} {count}" for rule, count in sorted(rules.items()))
+    found = {f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries}
+    return (
+        f"verified {verified} spans{f' ({by_rule})' if by_rule else ''}; "
         f"fc5 {assessment_digest(assessment_text(assessment).encode())}\n"
         f"covers {','.join(sorted(found & _CLEARABLE))}"
     )
 
 
-def _run(action: Callable[[], str]) -> None:
+def run_reported(action: Callable[[], str]) -> None:
     try:
         typer.echo(action())
     except ForarbeiderRefusedError as error:
@@ -462,7 +501,7 @@ def forarbeider_innst_stage(
 
     Offline. Exit 1 is a typed refusal.
     """
-    _run(lambda: stage_impl(StageRequest(body, run, out, pdf_url)))
+    run_reported(lambda: stage_impl(StageRequest(body, run, out, pdf_url)))
 
 
 @ops_app.command("forarbeider-innst-link")
@@ -483,7 +522,7 @@ def forarbeider_innst_link(
 
     Offline. Each body's folder is chosen by the URL the run recorded for it.
     """
-    _run(lambda: link_impl(staged, run, body))
+    run_reported(lambda: link_impl(staged, run, body))
 
 
 @ops_app.command("forarbeider-innst-quotations")
@@ -500,7 +539,7 @@ def forarbeider_innst_quotations(
     Offline and read-only on lovverk: only committed versions are read. Run before
     forarbeider-decide; a decision made before it no longer reproduces.
     """
-    _run(lambda: quotations_impl(staged, lovverk))
+    run_reported(lambda: quotations_impl(staged, lovverk))
 
 
 @ops_app.command("forarbeider-innst-policy")
@@ -523,7 +562,7 @@ def forarbeider_innst_policy(
 
     The policy is not signed: it rests on the signed D10 record it names.
     """
-    _run(lambda: policy_impl(request, d10_record, out))
+    run_reported(lambda: policy_impl(request, d10_record, out))
 
 
 @ops_app.command("forarbeider-decide")
@@ -539,4 +578,4 @@ def forarbeider_decide(
 
     Offline. Publishes nothing; forarbeider-publish reproduces both again.
     """
-    _run(lambda: decide_impl(staged, policy))
+    run_reported(lambda: decide_impl(staged, policy))

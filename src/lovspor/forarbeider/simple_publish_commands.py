@@ -67,6 +67,8 @@ LINKING_FOLDERS = ("cases", "votes", "lovvedtak")
 PRIVACY_CLEARANCE = "privacy-clearance.json"
 #: The sources an Innst. L's quotations are checked against (#1391), when staged.
 QUOTATIONS = "quotations.json"
+#: The Lovtidend announcements a statute quotation's announced wording is checked against.
+ANNOUNCEMENTS = "announcements.json"
 _PUBLISHED_MODE = 0o644
 _MAX_PAGES = 512
 #: Why the commands stop at a local commit; forarbeider/ is admitted to the route (#1315).
@@ -90,7 +92,16 @@ def read_staged(directory: Path) -> StagedDocument:
     historical = _historical(directory)
     linking = staged_linking(directory / LINKING)
     quotations = staged_quotations(directory)
-    return StagedDocument(manifest, policy, decision, sources, historical, linking, quotations)
+    return StagedDocument(
+        manifest,
+        policy,
+        decision,
+        sources,
+        historical,
+        linking,
+        quotations,
+        staged_announcements(directory),
+    )
 
 
 def staged_quotations(directory: Path) -> bytes | None:
@@ -99,7 +110,19 @@ def staged_quotations(directory: Path) -> bytes | None:
     Raises:
         ForarbeiderRefusedError: the file is shared, too large or not a regular file.
     """
-    path = directory / QUOTATIONS
+    return _optional(directory / QUOTATIONS)
+
+
+def staged_announcements(directory: Path) -> bytes | None:
+    """The staged ``announcements.json`` (#1391 variant D); ``None`` when none was staged.
+
+    Raises:
+        ForarbeiderRefusedError: the file is shared, too large or not a regular file.
+    """
+    return _optional(directory / ANNOUNCEMENTS)
+
+
+def _optional(path: Path) -> bytes | None:
     if not (path.exists() or path.is_symlink()):
         return None
     return read_private(path, MAX_HTML_BYTES)

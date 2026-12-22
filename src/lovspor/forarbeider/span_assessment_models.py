@@ -28,10 +28,13 @@ document's own front matter, ``Doktit`` and ``Ingress`` naming the same body
 ``verified_quotation`` (#1391) is a quotation in an Innst. L found word for word
 in its stated source: a statute as in force on the signature date
 (``statute_text``), or a forarbeid lovverk publishes (``official_text``). Its entry
-carries the :class:`~lovspor.forarbeider.quotation_models.QuotationProof`; no
-other entry carries one, and an entry without one leaves the field out of its
-written form, so every earlier record keeps its bytes. It rests on the committee
-rule like ``committee_authorship``, and means neither that nor ``structure``.
+carries the :class:`~lovspor.forarbeider.quotation_models.QuotationProof`, or for
+a statute quotation proved by its announced wording only (``verified-quotation/2``,
+#1391 variant D) the
+:class:`~lovspor.forarbeider.quotation_announcement_models.AnnouncementProof`,
+also ``statute_text``; no other entry carries one, and an entry without one leaves
+the field out of its written form, so every earlier record keeps its bytes. It
+rests on the committee rule like ``committee_authorship``, and means neither that nor ``structure``.
 
 No matched personal data is stored: a privacy reason names the detector, not
 what it matched.
@@ -51,6 +54,7 @@ from pydantic import (
 
 from lovspor.forarbeider.document_classify import PrivacyCandidate, RightsCandidate
 from lovspor.forarbeider.identity import DocumentType, SourceProvider
+from lovspor.forarbeider.quotation_announcement_models import AnnouncementProof
 from lovspor.forarbeider.quotation_models import QuotationProof
 
 ASSESSMENT_VERSION = "span-assessment/1"
@@ -111,8 +115,11 @@ _UNSETTLED = frozenset({Evidence.INSUFFICIENT, Evidence.CONFLICTING})
 #: The class each kind of verified quotation is.
 _PROVED_CLASS = {
     "statute": RightsClass.STATUTE_TEXT,
+    "statute_announcement": RightsClass.STATUTE_TEXT,
     "official_document": RightsClass.OFFICIAL_TEXT,
 }
+#: A verified quotation's proof, told apart by its rule.
+AnyQuotationProof = Annotated[QuotationProof | AnnouncementProof, Field(discriminator="rule")]
 
 
 class EntryAssessment(_Frozen):
@@ -137,7 +144,7 @@ class EntryAssessment(_Frozen):
     privacy_reasons: tuple[str, ...]
     candidate_rights: RightsCandidate
     candidate_privacy: PrivacyCandidate
-    quotation: QuotationProof | None = None
+    quotation: AnyQuotationProof | None = None
 
     @model_serializer(mode="wrap")
     def _without_absent_quotation(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

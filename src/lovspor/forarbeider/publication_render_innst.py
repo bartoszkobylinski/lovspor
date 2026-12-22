@@ -15,7 +15,12 @@ extraction of type ``innst-l``, so a Prop.'s bytes never move:
   :mod:`lovspor.status_labels`;
 - **vedlegg** (Q6): each is listed by number with a link to the official PDF
   or to the API body, and the plain statement that its content is not in the
-  corpus. No vedlegg text is ever rendered.
+  corpus. No vedlegg text is ever rendered;
+- **origin labels** (Q2 rule 2, owner decisions 2026-12-22, #1391 variant D):
+  a quotation proved by ``verified-quotation/2`` is followed by its label
+  (:data:`lovspor.status_labels.QUOTATION_ORIGIN`), one italic line after the
+  quotation's last span, outside the quotation (:func:`origin_labels`). A
+  quotation proved by rule 1 carries none.
 
 A part's source page is the API URL (:data:`API_URL`), which is the one
 Storting URL a ``Source:`` line or an omission marker may link to.
@@ -28,9 +33,16 @@ from pydantic import TypeAdapter, ValidationError
 
 from lovspor.forarbeider.attachment_references import AttachmentReference
 from lovspor.forarbeider.corpus_render import _inline, _line, _unsafe
-from lovspor.forarbeider.document_models import DocumentExtraction
+from lovspor.forarbeider.document_models import DocumentExtraction, Span
 from lovspor.forarbeider.innst_link_models import AdoptionState
-from lovspor.status_labels import INNST_NOT_FOLLOWED, INNST_NOTICE, quoted
+from lovspor.forarbeider.quotation_announcement_models import ORIGIN_RULE
+from lovspor.status_labels import (
+    INNST_NOT_FOLLOWED,
+    INNST_NOTICE,
+    origin_label,
+    origin_line,
+    quoted,
+)
 
 INNST = "innst-l"
 #: The API's terms (O1): named as the source's licence, never as the basis of the text.
@@ -126,3 +138,46 @@ def _vedlegg(item: AttachmentReference) -> str:
     title = f"Vedlegg {item.number}" if item.title is None else item.title
     link = f"[{_inline(_line(title, 'attachment_title'))}](<{item.url}>)"
     return f"{item.number}. {link}: {NOT_IN_CORPUS}."
+
+
+def origin_labels(extraction: DocumentExtraction, given: object) -> dict[tuple[str, str], str]:
+    """The origin label line each ``verified-quotation/2`` quotation ends with, keyed by its
+    part and its last span, from the front matter's ``quotations`` proofs.
+
+    Raises:
+        ForarbeiderRefusedError: ``render_unsafe`` for a proof list it cannot read.
+    """
+    announced = _announced_spans(given)
+    ends: dict[tuple[str, str], str] = {}
+    for part in extraction.parts:
+        last: dict[int | None, tuple[str, str]] = {}
+        for entry in part.entries:
+            ref_id = announced.get((part.id, entry.id))
+            if isinstance(entry, Span) and ref_id is not None:
+                last[entry.quote_group] = (entry.id, ref_id)
+        ends.update({(part.id, span): _origin(ref_id) for span, ref_id in last.values()})
+    return ends
+
+
+def _announced_spans(given: object) -> dict[tuple[str, str], str]:
+    """``(part, location) -> announcement`` of every origin-only proof in ``given``."""
+    if not isinstance(given, list | tuple):
+        raise _unsafe("quotations")
+    found: dict[tuple[str, str], str] = {}
+    for item in given:
+        if not isinstance(item, Mapping):
+            raise _unsafe("quotations")
+        if item.get("rule") != ORIGIN_RULE:
+            continue
+        part, location, ref_id = (item.get(k) for k in ("part", "location", "announcement"))
+        if not (isinstance(part, str) and isinstance(location, str) and isinstance(ref_id, str)):
+            raise _unsafe("quotations")
+        found[(part, location)] = ref_id
+    return found
+
+
+def _origin(ref_id: str) -> str:
+    try:
+        return origin_line(origin_label(ref_id))
+    except ValueError as error:
+        raise _unsafe("quotations") from error

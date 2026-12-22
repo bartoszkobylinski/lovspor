@@ -39,10 +39,12 @@ from lovspor.errors import ForarbeiderCorpusError, ForarbeiderRequestError
 from lovspor.mcp_forarbeider_innst import (
     KEYS,
     InnstFields,
+    check_origin_labels,
     innst_fields,
     notice_lines,
     remark_snippet,
     served,
+    with_origin_label,
 )
 from lovspor.status_labels import FIELD_PREFIX, INNST_NOTICE, label_of, quoted
 
@@ -397,6 +399,7 @@ def _parse(stem: str, data: bytes | None) -> _Published:
         raise ForarbeiderCorpusError(f"document_id {front.document_id!r} is not the file name")
     label = _checked_label(fields, body)
     innst = innst_fields(front.document_type, fields, _opening(body), label)
+    check_origin_labels(fields, body)
     return _Published(front, fields, body, label, innst)
 
 
@@ -484,7 +487,9 @@ def _hit(published: _Published, needle: str) -> dict[str, Any] | None:
         "match_count": count,
         "part": None if part is None else part.number,
         "source_url": published.front.source_url if part is None else part.source_url,
-        "snippet": _snippet(lines[first], needle, innst=published.innst is not None),
+        "snippet": with_origin_label(
+            lines, first, _snippet(lines[first], needle, innst=published.innst is not None)
+        ),
     }
 
 

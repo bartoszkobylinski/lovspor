@@ -17,7 +17,20 @@ ways, and in no other:
    the proof names the earliest of them.
    A document without one signature date, an act with no version covering
    that day (lovverk's history begins in 2026), or a provision not found once
-   in it, leaves the quotation unproved.
+   in it, leaves the quotation unproved by this way.
+
+   **Origin only** (``statute_announcement``, rule
+   :data:`~lovspor.forarbeider.quotation_announcement_models.ORIGIN_RULE`, owner
+   decisions 2026-12-22), tried only when the first way fails: the same
+   reference and act, and the quotation found in exactly one unit of the staged
+   Lovtidend announcements
+   (:class:`~lovspor.forarbeider.quotation_announcement_models.AnnouncementSources`):
+   that act's provision as one announcement, enacting or amending, printed it,
+   published on or before the signature date. A quotation two units hold, or
+   that only units of several announcements together would hold, is not
+   proved: units are never joined. The proof says ``valid_on: null`` and
+   ``in_force_claim: false``: it proves the announced wording, never that the
+   wording was in force.
 2. **An official document lovverk publishes** (``official_document``). The
    sentence cites exactly one "Prop. N L (YYYY-YYYY)" or "Innst. N L
    (YYYY-YYYY)" (either dash), or says "proposisjonen", which is the Prop. L the Innst.'s
@@ -44,6 +57,11 @@ from datetime import date
 from typing import Final, NamedTuple
 
 from lovspor.forarbeider.document_models import DocumentExtraction, Span
+from lovspor.forarbeider.quotation_announcement_models import (
+    AnnouncedUnit,
+    AnnouncementProof,
+    AnnouncementSources,
+)
 from lovspor.forarbeider.quotation_models import (
     QUOTATION_RULE,
     OfficialDocument,
@@ -97,15 +115,26 @@ class Reference(NamedTuple):
 
 
 class QuoteContext(NamedTuple):
-    """What a quotation is checked against: the sources, the signature date, the own Prop."""
+    """What a quotation is checked against: the sources, the signature date, the own Prop.,
+    and the staged Lovtidend announcements, if any."""
 
     sources: QuotationSources
     signed_on: date | None
     own_proposition: str | None
+    announcements: AnnouncementSources | None = None
 
 
-def quote_context(extraction: DocumentExtraction, sources: QuotationSources) -> QuoteContext:
-    return QuoteContext(sources, signature_date(extraction), own_proposition(extraction))
+def quote_context(
+    extraction: DocumentExtraction,
+    sources: QuotationSources,
+    announcements: AnnouncementSources | None = None,
+) -> QuoteContext:
+    signed, own = signature_date(extraction), own_proposition(extraction)
+    return QuoteContext(sources, signed, own, announcements)
+
+
+#: What a statute quotation names: one act's name and one provision.
+_Named = tuple[str, str]
 
 
 def signature_date(extraction: DocumentExtraction) -> date | None:
@@ -176,7 +205,7 @@ def _normal_segment(segment: str) -> str:
 
 def verify_quotation(
     quote: Sequence[str], before: str, context: QuoteContext
-) -> QuotationProof | None:
+) -> QuotationProof | AnnouncementProof | None:
     """The proof that ``quote`` is its stated source, or ``None`` when it is not proved."""
     named = reference(before)
     quoted = normal(quote)
@@ -189,21 +218,72 @@ def verify_quotation(
 
 def _statute(
     first: str, quoted: str, named: Reference, context: QuoteContext
-) -> QuotationProof | None:
+) -> QuotationProof | AnnouncementProof | None:
+    """Rule 1, the wording in force; when it fails, rule 2, the announced wording."""
+    provision = _named_provision(first, named)
+    if provision is None or context.signed_on is None:
+        return None
+    return _wording_in_force(quoted, provision, context) or _announced(quoted, provision, context)
+
+
+def _named_provision(first: str, named: Reference) -> _Named | None:
+    """The one act and the one provision the sentence (or the quotation's heading) names."""
     opened = heading_section(first)
     sections = set(named.sections) | ({opened} if opened is not None else set())
     if len(named.acts) != 1 or len(sections) != 1 or named.citations or named.own_proposition:
         return None
-    if context.signed_on is None:
-        return None
     (name,), (section,) = named.acts, sections
+    return name, str(section)
+
+
+def _wording_in_force(
+    quoted: str, provision: _Named, context: QuoteContext
+) -> QuotationProof | None:
+    name, section = provision
     acts = {v.act_id for v in context.sources.statutes if name in v.names}
-    if len(acts) != 1:
+    if len(acts) != 1 or context.signed_on is None:
         return None
-    found = _in_force(context.sources.statutes, acts.pop(), str(section), context.signed_on)
+    found = _in_force(context.sources.statutes, acts.pop(), section, context.signed_on)
     if found is None or quoted not in (whole := normal(found[1].text.splitlines())):
         return None
     return _statute_proof(found, context.signed_on, full=quoted == whole)
+
+
+def _announced(quoted: str, provision: _Named, context: QuoteContext) -> AnnouncementProof | None:
+    """Rule 2: the one announced unit of the one named act holding the quotation."""
+    name, section = provision
+    acts = {(v.act_id, v.ref_id) for v in context.sources.statutes if name in v.names}
+    announced, signed = context.announcements, context.signed_on
+    if len(acts) != 1 or announced is None or signed is None:
+        return None
+    ((act_id, ref_id),) = acts
+    found = [
+        (unit, whole)
+        for unit in announced.units
+        if unit.act_ref_id == ref_id and unit.section == section and unit.published_on <= signed
+        if quoted in (whole := normal(unit.text.splitlines()))
+    ]
+    if len(found) != 1:
+        return None
+    ((unit, whole),) = found
+    return _announcement_proof(act_id, unit, announced, full=quoted == whole)
+
+
+def _announcement_proof(
+    act_id: str, unit: AnnouncedUnit, announced: AnnouncementSources, *, full: bool
+) -> AnnouncementProof:
+    return AnnouncementProof(
+        source_document_id=act_id,
+        locator=f"§ {unit.section}",
+        announcement=unit.announcement,
+        role=unit.role,
+        archive_sha256=announced.archive_sha256,
+        member=unit.member,
+        member_sha256=unit.member_sha256,
+        index_version=announced.index_version,
+        source_text_sha256=sha256_text(unit.text),
+        match="full" if full else "partial",
+    )
 
 
 def _in_force(

@@ -57,6 +57,7 @@ from lovspor.forarbeider.publication_render_innst import (
     innst_opening,
     innst_vedlegg,
     is_innstilling,
+    origin_labels,
 )
 from lovspor.forarbeider.version_models import canonical_text
 from lovspor.forarbeider.version_release_models import PolicyReference
@@ -165,8 +166,15 @@ def _part(part: Part, withdrawn: dict[str, Tombstone]) -> list[str]:
     return lines
 
 
-def published_body(extraction: DocumentExtraction, completeness: Completeness) -> list[str]:
+def published_body(
+    extraction: DocumentExtraction,
+    completeness: Completeness,
+    labels: Mapping[tuple[str, str], str] | None = None,
+) -> list[str]:
     """Every part, annex parts included, each omission's marker in its place (C11, C12.2).
+
+    ``labels`` are lines rendered, after a blank line, right after the span they are
+    keyed to by part and id: an Innst. L quotation's origin label (#1391 variant D).
 
     Raises:
         ForarbeiderRefusedError: ``render_unsafe`` for a gap or an annex part that
@@ -175,7 +183,7 @@ def published_body(extraction: DocumentExtraction, completeness: Completeness) -
     omitted = {(item.part, item.location): item.reason for item in completeness.omissions}
     lines: list[str] = []
     for part in extraction.parts:
-        lines += ["", *_published_part(part, omitted)]
+        lines += ["", *_published_part(part, omitted, labels or {})]
     return lines
 
 
@@ -184,7 +192,11 @@ def _page_url(url: str) -> str:
     return api_url(url) or _url(url)
 
 
-def _published_part(part: Part, omitted: Mapping[tuple[str, str], OmissionReason]) -> list[str]:
+def _published_part(
+    part: Part,
+    omitted: Mapping[tuple[str, str], OmissionReason],
+    labels: Mapping[tuple[str, str], str],
+) -> list[str]:
     lines = [f"Source: {_page_url(part.source_page_url)}"]
     whole = omitted.get((part.id, WHOLE_PART))
     if whole is not None:
@@ -195,13 +207,20 @@ def _published_part(part: Part, omitted: Mapping[tuple[str, str], OmissionReason
     for entry in part.entries:
         shown = _shown(entry, omitted.get((part.id, entry.id)))
         if isinstance(shown, Span):
-            if not _tight(previous if isinstance(previous, Span) else None, shown):
-                lines.append("")
-            lines.append(_span(shown))
-        elif shown != previous:
+            lines += _span_lines(previous, shown, labels.get((part.id, shown.id)))
+            previous = shown if labels.get((part.id, shown.id)) is None else None
+            continue
+        if shown != previous:
             lines += ["", _omission_marker(shown, part)]
         previous = shown
     return lines
+
+
+def _span_lines(previous: Span | OmissionReason | None, span: Span, label: str | None) -> list[str]:
+    """A span's line, after a blank one unless it continues a list; then its label, if any."""
+    tight = _tight(previous if isinstance(previous, Span) else None, span)
+    lines = [_span(span)] if tight else ["", _span(span)]
+    return [*lines, "", label] if label is not None else lines
 
 
 def _shown(entry: Span | Gap, reason: OmissionReason | None) -> Span | OmissionReason:
@@ -297,7 +316,8 @@ def render_published(
         "renderer": PUBLISHED_RENDERER,
     }
     opening = [_front_matter(fields, provenance), *innst_opening(extraction, provenance)]
-    body = published_body(extraction, _completeness(provenance.get("completeness")))
+    labels = origin_labels(extraction, provenance.get("quotations", ()))
+    body = published_body(extraction, _completeness(provenance.get("completeness")), labels)
     document = _document(extraction, "\n".join(opening), body, _historical(provenance))
     attachments = provenance.get("attachments", ())
     listed = innst_vedlegg if is_innstilling(extraction) else _vedlegg

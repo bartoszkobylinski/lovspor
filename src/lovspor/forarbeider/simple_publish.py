@@ -92,6 +92,7 @@ from lovspor.forarbeider.privacy_clearance import (
 from lovspor.forarbeider.publication_omissions import Completeness, document_completeness
 from lovspor.forarbeider.publication_policy import parse_policy_v2
 from lovspor.forarbeider.publication_render import render_published
+from lovspor.forarbeider.quotation_announcement_models import parse_announcements
 from lovspor.forarbeider.quotation_models import parse_sources
 from lovspor.forarbeider.simple_historical import (
     Marking,
@@ -171,7 +172,7 @@ def verified_binding(verifier: D10Verifier, request: D10Request) -> D10Binding:
 class StagedDocument(NamedTuple):
     """One staged document: the canonical records, every raw source by its sha256, the
     optional historical marking with its supporting source, and for an Innst. L the
-    optional stored linking bodies."""
+    optional stored linking bodies, quotation sources and Lovtidend announcements."""
 
     manifest: bytes
     policy: bytes
@@ -180,6 +181,7 @@ class StagedDocument(NamedTuple):
     historical: tuple[bytes, bytes] | None = None
     linking: LinkingInput | None = None
     quotations: bytes | None = None
+    announcements: bytes | None = None
 
 
 class Publishable(NamedTuple):
@@ -246,16 +248,21 @@ def privacy_subject(staged: StagedDocument) -> ClearanceSubject:
 
 
 def rebuilt_evidence(
-    manifest: bytes, sources: Mapping[str, bytes], quotations: bytes | None = None
+    manifest: bytes,
+    sources: Mapping[str, bytes],
+    quotations: bytes | None = None,
+    announcements: bytes | None = None,
 ) -> AnyEvidence:
     """The evidence a staged manifest is rebuilt from, before a policy or decision exists.
 
     Raises:
         ForarbeiderRefusedError: the manifest is not rebuilt from ``sources``, a
-            listed page is missing or not fetched, or the quotation sources are not
-            canonical.
+            listed page is missing or not fetched, or the quotation sources or
+            announcements are not canonical.
     """
-    staged = StagedDocument(manifest, b"", b"", sources, quotations=quotations)
+    staged = StagedDocument(
+        manifest, b"", b"", sources, quotations=quotations, announcements=announcements
+    )
     return _verified_evidence(staged, parse_version_manifest(manifest))
 
 
@@ -331,16 +338,25 @@ def _verified_evidence(staged: StagedDocument, manifest: VersionManifest) -> Any
     if manifest.content.document.document_type == "innst-l":
         storting = _storting_evidence(manifest, staged.sources)
         verify_version_manifest(staged.manifest, storting)
-        if staged.quotations is not None:
-            storting = storting._replace(quotations=parse_sources(staged.quotations))
         _require_fetched(manifest)
-        return storting
-    if staged.quotations is not None:
+        return _with_quotation_sources(storting, staged)
+    if staged.quotations is not None or staged.announcements is not None:
         raise _refused("quotations:prop-l")
     evidence = _evidence(manifest.provenance, staged.sources)
     verify_version_manifest(staged.manifest, evidence)
     _require_fetched(manifest)
     return evidence
+
+
+def _with_quotation_sources(
+    storting: StortingetEvidence, staged: StagedDocument
+) -> StortingetEvidence:
+    """The evidence with the staged quotation sources and announcements, each canonical."""
+    if staged.quotations is not None:
+        storting = storting._replace(quotations=parse_sources(staged.quotations))
+    if staged.announcements is not None:
+        storting = storting._replace(announcements=parse_announcements(staged.announcements))
+    return storting
 
 
 def render(publishable: Publishable) -> bytes:

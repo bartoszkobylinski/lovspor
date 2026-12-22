@@ -18,7 +18,15 @@ file states more than a Prop.'s, and every answer about it carries that:
   licence of the data.stortinget.no source, never the basis of the text (that
   stays åndsverkloven § 14), and ``stortinget_page_url`` the Innst.'s page on
   www.stortinget.no when the case's typed reference gave it, else null;
-- **snippet (C4a)**: see :func:`remark_snippet`.
+- **snippet (C4a)**: see :func:`remark_snippet`;
+- **origin labels** (Q2 rule 2, #1391 variant D): a quotation proved only
+  against its announced wording in Norsk Lovtidend (``verified-quotation/2``)
+  is followed in the file by its label
+  (:data:`lovspor.status_labels.QUOTATION_ORIGIN`), which says the wording is not
+  verified to have been in force. A whole body or part holding the quotation
+  holds the label line; a search snippet inside the quotation carries the label
+  after it (:func:`with_origin_label`). A file whose labels are not exactly
+  those its ``quotations`` proofs give is refused (:func:`check_origin_labels`).
 
 Like :mod:`lovspor.mcp_forarbeider`, this reads the published file only and
 imports nothing from ``lovspor.forarbeider`` (ADD-ONLY G4).
@@ -31,7 +39,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lovspor.errors import ForarbeiderCorpusError
-from lovspor.status_labels import INNST_NOT_FOLLOWED, INNST_NOTICE, is_notice, quoted
+from lovspor.status_labels import (
+    INNST_NOT_FOLLOWED,
+    INNST_NOTICE,
+    is_notice,
+    origin_label,
+    origin_label_of,
+    quoted,
+)
 
 INNST = "innst-l"
 AdoptionState = Literal["vedtatt", "delvis vedtatt", "ikke fulgt", "ikke fastslått"]
@@ -39,6 +54,8 @@ AdoptionState = Literal["vedtatt", "delvis vedtatt", "ikke fulgt", "ikke fastsl�
 #: words seen in the Storting fixtures, a whole committee by name, are 524 characters.
 OPENING = 600
 _ELLIPSIS = " … "
+#: The rule whose proofs prove a quotation's announced wording only.
+ORIGIN_RULE = "verified-quotation/2"
 
 
 class _Model(BaseModel):
@@ -140,3 +157,37 @@ def remark_snippet(line: str, start: int, end: int) -> str:
     if start <= OPENING:
         return line[:end].strip()
     return f"{line[:OPENING].rstrip()}{_ELLIPSIS}{line[start:end].strip()}"
+
+
+def check_origin_labels(fields: dict[str, Any], body: str) -> None:
+    """The body's origin labels are exactly those the front matter's origin proofs give.
+
+    Raises:
+        ForarbeiderCorpusError: a proof without its label, a label without its proof,
+            or a proof list the server cannot read.
+    """
+    proofs = fields.get("quotations", [])
+    if not isinstance(proofs, list) or not all(isinstance(item, dict) for item in proofs):
+        raise ForarbeiderCorpusError("quotations is not a list of proofs")
+    try:
+        expected = {
+            origin_label(str(item.get("announcement")))
+            for item in proofs
+            if item.get("rule") == ORIGIN_RULE
+        }
+    except ValueError as error:
+        raise ForarbeiderCorpusError(f"an origin proof names no announcement: {error}") from error
+    found = {label for line in body.split("\n") if (label := origin_label_of(line))}
+    if expected != found:
+        raise ForarbeiderCorpusError("origin labels do not match the quotations' proofs")
+
+
+def with_origin_label(lines: list[str], index: int, snippet: str) -> str:
+    """``snippet`` of ``lines[index]``, followed by the origin label when that line is part of
+    a quotation the label ends: a quoted line whose quotation, read on over quoted and
+    empty lines, is followed by the label line."""
+    if not lines[index].startswith(">"):
+        return snippet
+    following = (line for line in lines[index + 1 :] if line and not line.startswith(">"))
+    label = origin_label_of(next(following, ""))
+    return snippet if label is None else f"{snippet}\n\n{label}"
