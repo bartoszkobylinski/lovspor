@@ -93,15 +93,15 @@
    "authorised_at": "2026-12-22T22:00:41Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "test (3.12) not completed on 1b323afb",
+   "merged_as": "dae4bf0c17d050bc849a3a36bfce544f6c6d6426",
+   "note": "every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426",
    "outages": 0,
    "pr": 1417,
    "refreshed_from": [
     "339e848ee6a53732daadc74213fea4cd1a7d26ce"
    ],
    "refreshes": 1,
-   "status": "validating",
+   "status": "merged",
    "verified_heads": [
     "1b323afb08fb91e2eb9c198afea211356bfd3b38"
    ],
@@ -176,6 +176,7 @@
   "2026-12-22T22:34:04Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:35:18Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:36:31Z #1417 validating: test (3.12) not completed on 1b323afb",
-  "2026-12-22T22:37:44Z #1417 acting: merge"
+  "2026-12-22T22:37:44Z #1417 acting: merge",
+  "2026-12-22T22:37:58Z #1417 merged: every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426"
  ]
 }
