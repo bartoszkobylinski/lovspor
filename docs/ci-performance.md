@@ -888,3 +888,25 @@ required matrix itself.
   - The mode is read case-insensitively in both workflows.
 - **Rollback.** Unset `MERGE_GATE_MODE`: `decide` answers `none` in the pipeline and test.yml
   runs today's triggers. Or revert this change.
+
+## 26. Merge train: one final validation per PR under `strict` (E10, 2026-12-20)
+
+`strict` makes every merge invalidate every other open PR's validation. Measured over 122
+merges from 2026-12-06 to 2026-12-20 (8.6 a day, median 52 minutes apart, 2 or more
+finished PRs waiting at 44 % of merges): 302 full matrices before merge, a median of 2 per
+PR, 28 041 runner-minutes; 144 refreshes in 44 PRs. The stacked chain #1382–#1385 alone ran
+10 or 11 matrices per PR, about 4 100 runner-minutes for four.
+
+| N approved at once | sessions refresh on their own | merge lock only | merge train |
+|---|---|---|---|
+| 2 | 3 | 3 | 2 |
+| 4 | 10 | 10 | 4 |
+| 6 | 21 | 21 | 6 |
+| 10 | 55 | 55 | 10 |
+
+Final matrices, worst case for the first two columns. A merge lock alone saves nothing: it
+orders merges, not refreshes. Dependency-aware ordering adds nothing for independent PRs
+under `strict`, and the train's `--chain` covers chains. Wall clock is serial in every
+option (about 35 minutes per PR). What stays: the development matrix after `ready` (E9) plus
+the final one whenever `main` moved in between. The train is docs/merge-train.md.
+
