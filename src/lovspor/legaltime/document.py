@@ -120,6 +120,7 @@ class Node(Frozen):
     change: str | None = None  # the change article it sits in, by tree path (#1197)
     move_part: tuple[str, ...] = ()  # that article's ``data-move-part`` entries, as printed
     as_ledd: Ledd | None = None  # a defaultP read whole as a ledd; None if text would be lost
+    note_type: str | None = None  # a gazettenote's data-gazette-note-type, as printed (#1402)
 
 
 class Part(Frozen):
@@ -349,7 +350,10 @@ def _node(element: etree._Element) -> Node:
     if css == "defaultP":
         read = _as_ledd(element)
         return Node(kind="paragraph", css_class=css, text=element_text(element), as_ledd=read)
-    return Node(kind="other", css_class=css or element.tag, text=element_text(element))
+    note = element.get("data-gazette-note-type") if css == "gazettenote" else None
+    return Node(
+        kind="other", css_class=css or element.tag, text=element_text(element), note_type=note
+    )
 
 
 def _nodes(

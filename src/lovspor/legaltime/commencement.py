@@ -20,6 +20,7 @@ from pydantic import Field
 
 from lovspor.legaltime.attribution import INTRO
 from lovspor.legaltime.dated_titles import DatedTitle, titles_at
+from lovspor.legaltime.decision_text import decision_nodes
 from lovspor.legaltime.document import Document, Frozen, Node, list_statements
 from lovspor.legaltime.instructions import Operation, classify
 from lovspor.legaltime.scopes import (
@@ -429,13 +430,12 @@ def _statements(node: Node) -> list[str]:
 def _blocks(decision: Document) -> list[tuple[str | None, list[str]]]:
     """The decision's sentences grouped under the title sentences that open each law's block."""
     blocks: list[tuple[str | None, list[str]]] = [(None, [])]
-    for part in decision.parts:
-        for node in part.nodes:
-            for sentence in _statements(node):
-                if _DECISION_TITLE.match(sentence) and act_refid(sentence) is not None:
-                    blocks.append((sentence, []))
-                elif not _informational(sentence):
-                    blocks[-1][1].append(sentence)
+    for node in decision_nodes(decision):  # #1402: never its footnotes or Rettelser
+        for sentence in _statements(node):
+            if _DECISION_TITLE.match(sentence) and act_refid(sentence) is not None:
+                blocks.append((sentence, []))
+            elif not _informational(sentence):
+                blocks[-1][1].append(sentence)
     return blocks
 
 
