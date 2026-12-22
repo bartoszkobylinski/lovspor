@@ -368,7 +368,7 @@ def test_the_assessment_is_deterministic_and_covers_every_entry(publication_id: 
     )
     assert isinstance(first, InnstillingAssessment)
     assert first == second
-    assert first.rules == COMMITTEE_SPAN_RULES == "stortinget-committee-spans/1"
+    assert first.rules == COMMITTEE_SPAN_RULES == "stortinget-committee-spans/2"
     extraction = extract(publication_id)
     ids = [e.id for part in extraction.parts for e in part.entries] + [
         g.id for g in extraction.gaps

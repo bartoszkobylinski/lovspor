@@ -58,6 +58,7 @@ from lovspor.forarbeider.document_models import (
     text_digest,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.quotation_models import QuotationSources
 from lovspor.forarbeider.stortinget_extract import extract_innstilling
 from lovspor.forarbeider.stortinget_identity import publication_url
 from lovspor.forarbeider.stortinget_vedlegg import read_vedlegg
@@ -109,11 +110,16 @@ class Evidence(NamedTuple):
 
 
 class StortingetEvidence(NamedTuple):
-    """An Innst. L as stored (#1373): the API body as served, its id, the listing's PDF link."""
+    """An Innst. L as stored (#1373): the API body as served, its id, the listing's PDF link.
+
+    ``quotations`` are the sources FC5 checks quotations against (#1391); they are
+    not the document, so the version manifest never reads them.
+    """
 
     body: SourcePage
     publication_id: str
     pdf_url: str | None = None
+    quotations: QuotationSources | None = None
 
 
 def build_version_manifest(evidence: Evidence | StortingetEvidence) -> VersionManifest:
