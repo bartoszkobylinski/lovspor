@@ -359,6 +359,25 @@ def test_an_announcement_after_the_signature_date_is_not_the_origin(tmp_path: Pa
     assert pair(read(later(), found)[STATUTE_QUOTE[0]]) == UNKNOWN
 
 
+def test_an_announcement_on_the_signature_date_is_an_origin(tmp_path: Path) -> None:
+    same_day = member(NML_MEMBER).replace(b"2009-06-19 16:45", b"2017-04-19 12:00")
+    found = announced(tmp_path, fixture_members(**{NML_MEMBER: same_day}))
+    item = read(later(), found)[STATUTE_QUOTE[0]]
+    assert pair(item) == STATUTE
+    assert isinstance(item.quotation, AnnouncementProof)
+    assert item.quotation.member == NML_MEMBER
+
+
+def test_a_later_duplicate_does_not_make_an_earlier_origin_ambiguous(tmp_path: Path) -> None:
+    payload = future("5", "(forvaltningsmål for arter)", SECTION_5_FIRST)
+    law = amending("lov/2017-04-20-1", changes(NML), payload, "2017-04-20 12:00")
+    found = announced(tmp_path, fixture_members(**{"lti/2017/nl-20170420-001.xml": law}))
+    item = read(later(), found)[SECTION_5_QUOTE]
+    assert pair(item) == STATUTE
+    assert isinstance(item.quotation, AnnouncementProof)
+    assert item.quotation.member == NML_MEMBER
+
+
 def test_an_act_named_by_two_acts_is_not_resolved(tmp_path: Path) -> None:
     other = version("nml-2017.md").model_copy(
         update={"act_id": "nl-0", "ref_id": "lov/2000-01-01-1"}
