@@ -96,16 +96,14 @@ endpoint pins the head (`sha`), not the base. Observed on the sandbox, one run e
 (2026-12-21):
 
 - **With the owner as bypass actor on the ruleset that holds the checks** (production
-  today): the final check passed, an outside merge landed in between, and the train's
-  merge then merged the stale head. The ruleset did not stop it, because a bypass actor's
-  REST merge overrides `strict`.
+  until the split on 2026-12-22): the final check passed, an outside merge landed in between, and the
+  train's merge then merged the stale head. The ruleset did not stop it, because a bypass
+  actor's REST merge overrides `strict`.
 - **Without a bypass on that ruleset:** the same sequence was refused by GitHub, at the
   moment of the merge (`5 of 5 required status checks are expected`). Only then is
   freshness enforced at the moment of the merge, in that run.
 
-So with today's ruleset the window is small (one request) but real, and it depends on
-the agents' credentials. **The production prerequisite is the split-ruleset model,
-measured on the sandbox:**
+That is why production runs the split-ruleset model, measured first on the sandbox:
 
 - ruleset A on `main`: required checks, `strict`, squash only, **no bypass actor**;
 - ruleset B on `main`: the pull-request rule with code-owner review, **owner bypass in
@@ -116,8 +114,18 @@ On the sandbox:
 - the same kind of PR, BEHIND `main`, was refused by A despite B's bypass;
 - an ordinary PR merged.
 
-Changing the production rulesets is the owner's decision and is not part of this
-change.
+Production since 2026-12-22 (`main-ci-enforcement` created, `main-branch-protection`
+reduced to the review rule), read the same day with
+`gh api repos/bartoszkobylinski/lovspor/rulesets/<id>`:
+
+| ruleset | id | rules | bypass |
+| --- | --- | --- | --- |
+| `main-ci-enforcement` (A) | 30197234 | `required_status_checks` (`fast-ci`, `test (3.12)`, `test (3.13)`, `test (3.14)`, `strict`), `pull_request` (squash only), `non_fast_forward`, `deletion` | none |
+| `main-branch-protection` (B) | 20274337 | `pull_request` (code-owner review, stale reviews dismissed, squash only) | owner, `pull_request` mode |
+
+With no bypass on A, a head BEHIND `main` should be refused at the moment of the merge,
+whoever calls it, as it was on the sandbox. That refusal has not yet been observed on
+production. Changing the rulesets stays the owner's decision.
 
 A PR whose every check passed but which GitHub still reports `blocked` after a 5-minute
 grace (GitHub recomputes its merge state once the last check ends) is waiting for a rule
