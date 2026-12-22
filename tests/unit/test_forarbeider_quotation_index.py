@@ -226,3 +226,34 @@ def test_a_name_that_answers_no_blob_is_refused(repo: Path, name: str) -> None:
 
 def test_no_names_start_no_process(tmp_path: Path) -> None:
     assert read_objects(tmp_path / "missing", []) == []
+
+
+def test_revision_cache_is_scoped_to_commit_and_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = corpus(tmp_path / "lovverk")
+    first = resolve_commit(repo)
+    calls: list[tuple[str, str]] = []
+    original = quotation_corpus.list_revisions
+
+    def counted(at: Path, path: str, commit: str) -> list[RevisionResult]:
+        calls.append((commit, path))
+        return original(at, path, commit)
+
+    monkeypatch.setattr(quotation_corpus, "list_revisions", counted)
+    before = quotation_corpus._revisions(repo, first, RENAMED)
+    assert before
+    assert quotation_corpus._revisions(repo, first, RENAMED) == before
+    other = quotation_corpus._revisions(repo, first, SHARED)
+    assert other
+    assert calls == [(first, RENAMED), (first, SHARED)]
+
+    (repo / RENAMED).write_text(markdown("nml-2016.md"), encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "new revision", when="2026-10-01T12:00:00+00:00")
+    second = resolve_commit(repo)
+    after = quotation_corpus._revisions(repo, second, RENAMED)
+    assert calls == [(first, RENAMED), (first, SHARED), (second, RENAMED)]
+    assert after[0].sha == second
+    assert after[0].content == markdown("nml-2016.md")
+    assert after[1:] == before
+    assert quotation_corpus._revisions(repo, first, RENAMED) == before
