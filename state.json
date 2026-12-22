@@ -1,0 +1,63 @@
+{
+ "authorisations": [
+  {
+   "approved_heads": {
+    "1407": "ce9a00ac5ae9043e96be37cd6eb7c506807ff10c",
+    "1408": "c39f740fa98893815f1978ca21b2d5b96fd7403d"
+   },
+   "at": "2026-12-22T17:18:45Z",
+   "id": "auth-96a4ac48a1f0",
+   "prs": [
+    1407,
+    1408
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
+  }
+ ],
+ "items": [
+  {
+   "after": null,
+   "approved_head": "ce9a00ac5ae9043e96be37cd6eb7c506807ff10c",
+   "authorisation": "auth-96a4ac48a1f0",
+   "authorised_at": "2026-12-22T17:18:44Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1407,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
+  },
+  {
+   "after": null,
+   "approved_head": "c39f740fa98893815f1978ca21b2d5b96fd7403d",
+   "authorisation": "auth-96a4ac48a1f0",
+   "authorised_at": "2026-12-22T17:18:45Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1408,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
+  }
+ ],
+ "lease": null,
+ "log": [
+  "2026-12-22T17:18:45Z #1407 authorised under auth-96a4ac48a1f0 at ce9a00ac",
+  "2026-12-22T17:18:45Z #1408 authorised under auth-96a4ac48a1f0 at c39f740f"
+ ]
+}
