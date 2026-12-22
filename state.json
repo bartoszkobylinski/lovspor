@@ -98,7 +98,7 @@
    "outages": 0,
    "pr": 1417,
    "refreshed_from": [],
-   "refreshes": 0,
+   "refreshes": 1,
    "status": "queued",
    "verified_heads": [],
    "waiting_head": null,
@@ -140,6 +140,7 @@
   "2026-12-22T21:30:35Z #1408 authorised under auth-b2be38560ee9 at 258fb28c",
   "2026-12-22T21:37:53Z #1408 acting: merge",
   "2026-12-22T21:38:06Z #1408 merged: every required check and ready passed on 258fb28c; merged 258fb28c as 23637527820322782adaae9fe680ae348f1e5a96",
-  "2026-12-22T22:00:43Z #1417 authorised under auth-29fd6a523f5d at 339e848e"
+  "2026-12-22T22:00:43Z #1417 authorised under auth-29fd6a523f5d at 339e848e",
+  "2026-12-22T22:00:59Z #1417 acting: refresh"
  ]
 }
