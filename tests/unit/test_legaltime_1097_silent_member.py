@@ -376,3 +376,37 @@ def test_the_publication_is_still_recorded_as_provenance() -> None:
     evidence = _evidence(_amender(DIRECT))
     owed = silences_for(evidence, events_for(evidence))
     assert [s.known_from for s in owed] == [PUBLISHED]
+
+
+def test_dated_unread_instruction_blocks_proof_before_publication() -> None:
+    text = "§ 1 skal endres slik at «a» blir «b»."
+    evidence = _evidence(_amender((*OWN, _ledd(text))))
+    events = events_for(evidence)
+    early = date(2021, 7, 1)
+    owed = silences_for(evidence, events)
+    expected = _owed(text, "I", 2, silence.UNREAD)
+
+    assert [(s.problem, s.known_from) for s in owed] == [(expected, PUBLISHED)]
+    state = state_at(evidence, events, early)
+    assert state.act_level_problems == (expected,)
+    assert {s.verdict for s in verify.verify(state, BASE).sections}.isdisjoint(PROVEN)
+    assert build_report(evidence, [early], None, [])["states"][0]["act_level_problems"] == [
+        expected
+    ]
+
+
+def test_blanket_keeps_existing_and_all_owed_problems_regardless_of_date() -> None:
+    evidence = _evidence(_amender(DIRECT))
+    state = state_at(evidence, events_for(evidence), date(2022, 6, 9)).model_copy(
+        update={"act_level_problems": ("existing",)}
+    )
+    owed = [
+        silence.Silence(problem="future", known_from=PUBLISHED),
+        silence.Silence(problem="unknown", known_from=None),
+        silence.Silence(problem="past", known_from=date(2021, 1, 1)),
+    ]
+
+    result = silence.blanket(state, owed)
+    assert result.act_level_problems == ("existing", "future", "unknown", "past")
+    assert state.act_level_problems == ("existing",)
+    assert silence.blanket(state, []).act_level_problems == ("existing",)
