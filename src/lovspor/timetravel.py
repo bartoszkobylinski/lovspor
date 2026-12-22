@@ -120,12 +120,13 @@ def get_law_at_revision(
     return resolve_law_at_revision(repo_path, current_path, target_date).content
 
 
-def list_revisions(repo_path: Path, current_path: str) -> list[RevisionResult]:
-    """Every committed version of a doc, newest first, following renames.
+def list_revisions(repo_path: Path, current_path: str, at: str) -> list[RevisionResult]:
+    """Every version of a doc committed up to commit ``at``, newest first, following renames.
 
-    The whole lineage :func:`resolve_law_at_revision` walks, each entry read
-    from its own commit; a path no commit touches gives an empty list, so an
-    uncommitted file is never read (#1391).
+    The lineage :func:`resolve_law_at_revision` walks, each entry read from its
+    own commit's object, never from the working tree: a path no commit touches
+    gives an empty list, and a changed or deleted working file changes nothing
+    (#1391).
     """
     return [
         RevisionResult(
@@ -133,8 +134,48 @@ def list_revisions(repo_path: Path, current_path: str) -> list[RevisionResult]:
             sha=entry.sha,
             commit_date=entry.commit_date,
         )
-        for entry in _iter_follow_log(repo_path, current_path)
+        for entry in _iter_follow_log(repo_path, current_path, at)
     ]
+
+
+def resolve_commit(repo_path: Path, revision: str = "HEAD") -> str:
+    """The full id of the commit ``revision`` names in the repository."""
+    result = subprocess.run(  # noqa: S603
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],  # noqa: S607
+        cwd=repo_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def committed_files(repo_path: Path, commit: str, directory: str) -> list[str]:
+    """The paths of the files directly under ``directory`` in ``commit``'s tree, sorted."""
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "ls-tree",
+            "-z",
+            "--name-only",
+            "--end-of-options",
+            commit,
+            "--",
+            f"{directory.rstrip('/')}/",
+        ],
+        cwd=repo_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return sorted(path for path in result.stdout.split("\0") if path)
+
+
+def read_committed(repo_path: Path, commit: str, path: str) -> str:
+    """The text of ``path`` in ``commit``'s tree, read from the object, never the file."""
+    return _read_blob(repo_path, commit, path)
 
 
 def _find_revision(
@@ -204,7 +245,9 @@ def _is_shallow_repository(repo_path: Path) -> bool:
     return result.stdout.strip() == "true"
 
 
-def _iter_follow_log(repo_path: Path, current_path: str) -> list[_RevisionEntry]:
+def _iter_follow_log(
+    repo_path: Path, current_path: str, at: str | None = None
+) -> list[_RevisionEntry]:
     """Run ``git log --follow`` for ``current_path`` and yield one entry
     per commit (newest first). Each entry carries the SHA, the author
     date, and the path AT THAT COMMIT — which is the post-rename name
@@ -216,20 +259,7 @@ def _iter_follow_log(repo_path: Path, current_path: str) -> list[_RevisionEntry]
     ``lovspor.history`` so the parser is straightforward.
     """
     result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
-            "git",
-            # core.quotePath=true (git's default) C-quotes non-ASCII bytes in
-            # path output (æøå -> "\303\246"), which then breaks the `git show
-            # <sha>:<path>` in _read_blob. ~2,000 corpus files have æøå slugs.
-            "-c",
-            "core.quotePath=false",
-            "log",
-            "--follow",
-            f"--format={_LOG_RECORD_SEP}%n%H%n%aI",
-            "--name-only",
-            "--",
-            current_path,
-        ],
+        _follow_argv(current_path, at),
         cwd=repo_path,
         capture_output=True,
         text=True,
@@ -249,6 +279,25 @@ def _iter_follow_log(repo_path: Path, current_path: str) -> list[_RevisionEntry]
             ),
         )
     return entries
+
+
+def _follow_argv(current_path: str, at: str | None) -> list[str]:
+    """``git log --follow`` for one path, from ``at`` or ``HEAD``."""
+    return [
+        "git",
+        # core.quotePath=true (git's default) C-quotes non-ASCII bytes in
+        # path output (æøå -> "\303\246"), which then breaks the `git show
+        # <sha>:<path>` in _read_blob. ~2,000 corpus files have æøå slugs.
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "--follow",
+        f"--format={_LOG_RECORD_SEP}%n%H%n%aI",
+        "--name-only",
+        *([] if at is None else ["--end-of-options", at]),
+        "--",
+        current_path,
+    ]
 
 
 def _read_blob(repo_path: Path, sha: str, path_at_commit: str) -> str:

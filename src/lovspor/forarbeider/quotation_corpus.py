@@ -16,8 +16,10 @@ from lovverk only what could match:
 - every forarbeid in ``forarbeider/documents/`` whose citation is named,
   read from its newest commit.
 
-Only committed content is read, never the working tree, so an uncommitted file
-in the checkout gives nothing. Nothing is written to the checkout.
+Every read is made at the checkout's ``HEAD`` commit: files are listed from its
+tree and read from git objects, never the working tree, so an uncommitted,
+changed or deleted working file gives nothing and changes nothing. Nothing is
+written to the checkout.
 """
 
 import json
@@ -39,7 +41,13 @@ from lovspor.forarbeider.quotation_verify import (
     own_proposition,
     reference,
 )
-from lovspor.timetravel import RevisionResult, list_revisions
+from lovspor.timetravel import (
+    RevisionResult,
+    committed_files,
+    list_revisions,
+    read_committed,
+    resolve_commit,
+)
 
 LAWS: Final = "lover"
 FORARBEIDER: Final = ("forarbeider", "documents")
@@ -86,22 +94,35 @@ def _blocks(extraction: DocumentExtraction) -> Iterator[tuple[Span, Span]]:
 
 
 def gather_sources(extraction: DocumentExtraction, lovverk: Path) -> QuotationSources:
-    """The quotation sources of ``extraction`` in the lovverk checkout at ``lovverk``."""
+    """The quotation sources of ``extraction`` in the checkout's ``HEAD`` commit at ``lovverk``.
+
+    Every file is listed from that commit's tree and read from its objects, so the
+    working tree, changed, deleted or holding untracked files, gives nothing.
+    """
     asked = wanted(extraction)
+    at = resolve_commit(lovverk)
     statutes = [
         version
-        for path in sorted((lovverk / LAWS).glob("*.md"))
-        if _names(front_matter(path.read_text(encoding="utf-8"))) & asked.acts
-        for version in _versions(lovverk, path.relative_to(lovverk), asked.sections)
+        for path in committed_files(lovverk, at, LAWS)
+        if path.endswith(".md")
+        and _names(front_matter(read_committed(lovverk, at, path))) & asked.acts
+        for version in _versions(_Commit(lovverk, at), path, asked.sections)
     ]
     documents = [
         document
-        for path in sorted(lovverk.joinpath(*FORARBEIDER).glob("*.md"))
-        if (document := _document(lovverk, path.relative_to(lovverk), asked.citations))
+        for path in committed_files(lovverk, at, "/".join(FORARBEIDER))
+        if path.endswith(".md") and (document := _document(_Commit(lovverk, at), path, asked))
     ]
     return QuotationSources(
         document_id=extraction.document_id, statutes=tuple(statutes), documents=tuple(documents)
     )
+
+
+class _Commit(NamedTuple):
+    """The checkout and the one commit every read is made at."""
+
+    repo: Path
+    sha: str
 
 
 def front_matter(markdown: str) -> dict[str, object]:
@@ -140,9 +161,9 @@ def _names(fields: dict[str, object]) -> frozenset[str]:
     )
 
 
-def _versions(lovverk: Path, path: Path, sections: frozenset[str]) -> Iterator[StatuteVersion]:
-    for revision in list_revisions(lovverk, path.as_posix()):
-        version = statute_version(revision, path.as_posix(), sections)
+def _versions(at: _Commit, path: str, sections: frozenset[str]) -> Iterator[StatuteVersion]:
+    for revision in list_revisions(at.repo, path, at.sha):
+        version = statute_version(revision, path, sections)
         if version is not None:
             yield version
 
@@ -191,23 +212,22 @@ def _note(line: str) -> bool:
     return line.startswith(_NOTE_OR_SOURCE) or line.strip() == ">"
 
 
-def _document(lovverk: Path, path: Path, cited: frozenset[str]) -> OfficialDocument | None:
+def _document(at: _Commit, path: str, asked: Wanted) -> OfficialDocument | None:
     """The published forarbeid at ``path`` as last committed, when it carries a citation asked."""
-    revisions = list_revisions(lovverk, path.as_posix()) if cited else []
+    revisions = list_revisions(at.repo, path, at.sha) if asked.citations else []
     if not revisions:
         return None
     fields = front_matter(revisions[0].content)
     citation = _citation(fields)
-    if citation is None or citation not in cited:
+    if citation is None or citation not in asked.citations:
         return None
-    text = document_text(revisions[0].content)
     return OfficialDocument(
         document_id=str(fields.get("document_id")),
         citation=citation,
         corpus_commit=revisions[0].sha,
-        path=path.as_posix(),
+        path=path,
         version_id=str(fields.get("version_id")),
-        text=text,
+        text=document_text(revisions[0].content),
     )
 
 

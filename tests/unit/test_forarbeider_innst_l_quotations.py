@@ -80,7 +80,7 @@ from lovspor.forarbeider.span_assessment_models import (
 )
 from lovspor.forarbeider.version_manifest import StortingetEvidence
 from lovspor.mcp_forarbeider import ForarbeiderDataset
-from lovspor.timetravel import RevisionResult, list_revisions
+from lovspor.timetravel import RevisionResult, list_revisions, resolve_commit
 from tests.unit import test_forarbeider_innst_l_operator_path as operator_path
 from tests.unit import test_forarbeider_innst_l_publish as innst
 from tests.unit import test_forarbeider_simple_publish as simple
@@ -523,8 +523,9 @@ def test_gather_reads_every_committed_version_and_the_cited_prop(tmp_path: Path)
     assert {v.act_id for v in gathered.statutes} == {"nl-20090619-100"}
     assert all([p.section for p in v.provisions] == ["18"] for v in gathered.statutes)
     assert [d.citation for d in gathered.documents] == [PROP_63]
-    assert len(list_revisions(repo, LAW)) == 2
-    assert list_revisions(repo, "lover/uncommitted-naturmangfoldloven.md") == []
+    head = resolve_commit(repo)
+    assert len(list_revisions(repo, LAW, head)) == 2
+    assert list_revisions(repo, "lover/uncommitted-naturmangfoldloven.md", head) == []
     found = read(gathered)
     assert {pair(found[i]) for i in STATUTE_QUOTE} == {STATUTE}
     assert pair(found[PROP_QUOTE]) == OFFICIAL
@@ -783,3 +784,34 @@ def test_mcp_serves_the_proof_as_published_under_labels(tmp_path: Path) -> None:
     write(tmp_path, INNST_ID, raw)
     (row,) = ForarbeiderDataset(tmp_path).list_forarbeider()["documents"]
     assert row["labels"]["quotations"] == innst.front(raw.decode())["quotations"]
+
+
+@pytest.mark.parametrize("changed_path", [LAW, "forarbeider/documents/regjeringen-0000063.md"])
+@pytest.mark.parametrize("change", ["delete", "replace"])
+def test_gather_ignores_working_tree_changes_to_committed_sources(
+    tmp_path: Path, changed_path: str, change: str
+) -> None:
+    repo = checkout(tmp_path / "lovverk")
+    expected = gather_sources(extract(ID), repo)
+    path = repo / changed_path
+    if change == "delete":
+        path.unlink()
+    else:
+        path.write_text("uncommitted replacement\n", encoding="utf-8")
+
+    assert gather_sources(extract(ID), repo) == expected
+
+
+def test_gather_ignores_stray_untracked_files(tmp_path: Path) -> None:
+    """Files no commit holds, one named like the act and one citing the Prop., give nothing."""
+    repo = checkout(tmp_path / "lovverk")
+    expected = gather_sources(extract(ID), repo)
+    stray_law = markdown("nml-2017.md").replace("nl-20090619-100", "nl-20090619-777")
+    (repo / "lover" / "stray-naturmangfoldloven.md").write_text(stray_law, encoding="utf-8")
+    stray_prop = markdown("prop-63-l.md").replace("regjeringen-0000063", "regjeringen-0000777")
+    (repo / "forarbeider" / "documents" / "regjeringen-0000777.md").write_text(
+        stray_prop, encoding="utf-8"
+    )
+    assert gather_sources(extract(ID), repo) == expected
+    assert {v.act_id for v in expected.statutes} == {"nl-20090619-100"}
+    assert [d.document_id for d in expected.documents] == ["regjeringen-0000063"]

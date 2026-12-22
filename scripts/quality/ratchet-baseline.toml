@@ -980,5 +980,5 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 rule = "function-lines"
 path = "src/lovspor/timetravel.py"
 name = "_iter_follow_log"
-value = 31
+value = 21
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
