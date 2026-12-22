@@ -20,12 +20,18 @@ Every read is made at the checkout's ``HEAD`` commit: files are listed from its
 tree and read from git objects, never the working tree, so an uncommitted,
 changed or deleted working file gives nothing and changes nothing. Nothing is
 written to the checkout.
+
+The acts' names are read once per commit (:func:`name_index`), in one
+``git cat-file --batch``, and a law's versions once per commit and path, both
+kept for the process. A document naming nothing gives the empty record without
+reading git at all (#1414).
 """
 
 import json
 import re
 from collections.abc import Iterator
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -43,9 +49,10 @@ from lovspor.forarbeider.quotation_verify import (
 )
 from lovspor.timetravel import (
     RevisionResult,
+    committed_blobs,
     committed_files,
     list_revisions,
-    read_committed,
+    read_objects,
     resolve_commit,
 )
 
@@ -56,6 +63,10 @@ _HEADING = re.compile(r"^#{1,6} § (\d+(?:-\d+)?(?: ?[a-zæøå])?)(?:\.|\s|$)")
 _NOTE_OR_SOURCE = ("> ", "Source: ")
 _NAME = re.compile(r"[a-zæøå][a-zæøå.-]*")
 _FAMILY = {"prop-l": "Prop", "innst-l": "Innst"}
+_COMMITS_KEPT: Final = 4
+_REVISIONS_KEPT: Final = 1024
+#: An act's names by the id of the blob they were read from: content-addressed, so never stale.
+_NAMES_BY_BLOB: Final[dict[str, frozenset[str]]] = {}
 
 
 class Wanted(NamedTuple):
@@ -97,25 +108,48 @@ def gather_sources(extraction: DocumentExtraction, lovverk: Path) -> QuotationSo
     """The quotation sources of ``extraction`` in the checkout's ``HEAD`` commit at ``lovverk``.
 
     Every file is listed from that commit's tree and read from its objects, so the
-    working tree, changed, deleted or holding untracked files, gives nothing.
+    working tree, changed, deleted or holding untracked files, gives nothing. A
+    document naming no act and no forarbeid has nothing to match and reads nothing.
     """
     asked = wanted(extraction)
-    at = resolve_commit(lovverk)
+    if not (asked.acts or asked.citations):
+        return QuotationSources(document_id=extraction.document_id, statutes=(), documents=())
+    at = _Commit(lovverk, resolve_commit(lovverk))
     statutes = [
         version
-        for path in committed_files(lovverk, at, LAWS)
-        if path.endswith(".md")
-        and _names(front_matter(read_committed(lovverk, at, path))) & asked.acts
-        for version in _versions(_Commit(lovverk, at), path, asked.sections)
+        for path, names in name_index(at.repo, at.sha)
+        if names & asked.acts
+        for version in _versions(at, path, asked.sections)
     ]
     documents = [
         document
-        for path in committed_files(lovverk, at, "/".join(FORARBEIDER))
-        if path.endswith(".md") and (document := _document(_Commit(lovverk, at), path, asked))
+        for path in committed_files(lovverk, at.sha, "/".join(FORARBEIDER))
+        if path.endswith(".md") and (document := _document(at, path, asked))
     ]
     return QuotationSources(
         document_id=extraction.document_id, statutes=tuple(statutes), documents=tuple(documents)
     )
+
+
+@lru_cache(maxsize=_COMMITS_KEPT)
+def name_index(repo: Path, commit: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """``(path, names)`` of every act in ``lover/`` at ``commit``, by path; built once per commit.
+
+    Keyed by the commit id, so another commit never answers from this one. Only
+    blobs not met before are read, in one ``git cat-file --batch`` (#1414).
+    """
+    blobs = [
+        (path, blob) for path, blob in committed_blobs(repo, commit, LAWS) if path.endswith(".md")
+    ]
+    unread = list(dict.fromkeys(blob for _, blob in blobs if blob not in _NAMES_BY_BLOB))
+    for blob, text in zip(unread, read_objects(repo, unread), strict=True):
+        _NAMES_BY_BLOB[blob] = _names(front_matter(text))
+    return tuple((path, _NAMES_BY_BLOB[blob]) for path, blob in blobs)
+
+
+@lru_cache(maxsize=_REVISIONS_KEPT)
+def _revisions(repo: Path, commit: str, path: str) -> tuple[RevisionResult, ...]:
+    return tuple(list_revisions(repo, path, commit))
 
 
 class _Commit(NamedTuple):
@@ -162,7 +196,7 @@ def _names(fields: dict[str, object]) -> frozenset[str]:
 
 
 def _versions(at: _Commit, path: str, sections: frozenset[str]) -> Iterator[StatuteVersion]:
-    for revision in list_revisions(at.repo, path, at.sha):
+    for revision in _revisions(at.repo, at.sha, path):
         version = statute_version(revision, path, sections)
         if version is not None:
             yield version
