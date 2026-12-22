@@ -306,7 +306,27 @@ def _confirmation_session(record: Record) -> list[str]:
     return [] if found == [wanted] else [f"confirmation_session evidence {found} is not {wanted}"]
 
 
-_RC2_INVARIANTS = (_parsers_bound, _hint_sessions, _confirmation_session)
+_LAGTING_QUERY = {
+    "confirmation_session": ("moter/", "sesjonid"),
+    "decision_confirmation": ("dagsorden/", "moteid"),
+}
+
+
+def _lagting_named(record: Record) -> list[str]:
+    """2.0.0-rc: a Lagting listing or agenda URL names what its upstream id names."""
+    problems = []
+    for item in record["evidence"]:
+        named = _LAGTING_QUERY.get(item["role"])
+        if named is None:
+            continue
+        prefix, field = named
+        wanted = item["upstream_id"].removeprefix(prefix)
+        if _query(item["source_url"]) != {field: [wanted]}:
+            problems.append(f"{item['role']} {item['upstream_id']} is not its URL's {field}")
+    return problems
+
+
+_RC2_INVARIANTS = (_parsers_bound, _hint_sessions, _confirmation_session, _lagting_named)
 
 
 def rc2_problems(record: Record) -> list[str]:

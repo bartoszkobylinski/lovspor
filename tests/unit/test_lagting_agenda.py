@@ -20,8 +20,13 @@ from tests.unit.crosswalk_lagting_support import dagsorden, item, moter
 
 
 def test_only_the_lagting_s_meetings_are_listed() -> None:
-    body = moter((3, "lagting"), (1, "storting"), (2, "odelsting"), (4, "lagting"))
-    assert lagting_meetings(body) == (3, 4)
+    body = moter("2001-2002", (3, "lagting"), (1, "storting"), (2, "odelsting"), (4, "lagting"))
+    assert lagting_meetings(body, "2001-2002") == (3, 4)
+
+
+def test_a_listing_of_another_session_is_refused() -> None:
+    with pytest.raises(ParseError, match="not the listing of session 2002-2003"):
+        lagting_meetings(moter("2001-2002", (3, "lagting")), "2002-2003")
 
 
 @pytest.mark.parametrize(
@@ -72,7 +77,7 @@ def test_an_agenda_of_another_meeting_or_another_ting_is_refused() -> None:
 @pytest.mark.parametrize("body", [b"<not-xml", b"<other xmlns='http://data.stortinget.no'/>"])
 def test_a_body_that_is_not_the_shape_is_refused(body: bytes) -> None:
     with pytest.raises(ParseError):
-        lagting_meetings(body)
+        lagting_meetings(body, "2001-2002")
     with pytest.raises(ParseError):
         lagting_agenda(body, 1)
 

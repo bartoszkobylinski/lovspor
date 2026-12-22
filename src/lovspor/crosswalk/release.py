@@ -19,6 +19,7 @@ rewrites nothing. Every other record stays `research_only`. There is no
 `released` state; publication is outside this tool.
 """
 
+import json
 from datetime import date
 from hashlib import sha256
 from typing import Literal
@@ -67,10 +68,26 @@ class BeslOApproval(Approval):
     besl_o_ruling_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise CrosswalkError("approval refused: a field is named twice")
+    return dict(pairs)
+
+
 def parse_approval(raw: bytes) -> Approval:
-    """The five-field approval, or the 2.0.0-rc one when it names a Besl. O. ruling."""
-    named = b'"besl_o_ruling_sha256"' in raw
-    return (BeslOApproval if named else Approval).model_validate_json(raw)
+    """The five-field approval, or the 2.0.0-rc one when it names a Besl. O. ruling.
+
+    The 2.0.0-rc approval is read refusing a field named twice; the 1.0.0-rc path is
+    the one RC 1518 was approved under, unchanged.
+    """
+    if b'"besl_o_ruling_sha256"' not in raw:
+        return Approval.model_validate_json(raw)
+    try:
+        json.loads(raw, object_pairs_hook=_unique_keys)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise CrosswalkError("approval refused: not JSON") from exc
+    return BeslOApproval.model_validate_json(raw)
 
 
 def consent_of(approval: Approval) -> Consent:
@@ -151,6 +168,14 @@ def _promotions(
     return appended, counts
 
 
+def _require_research_input(records: list[Record]) -> None:
+    """A 2.0.0-rc input is research_only throughout: a carried candidate was never approved."""
+    if any(r["schema_version"] == "2.0.0-rc" for r in records) and any(
+        r["release_state"] != "research_only" for r in records
+    ):
+        raise CrosswalkError("a 2.0.0-rc input to the gate holds research_only records only")
+
+
 def _require_five_fields(records: list[Record], approval: Approval) -> None:
     if isinstance(approval, BeslOApproval) and any(
         r["schema_version"] != "2.0.0-rc" for r in records
@@ -167,6 +192,7 @@ def promote(data: bytes, approval: Approval, cache: Source) -> tuple[bytes, dict
     require_release_schema(report.records)
     require_baseline(report.records, cache)
     _require_five_fields(report.records, approval)
+    _require_research_input(report.records)
     appended, counts = _promotions(report, accepted_bases(approval), consent_of(approval))
     records = report.records + appended
     validate_records(records)

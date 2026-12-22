@@ -544,7 +544,8 @@ here signs or publishes.
   frozen value holds:
   - the ADR's path, its notebook merge commit and the SHA-256 of its text;
   - the date it was accepted and the rulings;
-  - the parser name and the SHA-256 of its source;
+  - the parser name and the digest of its source modules (the agenda parser, the
+    D-A2 classification, the Lagting import and the gate's admissibility rule);
   - the endpoints `eksport/saker`, `eksport/sak` (O-B1), `eksport/moter` and
     `eksport/dagsorden` (O-B2);
   - the sessions 2000-2001 to 2008-2009.
@@ -559,7 +560,7 @@ here signs or publishes.
   record is withheld when any of these holds, checked in this order:
   1. no ruling is pinned ("Besl. O. publication is not ruled (ADR-0030
      O3/O5)");
-  2. the running parser's source is not the ruled one;
+  2. the running parser's source modules are not the ruled ones;
   3. the approval does not sign the pinned ruling's digest;
   4. the record lacks an admissible second confirmation ("has no second
      confirmation"). Admissible means `CONFIRMED_TWICE` with

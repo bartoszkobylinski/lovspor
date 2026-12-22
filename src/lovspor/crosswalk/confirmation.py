@@ -87,7 +87,7 @@ def _meetings(cache: Path, entry: Entry) -> tuple[int, ...] | None:
     if body is None:
         return None
     try:
-        return lagting_meetings(body)
+        return lagting_meetings(body, str(entry["key"]))
     except LovsporError:
         return None
 
@@ -141,6 +141,14 @@ def confirm(index: LagtingIndex, decision: Ref, sak_id: int, proposal: Ref) -> V
     return Verdict(CONFLICT, why, session, items)
 
 
+def _one(law: Entry) -> Ref:
+    """The chain's one Innst. O.; an attested release chain never has another count."""
+    innst = law["besl_o_discovery"]["innst_o"]
+    if len(innst) != 1:
+        raise CrosswalkError(f"{law['amending_lov_id']}: no single Innst. O. to confirm")
+    return Ref(innst[0]["session_id"], innst[0]["number"])
+
+
 def attach_confirmations(cache: Path, manifest: Manifest, laws: list[Entry]) -> None:
     """Give each attested Besl. O. chain its second-confirmation verdict, in place."""
     index = lagting_index(cache, manifest)
@@ -149,8 +157,7 @@ def attach_confirmations(cache: Path, manifest: Manifest, laws: list[Entry]) -> 
         if found is None or law["chain"]["status"] != "attested":
             continue
         decision = Ref(found["decision"]["session_id"], found["decision"]["number"])
-        (innst,) = (Ref(i["session_id"], i["number"]) for i in found["innst_o"])
-        law["second_confirmation"] = confirm(index, decision, law["chain"]["sak_id"], innst)
+        law["second_confirmation"] = confirm(index, decision, law["chain"]["sak_id"], _one(law))
 
 
 def _evidence(role: str, entry: Entry, upstream: str, identity: dict[str, Any]) -> Entry:

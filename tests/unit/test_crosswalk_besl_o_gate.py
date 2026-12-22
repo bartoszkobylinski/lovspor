@@ -214,3 +214,49 @@ def test_a_candidate_promoting_besl_o_without_the_ruling_is_not_proven(
     _replace(monkeypatch, none=True)
     with pytest.raises(CrosswalkError, match="not the gate's output"):
         approvals.prove_candidates(ruled, scene.data, signed, scene.source())
+
+
+def test_a_carried_besl_o_candidate_is_refused_without_ruling_or_consent(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The #1409 review probe: a signed input carrying a Besl. O. release_candidate."""
+    _replace(monkeypatch, none=True)
+    records = parse_records(scene.data)
+    besl = next(r for r in records if (r["decision"] or {}).get("kind") == "besl_o")
+    carried = {**besl, "release_state": "release_candidate", "record_revision": 2}
+    data = serialize_records([*records, carried])
+    with pytest.raises(CrosswalkError, match="research_only records only"):
+        promote(data, approval(data, ruling=None), scene.source())
+
+
+def test_a_2_0_0_rc_approval_naming_a_field_twice_is_refused(scene: Scene) -> None:
+    raw = (
+        b'{"input_sha256":"' + sha256(scene.data).hexdigest().encode() + b'","approved_by":"x",'
+        b'"approved_on":"2026-12-21","R1":"approved","R2":"rejected","R2":"approved",'
+        b'"besl_o_ruling_sha256":"' + PINNED_SHA256.encode() + b'"}'
+    )
+    with pytest.raises(CrosswalkError, match="named twice"):
+        parse_approval(raw)
+
+
+def test_the_parser_digest_covers_every_second_confirmation_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert set(besl_o_ruling.PARSER_MODULES) == {
+        "lovspor/lagting_agenda.py",
+        "lovspor/crosswalk/confirmation.py",
+        "lovspor/crosswalk/lagting_import.py",
+        "lovspor/crosswalk/besl_o_gate.py",
+    }
+    root = Path(besl_o_ruling.__file__).resolve().parent.parent.parent
+    for name in besl_o_ruling.PARSER_MODULES:
+        copy = tmp_path / name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes((root / name).read_bytes())
+    monkeypatch.setattr(besl_o_ruling, "_PACKAGE_ROOT", tmp_path)
+    assert parser_source_sha256() == RULING.second_confirmation_parser_sha256
+    for name in besl_o_ruling.PARSER_MODULES:
+        original = (tmp_path / name).read_bytes()
+        (tmp_path / name).write_bytes(original + b"\n# changed\n")
+        assert parser_source_sha256() != RULING.second_confirmation_parser_sha256, name
+        (tmp_path / name).write_bytes(original)

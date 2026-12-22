@@ -17,12 +17,15 @@ RETRIEVED = "2026-12-21T22:14:38Z"
 Bodies = dict[str, bytes]
 
 
-def moter(*meetings: tuple[int, str]) -> bytes:
+def moter(session: str, *meetings: tuple[int, str]) -> bytes:
     found = "".join(
         f"<mote><id>{mote_id}</id><mote_ting>{ting}</mote_ting></mote>"
         for mote_id, ting in meetings
     )
-    return f"<mote_oversikt {NS}><moter_liste>{found}</moter_liste></mote_oversikt>".encode()
+    return (
+        f"<mote_oversikt {NS}><moter_liste>{found}</moter_liste>"
+        f"<sesjon_id>{session}</sesjon_id></mote_oversikt>"
+    ).encode()
 
 
 def dagsorden(mote_id: int, *items: tuple[str, str, int], ting: str = "lagting") -> bytes:
@@ -54,9 +57,11 @@ def item(number: int, session: str, innst: int, sak: int) -> tuple[str, str, int
 def scenario() -> Bodies:
     """Both sessions complete; each attested chain headed once by its own sak."""
     return {
-        moter_url("2001-2002"): moter((1001, "storting"), (1002, "lagting"), (1003, "odelsting")),
+        moter_url("2001-2002"): moter(
+            "2001-2002", (1001, "storting"), (1002, "lagting"), (1003, "odelsting")
+        ),
         agenda_url(1002): dagsorden(1002, ("REFERAT", "", -1), item(45, "2001-2002", 30, 23063)),
-        moter_url("2005-2006"): moter((2001, "lagting"), (2002, "lagting")),
+        moter_url("2005-2006"): moter("2005-2006", (2001, "lagting"), (2002, "lagting")),
         agenda_url(2001): dagsorden(2001, item(48, "2005-2006", 41, 32756)),
         agenda_url(2002): dagsorden(2002, ("REFERAT", "", -1)),
     }

@@ -280,6 +280,30 @@ INVARIANT_REFUSALS = {
             ),
         ),
     ),
+    "an agenda URL naming another meeting": (
+        besl_o_rc2,
+        _replace_role(
+            "decision_confirmation",
+            evidence(
+                "decision_confirmation",
+                "https://data.stortinget.no/eksport/dagsorden?moteid=3003",
+                "dagsorden/3002",
+                "lagting-agenda-1",
+            ),
+        ),
+    ),
+    "a listing URL naming another session": (
+        besl_o_rc2,
+        _replace_role(
+            "confirmation_session",
+            evidence(
+                "confirmation_session",
+                "https://data.stortinget.no/eksport/moter?sesjonid=2007-2008",
+                "moter/2008-2009",
+                "lagting-meetings-1",
+            ),
+        ),
+    ),
     "an agenda read by another parser": (
         besl_o_rc2,
         _parser("decision_confirmation", "sak-besl-o-1"),

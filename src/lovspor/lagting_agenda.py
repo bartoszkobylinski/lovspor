@@ -78,11 +78,13 @@ def _int(element: etree._Element, name: str, what: str) -> int:
     return int(value)
 
 
-def lagting_meetings(body: bytes) -> tuple[int, ...]:
-    """The ids of the Lagting's meetings in one `eksport/moter` session listing."""
+def lagting_meetings(body: bytes, session_id: str) -> tuple[int, ...]:
+    """The ids of the Lagting's meetings in one `eksport/moter` listing of this session."""
     root = _root(body, "moter listing")
     if root.tag != f"{_NS}mote_oversikt":
         raise ParseError("moter listing: unexpected root")
+    if _text(root, "sesjon_id") != session_id:
+        raise ParseError(f"moter listing: not the listing of session {session_id}")
     meetings = root.findall(f"{_NS}moter_liste/{_NS}mote")
     found = {_int(m, "id", "mote") for m in meetings if _text(m, "mote_ting") == "lagting"}
     return tuple(sorted(found))

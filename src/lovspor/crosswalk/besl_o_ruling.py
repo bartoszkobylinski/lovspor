@@ -2,10 +2,13 @@
 
 ADR-0030 O3 and O5 kept Besl. O. research only. ADR-0032, accepted by the owner
 on 2026-12-21, rules what may be published and on what terms. This module pins
-that ruling as one immutable value. Its canonical JSON digest is what an owner
-approval of a 2.0.0-rc input must sign (`besl_o_ruling_sha256`), so any change to
-the ADR text, the parser, the endpoint scope, the sessions or a decision gives
-another digest, and every earlier approval stops matching it.
+that ruling as one immutable value. `second_confirmation_parser_sha256` is the
+digest of the parser's source modules: the agenda parser, the D-A2
+classification, the Lagting import and the gate's admissibility rule. The
+ruling's canonical JSON digest is what an owner approval of a 2.0.0-rc input must
+sign (`besl_o_ruling_sha256`), so any change to the ADR text, the parser, the
+endpoint scope, the sessions or a decision gives another digest, and every
+earlier approval stops matching it.
 
 The value is set here, in a reviewed change, and nowhere else: no environment
 variable, CLI option or configuration file reads or overrides it. The digest of
@@ -53,9 +56,29 @@ def ruling_sha256(ruling: BeslORuling) -> str:
     return sha256(canonical_json(ruling.model_dump(mode="json")).encode()).hexdigest()
 
 
+# The second-confirmation reading is these modules together: the agenda parser,
+# the D-A2 classification (completeness, sak, Innst. O., session), the import that
+# scopes the URLs, and the gate's admissibility rule.
+PARSER_MODULES = (
+    "lovspor/crosswalk/besl_o_gate.py",
+    "lovspor/crosswalk/confirmation.py",
+    "lovspor/crosswalk/lagting_import.py",
+    "lovspor/lagting_agenda.py",
+)
+_PACKAGE_ROOT = Path(lagting_agenda.__file__).resolve().parent.parent
+
+
 def parser_source_sha256() -> str:
-    """SHA-256 of the running second-confirmation parser's source (ADR-0032 C2)."""
-    return sha256(Path(lagting_agenda.__file__).read_bytes()).hexdigest()
+    """The digest of the running second-confirmation parser's source modules (ADR-0032 C2).
+
+    SHA-256 of the canonical JSON of the sorted (module path, SHA-256 of its source)
+    pairs of `PARSER_MODULES`: a change to any of them gives another digest.
+    """
+    pairs = [
+        [name, sha256((_PACKAGE_ROOT / name).read_bytes()).hexdigest()]
+        for name in sorted(PARSER_MODULES)
+    ]
+    return sha256(canonical_json(pairs).encode()).hexdigest()
 
 
 BESL_O_PUBLICATION_RULING: BeslORuling | None = BeslORuling(
@@ -67,7 +90,7 @@ BESL_O_PUBLICATION_RULING: BeslORuling | None = BeslORuling(
     rulings=("O-A1", "O-A2", "O-B1", "O-B2", "O-C1", "O-D1"),
     decision_kind="besl_o",
     second_confirmation_parser=lagting_agenda.LAGTING_AGENDA_PARSER_VERSION,
-    second_confirmation_parser_sha256="b444938cc8b9546acd3d7349fef5ec197de2d2e57838d76b27ad9b4f355cbf45",
+    second_confirmation_parser_sha256="4b76452188132357412135563b6b275b7959bddb8c8364fcda1d34fd376b9ed5",
     # O-B1: eksport/saker and eksport/sak; O-B2: eksport/moter and eksport/dagsorden.
     endpoints=tuple(f"{EKSPORT}{name}" for name in ("saker", "sak", "moter", "dagsorden")),
     sessions=tuple(f"{year}-{year + 1}" for year in range(2000, 2009)),
