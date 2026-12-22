@@ -40,9 +40,14 @@ def instruction(text: str) -> bool:
     return any(_instructs(sentence) for sentence in split_sentences(text))
 
 
+def header_list(text: str) -> bool:
+    """A list of the acts a member amends (``Endringer i følgende lover: …``), no instruction."""
+    return _HEADER_LIST.match(text) is not None
+
+
 def shaped(text: str) -> bool:
     """A node whose own text states an instruction (a header list of acts never does)."""
-    return _HEADER_LIST.match(text) is None and instruction(text)
+    return not header_list(text) and instruction(text)
 
 
 def unquoted(text: str) -> str:

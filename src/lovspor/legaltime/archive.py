@@ -15,6 +15,7 @@ import re
 import tarfile
 from collections.abc import Iterable
 from datetime import date, datetime
+from itertools import chain
 from pathlib import Path
 
 from lovspor.errors import ExtractionError
@@ -91,6 +92,7 @@ class Evidence(Frozen):
     host_decisions: tuple[Document, ...] = ()  # and the decisions citing them, apart
     titles: tuple[ShortTitle, ...] = ()  # #1134: every amended act's short title, or why none
     dated_titles: tuple[DatedTitle, ...] = ()  # #1134 R2: date-scoped identity of the untitled
+    chained: tuple[Document, ...] = ()  # #1109: laws reached through the amenders, never applied
 
 
 Indexed = list[tuple[Path, ArchiveIndex]]
@@ -252,34 +254,43 @@ def _ordered(documents: Iterable[Document]) -> tuple[Document, ...]:
     return tuple(sorted(documents, key=lambda d: (d.header.published_at or datetime.min, d.member)))
 
 
-def _wanted(indexed: Indexed, act: str) -> dict[Path, tuple[list[str], list[str]]]:
-    """Per archive: the amender member names and the decision member names."""
+Wanted = dict[Path, tuple[list[str], list[str], list[str]]]
+
+
+def _wanted(indexed: Indexed, act: str) -> Wanted:
+    """Per archive: the amender, decision and chained (#1109) member names."""
     amenders = {path: _amender_names(index, act) for path, index in indexed}
     laws = {act} | {
         m.refid for path, index in indexed for m in index.members if m.name in amenders[path]
     }
-    return {path: (amenders[path], _decision_names(index, laws)) for path, index in indexed}
+    reached = _chain_refids(indexed, act)
+    return {
+        path: (
+            amenders[path],
+            _decision_names(index, laws),
+            [m.name for m in index.members if _is_law(m) and m.refid in reached],
+        )
+        for path, index in indexed
+    }
 
 
 def _read_evidence(
-    wanted: dict[Path, tuple[list[str], list[str]]], baseline: tuple[Path, str]
-) -> tuple[list[Document], list[Document], Document]:
-    """Read every wanted member archive by archive; the act's text only from its own archive.
+    wanted: Wanted, baseline: tuple[Path, str]
+) -> tuple[tuple[list[Document], list[Document], list[Document]], Document]:
+    """Read every wanted member archive by archive, in one pass each; the act's text only from
+    its own archive.
 
     Member paths are archive-local, so the enacting member is read from the
     archive that claims it and never looked up across the others.
     """
-    amenders: list[Document] = []
-    decisions: list[Document] = []
-    base_amenders, base_decisions = wanted[baseline[0]]
-    base = read_members(baseline[0], {*base_amenders, *base_decisions, baseline[1]})
-    for path, (amender_names, decision_names) in wanted.items():
-        documents = (
-            base if path == baseline[0] else read_members(path, {*amender_names, *decision_names})
-        )
-        amenders.extend(documents[n] for n in amender_names)
-        decisions.extend(documents[n] for n in decision_names)
-    return amenders, decisions, base[baseline[1]]
+    roles: tuple[list[Document], list[Document], list[Document]] = ([], [], [])
+    base = read_members(baseline[0], {*chain.from_iterable(wanted[baseline[0]]), baseline[1]})
+    for path, names in wanted.items():
+        every = set(chain.from_iterable(names))
+        documents = base if path == baseline[0] else read_members(path, every)
+        for found, role in zip(roles, names, strict=True):
+            found.extend(documents[n] for n in role)
+    return roles, base[baseline[1]]
 
 
 def collect(
@@ -292,7 +303,7 @@ def collect(
     ``approved`` is the R2 evidence allowlist, the owner's ``APPROVED`` unless a test gives one."""
     indexed: Indexed = [(path, index_archive(path, cache_dir)) for path in archives]
     baseline = _baseline(indexed, act)
-    amenders, decisions, enacting = _read_evidence(_wanted(indexed, act), baseline)
+    (amenders, decisions, chained), enacting = _read_evidence(_wanted(indexed, act), baseline)
     hosts, host_decisions = _host_evidence(indexed, amenders)
     amended = {act} | {op.act for a in amenders for op in interpret(a).operations if op.act}
     retitled = _retitlings(indexed)
@@ -302,6 +313,7 @@ def collect(
         amenders=_ordered(amenders), decisions=_ordered(decisions),
         hosts=_ordered(hosts), host_decisions=_ordered(host_decisions),
         titles=titles, dated_titles=dated_titles(indexed, titles, retitled, approved),
+        chained=_ordered(chained),
     )  # fmt: skip
 
 
@@ -528,6 +540,25 @@ def _host_evidence(
         hosts.extend(documents[n] for n in enacting)
         decisions.extend(documents[n] for n in names)
     return hosts, decisions
+
+
+def _chain_refids(indexed: Indexed, act: str) -> set[str]:
+    """#1109: every law reached from the act's amenders through header lists, at any depth.
+
+    A law listing the act is an amender and is read as one; the act itself is never reached.
+    """
+    laws = [m for _, index in indexed for m in index.members if _is_law(m)]
+    seen = {act} | {m.refid for m in laws if act in m.changes_to_documents}
+    level, reached = seen - {act}, set()
+    while level:
+        level = {
+            m.refid
+            for m in laws
+            if m.refid not in seen and not level.isdisjoint(m.changes_to_documents)
+        }
+        seen |= level
+        reached |= level
+    return reached
 
 
 def load_oracle(archive: Path, act: str) -> Document:
