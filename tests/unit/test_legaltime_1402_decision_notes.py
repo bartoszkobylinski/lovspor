@@ -121,3 +121,26 @@ def test_a_note_keeps_its_printed_type_on_the_parsed_node() -> None:
     decision = _decision(f"{STRAY}{UTGATT}")
     types = [n.note_type for part in decision.parts for n in part.nodes if n.note_type]
     assert types == ["rettelse", "utgått"]
+
+
+def test_text_after_a_rettelser_section_is_still_read() -> None:
+    before = "Loven trer i kraft 1. januar 2017."
+    after = "Endringene trer i kraft 1. juli 2017."
+    body = (
+        f'<article class="legalP">{before}</article>{RETTELSER}'
+        '<section class="section"><h2>Ikraftsetting</h2>'
+        f'<article class="legalP">{after}</article></section>'
+    )
+    assert _sentences(_decision(body)) == [before, after]
+
+
+def test_a_correction_note_cannot_create_a_law_block() -> None:
+    other_title = "Ikraftsetting av lov 17. juni 2016 nr. 50 om endringer i arbeidsmiljøloven"
+    own = "Loven trer i kraft 1. januar 2017."
+    body = (
+        f'<article class="legalP">{TITLE}.</article>'
+        '<article class="gazettenote" data-gazette-note-type="rettelse">'
+        f'<article class="defaultP">{other_title}.</article></article>'
+        f'<article class="legalP">{own}</article>'
+    )
+    assert commencement._blocks(_decision(body)) == [(None, []), (f"{TITLE}.", [own])]
