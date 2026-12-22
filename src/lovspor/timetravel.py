@@ -29,6 +29,7 @@ and the user-facing ``CorpusNotFoundError`` translation.
 """
 
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -41,6 +42,7 @@ strategy as ``lovspor.history`` — ``%H``/``%aI``/``%s``/numstat lines
 are not unambiguously delimited otherwise (subject lines may contain
 anything, including SHAs)."""
 
+_BATCH_HEADER_FIELDS = 3  # "<oid> <type> <size>"; "<name> missing" has two.
 _FOLLOW_BLOCK_MIN_LINES = 3  # SHA + ISO date + path. Fewer means a
 # malformed block we should skip rather
 # than mis-parse.
@@ -48,6 +50,10 @@ _FOLLOW_BLOCK_MIN_LINES = 3  # SHA + ISO date + path. Fewer means a
 
 class RevisionNotFoundError(LovsporError):
     """No commit on or before the target date touches the requested path."""
+
+
+class MissingObjectError(LovsporError):
+    """A name asked of ``git cat-file --batch`` answers no blob in the repository."""
 
 
 class ShallowHistoryError(LovsporError):
@@ -128,13 +134,11 @@ def list_revisions(repo_path: Path, current_path: str, at: str) -> list[Revision
     gives an empty list, and a changed or deleted working file changes nothing
     (#1391).
     """
+    entries = _iter_follow_log(repo_path, current_path, at)
+    contents = read_objects(repo_path, [f"{entry.sha}:{entry.path}" for entry in entries])
     return [
-        RevisionResult(
-            content=_read_blob(repo_path, entry.sha, entry.path),
-            sha=entry.sha,
-            commit_date=entry.commit_date,
-        )
-        for entry in _iter_follow_log(repo_path, current_path, at)
+        RevisionResult(content=content, sha=entry.sha, commit_date=entry.commit_date)
+        for entry, content in zip(entries, contents, strict=True)
     ]
 
 
@@ -171,6 +175,68 @@ def committed_files(repo_path: Path, commit: str, directory: str) -> list[str]:
         check=True,
     )
     return sorted(path for path in result.stdout.split("\0") if path)
+
+
+def committed_blobs(repo_path: Path, commit: str, directory: str) -> list[tuple[str, str]]:
+    """``(path, blob id)`` of the files directly under ``directory`` in ``commit``, by path."""
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "ls-tree",
+            "-z",
+            "--end-of-options",
+            commit,
+            "--",
+            f"{directory.rstrip('/')}/",
+        ],
+        cwd=repo_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    records = (record.partition("\t") for record in result.stdout.split("\0") if record)
+    found = [(path, meta.split(" ")[2]) for meta, _, path in records if " blob " in meta]
+    return sorted(found)
+
+
+def read_objects(repo_path: Path, names: list[str]) -> list[str]:
+    """The text of each named object, in order, through one ``git cat-file --batch``.
+
+    Decoded as ``git show`` output is read with ``text=True``: UTF-8, universal
+    newlines, so the text is the one :func:`read_committed` gives (#1414).
+
+    Raises:
+        MissingObjectError: a name that answers no blob in the repository.
+    """
+    if not names:
+        return []
+    result = subprocess.run(
+        ["git", "cat-file", "--batch"],  # noqa: S607
+        cwd=repo_path,
+        input="".join(f"{name}\n" for name in names).encode(),
+        capture_output=True,
+        check=True,
+    )
+    return list(_batch_contents(result.stdout, names))
+
+
+def _batch_contents(raw: bytes, names: list[str]) -> Iterator[str]:
+    offset = 0
+    for name in names:
+        end = raw.index(b"\n", offset)
+        header = raw[offset:end].split(b" ")
+        if not _blob_header(header):
+            raise MissingObjectError(f"no blob answers {name!r}")
+        size = int(header[2])
+        content = raw[end + 1 : end + 1 + size].decode("utf-8")
+        yield content.replace("\r\n", "\n").replace("\r", "\n")
+        offset = end + 1 + size + 1
+
+
+def _blob_header(header: list[bytes]) -> bool:
+    return len(header) == _BATCH_HEADER_FIELDS and header[1] == b"blob" and header[2].isdigit()
 
 
 def read_committed(repo_path: Path, commit: str, path: str) -> str:
