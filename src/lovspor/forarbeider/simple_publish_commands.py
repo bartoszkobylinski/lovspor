@@ -65,6 +65,8 @@ LINKING = "linking"
 LINKING_FOLDERS = ("cases", "votes", "lovvedtak")
 #: The owner's signed privacy clearance in a staged directory (#1373); ``.sig`` beside it.
 PRIVACY_CLEARANCE = "privacy-clearance.json"
+#: The sources an Innst. L's quotations are checked against (#1391), when staged.
+QUOTATIONS = "quotations.json"
 _PUBLISHED_MODE = 0o644
 _MAX_PAGES = 512
 #: Why the commands stop at a local commit; forarbeider/ is admitted to the route (#1315).
@@ -84,15 +86,36 @@ def read_staged(directory: Path) -> StagedDocument:
         read_private(directory / name, MAX_HTML_BYTES)
         for name in ("manifest.json", "policy.json", "decision.json")
     )
-    sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
-    by_digest = {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
+    sources = staged_sources(directory)
     historical = _historical(directory)
-    return StagedDocument(
-        manifest, policy, decision, by_digest, historical, _linking(directory / LINKING)
-    )
+    linking = staged_linking(directory / LINKING)
+    quotations = staged_quotations(directory)
+    return StagedDocument(manifest, policy, decision, sources, historical, linking, quotations)
 
 
-def _linking(directory: Path) -> LinkingInput | None:
+def staged_quotations(directory: Path) -> bytes | None:
+    """The staged ``quotations.json`` (#1391); ``None`` when none was staged.
+
+    Raises:
+        ForarbeiderRefusedError: the file is shared, too large or not a regular file.
+    """
+    path = directory / QUOTATIONS
+    if not (path.exists() or path.is_symlink()):
+        return None
+    return read_private(path, MAX_HTML_BYTES)
+
+
+def staged_sources(directory: Path) -> dict[str, bytes]:
+    """Every raw source under ``directory/pages/``, keyed by the sha256 of its bytes.
+
+    Raises:
+        ForarbeiderRefusedError: a file shared, too large or not regular; too many files.
+    """
+    sources = [read_private(path, MAX_HTML_BYTES) for path in _pages(directory / PAGES)]
+    return {hashlib.sha256(raw).hexdigest(): raw for raw in sources}
+
+
+def staged_linking(directory: Path) -> LinkingInput | None:
     """The stored linking bodies, folder by folder; ``None`` when nothing was staged."""
     if not _staged_folder(directory):
         return None

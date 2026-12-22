@@ -2968,6 +2968,78 @@ are UTC. `lovspor ops usage` also takes a saved file (`lovspor ops usage
 journal.txt`) and `--since today|all|YYYY-MM-DD` to filter by UTC day. Metrics
 are recorded only by the hosted server; `lovspor mcp` (stdio) records none.
 
+## Innst. L: from the API to a published file (issue #1373)
+
+**Retention (owner decision O6, 2026-12-20).** The fetched bodies are private evidence, kept for at most 365 days from the fetch date and deleted earlier once no longer needed. That covers the fetch run directory and every copy `forarbeider-innst-link` makes into `S/linking/`, because the `sak` and `voteringer` bodies carry MP person metadata. Fetch into a directory named by the date (`$F/<yyyy-mm-dd>/`) and stage under the same date (`staged/<yyyy-mm-dd>/<id>/`), so a purge is one command per date: `rm -r $F/<date> ~/forarbeider-staging/staged/<date>/*/linking`. A copy is never kept past its fetch run. The published corpus and the minimised publication evidence (front-matter digests and facts) are outside this rule. The engine has no purge job yet.
+
+Every file `forarbeider-publish` reads for an Innst. L is written by a `lovspor` command; nothing in the staged directory is written by hand. Three steps are the owner's signature with the owner key (`docs/forarbeider-owner-signing-key.md`): the D10 record (step 4) and, for a document a privacy detector hits, its privacy clearance (step 8). **An agent never signs, never holds the key and never runs an `ssh-keygen -Y sign` line.** The publication policy (step 5) is not signed: on the simple path it rests on the signed D10 record it names, and the owner's policy approval (D6) stays paused. Everything after step 1 is offline. All paths below are examples; `S` is one document's staged directory. `W` (release workspace) and every staged directory are owner-only and outside every Git checkout.
+
+```bash
+F=~/forarbeider-staging/stortinget          # fetched bodies + run records
+W=~/forarbeider-staging/release-workspace   # D10 + privacy clearance records
+L=~/forarbeider-staging/ledger              # required by the forarbeider-release group; not read by these steps
+R="uv run lovspor ops forarbeider-release --workspace $W --ledger $L policy"
+install -d -m 700 ~/forarbeider-staging ~/forarbeider-staging/staged ~/forarbeider-staging/private
+```
+
+1. **Fetch** (network; the only step that is). One URL per line: each Innst. L (`publikasjon?publikasjonid=inns-YYYYZZ-NNNl`), its case and votes (`sak?sakid=N`, `voteringer?sakid=N`) and each Lovvedtak the case names (`publikasjon?publikasjonid=vedtak-YYYYZZ-NNN`; since #1373 in the grammar, session checked like an Innst.). The case id and the Lovvedtak id are in the case's typed references (`publikasjon_referanse`, `eksport_id`); a Lovanmerkning body is never needed, the link reads only its typed reference. The PDF link of an Innst. is in the session listing (`publikasjoner?publikasjontype=innstilling&sesjonid=YYYY-YYYY`).
+   ```bash
+   uv run lovspor ops stortinget-fetch --urls ~/forarbeider-staging/innst-urls.txt --out $F
+   ```
+   Bodies land as `$F/<sha256>.xml`, the run record as `$F/stortinget-fetch-run-<start>.json`; each `fetched` line names its file.
+2. **Stage** each Innst. L: the body and its FC6 version manifest.
+   ```bash
+   uv run lovspor ops forarbeider-innst-stage --body $F/<sha256>.xml --run $F/stortinget-fetch-run-<start>.json \
+     --out ~/forarbeider-staging/staged/stortinget-inns-202425-142l \
+     --pdf-url https://www.stortinget.no/globalassets/pdf/innstillinger/stortinget/2024-2025/inns-202425-142l.pdf
+   ```
+   Writes `S/pages/<sha256>.xml` and `S/manifest.json` (0600; a file already there with other bytes refuses). The URL and retrieval time come from the run record, never from the operator; a body the run did not store refuses (`input_unreadable`), a body that is not an Innst. L refuses (`unsupported_document_type`), a PDF link of another document refuses (`invalid_source_url`). Without `--pdf-url` the vedlegg reference names the API URL. It prints `staged <document_id> version <version_id>`, `fc5 <digest>`, `classes <rights_class>/<evidence>,…` (every class FC5 found, including those the policy never allows, such as `unknown/insufficient` or `third_party_work/…`, which are omitted at publication) and `covers …`: only the found pairs the `innst-l` policy can clear (`official_text/committee_authorship`, `statute_text/structure`). The union of the `covers` lines, never of the `classes` lines, is what the D10 request's `scope.covers` lists: a D10 that covered `unknown` would assess text nobody proved.
+3. **Link** (optional per document; without it the adoption is `ikke fastslått`).
+   ```bash
+   uv run lovspor ops forarbeider-innst-link --staged S --run $F/stortinget-fetch-run-<start>.json \
+     --body $F/<sak sha256>.xml --body $F/<voteringer sha256>.xml --body $F/<vedtak sha256>.xml
+   ```
+   Each body goes under `S/linking/cases/`, `S/linking/votes/` or `S/linking/lovvedtak/` by the URL the run recorded for it; any other export refuses. It prints `linked <id>: cases N votes N lovvedtak N; case <sakid>; adoption <state>; page <url>`.
+4. **D10 (owner-signed, once for the family).** The request is a private JSON file: `assessment_id`, `decided_on`, `signed_at`, `valid_from`, `valid_until`, `scope` (`kind: family`, `source_provider: data.stortinget.no`, `document_types: ["innst-l"]`, `covers` from step 2) and one answer per D10 question; the text is the exact D10 Innst. L text the owner signs.
+   ```bash
+   $R legal-assessment-prepare --request ~/forarbeider-staging/private/d10-innst-l-request.json --text ~/forarbeider-staging/private/d10-innst-l.md
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy $W/legal_assessments/<d10 sha256>.json   # owner only
+   $R legal-assessment-verify --record <d10 sha256> --at <UTC now, e.g. 2026-12-20T12:00:00+00:00>
+   ```
+   The record is `$W/legal_assessments/<d10 sha256>.json`, its signature `.json.sig` beside it; `verify` must say `verified` with `unresolved none`.
+5. **Policy** (unsigned; once). The request is a private JSON file: `policy_id`, `policy_version`, `drafted_by`, `drafted_on`, `basis` (a list).
+   ```bash
+   uv run lovspor ops forarbeider-innst-policy --request ~/forarbeider-staging/private/innst-l-policy-request.json \
+     --d10-record $W/legal_assessments/<d10 sha256>.json --out ~/forarbeider-staging/private/innst-l-policy.json
+   ```
+   The rules are fixed by the command, not the request: source `data.stortinget.no`, family `innst-l`, `official_text` on `committee_authorship` (basis `aandsverkloven_14_1`), `statute_text` on `structure`, no attachment rule (a PDF-only vedlegg is a reference), and `legal_assessment_sha256` = the digest of the signed D10 record. A new D10 record needs a new policy. With `policy_version` 2 (#1391) the command also accepts `verified_quotation` for `statute_text` and for `official_text`, and refuses (`release_invalid: d10 does not cover …`) unless the D10 record's `scope.covers` lists both `statute_text/verified_quotation` and `official_text/verified_quotation` (the `covers` line `forarbeider-innst-quotations` prints); version 1 writes the same bytes as before. A published verified quotation carries its proof in the front matter's `quotations` list (part, location, rule, source id, locator, source version, sha256 of the compared text, `valid_on`, `match`); a file without one has no such key, and MCP serves it under `labels`.
+   **Quotation sources (optional, #1391), before step 6.** FC5 rules `stortinget-committee-spans/2` admit a `Sitat` that is word for word a statute as in force on the Innst.'s signature date, or a forarbeid lovverk already publishes, as `statute_text`/`official_text` on the new evidence `verified_quotation`, with its proof (source id, provision, `lovverk@<commit>:<path>`, sha256 of the text compared, rule `verified-quotation/1`). The sources are read from committed versions of a lovverk checkout only (never its working tree, nothing written there):
+   ```bash
+   uv run lovspor ops forarbeider-innst-quotations --staged S --lovverk ~/Programming/Python/lovverk
+   ```
+   Writes `S/quotations.json` (0600, replaced on a rerun) and prints `quotations <id>: N statute versions, M documents; verified K spans; fc5 <digest>`. Every later rebuild (decide, privacy clearance, publish) reads it, so rerun step 6 after it. The `innst-l` v1 policy and a D10 covering only `official_text/committee_authorship` and `statute_text/structure` do not clear `verified_quotation`: those spans stay omitted until an owner-approved D10 revision and a policy v2 name it. A version proves its text only for the days from its `last_change_in_force` to its `retrieved_at`, and lovverk's history begins on 2026-04-26, so a statute quoted in an older Innst. is verified only when the act has not changed since; otherwise it stays `unknown`.
+6. **Decide** each document: the FC7 v2 decision under that policy.
+   ```bash
+   uv run lovspor ops forarbeider-decide --staged S --policy ~/forarbeider-staging/private/innst-l-policy.json
+   ```
+   Writes `S/policy.json` and `S/decision.json` (replaced on a rerun) after rebuilding the manifest from the staged body; prints `decided <id> version <v> policy <sha>: allow N of M; blockers …`.
+7. **Publish** each document.
+   ```bash
+   uv run lovspor ops forarbeider-publish --staged S --d10-record $W/legal_assessments/<d10 sha256>.json --lovverk ~/Programming/Python/lovverk
+   ```
+   `refused: not_publishable: privacy` means a detector hit: go to step 8, then run step 7 again.
+8. **Privacy clearance (owner-signed, only on a hit).** The owner reads the record before signing it.
+   ```bash
+   $R privacy-clearance-prepare --document S --reason "<why every listed hit is a false alarm>"
+   ssh-keygen -Y sign -f ~/.ssh/lovspor_owner -n lovspor-forarbeider-policy $W/privacy_clearances/<pc sha256>.json   # owner only
+   $R privacy-clearance-verify --record <pc sha256> --at <UTC now>
+   install -m 600 $W/privacy_clearances/<pc sha256>.json S/privacy-clearance.json
+   install -m 600 $W/privacy_clearances/<pc sha256>.json.sig S/privacy-clearance.json.sig
+   ```
+   A clearance covers exactly that version's listed hits; a restaged version needs a new one.
+
+`forarbeider-publish` prints the `git -C … add` and `commit` lines; the commit lands through a pinned owner change (`docs/owner-changes.md`). The first ten Innst. L are published only after the owner has read them (D10 Innst. L C8). Walked end to end on the real fixtures with throwaway keys: `tests/unit/test_forarbeider_innst_l_operator_path.py`.
+
 ## Forarbeider: publish one staged document (issues #1311, #1373)
 
 `lovspor ops forarbeider-publish` writes one staged document into a lovverk checkout as `forarbeider/documents/<document_id>.md` and prints the git commands; it never commits or pushes ([decisions §22](decisions.md)). It takes a Prop. L, Prop. LS or Ot.prp. from regjeringen.no and, since #1373, an Innst. L from data.stortinget.no, on the same path and renderer (`publication-render/2`).
@@ -2979,7 +3051,7 @@ uv run lovspor ops forarbeider-publish \
   --lovverk ~/Programming/Python/lovverk
 ```
 
-The staged directory holds `manifest.json`, `policy.json`, `decision.json` and `pages/` (for an Innst. L, the one API body). For an Innst. L it may also hold `linking/cases/`, `linking/votes/` and `linking/lovvedtak/`: the stored `sak`, `voteringer` and Lovvedtak bodies the adoption state, the case, the Lovvedtak and the stortinget.no page (`stortinget_page_url`) are read from, offline. Without `linking/` the Innst. L is published with adoption `ikke fastslått` and no page. The signature of the D10 record is `<record>.sig` beside it; add `--d10-revocation <record>` per revocation. Exit 1 is `refused: <reason>: <detail>` with nothing written. No Innst. L is published until the owner signs the family's D10 record and has read the first 10 documents (D10 Innst. L C8); the paths above are examples.
+The staged directory holds `manifest.json`, `policy.json`, `decision.json` and `pages/` (for an Innst. L, the one API body, all written by the commands of the section above). For an Innst. L it may also hold `linking/cases/`, `linking/votes/` and `linking/lovvedtak/`: the stored `sak`, `voteringer` and Lovvedtak bodies the adoption state, the case, the Lovvedtak and the stortinget.no page (`stortinget_page_url`) are read from, offline. Without `linking/` the Innst. L is published with adoption `ikke fastslått` and no page. The signature of the D10 record is `<record>.sig` beside it; add `--d10-revocation <record>` per revocation. Exit 1 is `refused: <reason>: <detail>` with nothing written. No Innst. L is published until the owner signs the family's D10 record and has read the first 10 documents (D10 Innst. L C8); the paths above are examples.
 
 ## Forarbeider: fetch the listed pages (issue #738)
 

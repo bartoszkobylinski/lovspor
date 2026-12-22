@@ -23,8 +23,12 @@ Rights per span, by fixed rules in this order (:data:`COMMITTEE_SPAN_RULES`):
 2. a third-party marker (©, copyright, a photo credit): ``third_party_work``;
 3. law text of a draft decision (inside ``VedtakTilLov``): ``statute_text``;
 4. a ``Sitat``: introduced by a colon-ended paragraph naming a hearing
-   submission, ``third_party_work``; any other, ``unknown`` (its origin is
-   not proved);
+   submission, ``third_party_work``; found word for word in the statute or the
+   published forarbeid the paragraph before it names, by
+   :data:`~lovspor.forarbeider.quotation_models.QUOTATION_RULE`
+   (:mod:`lovspor.forarbeider.quotation_verify`, #1391), ``statute_text`` or
+   ``official_text`` / ``verified_quotation`` with its proof; any other,
+   ``unknown`` (its origin is not proved);
 5. a paragraph opening a quotation just after a colon-ended paragraph: that
    paragraph naming a hearing submission, ``third_party_work``; naming a
    committee proposal or decision ("fremmer følgende forslag:"), rule 7;
@@ -33,7 +37,11 @@ Rights per span, by fixed rules in this order (:data:`COMMITTEE_SPAN_RULES`):
    after it until the closing mark;
 6. a quotation of 40 characters or more inside a paragraph: with a hearing
    term, ``third_party_work``; with a verb introducing a source's words
-   ("skriver", "uttaler", ...), ``unknown``;
+   ("skriver", "uttaler", ...), ``unknown``. In a paragraph that ends in a
+   colon, a verb after its last such quotation introduces the quotation that
+   follows, not that one: the committee's own words introducing a quotation
+   ("Flertallet har merket seg at når det gjelder begrepet «...», skriver
+   regjeringen i proposisjonen:") stay its text (#1391);
 7. everything else, the front matter, headings, every remark whatever its
    speaker words, the summary of the proposition, minority proposals, their
    ``Fra`` and the tilråding: ``official_text`` / ``committee_authorship``.
@@ -41,6 +49,13 @@ Rights per span, by fixed rules in this order (:data:`COMMITTEE_SPAN_RULES`):
 Speaker words are never resolved or rewritten, and no rule depends on which
 party speaks: they stay in the span text exactly as the source writes them.
 A gap is always ``unknown``. Privacy is screened as for Prop. L.
+
+Rule 4's verification reads only the sources it is given
+(:class:`~lovspor.forarbeider.quotation_models.QuotationSources`, staged as
+``quotations.json``); without them every quotation not of a hearing is
+``unknown``, as under ``stortinget-committee-spans/1``. A verified quotation
+is new evidence: a policy or D10 that does not name ``verified_quotation``
+leaves it omitted.
 
 :func:`assess_innstilling_v2` binds that reading to the FC6 version the stored
 API body builds (:class:`~lovspor.forarbeider.version_manifest.StortingetEvidence`),
@@ -63,6 +78,8 @@ from lovspor.forarbeider.document_models import (
     text_digest,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
+from lovspor.forarbeider.quotation_models import QuotationProof, QuotationSources
+from lovspor.forarbeider.quotation_verify import QuoteContext, quote_context, verify_quotation
 from lovspor.forarbeider.span_assessment_models import (
     AUTHORSHIP_RULE_COMMITTEE,
     DocumentAuthorship,
@@ -80,7 +97,7 @@ from lovspor.forarbeider.version_manifest import (
 )
 
 #: The span rules of this module; a change to them is the D10 re-assessment trigger R5.
-COMMITTEE_SPAN_RULES = "stortinget-committee-spans/1"
+COMMITTEE_SPAN_RULES = "stortinget-committee-spans/2"
 
 #: A committee name as the source writes it, also with joined parts:
 #: «justiskomiteen», «energi- og miljøkomiteen», «kirke-, utdannings- og
@@ -149,20 +166,26 @@ def committee_authorship(extraction: DocumentExtraction) -> DocumentAuthorship |
     )
 
 
-def assess_innstilling(extraction: DocumentExtraction) -> InnstillingAssessment:
+def assess_innstilling(
+    extraction: DocumentExtraction, sources: QuotationSources | None = None
+) -> InnstillingAssessment:
     """Every entry of an Innst. L extraction, assessed by :data:`COMMITTEE_SPAN_RULES`.
 
     Raises:
         ForarbeiderRefusedError: ``unsupported_document_type`` for an extraction
-            not read from the Storting's XML.
+            not read from the Storting's XML; ``conflicting_identity`` for
+            quotation sources gathered for another document.
     """
     if extraction.extractor_version != INNST_EXTRACTOR_VERSION:
         raise ForarbeiderRefusedError(
             RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, extraction.extractor_version
         )
+    if sources is not None and sources.document_id != extraction.document_id:
+        raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, sources.document_id)
     authorship = committee_authorship(extraction)
     labels = {label.entry_id: label for label in classify_document(extraction).entries}
-    entries = [*_parts(extraction, labels, authorship is not None)]
+    context = quote_context(extraction, sources) if sources is not None else None
+    entries = [*_parts(extraction, labels, _Judged(authorship is not None, context))]
     entries += [_gap(gap, None, labels[gap.id]) for gap in extraction.gaps]
     return InnstillingAssessment(COMMITTEE_SPAN_RULES, authorship, tuple(entries))
 
@@ -175,7 +198,7 @@ def assess_innstilling_v2(evidence: StortingetEvidence) -> SpanAssessmentV2:
     """
     manifest = build_version_manifest(evidence)
     extraction = innstilling_extraction(evidence)
-    reading = assess_innstilling(extraction)
+    reading = assess_innstilling(extraction, evidence.quotations)
     return SpanAssessmentV2(
         document_id=extraction.document_id,
         version_id=manifest.version_id,
@@ -188,11 +211,18 @@ def assess_innstilling_v2(evidence: StortingetEvidence) -> SpanAssessmentV2:
     )
 
 
+class _Judged(NamedTuple):
+    """What every part is read with: whether the committee is proved, the quotation sources."""
+
+    authored: bool
+    context: QuoteContext | None
+
+
 def _parts(
-    extraction: DocumentExtraction, labels: dict[str, EntryLabel], authored: bool
+    extraction: DocumentExtraction, labels: dict[str, EntryLabel], judged: _Judged
 ) -> Iterator[EntryAssessment]:
     for number, part in enumerate(extraction.parts):
-        reading = _Reading(part, authored, front=number == 0)
+        reading = _Reading(part, judged, front=number == 0)
         for entry in part.entries:
             if isinstance(entry, Gap):
                 reading.passed(entry)
@@ -220,6 +250,7 @@ def _span(span: Span, reading: "_Reading", label: EntryLabel) -> EntryAssessment
         privacy_reasons=privacy_reasons,
         candidate_rights=label.rights,
         candidate_privacy=label.privacy,
+        quotation=reading.quotations.get(span.id),
     )
 
 
@@ -245,15 +276,19 @@ def _gap(gap: Gap, part: Part | None, label: EntryLabel) -> EntryAssessment:
 class _Reading:
     """One part read in source order: what precedes each quotation, and an open quotation."""
 
-    def __init__(self, part: Part, authored: bool, *, front: bool) -> None:
+    def __init__(self, part: Part, judged: _Judged, *, front: bool) -> None:
         self.part = part
         self.unproved = any(
             isinstance(e, Gap) and e.scope == "part" and e.code in _UNPROVED for e in part.entries
         )
-        self._authored = authored
+        self._authored = judged.authored
+        self._context = judged.context
         self._front = front
         self._previous: Span | Gap | None = None
         self._intros: dict[int, Span | None] = {}
+        self._proofs: dict[int, QuotationProof | None] = {}
+        self._before: dict[int, Span | None] = {}
+        self.quotations: dict[str, QuotationProof] = {}
         self._open: _Verdict | None = None
 
     def passed(self, gap: Gap) -> None:
@@ -298,8 +333,45 @@ class _Reading:
         intro = self._intros.get(group) if group is not None else None
         if intro is not None and _HEARING.search(intro.text):
             return _hearing(("quotation", "hearing_submission"), intro)
+        verified = self._verified(span)
+        if verified is not None:
+            return verified
         sources = (intro.id,) if intro is not None else ()
         return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, ("quotation_origin_unproved",), sources
+
+    def _verified(self, span: Span) -> _Verdict | None:
+        """Rule 4's verified quotation: the whole quote group, checked once, at its first span."""
+        group = span.quote_group
+        if self._context is None or group is None:
+            return None
+        if group not in self._proofs:
+            self._proofs[group] = self._group_proof(group)
+        proof, before = self._proofs[group], self._before.get(group)
+        if proof is None or before is None:
+            return None
+        self.quotations[span.id] = proof
+        return _quoted(proof, before)
+
+    def _group_proof(self, group: int) -> QuotationProof | None:
+        """The proof for the group starting here, read whole; ``None`` when it is not one block."""
+        entries = self.part.entries
+        at = [i for i, e in enumerate(entries) if isinstance(e, Span) and e.quote_group == group]
+        block = entries[at[0] : at[-1] + 1]
+        before = self._plain_previous()
+        self._before[group] = before
+        if before is None or self._context is None or len(block) != len(at):
+            return None
+        quote = [entry.text for entry in block if isinstance(entry, Span)]
+        return verify_quotation(quote, before.text, self._context)
+
+    def _plain_previous(self) -> Span | None:
+        """The plain paragraph just before, whatever it ends with."""
+        previous = self._previous
+        if not isinstance(previous, Span) or previous.kind != "paragraph":
+            return None
+        if previous.quote_group is not None or previous.list_group is not None:
+            return None
+        return previous
 
     def _carried(self, span: Span) -> _Verdict | None:
         """Rule 5: an open quotation's class, or that of one opening after a colon."""
@@ -344,6 +416,14 @@ def _left_open(text: str) -> bool:
     return curly or text.count('"') % 2 == 1
 
 
+def _quoted(proof: QuotationProof, before: Span) -> _Verdict:
+    if proof.kind == "statute":
+        rights, reason = RightsClass.STATUTE_TEXT, "verified_statute"
+    else:
+        rights, reason = RightsClass.OFFICIAL_TEXT, "verified_official_document"
+    return rights, Evidence.VERIFIED_QUOTATION, ("quotation", reason), (before.id,)
+
+
 def _hearing(reasons: tuple[str, ...], intro: Span) -> _Verdict:
     return RightsClass.THIRD_PARTY_WORK, Evidence.STATED_ATTRIBUTION, reasons, (intro.id,)
 
@@ -355,10 +435,21 @@ def _inline_quotation(text: str) -> _Verdict | None:
     if _HEARING.search(text):
         reasons = ("quoted_hearing_submission",)
         return RightsClass.THIRD_PARTY_WORK, Evidence.TEXTUAL_MARKER, reasons, ()
-    if _WRITER.search(text):
+    if _WRITER.search(_up_to_last_quotation(text)):
         reasons = ("quotation_origin_unproved",)
         return RightsClass.UNKNOWN, Evidence.INSUFFICIENT, reasons, ()
     return None
+
+
+def _up_to_last_quotation(text: str) -> str:
+    """``text``, but in a colon-ended paragraph only up to the end of its last long quotation.
+
+    A verb after that quotation introduces the quotation that follows the paragraph.
+    """
+    if not text.rstrip().endswith(":"):
+        return text
+    *_, last = _LONG_QUOTE.finditer(text)
+    return text[: last.end()]
 
 
 def _committee(span: Span, *, front: bool) -> _Verdict:
