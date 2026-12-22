@@ -12,7 +12,9 @@ from typing import Any
 
 from lovspor.crosswalk.besl_o import besl_o_evidence
 from lovspor.crosswalk.cache import Entry
-from lovspor.crosswalk.contract import SCHEMA_VERSION
+from lovspor.crosswalk.confirmation import confirmation_evidence, confirmation_field
+from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, SCHEMA_VERSION
+from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.identity import (
     besl_o_identity,
     case_identity,
@@ -46,6 +48,8 @@ _CASE_CODES = {
     "not_attempted": "case_not_found",
     "contradicted": "source_disagreement",
     "no_hint": "case_not_found",
+    "several_innst_o": "multiple_candidates",
+    "no_innst_o": "case_not_found",
 }
 
 
@@ -236,12 +240,30 @@ def _decision_evidence(law: Entry, ctx: Context, edges: dict[str, str]) -> list[
     return publication_evidence(found, ctx) + case_evidence(found, edges)
 
 
+def proposal(law: Entry, ctx: Context, edges: dict[str, str]) -> Record | None:
+    """2.0.0-rc: the one Innst. O. of an attested Besl. O. chain, from the act's own header."""
+    found = law.get("besl_o_discovery")
+    if ctx.schema_version != RC2_SCHEMA_VERSION or found is None:
+        return None
+    if edges["decision_case"] != "attested":
+        return None
+    if len(found["innst_o"]) != 1:
+        raise CrosswalkError(f"{law['amending_lov_id']}: no single Innst. O. to record")
+    return {"kind": "innst_o", **found["innst_o"][0]}
+
+
 def build_record(law: Entry, ctx: Context) -> Record:
     """Revision 1 of the act's record; the build renumbers it against the previous release."""
     edges = edge_status(law)
     record = _skeleton(law, ctx, edges)
+    if (innst := proposal(law, ctx, edges)) is not None:
+        record["decision"] = {**record["decision"], "proposal": innst}
+        verdict = law["second_confirmation"]
+        record["second_confirmation"] = confirmation_field(verdict)
     record["sanction_events"] = sanction_events(law, ctx)
     record["evidence"] = law_evidence(law) + _decision_evidence(law, ctx, edges)
+    if "second_confirmation" in record:
+        record["evidence"] += confirmation_evidence(law["second_confirmation"])
     if record["status"] != "attested":
         record["reason"], record["reason_code"] = reason(law, edges)
     record["observed_on"] = observed_on(record)
