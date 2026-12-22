@@ -136,7 +136,9 @@ def test_the_problem_holds_before_the_members_publication() -> None:
 def test_the_members_publication_is_recorded_as_provenance_not_as_a_bound() -> None:
     evidence = _evidence(CHAINED)
     owed = [s for s in silences_for(evidence, events_for(evidence)) if INTERMEDIATE in s.problem]
-    assert {(s.known_from, s.bounded) for s in owed} == {(date(2010, 12, 10), False)}
+    assert {s.known_from for s in owed} == {
+        date(2010, 12, 10)
+    }  # every silence holds at every date (#1403)
 
 
 def test_nothing_is_applied_from_the_chained_member() -> None:

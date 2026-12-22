@@ -102,9 +102,10 @@ def test_the_later_act_changing_an_insertion_of_the_intermediate_act_owes_the_ac
     assert problems == (_owed(CHAIN, "II", 0),)
 
 
-def test_the_problem_counts_from_the_later_members_publication() -> None:
+def test_the_problem_holds_before_the_later_members_publication_too() -> None:
+    """#1403 (Clarification 1): the publication is provenance; a law may act retroactively."""
     later = _later(DIRECT, CHAINED_PART)
-    assert _state(INTERMEDIATE_LAW, later, at=date(2024, 6, 20))[0] == ()
+    assert _state(INTERMEDIATE_LAW, later, at=date(2024, 6, 20))[0] == (_owed(CHAIN, "II", 0),)
     assert _state(INTERMEDIATE_LAW, later, at=date(2024, 6, 21))[0] == (_owed(CHAIN, "II", 0),)
 
 
@@ -117,9 +118,9 @@ def test_report_preserves_each_chained_source_across_publication_boundary() -> N
 
     assert [state["at"] for state in report["states"]] == ["2024-06-20", "2024-06-21"]
     assert [state["act_level_problems"] for state in report["states"]] == [
-        [],
         [_owed(CHAIN, "II", 0), _owed(CHAIN, "III", 0)],
-    ]
+        [_owed(CHAIN, "II", 0), _owed(CHAIN, "III", 0)],
+    ]  # #1403: the publication bounds nothing
 
 
 def test_nothing_applied_today_stops_being_applied() -> None:
