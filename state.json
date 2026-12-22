@@ -25,15 +25,15 @@
    "authorised_at": "2026-12-22T17:18:44Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "test (3.12) not completed on 02df42da",
+   "merged_as": "25c321052499a6be09509ee39007d18146284a6c",
+   "note": "every required check and ready passed on 02df42da; merged 02df42da as 25c321052499a6be09509ee39007d18146284a6c",
    "outages": 0,
    "pr": 1407,
    "refreshed_from": [
     "ce9a00ac5ae9043e96be37cd6eb7c506807ff10c"
    ],
    "refreshes": 1,
-   "status": "validating",
+   "status": "merged",
    "verified_heads": [
     "02df42da193724670df3fc27bcc7b95f83047c55"
    ],
@@ -87,6 +87,7 @@
   "2026-12-22T17:45:16Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:46:30Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:47:43Z #1407 validating: test (3.12) not completed on 02df42da",
-  "2026-12-22T17:48:56Z #1407 acting: merge"
+  "2026-12-22T17:48:56Z #1407 acting: merge",
+  "2026-12-22T17:49:09Z #1407 merged: every required check and ready passed on 02df42da; merged 02df42da as 25c321052499a6be09509ee39007d18146284a6c"
  ]
 }
