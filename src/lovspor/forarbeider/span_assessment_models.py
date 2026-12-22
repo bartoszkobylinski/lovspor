@@ -25,6 +25,14 @@ document's own front matter, ``Doktit`` and ``Ingress`` naming the same body
 (:data:`AUTHORSHIP_RULE_COMMITTEE`). Its authorship block names the committee and
 ``data.stortinget.no``; a regjeringen.no block keeps its fields and its bytes.
 
+``verified_quotation`` (#1391) is a quotation in an Innst. L found word for word
+in its stated source: a statute as in force on the signature date
+(``statute_text``), or a forarbeid lovverk publishes (``official_text``). Its entry
+carries the :class:`~lovspor.forarbeider.quotation_models.QuotationProof`; no
+other entry carries one, and an entry without one leaves the field out of its
+written form, so every earlier record keeps its bytes. It rests on the committee
+rule like ``committee_authorship``, and means neither that nor ``structure``.
+
 No matched personal data is stored: a privacy reason names the detector, not
 what it matched.
 """
@@ -43,6 +51,7 @@ from pydantic import (
 
 from lovspor.forarbeider.document_classify import PrivacyCandidate, RightsCandidate
 from lovspor.forarbeider.identity import DocumentType, SourceProvider
+from lovspor.forarbeider.quotation_models import QuotationProof
 
 ASSESSMENT_VERSION = "span-assessment/1"
 ASSESSMENT_VERSION_V2 = "span-assessment/2"
@@ -80,6 +89,7 @@ class Evidence(StrEnum):
     CHAPTER_CONTEXT = "chapter_context"
     OFFICIAL_DOCUMENT_AUTHORSHIP = "official_document_authorship"
     COMMITTEE_AUTHORSHIP = "committee_authorship"
+    VERIFIED_QUOTATION = "verified_quotation"
     DEFAULT_RULE = "default_rule"
     INSUFFICIENT = "insufficient"
     CONFLICTING = "conflicting"
@@ -98,6 +108,11 @@ class _Frozen(BaseModel):
 
 
 _UNSETTLED = frozenset({Evidence.INSUFFICIENT, Evidence.CONFLICTING})
+#: The class each kind of verified quotation is.
+_PROVED_CLASS = {
+    "statute": RightsClass.STATUTE_TEXT,
+    "official_document": RightsClass.OFFICIAL_TEXT,
+}
 
 
 class EntryAssessment(_Frozen):
@@ -122,6 +137,23 @@ class EntryAssessment(_Frozen):
     privacy_reasons: tuple[str, ...]
     candidate_rights: RightsCandidate
     candidate_privacy: PrivacyCandidate
+    quotation: QuotationProof | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_absent_quotation(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        written: dict[str, Any] = handler(self)
+        if written.get("quotation") is None:
+            written.pop("quotation", None)
+        return written
+
+    @model_validator(mode="after")
+    def _proof_exactly_when_verified(self) -> Self:
+        verified = self.evidence is Evidence.VERIFIED_QUOTATION
+        if verified != (self.quotation is not None):
+            raise ValueError("a quotation proof is carried exactly by verified_quotation")
+        if self.quotation is not None and self.rights is not _PROVED_CLASS[self.quotation.kind]:
+            raise ValueError("a verified quotation is statute_text or official_text by its kind")
+        return self
 
     @model_validator(mode="after")
     def _unknown_exactly_when_unsettled(self) -> Self:
@@ -216,6 +248,8 @@ class SpanAssessment(_Assessment):
             raise ValueError("official_document_authorship exists only in span-assessment/2")
         if any(i.evidence is Evidence.COMMITTEE_AUTHORSHIP for i in self.entries):
             raise ValueError("committee_authorship exists only in span-assessment/2")
+        if any(i.evidence is Evidence.VERIFIED_QUOTATION for i in self.entries):
+            raise ValueError("verified_quotation exists only in span-assessment/2")
         return self
 
 
@@ -242,4 +276,5 @@ class SpanAssessmentV2(_Assessment):
 _EVIDENCE_RULE = {
     Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP: AUTHORSHIP_RULE,
     Evidence.COMMITTEE_AUTHORSHIP: AUTHORSHIP_RULE_COMMITTEE,
+    Evidence.VERIFIED_QUOTATION: AUTHORSHIP_RULE_COMMITTEE,
 }

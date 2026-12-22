@@ -15,6 +15,10 @@ reach it):
   bodies go under ``linking/cases``, ``linking/votes`` and
   ``linking/lovvedtak``, each folder chosen by the URL the fetch run recorded
   for the body, never by the operator; it prints the link they give;
+- ``forarbeider-innst-quotations``: the lovverk sources the paragraphs before
+  the document's quotations name, read from committed versions of a lovverk
+  checkout only, become ``quotations.json`` (#1391), which FC5 checks the
+  quotations against every time it is rebuilt;
 - ``forarbeider-innst-policy``: the ``innst-l`` publication policy (schema 2)
   for ``data.stortinget.no``, naming the digest of the signed D10 record;
 - ``forarbeider-decide``: the FC7 v2 decision of the staged version under that
@@ -30,10 +34,10 @@ import hashlib
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Final, NamedTuple
+from typing import Annotated, Final, Literal, NamedTuple
 
 import typer
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lovspor.atomic_io import atomic_write_bytes
 from lovspor.forarbeider.commands import MAX_HTML_BYTES
@@ -41,6 +45,7 @@ from lovspor.forarbeider.document_extract import SourcePage
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.innst_publication import LinkingInput, innstilling_link
 from lovspor.forarbeider.legal_assessment import assessment_digest
+from lovspor.forarbeider.legal_assessment_models import LegalAssessment
 from lovspor.forarbeider.policy_evaluation import decision_text, evaluate_policy_v2
 from lovspor.forarbeider.publication_policy import (
     PublicationPolicyV2,
@@ -49,13 +54,17 @@ from lovspor.forarbeider.publication_policy import (
     policy_digest,
     policy_text,
 )
+from lovspor.forarbeider.quotation_corpus import gather_sources
+from lovspor.forarbeider.quotation_models import sources_text
 from lovspor.forarbeider.release_commands import forbidden_trees
 from lovspor.forarbeider.simple_publish import rebuilt_evidence
 from lovspor.forarbeider.simple_publish_commands import (
     LINKING,
     LINKING_FOLDERS,
     PAGES,
+    QUOTATIONS,
     staged_linking,
+    staged_quotations,
     staged_sources,
 )
 from lovspor.forarbeider.span_assessment import assessment_text
@@ -74,6 +83,7 @@ from lovspor.forarbeider.stortinget_identity import publication_url
 from lovspor.forarbeider.version_manifest import (
     StortingetEvidence,
     build_version_manifest,
+    innstilling_extraction,
     manifest_text,
     parse_version_manifest,
 )
@@ -102,11 +112,33 @@ INNST_RULES: Final = (
     ),
     RightsRuleV2(rights_class=RightsClass.STATUTE_TEXT, accepted_evidence=(Evidence.STRUCTURE,)),
 )
+#: Policy version 2 (#1391): the v1 rules, each also accepting a quotation FC5 verified
+#: against its source. Written only on a D10 record that covers both pairs it adds.
+INNST_RULES_V2: Final = (
+    RightsRuleV2(
+        rights_class=RightsClass.OFFICIAL_TEXT,
+        accepted_evidence=(Evidence.COMMITTEE_AUTHORSHIP, Evidence.VERIFIED_QUOTATION),
+        legal_basis="aandsverkloven_14_1",
+    ),
+    RightsRuleV2(
+        rights_class=RightsClass.STATUTE_TEXT,
+        accepted_evidence=(Evidence.STRUCTURE, Evidence.VERIFIED_QUOTATION),
+    ),
+)
+#: The policy version that writes :data:`INNST_RULES_V2`.
+QUOTATION_VERSION: Final = 2
+#: The pairs version 2 adds, which its D10 record must cover.
+QUOTATION_PAIRS: Final = frozenset(
+    {
+        (RightsClass.STATUTE_TEXT, Evidence.VERIFIED_QUOTATION),
+        (RightsClass.OFFICIAL_TEXT, Evidence.VERIFIED_QUOTATION),
+    }
+)
 #: The only pairs a D10 Innst. L ``covers``: those the policy can clear. A class the
 #: policy never allows (``unknown``, ``third_party_work``) is omitted, never covered.
 _CLEARABLE: Final = frozenset(
     f"{rule.rights_class.value}/{evidence.value}"
-    for rule in INNST_RULES
+    for rule in INNST_RULES_V2
     for evidence in rule.accepted_evidence
 )
 
@@ -126,7 +158,8 @@ class InnstPolicyRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     policy_id: str
-    policy_version: int = Field(ge=1)
+    #: 1: the committee and draft-law rules; 2: plus verified quotations (#1391). No other.
+    policy_version: Literal[1, 2]
     drafted_by: str
     drafted_on: date
     basis: tuple[str, ...]
@@ -283,12 +316,16 @@ def innst_policy(request: InnstPolicyRequest, d10_sha256: str) -> PublicationPol
         "policy_version": request.policy_version,
         "source_provider": "data.stortinget.no",
         "document_types": ("innst-l",),
-        "rights_rules": INNST_RULES,
+        "rights_rules": _rules(request.policy_version),
         "attachment_rules": (),
         "legal_assessment_sha256": d10_sha256,
         "provenance": provenance,
     }
     return _validated(PublicationPolicyV2, fields)
+
+
+def _rules(version: int) -> tuple[RightsRuleV2, ...]:
+    return INNST_RULES_V2 if version == QUOTATION_VERSION else INNST_RULES
 
 
 def _validated[T: BaseModel](model: type[T], fields: dict[str, object]) -> T:
@@ -311,11 +348,31 @@ def policy_impl(request: Path, d10_record: Path, out: Path) -> str:
         fields = InnstPolicyRequest.model_validate_json(raw)
     except ValidationError as error:
         raise _refused(RefusalReason.SCHEMA_INVALID, "policy request") from error
-    d10 = hashlib.sha256(read_private(d10_record, MAX_HTML_BYTES)).hexdigest()
+    record = read_private(d10_record, MAX_HTML_BYTES)
+    if fields.policy_version == QUOTATION_VERSION:
+        _require_quotations_covered(record)
+    d10 = hashlib.sha256(record).hexdigest()
     policy = innst_policy(fields, d10)
     target = checked_output(out, forbidden_trees())
     _replace_private(target, policy_text(policy).encode())
     return f"policy {policy_digest(policy)} innst-l data.stortinget.no; d10 {d10}; unsigned"
+
+
+def _require_quotations_covered(record: bytes) -> None:
+    """A version 2 policy clears verified quotations: its D10 record must cover both pairs.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` for a record that is not a D10
+            assessment; ``release_invalid`` naming each pair it does not cover.
+    """
+    try:
+        assessment = LegalAssessment.model_validate_json(record)
+    except ValidationError as error:
+        raise _refused(RefusalReason.SCHEMA_INVALID, "d10 record") from error
+    covered = {(pair.rights_class, pair.evidence) for pair in assessment.scope.covers}
+    missing = sorted(f"{r.value}/{e.value}" for r, e in QUOTATION_PAIRS - covered)
+    if missing:
+        raise _refused(RefusalReason.RELEASE_INVALID, f"d10 does not cover {','.join(missing)}")
 
 
 def _replace_private(target: Path, payload: bytes) -> None:
@@ -337,7 +394,8 @@ def decide_impl(staged: Path, policy: Path) -> str:
     raw_policy = read_private(policy, MAX_HTML_BYTES)
     parsed = parse_policy_v2(raw_policy)
     manifest = read_private(target / MANIFEST, MAX_HTML_BYTES)
-    decision = evaluate_policy_v2(rebuilt_evidence(manifest, staged_sources(target)), parsed)
+    evidence = rebuilt_evidence(manifest, staged_sources(target), staged_quotations(target))
+    decision = evaluate_policy_v2(evidence, parsed)
     _replace_private(target / POLICY, raw_policy)
     _replace_private(target / DECISION, decision_text(decision).encode())
     allowed = sum(entry.decision == "allow" for entry in decision.entries)
@@ -345,6 +403,33 @@ def decide_impl(staged: Path, policy: Path) -> str:
         f"decided {decision.document_id} version {decision.version_id} "
         f"policy {decision.policy_sha256}: allow {allowed} of {len(decision.entries)}; "
         f"blockers {','.join(decision.document.blockers) or 'none'}"
+    )
+
+
+def quotations_impl(staged: Path, lovverk: Path) -> str:
+    """Write ``quotations.json``: the lovverk sources the staged Innst. L's quotations name.
+
+    Raises:
+        ForarbeiderRefusedError: an unsafe target, a manifest not rebuilt from the
+            staged body or not an Innst. L, or a ``lovverk`` that is no Git checkout.
+    """
+    target = _private_directory(staged)
+    manifest = read_private(target / MANIFEST, MAX_HTML_BYTES)
+    evidence = rebuilt_evidence(manifest, staged_sources(target))
+    if not isinstance(evidence, StortingetEvidence):
+        raise _refused(RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, "quotations: not an Innst. L")
+    if not (lovverk / ".git").exists():
+        raise _refused(RefusalReason.INPUT_UNREADABLE, f"not a lovverk checkout: {lovverk}")
+    sources = gather_sources(innstilling_extraction(evidence), lovverk)
+    _replace_private(target / QUOTATIONS, sources_text(sources).encode())
+    assessment = assess_innstilling_v2(evidence._replace(quotations=sources))
+    verified = sum(e.evidence is Evidence.VERIFIED_QUOTATION for e in assessment.entries)
+    found = {f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries}
+    return (
+        f"quotations {assessment.document_id}: {len(sources.statutes)} statute versions, "
+        f"{len(sources.documents)} documents; verified {verified} spans; "
+        f"fc5 {assessment_digest(assessment_text(assessment).encode())}\n"
+        f"covers {','.join(sorted(found & _CLEARABLE))}"
     )
 
 
@@ -399,6 +484,23 @@ def forarbeider_innst_link(
     Offline. Each body's folder is chosen by the URL the run recorded for it.
     """
     _run(lambda: link_impl(staged, run, body))
+
+
+@ops_app.command("forarbeider-innst-quotations")
+def forarbeider_innst_quotations(
+    staged: Annotated[
+        Path, typer.Option("--staged", help="The staged Innst. L directory.", readable=False)
+    ],
+    lovverk: Annotated[
+        Path, typer.Option("--lovverk", help="A lovverk checkout, read only.", readable=False)
+    ],
+) -> None:
+    """Stage the lovverk sources an Innst. L's quotations are checked against (#1391).
+
+    Offline and read-only on lovverk: only committed versions are read. Run before
+    forarbeider-decide; a decision made before it no longer reproduces.
+    """
+    _run(lambda: quotations_impl(staged, lovverk))
 
 
 @ops_app.command("forarbeider-innst-policy")

@@ -31,7 +31,13 @@ from lovspor.crosswalk.canonical import (
     parse_records,
     record_key,
 )
-from lovspor.crosswalk.contract import RESEARCH_SCHEMA_VERSION, validate_records
+from lovspor.crosswalk.composition import (
+    Captures,
+    Source,
+    baseline_problems,
+    composition_problems,
+)
+from lovspor.crosswalk.contract import RC2_SCHEMA_VERSION, RESEARCH_SCHEMA_VERSION, validate_records
 from lovspor.crosswalk.errors import CrosswalkContractError
 
 _IDENTITY_FIELDS = ("role", "upstream_id", "parsed_identity_sha256", "parser_version")
@@ -124,7 +130,7 @@ def _judge(found: Provenance, law_id: str, record: Record, rebuilt: Record | Non
 def provenance(records: list[Record], cache: Path) -> Provenance:
     """Rebuild from the cached bytes: identities, then substance, then the raw bytes claimed."""
     manifest, current = load_manifest(cache), current_records(records)
-    options = replace(_rebuild_options(manifest, sorted(current)), besl_o=_research(current))
+    options = _rebuild_contract(_rebuild_options(manifest, sorted(current)), current)
     fresh = {r["amending_lov_id"]: r for r in derive_records(cache, manifest, options)}
     found = Provenance()
     for law_id, record in sorted(current.items()):
@@ -132,9 +138,58 @@ def provenance(records: list[Record], cache: Path) -> Provenance:
     return found
 
 
-def _research(records: dict[str, Record]) -> bool:
-    """A research file is rebuilt as research: the same build, never the other one."""
-    return any(r.get("schema_version") == RESEARCH_SCHEMA_VERSION for r in records.values())
+def _rebuild_contract(options: BuildOptions, records: dict[str, Record]) -> BuildOptions:
+    """A file is rebuilt under its own contract: the same build, never another one."""
+    versions = {r.get("schema_version") for r in records.values()}
+    if RESEARCH_SCHEMA_VERSION in versions:
+        return replace(options, besl_o=True)
+    if RC2_SCHEMA_VERSION in versions:
+        return replace(options, contract=RC2_SCHEMA_VERSION)
+    return options
+
+
+def _part(records: list[Record], owners: dict[str, int], index: int) -> list[Record]:
+    return [r for r in records if owners.get(r["amending_lov_id"]) == index]
+
+
+def _coverage(records: list[Record], captures: Captures) -> list[str]:
+    """Every act of the file is one part's, and every act a part names is in the file."""
+    acts, named = set(current_records(records)), set(captures.owners())
+    found = [f"{law}: no part of the composition reproduces it" for law in sorted(acts - named)]
+    found += [f"{law}: named by the composition, not in the file" for law in sorted(named - acts)]
+    if {r["schema_version"] for r in records} != {RC2_SCHEMA_VERSION}:
+        found.append(f"a composition describes {RC2_SCHEMA_VERSION} files only")
+    return found
+
+
+def _baseline_kept(records: list[Record], baseline: bytes) -> list[str]:
+    """The baseline is held to its own contract before its links are compared, never trusted."""
+    try:
+        before = parse_records(baseline)
+    except CrosswalkContractError as exc:
+        return [f"baseline release: {problem}" for problem in exc.problems]
+    invalid = _contract_problems(before)
+    if invalid:
+        return [f"baseline release: {problem}" for problem in invalid]
+    return baseline_problems(current_records(records), before)
+
+
+def composed_provenance(records: list[Record], captures: Captures) -> Provenance:
+    """Each act rebuilt from its own part's capture; the baseline links kept (E19.01, D5)."""
+    found = Provenance(problems=_coverage(records, captures))
+    if not found.problems:
+        found.problems = composition_problems(records, captures)
+    if captures.baseline is not None:
+        found.problems += _baseline_kept(records, captures.baseline)
+    if found.problems:
+        return found
+    owners = captures.owners()
+    for index, cache in enumerate(captures.caches):
+        part = provenance(_part(records, owners, index), cache)
+        found.problems += part.problems
+        found.unverified += part.unverified
+        found.drifted += part.drifted
+    return found
 
 
 def _rebuild_options(manifest: dict[str, object], law_ids: list[str]) -> BuildOptions:
@@ -164,14 +219,17 @@ def _history_problems(records: list[Record], previous: bytes) -> list[str]:
     return append_only_problems(records, before)
 
 
-def _add_provenance(report: CheckReport, cache: Path) -> None:
-    found = provenance(report.records, cache)
+def _add_provenance(report: CheckReport, cache: Source) -> None:
+    if isinstance(cache, Captures):
+        found = composed_provenance(report.records, cache)
+    else:
+        found = provenance(report.records, cache)
     report.problems = found.problems
     report.unverified = found.unverified
     report.drifted = found.drifted
 
 
-def check(data: bytes, previous: bytes | None = None, cache: Path | None = None) -> CheckReport:
+def check(data: bytes, previous: bytes | None = None, cache: Source | None = None) -> CheckReport:
     report = CheckReport()
     try:
         report.records = parse_records(data)
