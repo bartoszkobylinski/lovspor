@@ -12,6 +12,7 @@ import pytest
 from pytest_httpx import HTTPXMock
 
 from lovspor.crosswalk.check import check, fully_reproduced
+from lovspor.crosswalk.confirmation import attach_confirmations
 from lovspor.crosswalk.errors import CrosswalkError
 from lovspor.crosswalk.lagting_import import import_lagting
 from tests.unit.crosswalk_besl_o_support import mock_besl_o_scenario
@@ -26,6 +27,23 @@ from tests.unit.crosswalk_lagting_support import (
 from tests.unit.crosswalk_rc2_support import besl_o_capture, rc2, with_lagting
 
 FIRST, SECOND = "LOV-2002-06-07-18", "LOV-2006-05-19-16"
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_attested_chain_without_exactly_one_innst_o_fails_with_typed_error(
+    tmp_path: Path, count: int
+) -> None:
+    law = {
+        "amending_lov_id": FIRST,
+        "besl_o_discovery": {
+            "decision": {"session_id": "2001-2002", "number": 45},
+            "innst_o": [{"session_id": "2001-2002", "number": 30}] * count,
+        },
+        "chain": {"status": "attested", "sak_id": 23063},
+    }
+    with pytest.raises(CrosswalkError, match=f"{FIRST}: no single Innst. O. to confirm"):
+        attach_confirmations(tmp_path, {"stortinget": []}, [law])
+    assert "second_confirmation" not in law
 
 
 @pytest.fixture
