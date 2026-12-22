@@ -92,6 +92,7 @@ from lovspor.forarbeider.privacy_clearance import (
 from lovspor.forarbeider.publication_omissions import Completeness, document_completeness
 from lovspor.forarbeider.publication_policy import parse_policy_v2
 from lovspor.forarbeider.publication_render import render_published
+from lovspor.forarbeider.quotation_models import parse_sources
 from lovspor.forarbeider.simple_historical import (
     Marking,
     MarkingSubject,
@@ -178,6 +179,7 @@ class StagedDocument(NamedTuple):
     sources: Mapping[str, bytes]
     historical: tuple[bytes, bytes] | None = None
     linking: LinkingInput | None = None
+    quotations: bytes | None = None
 
 
 class Publishable(NamedTuple):
@@ -242,14 +244,17 @@ def privacy_subject(staged: StagedDocument) -> ClearanceSubject:
     return _subject(_read(staged))
 
 
-def rebuilt_evidence(manifest: bytes, sources: Mapping[str, bytes]) -> AnyEvidence:
+def rebuilt_evidence(
+    manifest: bytes, sources: Mapping[str, bytes], quotations: bytes | None = None
+) -> AnyEvidence:
     """The evidence a staged manifest is rebuilt from, before a policy or decision exists.
 
     Raises:
-        ForarbeiderRefusedError: the manifest is not rebuilt from ``sources``, or a
-            listed page is missing or not fetched.
+        ForarbeiderRefusedError: the manifest is not rebuilt from ``sources``, a
+            listed page is missing or not fetched, or the quotation sources are not
+            canonical.
     """
-    staged = StagedDocument(manifest, b"", b"", sources)
+    staged = StagedDocument(manifest, b"", b"", sources, quotations=quotations)
     return _verified_evidence(staged, parse_version_manifest(manifest))
 
 
@@ -323,8 +328,12 @@ def _verified_evidence(staged: StagedDocument, manifest: VersionManifest) -> Any
     if manifest.content.document.document_type == "innst-l":
         storting = _storting_evidence(manifest, staged.sources)
         verify_version_manifest(staged.manifest, storting)
+        if staged.quotations is not None:
+            storting = storting._replace(quotations=parse_sources(staged.quotations))
         _require_fetched(manifest)
         return storting
+    if staged.quotations is not None:
+        raise _refused("quotations:prop-l")
     evidence = _evidence(manifest.provenance, staged.sources)
     verify_version_manifest(staged.manifest, evidence)
     _require_fetched(manifest)

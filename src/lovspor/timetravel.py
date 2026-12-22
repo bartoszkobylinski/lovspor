@@ -120,6 +120,23 @@ def get_law_at_revision(
     return resolve_law_at_revision(repo_path, current_path, target_date).content
 
 
+def list_revisions(repo_path: Path, current_path: str) -> list[RevisionResult]:
+    """Every committed version of a doc, newest first, following renames.
+
+    The whole lineage :func:`resolve_law_at_revision` walks, each entry read
+    from its own commit; a path no commit touches gives an empty list, so an
+    uncommitted file is never read (#1391).
+    """
+    return [
+        RevisionResult(
+            content=_read_blob(repo_path, entry.sha, entry.path),
+            sha=entry.sha,
+            commit_date=entry.commit_date,
+        )
+        for entry in _iter_follow_log(repo_path, current_path)
+    ]
+
+
 def _find_revision(
     repo_path: Path,
     current_path: str,
