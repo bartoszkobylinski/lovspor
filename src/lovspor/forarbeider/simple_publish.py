@@ -192,6 +192,7 @@ class Publishable(NamedTuple):
     references: tuple[AttachmentReference, ...] = ()
     link: InnstillingLink | None = None
     privacy_clearance_sha256: str | None = None
+    quotations: tuple[dict[str, object], ...] = ()
 
 
 class _Read(NamedTuple):
@@ -304,7 +305,8 @@ def _innstilling(
     if staged.historical is not None:
         raise _refused("historical:innst-l")
     link = innstilling_link(evidence.publication_id, staged.linking)
-    completeness = document_completeness(extraction, _published(checked))
+    published = _published(checked)
+    completeness = document_completeness(extraction, published)
     references = vedlegg_references(decision)
     return Publishable(
         extraction,
@@ -316,6 +318,7 @@ def _innstilling(
         references,
         link,
         checked.cleared,
+        published_quotations(evidence, published),
     )
 
 
@@ -365,7 +368,7 @@ def render(publishable: Publishable) -> bytes:
 
 def _labels(publishable: Publishable) -> dict[str, object]:
     """The optional front matter: the historical marking, the attachment references and,
-    for an Innst. L, its link."""
+    for an Innst. L, its link and the proofs of its verified quotations."""
     labels: dict[str, object] = {}
     if publishable.privacy_clearance_sha256 is not None:
         labels["privacy_clearance_sha256"] = publishable.privacy_clearance_sha256
@@ -373,6 +376,8 @@ def _labels(publishable: Publishable) -> dict[str, object]:
         labels.update(historical_fields(publishable.historical))
     if publishable.references:
         labels["attachments"] = [item.model_dump() for item in publishable.references]
+    if publishable.quotations:
+        labels["quotations"] = list(publishable.quotations)
     if publishable.link is not None:
         labels.update(link_fields(publishable.link, publishable.extraction))
     return labels
@@ -478,6 +483,20 @@ def _published(checked: _Checked) -> frozenset[str]:
     covered = {classes[entry] for entry in allowed}
     held = (e.entry_id for e in checked.read.decision.entries if _held_by_privacy(e))
     return allowed | {entry for entry in held if classes[entry] in covered}
+
+
+def published_quotations(
+    evidence: StortingetEvidence, published: frozenset[str]
+) -> tuple[dict[str, object], ...]:
+    """The proof of every verified quotation published (#1391), by its part and location.
+
+    None when no published span is one, so a file without one keeps its bytes.
+    """
+    return tuple(
+        {"part": item.part_id, "location": item.entry_id, **item.quotation.model_dump(mode="json")}
+        for item in assessment_v2(evidence).entries
+        if item.quotation is not None and item.entry_id in published
+    )
 
 
 def _held_by_privacy(entry: EntryDecision) -> bool:

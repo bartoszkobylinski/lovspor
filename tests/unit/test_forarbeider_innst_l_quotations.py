@@ -7,25 +7,41 @@ history begins in 2026, so no real version covers 2017. Variants of the
 document change one passage of the served bytes, named at each use.
 """
 
+import hashlib
+import json
 import os
 import re
 import subprocess
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from lovspor.forarbeider import (
+    legal_assessment_commands,
+    privacy_clearance_commands,
+    simple_publish_commands,
+)
 from lovspor.forarbeider.document_models import Span, text_digest
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.innst_stage_commands import INNST_RULES
+from lovspor.forarbeider.innst_stage_commands import (
+    INNST_RULES,
+    INNST_RULES_V2,
+    InnstPolicyRequest,
+    innst_policy,
+)
 from lovspor.forarbeider.policy_evaluation import evaluate_policy_v2, parse_decision_v2
+from lovspor.forarbeider.policy_trust import TrustRoot
 from lovspor.forarbeider.publication_policy import (
     PolicyProvenance,
     PublicationPolicy,
     PublicationPolicyV2,
     RightsRule,
     RightsRuleV2,
+    parse_policy_v2,
+    policy_digest,
     policy_text,
 )
 from lovspor.forarbeider.quotation_corpus import (
@@ -49,6 +65,7 @@ from lovspor.forarbeider.quotation_verify import (
     signature_date,
     verify_quotation,
 )
+from lovspor.forarbeider.simple_publish import check_publishable, render
 from lovspor.forarbeider.span_assessment_innst import (
     COMMITTEE_SPAN_RULES,
     assess_innstilling,
@@ -62,11 +79,17 @@ from lovspor.forarbeider.span_assessment_models import (
     SpanAssessment,
 )
 from lovspor.forarbeider.version_manifest import StortingetEvidence
+from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.timetravel import RevisionResult, list_revisions
 from tests.unit import test_forarbeider_innst_l_operator_path as operator_path
+from tests.unit import test_forarbeider_innst_l_publish as innst
+from tests.unit import test_forarbeider_simple_publish as simple
+from tests.unit.forarbeider_authorization_support import Key, new_key
+from tests.unit.forarbeider_mcp_fixtures import INNST_ID, write
 from tests.unit.forarbeider_release_support import private
 from tests.unit.test_forarbeider_innst_l_fc5 import extract, payload
 from tests.unit.test_forarbeider_innst_l_fc6 import body
+from tests.unit.test_forarbeider_simple_d10 import pinned, root_of
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "lovverk-quotations"
 ID = "inns-201617-257l"
@@ -566,3 +589,185 @@ def test_the_quotations_command_refuses_a_directory_that_is_no_checkout(tmp_path
     said = desk.ops("forarbeider-innst-quotations", "--staged", staged, "--lovverk", str(tmp_path))
     assert said.exit_code == 1
     assert "not a lovverk checkout" in said.output
+
+
+# --- policy version 2 through the supported command ------------------------------------
+
+#: The published innst-l v1 policy (policy_sha256 in the lovverk front matter of the
+#: first ten), rebuilt from its own provenance: version 1 bytes did not move.
+PUBLISHED_V1 = "449e4a99b8659f4f8c986f326625837dededc4f46b6c852f8e9f13ad17086b2b"
+QUOTED_PAIRS = [
+    {"rights_class": "statute_text", "evidence": "verified_quotation"},
+    {"rights_class": "official_text", "evidence": "verified_quotation"},
+]
+V1_PAIRS = [
+    {"rights_class": "official_text", "evidence": "committee_authorship"},
+    {"rights_class": "statute_text", "evidence": "structure"},
+]
+
+
+def test_policy_version_1_keeps_the_published_bytes() -> None:
+    request = InnstPolicyRequest(
+        policy_id="innst-l",
+        policy_version=1,
+        drafted_by="owner",
+        drafted_on=date(2026, 12, 20),
+        basis=(
+            "owner decisions O1-O6, #1373 (2026-12-18, 2026-12-19, 2026-12-20)",
+            "D10 family assessment d10-family-innst-l-rev1",
+        ),
+    )
+    d10 = "cc71ba090a2b0175f1994712d6234e34aec2ae9a1b8018b5ddf20da8cc2280f7"
+    assert policy_digest(innst_policy(request, d10)) == PUBLISHED_V1
+    assert innst_policy(request, d10).rights_rules == INNST_RULES
+
+
+def _policy_command(desk: Any, record: Path, version: int) -> Any:
+    fields = {
+        "policy_id": "innst-l",
+        "policy_version": version,
+        "drafted_by": "owner",
+        "drafted_on": "2026-12-22",
+        "basis": ["D10 Innst. L", "#1391"],
+    }
+    request = private(
+        desk.root / "private" / f"request-{version}.json", json.dumps(fields).encode()
+    )
+    out = desk.root / "private" / f"policy-{version}.json"
+    said = desk.ops(
+        "forarbeider-innst-policy",
+        "--request",
+        str(request),
+        "--d10-record",
+        str(record),
+        "--out",
+        str(out),
+    )
+    return said, out
+
+
+@pytest.fixture(scope="module")
+def owner_key(tmp_path_factory: pytest.TempPathFactory) -> Key:
+    return new_key(tmp_path_factory.mktemp("throwaway-keys"), "owner")
+
+
+@pytest.fixture
+def trust(owner_key: Key, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TrustRoot:
+    """A synthetic root of a throwaway key, pinned for every command that verifies."""
+    chosen = pinned(monkeypatch, root_of(tmp_path / "root", owner_key))
+    for module in (legal_assessment_commands, privacy_clearance_commands, simple_publish_commands):
+        monkeypatch.setattr(module, "load_trust_root", lambda: chosen)
+    return chosen
+
+
+def test_policy_version_2_needs_a_d10_covering_both_quotation_pairs(
+    owner_key: Key, trust: TrustRoot, tmp_path: Path
+) -> None:
+    desk = operator_path.Desk(tmp_path / "desk")
+    narrow = operator_path.d10(desk, owner_key, V1_PAIRS)
+    said, out = _policy_command(desk, narrow, 2)
+    assert said.exit_code == 1
+    assert (
+        "d10 does not cover official_text/verified_quotation,statute_text/verified_quotation"
+        in (said.output)
+    )
+    assert not out.exists()
+    said, out = _policy_command(desk, narrow, 1)
+    assert said.exit_code == 0, said.output
+    assert parse_policy_v2(out.read_bytes()).rights_rules == INNST_RULES
+
+
+def test_policy_version_2_writes_the_rules_that_clear_verified_quotations(
+    owner_key: Key, trust: TrustRoot, tmp_path: Path
+) -> None:
+    desk = operator_path.Desk(tmp_path / "desk")
+    wide = operator_path.d10(desk, owner_key, [*V1_PAIRS, *QUOTED_PAIRS])
+    said, out = _policy_command(desk, wide, 2)
+    assert said.exit_code == 0, said.output
+    written = parse_policy_v2(out.read_bytes())
+    assert written.rights_rules == INNST_RULES_V2
+    assert written.legal_assessment_sha256 == hashlib.sha256(wide.read_bytes()).hexdigest()
+
+
+# --- published provenance --------------------------------------------------------------
+
+LINKED = "inns-202425-142l"
+#: Innst. 142 L with its utvalg quotation said to be the Prop.'s: constructed, never served.
+PROP_30 = "Prop. 30 L (2024\u20132025)"
+QUOTED_LINKED = f"stortinget-{LINKED}-ch4/region/25"
+
+
+def _cited_linked() -> bytes:
+    text, count = re.subn(
+        r"og det vises til utvalget,\s+som skrev:",
+        "og det vises til Prop. 30 L (2024\u20132025), som skrev:",
+        payload(LINKED).decode(),
+    )
+    assert count == 1
+    return text.encode()
+
+
+def _published_with_quotation(policy: PublicationPolicyV2) -> bytes:
+    raw = _cited_linked()
+    passage = (
+        "En full informasjonstilgang kan bare sikres gjennom at en rekke offentlige organer får "
+        "plikt til å utlevere dokumenter til kommisjonen, og til å bistå med å opplyse de sakene "
+        "som kommisjonen undersøker."
+    )
+    document = prop(PROP_30, text=f"6 Departementets vurderinger\n{passage}")
+    quoted = sources(documents=(document,)).model_copy(
+        update={"document_id": f"stortinget-{LINKED}"}
+    )
+    source = StortingetEvidence(body(LINKED, raw), LINKED, innst.OFFICIAL_PDF, quoted)
+    staged = innst.innst_staged(source, policy=policy)._replace(
+        quotations=sources_text(quoted).encode()
+    )
+    return render(check_publishable(staged, innst.RECORD, innst.fake(innst.innst_binding(source))))
+
+
+def test_a_published_verified_quotation_carries_its_proof_in_the_front_matter() -> None:
+    rules = (INNST_RULES_V2[0], INNST_RULES_V2[1])
+    text = _published_with_quotation(innst.innst_policy(rights_rules=rules)).decode()
+    (proof,) = innst.front(text)["quotations"]
+    assert proof == {
+        "part": f"stortinget-{LINKED}-ch4",
+        "location": QUOTED_LINKED,
+        "rule": "verified-quotation/1",
+        "kind": "official_document",
+        "source_document_id": "regjeringen-0000063",
+        "locator": "document",
+        "source_version": f"lovverk@{OLD}:forarbeider/documents/regjeringen-0000063.md"
+        f"#version_id={'1' * 64}",
+        "source_text_sha256": proof["source_text_sha256"],
+        "valid_on": None,
+        "match": "partial",
+    }
+    assert "«En full informasjonstilgang" in innst.body_of(text)
+
+
+def test_a_verified_quotation_not_published_leaves_no_proof() -> None:
+    text = _published_with_quotation(innst.innst_policy()).decode()
+    assert "quotations" not in innst.front(text)
+
+
+#: Innst. 142 L as the simple path publishes it, measured on origin/main 389bf89c.
+INNST_142_PIN = "8d27d16e65892606e7f77fc5930b13ff9f6d1ef866230ea6c5dc58238beabf5c"
+#: The pinned invented Prop. of test_forarbeider_simple_publish, measured on 389bf89c.
+PROP_PIN = "94989b5f1b1a23bb1e71fe46a8c78ec7d68abeb7a865f8d0491313552b1dc60c"
+
+
+def test_files_without_a_verified_quotation_keep_their_bytes() -> None:
+    assert hashlib.sha256(innst.published().encode()).hexdigest() == INNST_142_PIN
+    source = simple.clean_evidence()
+    checked = check_publishable(
+        simple.staged(source), simple.RECORD, simple.fake(simple.binding(source))
+    )
+    assert hashlib.sha256(render(checked)).hexdigest() == PROP_PIN
+
+
+def test_mcp_serves_the_proof_as_published_under_labels(tmp_path: Path) -> None:
+    rules = (INNST_RULES_V2[0], INNST_RULES_V2[1])
+    raw = _published_with_quotation(innst.innst_policy(rights_rules=rules))
+    write(tmp_path, INNST_ID, raw)
+    (row,) = ForarbeiderDataset(tmp_path).list_forarbeider()["documents"]
+    assert row["labels"]["quotations"] == innst.front(raw.decode())["quotations"]

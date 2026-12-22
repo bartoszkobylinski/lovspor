@@ -45,6 +45,7 @@ from lovspor.forarbeider.document_extract import SourcePage
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
 from lovspor.forarbeider.innst_publication import LinkingInput, innstilling_link
 from lovspor.forarbeider.legal_assessment import assessment_digest
+from lovspor.forarbeider.legal_assessment_models import LegalAssessment
 from lovspor.forarbeider.policy_evaluation import decision_text, evaluate_policy_v2
 from lovspor.forarbeider.publication_policy import (
     PublicationPolicyV2,
@@ -111,11 +112,33 @@ INNST_RULES: Final = (
     ),
     RightsRuleV2(rights_class=RightsClass.STATUTE_TEXT, accepted_evidence=(Evidence.STRUCTURE,)),
 )
+#: Policy version 2 (#1391): the v1 rules, each also accepting a quotation FC5 verified
+#: against its source. Written only on a D10 record that covers both pairs it adds.
+INNST_RULES_V2: Final = (
+    RightsRuleV2(
+        rights_class=RightsClass.OFFICIAL_TEXT,
+        accepted_evidence=(Evidence.COMMITTEE_AUTHORSHIP, Evidence.VERIFIED_QUOTATION),
+        legal_basis="aandsverkloven_14_1",
+    ),
+    RightsRuleV2(
+        rights_class=RightsClass.STATUTE_TEXT,
+        accepted_evidence=(Evidence.STRUCTURE, Evidence.VERIFIED_QUOTATION),
+    ),
+)
+#: The policy version that writes :data:`INNST_RULES_V2`.
+QUOTATION_VERSION: Final = 2
+#: The pairs version 2 adds, which its D10 record must cover.
+QUOTATION_PAIRS: Final = frozenset(
+    {
+        (RightsClass.STATUTE_TEXT, Evidence.VERIFIED_QUOTATION),
+        (RightsClass.OFFICIAL_TEXT, Evidence.VERIFIED_QUOTATION),
+    }
+)
 #: The only pairs a D10 Innst. L ``covers``: those the policy can clear. A class the
 #: policy never allows (``unknown``, ``third_party_work``) is omitted, never covered.
 _CLEARABLE: Final = frozenset(
     f"{rule.rights_class.value}/{evidence.value}"
-    for rule in INNST_RULES
+    for rule in INNST_RULES_V2
     for evidence in rule.accepted_evidence
 )
 
@@ -292,12 +315,16 @@ def innst_policy(request: InnstPolicyRequest, d10_sha256: str) -> PublicationPol
         "policy_version": request.policy_version,
         "source_provider": "data.stortinget.no",
         "document_types": ("innst-l",),
-        "rights_rules": INNST_RULES,
+        "rights_rules": _rules(request.policy_version),
         "attachment_rules": (),
         "legal_assessment_sha256": d10_sha256,
         "provenance": provenance,
     }
     return _validated(PublicationPolicyV2, fields)
+
+
+def _rules(version: int) -> tuple[RightsRuleV2, ...]:
+    return INNST_RULES_V2 if version == QUOTATION_VERSION else INNST_RULES
 
 
 def _validated[T: BaseModel](model: type[T], fields: dict[str, object]) -> T:
@@ -320,11 +347,31 @@ def policy_impl(request: Path, d10_record: Path, out: Path) -> str:
         fields = InnstPolicyRequest.model_validate_json(raw)
     except ValidationError as error:
         raise _refused(RefusalReason.SCHEMA_INVALID, "policy request") from error
-    d10 = hashlib.sha256(read_private(d10_record, MAX_HTML_BYTES)).hexdigest()
+    record = read_private(d10_record, MAX_HTML_BYTES)
+    if fields.policy_version == QUOTATION_VERSION:
+        _require_quotations_covered(record)
+    d10 = hashlib.sha256(record).hexdigest()
     policy = innst_policy(fields, d10)
     target = checked_output(out, forbidden_trees())
     _replace_private(target, policy_text(policy).encode())
     return f"policy {policy_digest(policy)} innst-l data.stortinget.no; d10 {d10}; unsigned"
+
+
+def _require_quotations_covered(record: bytes) -> None:
+    """A version 2 policy clears verified quotations: its D10 record must cover both pairs.
+
+    Raises:
+        ForarbeiderRefusedError: ``schema_invalid`` for a record that is not a D10
+            assessment; ``release_invalid`` naming each pair it does not cover.
+    """
+    try:
+        assessment = LegalAssessment.model_validate_json(record)
+    except ValidationError as error:
+        raise _refused(RefusalReason.SCHEMA_INVALID, "d10 record") from error
+    covered = {(pair.rights_class, pair.evidence) for pair in assessment.scope.covers}
+    missing = sorted(f"{r.value}/{e.value}" for r, e in QUOTATION_PAIRS - covered)
+    if missing:
+        raise _refused(RefusalReason.RELEASE_INVALID, f"d10 does not cover {','.join(missing)}")
 
 
 def _replace_private(target: Path, payload: bytes) -> None:
@@ -376,10 +423,12 @@ def quotations_impl(staged: Path, lovverk: Path) -> str:
     _replace_private(target / QUOTATIONS, sources_text(sources).encode())
     assessment = assess_innstilling_v2(evidence._replace(quotations=sources))
     verified = sum(e.evidence is Evidence.VERIFIED_QUOTATION for e in assessment.entries)
+    found = {f"{e.rights.value}/{e.evidence.value}" for e in assessment.entries}
     return (
         f"quotations {assessment.document_id}: {len(sources.statutes)} statute versions, "
         f"{len(sources.documents)} documents; verified {verified} spans; "
-        f"fc5 {assessment_digest(assessment_text(assessment).encode())}"
+        f"fc5 {assessment_digest(assessment_text(assessment).encode())}\n"
+        f"covers {','.join(sorted(found & _CLEARABLE))}"
     )
 
 
