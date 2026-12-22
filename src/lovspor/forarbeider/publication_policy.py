@@ -33,6 +33,12 @@ keeps its exact bytes and can never accept that evidence.
 FC5's ``committee_authorship`` (an Innst. L's committee text, #1373) is held
 to the same limits, and is accepted only by a policy for the
 ``data.stortinget.no`` source.
+
+FC5's ``verified_quotation`` (#1391, a quotation found word for word in its
+source) is accepted only by schema 2, only for ``statute_text`` or
+``official_text``, only for ``data.stortinget.no`` and only by a policy naming
+its D10 assessment. A policy that does not list it, such as ``innst-l`` v1,
+leaves every such span unresolved, so it is omitted.
 """
 
 from datetime import date
@@ -53,6 +59,8 @@ NEVER_CLEARED = frozenset({RightsClass.UNKNOWN, RightsClass.THIRD_PARTY_WORK})
 NOT_EVIDENCE = frozenset({Evidence.DEFAULT_RULE, Evidence.INSUFFICIENT, Evidence.CONFLICTING})
 #: Evidence that a span is its issuer's own text: official_text only, on its legal basis.
 AUTHORSHIP_EVIDENCE = (Evidence.OFFICIAL_DOCUMENT_AUTHORSHIP, Evidence.COMMITTEE_AUTHORSHIP)
+#: The classes a verified quotation can be: a statute's text or an official document's.
+QUOTATION_CLASSES = frozenset({RightsClass.STATUTE_TEXT, RightsClass.OFFICIAL_TEXT})
 
 
 class _Frozen(BaseModel):
@@ -151,6 +159,8 @@ class PublicationPolicy(_PolicyBase):
         for rule in self.rights_rules:
             if accepted := _authorship_accepted(rule):
                 raise ValueError(f"{accepted} needs a schema 2 policy")
+            if Evidence.VERIFIED_QUOTATION in rule.accepted_evidence:
+                raise ValueError("verified_quotation needs a schema 2 policy")
         return self
 
 
@@ -171,6 +181,17 @@ class PublicationPolicyV2(_PolicyBase):
         )
         if committee and self.source_provider != "data.stortinget.no":
             raise ValueError("committee_authorship is evidence for data.stortinget.no only")
+        return self
+
+    @model_validator(mode="after")
+    def _quotation_on_its_terms(self) -> Self:
+        rules = [r for r in self.rights_rules if Evidence.VERIFIED_QUOTATION in r.accepted_evidence]
+        if any(rule.rights_class not in QUOTATION_CLASSES for rule in rules):
+            raise ValueError("verified_quotation is evidence for statute_text or official_text")
+        if rules and self.source_provider != "data.stortinget.no":
+            raise ValueError("verified_quotation is evidence for data.stortinget.no only")
+        if rules and self.legal_assessment_sha256 is None:
+            raise ValueError("verified_quotation needs legal_assessment_sha256")
         return self
 
 

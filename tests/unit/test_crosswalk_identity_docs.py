@@ -4,7 +4,7 @@
 evidence roles it serves and the fields its parsed identity hashes. This reads that
 table and compares it with the parser version constants, the keys each builder in
 `lovspor.crosswalk.identity` returns, and the (version, role) pairs that a
-Lovvedtak build and a Besl. O. research build emit together, so documentation,
+Lovvedtak build, a Besl. O. research build and a 2.0.0-rc build emit together, so documentation,
 code and tests cannot drift apart silently.
 """
 
@@ -19,15 +19,21 @@ from lovspor.crosswalk import capture as cap
 from lovspor.crosswalk import identity
 from lovspor.crosswalk.build import BuildOptions, build
 from lovspor.crosswalk.canonical import parse_records
+from lovspor.lagting_agenda import LAGTING_AGENDA_PARSER_VERSION, LAGTING_MEETINGS_PARSER_VERSION
 from lovspor.legislative_chain import (
     CHAIN_PARSER_VERSION,
     INNST_O_PARSER_VERSION,
     ODELSTING_PARSER_VERSION,
 )
-from lovspor.stortinget_besl_o import BESL_O_CASE_PARSER_VERSION, BESL_O_DISCOVERY_PARSER_VERSION
+from lovspor.stortinget_besl_o import (
+    BESL_O_CASE_PARSER_VERSION,
+    BESL_O_COMPETITOR_PARSER_VERSION,
+    BESL_O_DISCOVERY_PARSER_VERSION,
+)
 from lovspor.stortinget_case_source import SAK_PARSER_VERSION
 from lovspor.stortinget_discovery import DISCOVERY_PARSER_VERSION
 from tests.unit.crosswalk_besl_o_support import LAWS, mock_besl_o_scenario
+from tests.unit.crosswalk_rc2_support import with_lagting
 from tests.unit.crosswalk_support import COMMIT, PRODUCER, FakeClock, make_capture
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "crosswalk-producer.md"
@@ -40,7 +46,12 @@ BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     BESL_O_DISCOVERY_PARSER_VERSION: lambda: identity.besl_o_hint_identity(
         "2001-2002", [], INNST_O_PARSER_VERSION
     ),
+    BESL_O_COMPETITOR_PARSER_VERSION: lambda: identity.besl_o_hint_identity(
+        "2001-2002", [], INNST_O_PARSER_VERSION
+    ),
     BESL_O_CASE_PARSER_VERSION: lambda: identity.besl_o_case_identity(1, []),
+    LAGTING_MEETINGS_PARSER_VERSION: lambda: identity.lagting_meetings_identity("2001-2002", []),
+    LAGTING_AGENDA_PARSER_VERSION: lambda: identity.lagting_item_identity({}, 1, [], (1, 1)),
 }
 
 
@@ -85,5 +96,7 @@ def test_the_documented_roles_are_exactly_those_the_builds_emit(
     pacer = cap.Pacer(tmp_path / "progress.log", clock=clock, sleep=clock.sleep)
     cap.capture_with_besl_o(tmp_path / "b", LAWS, COMMIT, cap.Sources(pacer=pacer))
     besl_o = parse_records(build(tmp_path / "b", BuildOptions(PRODUCER, besl_o=True)))
+    confirmed = with_lagting(tmp_path, tmp_path / "b")
+    release = parse_records(build(confirmed, BuildOptions(PRODUCER, contract="2.0.0-rc")))
     documented = {(v, role) for v, (roles, _) in _table().items() for role in roles}
-    assert _emitted(lovvedtak) | _emitted(besl_o) == documented
+    assert _emitted(lovvedtak) | _emitted(besl_o) | _emitted(release) == documented

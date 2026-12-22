@@ -24,6 +24,11 @@ from lovspor.stortinget_case_source import CaseSnapshot, LawDecision
 from lovspor.stortinget_discovery import SakHint, parse_case
 
 BESL_O_DISCOVERY_PARSER_VERSION = "besl-o-discovery-4"
+# #1405: the 2.0.0-rc reading proposes a sak whose henvisning names the Innst. O.
+# or the Besl. O. anywhere in its text, not only as a whole comma-separated item.
+# Another candidate set is another parsed identity, so it is another version; the
+# research build keeps version 4 and its bytes.
+BESL_O_COMPETITOR_PARSER_VERSION = "besl-o-discovery-5"
 BESL_O_CASE_PARSER_VERSION = "sak-besl-o-1"
 _NS = "http://data.stortinget.no"
 _LINK = re.compile(
@@ -75,6 +80,29 @@ def innst_o_candidates(hints: Iterable[SakHint], innst: LawDecision) -> tuple[in
     wanted = _compact(innst_o_text(innst))
     named = {h.sak_id for h in hints if wanted in {_compact(p) for p in h.henvisning.split(",")}}
     return tuple(sorted(named))
+
+
+def _named_anywhere(henvisning: str, texts: Iterable[str]) -> bool:
+    found = _compact(henvisning)
+    return any(_compact(text) in found for text in texts)
+
+
+def _decision_texts(decision: LawDecision) -> tuple[str, str]:
+    """The Besl. O. as Stortinget's listings write it, and as the header writes it."""
+    return f"beslutning. O. nr. {decision.number} ({decision.session_id})", besl_o_text(decision)
+
+
+def competing_candidates(
+    hints: Iterable[SakHint], innst: Iterable[LawDecision], decision: LawDecision
+) -> tuple[int, ...]:
+    """Saker whose henvisning names one of these Innst. O. or the Besl. O. anywhere (#1405).
+
+    The compacted reference ends in its session in brackets, so a longer number
+    (nr. 300 for nr. 30) or another session never matches; a wider match only
+    proposes more candidates, and an unread or unconfirmed one refuses the chain.
+    """
+    texts = (*(innst_o_text(i) for i in innst), *_decision_texts(decision))
+    return tuple(sorted({h.sak_id for h in hints if _named_anywhere(h.henvisning, texts)}))
 
 
 def _field(element: etree._Element, name: str) -> str:

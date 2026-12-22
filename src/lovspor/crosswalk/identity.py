@@ -69,3 +69,22 @@ def besl_o_hint_identity(
 def besl_o_case_identity(sak_id: int, typed_besl_o: Decisions) -> dict[str, Any]:
     """`sak-besl-o-1`: the case and its direct, typed Odelsting decisions."""
     return {"sak_id": sak_id, "typed_besl_o": typed_besl_o}
+
+
+def lagting_meetings_identity(session_id: str, meetings: Iterable[int]) -> dict[str, Any]:
+    """`lagting-meetings-1`: the session and the sorted ids of its Lagting meetings."""
+    return {"session_id": session_id, "lagting_meetings": sorted(meetings)}
+
+
+def lagting_item_identity(
+    decision: dict[str, Any], sak_id: int, innst_o: Decisions, place: tuple[int, int]
+) -> dict[str, Any]:
+    """`lagting-agenda-1`: the Besl. O. an agenda item heads, its case, Innst. O. and place."""
+    mote_id, item_number = place
+    return {
+        "decision": decision,
+        "sak_id": sak_id,
+        "innst_o": innst_o,
+        "mote_id": mote_id,
+        "item_number": item_number,
+    }

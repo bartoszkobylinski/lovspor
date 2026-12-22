@@ -43,22 +43,29 @@ def sign(signer: Signing, path: Path, namespace: str = approvals.NAMESPACE) -> P
     return approvals.signature_path(path)
 
 
-def approval_body(approved_input: bytes, r2: str = "approved") -> dict[str, str]:
-    return {
+def approval_body(
+    approved_input: bytes, r2: str = "approved", ruling: str | None = None
+) -> dict[str, str]:
+    """Five fields; with ``ruling``, the 2.0.0-rc sixth that signs a Besl. O. ruling digest."""
+    body = {
         "input_sha256": sha256(approved_input).hexdigest(),
         "approved_by": "synthetic test approval",
         "approved_on": "2026-11-05",
         "R1": "approved",
         "R2": r2,
     }
+    return body if ruling is None else {**body, "besl_o_ruling_sha256": ruling}
 
 
-def approval_dir(directory: Path, approved_input: bytes, signer: Signing) -> Path:
+def approval_dir(
+    directory: Path, approved_input: bytes, signer: Signing, ruling: str | None = None
+) -> Path:
     """An approval proof directory: approved input, approval and its signature."""
     directory.mkdir(parents=True)
     (directory / approvals.APPROVED_INPUT_FILE).write_bytes(approved_input)
     approval = directory / approvals.APPROVAL_FILE
-    approval.write_text(json.dumps(approval_body(approved_input)), encoding="utf-8")
+    body = approval_body(approved_input, ruling=ruling)
+    approval.write_text(json.dumps(body), encoding="utf-8")
     sign(signer, approval)
     return directory
 

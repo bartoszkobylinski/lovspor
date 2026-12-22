@@ -23,8 +23,8 @@ such operations is still owed.
 
 A term substitution across a list of acts is #1196's (``actwide``): it always yields operations,
 so it is a source here. Each problem names its member, refid and (per node) the digest of the
-text read, never a target or a date. From the member's publication on (from the start when
-that is unknown) no section of the act is proven.
+text read, never a target or a date. At every date no section of the act is proven: the
+member's publication is kept as ``known_from``, provenance only (#1403, Clarification 1).
 """
 
 import re
@@ -63,11 +63,10 @@ Sources = dict[int, set[str]]  # node index → the acts of the operations that 
 
 
 class Silence(Frozen):
-    """One act-level problem a member owes the act, and the day it was first known."""
+    """One act-level problem a member owes the act, and the day it was first known (provenance)."""
 
     problem: str
     known_from: date | None
-    bounded: bool = True  # #1109: False keeps known_from as provenance only (Clarification 1)
 
 
 def position(op_id: str) -> Position | None:
@@ -227,11 +226,12 @@ def silences(
 
 
 def blanket(state: ReplayState, owed: list[Silence]) -> ReplayState:
-    """The state with every problem known by its date, and every unbounded one (#1109), added
-    to its act-level problems."""
-    extra = tuple(
-        s.problem for s in owed if not s.bounded or s.known_from is None or s.known_from <= state.at
-    )
+    """The state with every owed problem added to its act-level problems, at every date.
+
+    #1403 (ADR-0020 Clarification 1): what the member states and the engine does not read may
+    have any effect, retroactive included; its publication is provenance, never a bound.
+    """
+    extra = tuple(s.problem for s in owed)
     if not extra:
         return state
     return state.model_copy(update={"act_level_problems": (*state.act_level_problems, *extra)})

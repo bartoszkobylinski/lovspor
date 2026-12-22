@@ -32,7 +32,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-58"  # #1402: notes are not decision text (56: #1109 chained)
+REPLAY_VERSION = "legaltime-replay-58"  # #1402: notes are not decision text (57: #1403)
 
 
 def _stamp(value: datetime | None) -> str | None:

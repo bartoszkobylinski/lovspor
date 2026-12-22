@@ -22,7 +22,13 @@ import pytest
 from lovspor.legaltime import silence, silence_names, verify
 from lovspor.legaltime.archive import Evidence
 from lovspor.legaltime.document import Document
-from lovspor.legaltime.run import build_report, events_for, state_at, unattributed_for
+from lovspor.legaltime.run import (
+    build_report,
+    events_for,
+    silences_for,
+    state_at,
+    unattributed_for,
+)
 from lovspor.legaltime.silence import SILENT
 from lovspor.legaltime.verify import PROVEN
 from tests.unit.test_legaltime_893_nested_timing import _act, _doc, _header, _p, _part
@@ -99,9 +105,10 @@ def test_a_term_substitution_listing_the_act_is_its_operation_not_a_silence() ->
     assert not [p for p in problems if silence.UNREAD in p or SILENT in p]
 
 
-def test_the_problem_counts_from_the_members_publication() -> None:
+def test_the_problem_holds_before_the_members_publication_too() -> None:
+    """#1403 (Clarification 1): the publication is provenance; a law may act retroactively."""
     amender = _amender(DIRECT)
-    assert _problems(amender, date(2022, 6, 9)) == ()
+    assert _problems(amender, date(2022, 6, 9)) == (f"{AMENDER}: {SILENT} ({MEMBER})",)
     assert _problems(amender, PUBLISHED) == (f"{AMENDER}: {SILENT} ({MEMBER})",)
 
 
@@ -129,7 +136,7 @@ def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
     assert {s.key for s in clean.sections if s.verdict in PROVEN} == {"§1", "§2"}
     report = build_report(evidence, [date(2022, 6, 1), date(2022, 7, 1)], None, [])
     silent = f"{AMENDER}: {SILENT} ({MEMBER})"
-    assert [s["act_level_problems"] for s in report["states"]] == [[], [silent]]
+    assert [s["act_level_problems"] for s in report["states"]] == [[silent], [silent]]
 
 
 # --------------------------------------------------------------------------- the general hole
@@ -138,7 +145,7 @@ def test_the_problem_blankets_every_section_and_reaches_the_report() -> None:
 def test_a_member_listing_the_act_with_no_operation_for_it_is_an_act_level_problem() -> None:
     amender = _amender(DIRECT)
     assert _problems(amender, date(2022, 7, 1)) == (f"{AMENDER}: {SILENT} ({MEMBER})",)
-    assert _problems(amender, date(2022, 6, 9)) == ()
+    assert _problems(amender, date(2022, 6, 9)) == (f"{AMENDER}: {SILENT} ({MEMBER})",)  # #1403
 
 
 UNREAD_INTRO = "I lov 18. juni 2021 nr. 97 om barnevern § 1 gjøres følgende endring:"
@@ -362,3 +369,44 @@ def test_an_intro_naming_the_act_is_not_read_by_another_acts_operation() -> None
     other = (_p("I lov 4. juli 2003 nr. 84 om frittståande skolar skal § 1-1 lyde:"),)
     amender = _amender(OWN, (_p(intro), *other, _ledd("Ny tekst.")))
     assert _owed(intro, "II", 0, silence.UNREAD) in _problems(amender, date(2022, 7, 1))
+
+
+def test_the_publication_is_still_recorded_as_provenance() -> None:
+    """#1403: no bound, but ``known_from`` keeps the day the member was published."""
+    evidence = _evidence(_amender(DIRECT))
+    owed = silences_for(evidence, events_for(evidence))
+    assert [s.known_from for s in owed] == [PUBLISHED]
+
+
+def test_dated_unread_instruction_blocks_proof_before_publication() -> None:
+    text = "§ 1 skal endres slik at «a» blir «b»."
+    evidence = _evidence(_amender((*OWN, _ledd(text))))
+    events = events_for(evidence)
+    early = date(2021, 7, 1)
+    owed = silences_for(evidence, events)
+    expected = _owed(text, "I", 2, silence.UNREAD)
+
+    assert [(s.problem, s.known_from) for s in owed] == [(expected, PUBLISHED)]
+    state = state_at(evidence, events, early)
+    assert state.act_level_problems == (expected,)
+    assert {s.verdict for s in verify.verify(state, BASE).sections}.isdisjoint(PROVEN)
+    assert build_report(evidence, [early], None, [])["states"][0]["act_level_problems"] == [
+        expected
+    ]
+
+
+def test_blanket_keeps_existing_and_all_owed_problems_regardless_of_date() -> None:
+    evidence = _evidence(_amender(DIRECT))
+    state = state_at(evidence, events_for(evidence), date(2022, 6, 9)).model_copy(
+        update={"act_level_problems": ("existing",)}
+    )
+    owed = [
+        silence.Silence(problem="future", known_from=PUBLISHED),
+        silence.Silence(problem="unknown", known_from=None),
+        silence.Silence(problem="past", known_from=date(2021, 1, 1)),
+    ]
+
+    result = silence.blanket(state, owed)
+    assert result.act_level_problems == ("existing", "future", "unknown", "past")
+    assert state.act_level_problems == ("existing",)
+    assert silence.blanket(state, []).act_level_problems == ("existing",)
