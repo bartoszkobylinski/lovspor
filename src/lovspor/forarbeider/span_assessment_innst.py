@@ -52,7 +52,10 @@ A gap is always ``unknown``. Privacy is screened as for Prop. L.
 
 Rule 4's verification reads only the sources it is given
 (:class:`~lovspor.forarbeider.quotation_models.QuotationSources`, staged as
-``quotations.json``); without them every quotation not of a hearing is
+``quotations.json``, and the Lovtidend announcements a statute quotation's
+announced wording is checked against when its wording in force is not proved,
+:class:`~lovspor.forarbeider.quotation_announcement_models.AnnouncementSources`,
+staged as ``announcements.json``); without them every quotation not of a hearing is
 ``unknown``, as under ``stortinget-committee-spans/1``. A verified quotation
 is new evidence: a policy or D10 that does not name ``verified_quotation``
 leaves it omitted.
@@ -78,10 +81,12 @@ from lovspor.forarbeider.document_models import (
     text_digest,
 )
 from lovspor.forarbeider.errors import ForarbeiderRefusedError, RefusalReason
-from lovspor.forarbeider.quotation_models import QuotationProof, QuotationSources
+from lovspor.forarbeider.quotation_announcement_models import AnnouncementSources
+from lovspor.forarbeider.quotation_models import QuotationSources
 from lovspor.forarbeider.quotation_verify import QuoteContext, quote_context, verify_quotation
 from lovspor.forarbeider.span_assessment_models import (
     AUTHORSHIP_RULE_COMMITTEE,
+    AnyQuotationProof,
     DocumentAuthorship,
     EntryAssessment,
     Evidence,
@@ -167,27 +172,38 @@ def committee_authorship(extraction: DocumentExtraction) -> DocumentAuthorship |
 
 
 def assess_innstilling(
-    extraction: DocumentExtraction, sources: QuotationSources | None = None
+    extraction: DocumentExtraction,
+    sources: QuotationSources | None = None,
+    announcements: AnnouncementSources | None = None,
 ) -> InnstillingAssessment:
     """Every entry of an Innst. L extraction, assessed by :data:`COMMITTEE_SPAN_RULES`.
 
     Raises:
         ForarbeiderRefusedError: ``unsupported_document_type`` for an extraction
             not read from the Storting's XML; ``conflicting_identity`` for
-            quotation sources gathered for another document.
+            quotation sources or announcements gathered for another document.
     """
     if extraction.extractor_version != INNST_EXTRACTOR_VERSION:
         raise ForarbeiderRefusedError(
             RefusalReason.UNSUPPORTED_DOCUMENT_TYPE, extraction.extractor_version
         )
-    if sources is not None and sources.document_id != extraction.document_id:
-        raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, sources.document_id)
+    _require_own(extraction, sources, announcements)
     authorship = committee_authorship(extraction)
     labels = {label.entry_id: label for label in classify_document(extraction).entries}
-    context = quote_context(extraction, sources) if sources is not None else None
+    context = quote_context(extraction, sources, announcements) if sources is not None else None
     entries = [*_parts(extraction, labels, _Judged(authorship is not None, context))]
     entries += [_gap(gap, None, labels[gap.id]) for gap in extraction.gaps]
     return InnstillingAssessment(COMMITTEE_SPAN_RULES, authorship, tuple(entries))
+
+
+def _require_own(
+    extraction: DocumentExtraction,
+    sources: QuotationSources | None,
+    announcements: AnnouncementSources | None,
+) -> None:
+    for given in (sources, announcements):
+        if given is not None and given.document_id != extraction.document_id:
+            raise ForarbeiderRefusedError(RefusalReason.CONFLICTING_IDENTITY, given.document_id)
 
 
 def assess_innstilling_v2(evidence: StortingetEvidence) -> SpanAssessmentV2:
@@ -198,7 +214,7 @@ def assess_innstilling_v2(evidence: StortingetEvidence) -> SpanAssessmentV2:
     """
     manifest = build_version_manifest(evidence)
     extraction = innstilling_extraction(evidence)
-    reading = assess_innstilling(extraction, evidence.quotations)
+    reading = assess_innstilling(extraction, evidence.quotations, evidence.announcements)
     return SpanAssessmentV2(
         document_id=extraction.document_id,
         version_id=manifest.version_id,
@@ -286,9 +302,9 @@ class _Reading:
         self._front = front
         self._previous: Span | Gap | None = None
         self._intros: dict[int, Span | None] = {}
-        self._proofs: dict[int, QuotationProof | None] = {}
+        self._proofs: dict[int, AnyQuotationProof | None] = {}
         self._before: dict[int, Span | None] = {}
-        self.quotations: dict[str, QuotationProof] = {}
+        self.quotations: dict[str, AnyQuotationProof] = {}
         self._open: _Verdict | None = None
 
     def passed(self, gap: Gap) -> None:
@@ -352,7 +368,7 @@ class _Reading:
         self.quotations[span.id] = proof
         return _quoted(proof, before)
 
-    def _group_proof(self, group: int) -> QuotationProof | None:
+    def _group_proof(self, group: int) -> AnyQuotationProof | None:
         """The proof for the group starting here, read whole; ``None`` when it is not one block."""
         entries = self.part.entries
         at = [i for i, e in enumerate(entries) if isinstance(e, Span) and e.quote_group == group]
@@ -416,8 +432,10 @@ def _left_open(text: str) -> bool:
     return curly or text.count('"') % 2 == 1
 
 
-def _quoted(proof: QuotationProof, before: Span) -> _Verdict:
-    if proof.kind == "statute":
+def _quoted(proof: AnyQuotationProof, before: Span) -> _Verdict:
+    if proof.kind == "statute_announcement":
+        rights, reason = RightsClass.STATUTE_TEXT, "verified_statute_announcement"
+    elif proof.kind == "statute":
         rights, reason = RightsClass.STATUTE_TEXT, "verified_statute"
     else:
         rights, reason = RightsClass.OFFICIAL_TEXT, "verified_official_document"
