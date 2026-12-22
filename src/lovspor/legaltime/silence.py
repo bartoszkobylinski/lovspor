@@ -67,6 +67,7 @@ class Silence(Frozen):
 
     problem: str
     known_from: date | None
+    bounded: bool = True  # #1109: False keeps known_from as provenance only (Clarification 1)
 
 
 def position(op_id: str) -> Position | None:
@@ -226,8 +227,11 @@ def silences(
 
 
 def blanket(state: ReplayState, owed: list[Silence]) -> ReplayState:
-    """The state with every problem known by its date added to its act-level problems."""
-    extra = tuple(s.problem for s in owed if s.known_from is None or s.known_from <= state.at)
+    """The state with every problem known by its date, and every unbounded one (#1109), added
+    to its act-level problems."""
+    extra = tuple(
+        s.problem for s in owed if not s.bounded or s.known_from is None or s.known_from <= state.at
+    )
     if not extra:
         return state
     return state.model_copy(update={"act_level_problems": (*state.act_level_problems, *extra)})
