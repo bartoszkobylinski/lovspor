@@ -92,13 +92,13 @@ class _Chained(_Member):
     """One collected member that does not list the act."""
 
     def owed(self, at: tuple[int, int], reason: str) -> Silence:
-        """Unbounded; an unlabelled part is named by its index so two never share an id."""
+        """An unlabelled part is named by its index so two never share an id."""
         section = self.document.parts[at[0]]
         digest = sha256(section.nodes[at[1]].text.encode("utf-8")).hexdigest()
         label = section.label or f"[{at[0]}]"
         refid, member = self.document.header.refid, self.document.member
         problem = f"{refid}#{label}:{at[1]}: {reason} ({member}; quote sha256 {digest})"
-        return Silence(problem=problem, known_from=self.known, bounded=False)
+        return Silence(problem=problem, known_from=self.known)
 
     def owed_nodes(self) -> list[Silence]:
         listed = _amending(self.ties, set(self.document.header.changes_to_documents))

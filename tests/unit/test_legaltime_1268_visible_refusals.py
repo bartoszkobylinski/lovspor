@@ -194,4 +194,4 @@ def test_a_future_refusal_stays_in_the_event_record_without_affecting_the_state(
 
 
 def test_the_replay_version_moves() -> None:
-    assert run.REPLAY_VERSION == "legaltime-replay-56"
+    assert run.REPLAY_VERSION == "legaltime-replay-57"

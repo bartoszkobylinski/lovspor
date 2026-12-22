@@ -32,7 +32,7 @@ from lovspor.legaltime.sunset import lapses
 from lovspor.legaltime.units import UNPLACED, inserted_chapter
 from lovspor.legaltime.verify import verify
 
-REPLAY_VERSION = "legaltime-replay-56"  # #1109: laws amending an amender (55: listed units)
+REPLAY_VERSION = "legaltime-replay-57"  # #1403: unread effect not bounded (56: #1109 chained)
 
 
 def _stamp(value: datetime | None) -> str | None:
