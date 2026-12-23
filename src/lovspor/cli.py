@@ -53,7 +53,7 @@ from lovspor.site.probe import (
 from lovspor.site.probe_credential import ProbeTokenFileOption, load_probe_token
 from lovspor.sync.input_annotation import annotate_embedding_input_identity
 from lovspor.sync.lspe_cutover import migrate_lspe_v2
-from lovspor.sync.notices import warn_schema_drift
+from lovspor.sync.notices import give_notices
 from lovspor.sync.orchestrator import run_sync
 from lovspor.sync.undersized import mark_undersized_embeddings_stale
 from lovspor.temporal_epoch_cli import temporal_epoch_app
@@ -566,7 +566,7 @@ def sync(
         force_rerender=force_rerender,
         allow_mass_reembed=allow_mass_reembed,
     )
-    warn_schema_drift(report.unknown_archive_fields)
+    give_notices(report)
     typer.echo(
         f"Sync complete at {settings.lovverk_repo_path}: "
         f"{report.new_count} new, "
