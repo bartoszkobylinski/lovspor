@@ -43,6 +43,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1420": "1fc99773a1885c93a4b0535bac5794341cac7fa7"
+   },
+   "at": "2026-12-23T08:33:03Z",
+   "id": "auth-96f3b4b6407d",
+   "prs": [
+    1420
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -107,6 +121,24 @@
    ],
    "waiting_head": "1b323afb08fb91e2eb9c198afea211356bfd3b38",
    "waiting_since": "2026-12-22T22:02:20Z"
+  },
+  {
+   "after": null,
+   "approved_head": "1fc99773a1885c93a4b0535bac5794341cac7fa7",
+   "authorisation": "auth-96f3b4b6407d",
+   "authorised_at": "2026-12-23T08:33:03Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1420,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
@@ -174,6 +206,7 @@
   "2026-12-22T22:35:18Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:36:31Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:37:44Z #1417 acting: merge",
-  "2026-12-22T22:37:58Z #1417 merged: every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426"
+  "2026-12-22T22:37:58Z #1417 merged: every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426",
+  "2026-12-23T08:33:04Z #1420 authorised under auth-96f3b4b6407d at 1fc99773"
  ]
 }
