@@ -35,14 +35,49 @@ unexpectedly large scope **fails closed** with a message naming the counts and t
 threshold that fired. Ordinary daily repairs pass automatically; a corpus-wide
 selection (unannotated corpus, deliberate pipeline change, mass field-stripping)
 requires the deliberate `lovspor sync --allow-mass-reembed`. The scheduled workflow
-never passes the override, so a tripped guard fails the job before any spend.
+never passes the override, so a tripped guard refuses the purchase before any spend.
+
+**A refusal holds back the vectors, never the law** (ADR-0004, ADR-0006 §5). When
+the guard refuses, or the embedding service fails or answers with something that
+is not vectors, the sync writes, commits and pushes the text as a run without a
+key does. See [A refused embedding purchase](#a-refused-embedding-purchase). On
+2026-11-14 a refused purchase of vectors for 57 changed documents kept
+everything that changed that night and the next three unpublished.
 
 The same guard and thresholds cover the change path (#790): before the first
 provider call, the Sprint 9 backfill's included, a keyed sync renders every new, changed (byte-identical re-renders
-excluded) and renamed document and sizes the run's embedding workload. When every
-document hashes as changed — as on 2026-10-20/21, when Lovdata added an ELI row to
-every header (#679) — the sync refuses with nothing written and no commit, instead
-of re-embedding the corpus. The token count is the tokenizer's count of the
+excluded) and renamed document and sizes the run's embedding workload.
+
+**A change of the source format stops the run with nothing written**, with or without a
+key and whatever the vectors cost (`sync/source_change.py`). It is not a change of the
+law: on 2026-10-20/21 Lovdata added an ELI row to every header and all documents hashed
+as changed (#679), and publishing that would have recorded thousands of changes nobody
+made. The run stops when, since the last published state,
+
+- more than 2 % of all current documents changed with no new word in the text and the same
+  ministry (`SAME_TEXT_SHARE`): a row added to every header, a field that is renamed or
+  written in another way; an address change counts as such a change, or
+- more than a third of the laws or a tenth of the regulations got new words in the text
+  (`NEW_TEXT_SHARE`), or
+- more than a third of one dataset got another ministry and nothing else
+  (`NEW_MINISTRY_SHARE`): a renamed ministry changes all its acts at once, up to 791 of
+  5,347 regulations.
+
+New documents, and documents whose source is unchanged and only their rendering is new,
+count towards none. Of the 155 nights published until 2026-12-23 one would have stopped:
+2026-09-09, when 321 documents (5.5 %) changed with no new word; the next highest night
+had 92. The most new words in the text came on 2026-06-20, in 125 of 776 laws (16 %), and
+on 2026-07-01, in 100 of 5,155 regulations (1.9 %); the acts known in December 2026 to
+come into force on 1 January 2027 amend 116 of 782 laws and 166 of 5,347 regulations. Six
+documents got another ministry and nothing else, in all those nights.
+
+The shares are measured against the last published state, so several missed nights add up.
+If such a state is to be published all the same, the override is `lovspor sync
+--allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for. To
+approve a purchase and nothing else, raise the two limits of the cost guard for that one
+run instead; what is not bought in 45 minutes then waits for the next run.
+
+The token count is the tokenizer's count of the
 inputs to be sent, an estimate: a retried request can be billed again. The
 override does not make a corpus-wide re-embed fit the sync job: one ran past the
 120-minute `timeout-minutes` twice, and the paid vectors were lost with the
@@ -78,8 +113,8 @@ and is paid and counted in full. A document failing (2) is only known once its
 paid rows are back: it re-pays its carried inputs and is quantized from the
 floats of all its inputs, as a rebuild is. That re-pay is spent from what the
 guard's token ceiling leaves after the counted workload, and refused before it is
-sent if it does not fit (`MassReembedError`, nothing committed); the operator
-override lifts that limit too. So the guard's pre-spend count is a lower bound of
+sent if it does not fit; that document is then published without vectors, and the
+operator override lifts that limit too. So the guard's pre-spend count is a lower bound of
 the run's spend, and the ceiling is still never exceeded. With
 `LOVSPOR_EMBEDDING_CACHE_DIR` set, a cached document entry (only a full re-embed
 writes one) still costs nothing. The change path reads only the runner's local
@@ -102,13 +137,57 @@ have a finite positive scale, a ±127 row and `127 * scale <= 1`, which is
 consistent with that provenance but does not prove it. Second, a vector depends on its text alone, not on the
 request it was batched in.
 
-A run that fails mid-embed commits nothing: each sidecar is staged and renamed,
-so none is ever half-written, and HEAD is unchanged. Files it already wrote stay
-in the corpus worktree, and the next run refuses with `CorpusStateError` until
+A run that dies mid-embed (killed, disk full) commits nothing: each sidecar is
+staged and renamed, so none is ever half-written, and HEAD is unchanged. Files it
+already wrote stay in the corpus worktree, and the next run refuses with
+`CorpusStateError` until
 the operator inspects `git -C <corpus> status` and, if it is that residue, runs
 `git -C <corpus> reset --hard && git -C <corpus> clean -fd`. The retry then
 writes the same bytes as an uninterrupted run. The scheduled workflow clones the
-corpus fresh, so it never meets residue.
+corpus fresh, so it never meets residue. A failing or slow service does not kill a run:
+it only costs the vectors (below).
+
+#### A refused embedding purchase
+
+The nightly workflow files the issue **Semantic search is waiting for vectors** when a
+sync published text without vectors of it, and adds a comment on every later night
+the wait lasts. The issue gives the number of documents and the reason. Until the vectors
+are made:
+
+- the text, history, search by words and every other tool are current;
+- `semantic_search` ranks a changed document by the vectors of its earlier text, cannot
+  reach a new one or one that moved to another address, and says both in `notice`;
+- the document's manifest record carries `embedding_hash: null`, so the next keyed run
+  selects it as an ordinary repair. The older sidecar keeps the stamps it was written with.
+
+What to do depends on the reason:
+
+- `HTTPStatusError`, `ConnectError`, `ReadTimeout` and other errors of the connection,
+  `EmbeddingUnavailableError` (the tokenizer's vocabulary could not be downloaded, or the run
+  had bought vectors for 45 minutes): the service failed or is slow. The run ends the repair
+  of earlier nights when three documents could not be asked for, or at the first answer that
+  is the same for all of them (a wrong key, an empty account). It tries tonight's documents
+  in the same way, unless the 45 minutes are over. The next sync that reaches the service
+  makes the vectors up, as long as the guard allows what they then cost; a document that is
+  named every night needs a look, because its own request may be the reason. The service's
+  message is in the run log and not in the issue, because it can quote the key. A run with
+  `--allow-mass-reembed` has no limit of time.
+- `HTTPStatusError` 400, 413 or 422 and `EmbeddingResponseError` *for a named document*: the
+  service turned down that document, or answered it with something that is not vectors. The
+  others still get theirs. After ten such documents the run ends the repair of earlier
+  nights, and after ten more it buys nothing for tonight's. A document named every night
+  needs a look: it will not repair itself.
+- `MassReembedError`: the purchase is larger than the guard allows. A wave of new law or a
+  new renderer version explains it; otherwise find out what changed before paying. The
+  override is above. Changes of later nights still get their vectors while the large
+  repair waits. With a named document, only the re-pay of that one did not fit in what the
+  guard had left; the next run tries it again.
+- `EmbeddingBudgetError`: `LOVSPOR_EMBEDDING_TOKEN_BUDGET` is used up; the next run goes on.
+- *no embedding provider is configured*: the key is missing. Restore the secret.
+
+The repair pays for the sections whose words changed. The others are carried from the
+older sidecar, which is proven against the text it was made from: the Markdown at the commit
+that last wrote it.
 
 `lovspor annotate-input-identity` is the one-time metadata migration for an
 existing fully-embedded corpus: manifest-only, keyless, idempotent, and
@@ -152,6 +231,11 @@ repair for a corpus whose embeddings were written before a section-parser fix. F
 uv run lovspor repair-embeddings          # flags docs, commits the manifest (no API cost)
 OPENAI_API_KEY=sk-... uv run lovspor sync  # Sprint 9 backfill re-embeds exactly the flagged docs
 ```
+
+If that sync may not buy the vectors, because the guard refuses the purchase or the
+service fails, the flags are published with the rest: the flagged acts then wait for
+vectors ([above](#a-refused-embedding-purchase)), `semantic_search` still searches the
+rows they have, and a later keyed sync finds them flagged.
 
 It is idempotent — a no-op with no commit once every embedding matches its sections. When last run (2026-07-07) the affected set was ~2,333 acts (~$0.57 one-time at `text-embedding-3-large` pricing); that backfill has since completed. The churn is `.bin` rewrites only, markdown is untouched.
 
@@ -279,7 +363,7 @@ The `LOVSPOR_OUTPUT_REPO_PATH` must point at a clone of [`lovverk`](https://gith
 OPENAI_API_KEY=sk-...        # also accepts OPENAI_APIKEY for legacy configs
 ```
 
-Required for `lovspor sync` to write per-section embedding `.bin` files (Sprint 9), and for the MCP `semantic_search` tool to embed user queries at runtime. Without a key the engine still produces Markdown and runs the rest of the sync pipeline normally — the only casualty is that `.bin` files for documents added or changed in this run will not be written, and the next sync with a key set picks them up via the Sprint 9 backfill migration. The post-sync `lovspor audit` step reports each added document left without a sidecar as `missing_embedding` and fails, so a cleared or mistyped secret no longer passes as a green run (#344). Missing key in the MCP server disables only `semantic_search` and leaves the other seventeen tools working normally. Cost is fractions of a cent per query and ~$5-15/year for the production sync cadence — see [`docs/embeddings.md`](embeddings.md) for the model choice rationale.
+Required for `lovspor sync` to write per-section embedding `.bin` files (Sprint 9), and for the MCP `semantic_search` tool to embed user queries at runtime. Without a key the engine still produces Markdown and runs the rest of the sync pipeline normally — the only casualty is that `.bin` files for documents added or changed in this run will not be written, and the next sync with a key set picks them up via the Sprint 9 backfill migration. A run that has lost its key reports the documents that wait, and the workflow files an issue the same night (#344); `lovspor audit` names each added document left without a sidecar as `waiting_embedding`, which does not hold back the law. Missing key in the MCP server disables only `semantic_search` and leaves the other seventeen tools working normally. Cost is fractions of a cent per query and ~$5-15/year for the production sync cadence — see [`docs/embeddings.md`](embeddings.md) for the model choice rationale.
 
 ## Load-testing the hosted endpoint (issue #480)
 
@@ -2742,8 +2826,9 @@ The workflow:
    written in the same run. (Production ran keyless from Sprint 9
    until 2026-06-10 — every sync silently skipped embeddings and
    `semantic_search` had no data to search. If the secret is ever
-   removed, syncs keep working but embeddings stop updating until
-   the next keyed run triggers the backfill migration.)
+   removed, syncs keep working, embeddings stop updating until the
+   next keyed run triggers the backfill migration, and each night says
+   so in the issue *Semantic search is waiting for vectors*.)
 6. Pushes corpus changes only if HEAD is ahead of `origin/main`.
 
 A separate `seal` job then signs the published head as an SSH-signed tag, and a run can be required to start from a sealed head: see [`publication-seal.md`](publication-seal.md).
