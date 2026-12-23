@@ -273,3 +273,10 @@ def test_a_withdrawal_type_printed_as_a_character_reference_is_found() -> None:
     decision = _decision(_own() + footer)
     assert withdrawal_note(decision) is not None
     assert all(_refused(t, decision) for t in _timings(_law(), decision))
+
+
+def test_an_empty_withdrawal_notice_still_refuses_the_decision() -> None:
+    decision = _decision(_own() + _note(""))
+    assert withdrawal_note(decision) is not None
+    timings = _timings(_law(), decision)
+    assert timings and all(_refused(t, decision) for t in timings)
