@@ -30,6 +30,7 @@ Inline elements (inside any rendered text content):
     <i> or <em>                             -> *text*
     <a href="url">                          -> [text](url)
     <br>                                    -> hard newline
+    <sup>, <sub>                            -> see rendering/superscript.py
 
 Not-yet-in-force markup (``futuretitle``, ``futureLegalArticle``,
 ``futureLegalArticleHeader``) is elided before the walk: the corpus
@@ -60,8 +61,9 @@ from lxml import etree
 from lovspor.errors import ParseError, RenderError
 from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.rendering.anchors import markdown_link
+from lovspor.rendering.superscript import apart_from_base, is_footnote_marker
 
-RENDERER_VERSION = 9
+RENDERER_VERSION = 10
 """Stamp recorded on every rendered document (``ManifestRecord.renderer_version``).
 
 Change detection keys on the *upstream XML* hash, so a renderer fix leaves every
@@ -88,7 +90,6 @@ NOT_IN_FORCE_CLASSES = frozenset(
 _INLINE_STRONG = {"strong"}
 _INLINE_EMPHASIS = {"i", "em"}
 _LEGAL_ARTICLE_HEADER_CLASS = "legalArticleHeader"
-_FOOTNOTE_REFERENCE_CLASS = "footnotereference"
 _CHANGE_NOTE_CLASS = "changesToParent"
 _HEADING_ROLE = "heading"
 _MAX_HEADING_LEVEL = 6
@@ -486,13 +487,9 @@ def _without_footnote_markers(elem: etree._Element) -> etree._Element:
     nondeterminism bug.
     """
     clone = copy.deepcopy(elem)
-    for marker in [child for child in clone.iter("sup") if _is_footnote_marker(child)]:
+    for marker in [child for child in clone.iter("sup") if is_footnote_marker(child)]:
         _remove_preserving_tail(marker)
     return clone
-
-
-def _is_footnote_marker(elem: etree._Element) -> bool:
-    return elem.tag == "sup" and _FOOTNOTE_REFERENCE_CLASS in (elem.get("class") or "").split()
 
 
 def _is_block_element(elem: etree._Element) -> bool:
@@ -669,10 +666,10 @@ def _span_inner(elem: etree._Element) -> str:
     for child in elem:
         if child.tag == "br":
             parts.append("\n")
-        elif _is_footnote_marker(child):
+        elif is_footnote_marker(child):
             parts.append(f"[^{''.join(child.itertext()).strip()}]")  # type: ignore[arg-type]
         else:
-            parts.append(_span_inner(child))
+            parts.append(apart_from_base(child, _span_inner(child)))
         parts.append(child.tail or "")
     return "".join(parts)
 
@@ -783,9 +780,9 @@ def _inline_for_child(child: etree._Element) -> str:
         return _render_anchor(child)
     if tag == "br":
         return "\n"
-    if _is_footnote_marker(child):
+    if is_footnote_marker(child):
         return _render_footnote_reference(child)
-    return _inline(child)
+    return apart_from_base(child, _inline(child))
 
 
 def _render_footnote_reference(elem: etree._Element) -> str:

@@ -116,6 +116,11 @@ _SURFACE = (
     '<article class="legalP">Amtskasserere'
     '<sup class="footnotereference" data-footnotereferencevalue="1">1</sup>'
     " og Politimestre. Avgift per km<sup>2</sup>.</article>"
+    # Renderer 10: an exponent apart from its base, in running text and alone in
+    # a table cell, where "1 x 109" gave no hint that a power was meant.
+    '<article class="legalP">Aktivitet over 1 x 10<sup>9</sup> Bq, 5 W m<sup>-2</sup>.</article>'
+    '<article class="legalP"><table><tr><td>H-3</td><td>1 x 10<sup>-3</sup></td></tr></table>'
+    "</article>"
     '<div aria-level="7" role="heading">Avsnitt 1<br/>Driftsansvarlige</div>'
     '<p class="leddfortsettelse">►<strong>M7</strong> Endret ved forordning.◄</p>'
     '<article class="futureLegalArticle">Ikke i kraft ennå.</article>'
@@ -146,8 +151,11 @@ _SURFACE = (
 # document digest was re-pinned WITHOUT a version bump: the renderer did not
 # change, the pinned input did. The SURFACE digest is fixture-independent and
 # did not move.
-_PINNED_DOCUMENT = (9, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
-_PINNED_SURFACE = (9, "9c9f0386c30358a682156fc2a7fbb255780191762168b28186b22055f87a5929")
+# Renderer 10 writes an exponent apart from its base. The SURFACE gained the two
+# shapes that show it, so its digest moved for both reasons; the flat-law fixture
+# has no superscript and only its stamp advanced.
+_PINNED_DOCUMENT = (10, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
+_PINNED_SURFACE = (10, "7d4e1fee0038a77d6b17020bb70801dc6ffe73fc14ade9c03c41ea3f1acae28a")
 
 
 def _digest(text: str) -> str:
@@ -208,3 +216,5 @@ def test_surface_actually_exercises_the_table_paths() -> None:
     assert "Amtskasserere[^1] og Politimestre" in md
     assert "Amtskasserere1" not in md
     assert "km2" in md
+    assert "over 1 x 10^9 Bq, 5 W m^-2." in md
+    assert "| H-3 | 1 x 10^-3 |" in md
