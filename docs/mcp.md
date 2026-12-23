@@ -902,6 +902,8 @@ Anti-hallucination guard for verbatim citations. Before answering with text like
 
 Match is **case-insensitive, whitespace-tolerant, and typography-tolerant**: curly vs straight quotes, en/em dash vs hyphen, and soft hyphens are folded before matching (Norwegian legal text is sentence case but AIs sometimes capitalize for emphasis; chat clients rewrite quotes and dashes in transit — an honest quote must not fail over typography). Beyond that, punctuation and accents are NOT normalized — `§` is not the same as `$`, and `§ 5-12` is not the same as `§ 512`.
 
+**Superscripts.** The corpus writes a raised character with a caret (`1 x 10^9`, `m^-2`), in braces where its end would not show (`10^{2/3}`); the square and cube of a unit stay joined (`km2`), and the figure of a note on a number is a footnote marker (`20[^2]`), which is not compared. A quote may use that notation or real superscripts (`10⁹`, `km²`): both are read the same way. After a digit the raise counts: `109` for 10⁹, or `20²` for the limit 20 with note 2, is another number and is not verified. After a letter it does not: `CO2-utslipp` verifies against `CO^2-utslipp`.
+
 **Sample call:** `verify_quote(slug="skatteloven-sktl", section_id="5-12", quote="Skattefradraget gis for sparing til bolig")`
 
 **Sample output (verified):**

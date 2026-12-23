@@ -1,4 +1,4 @@
-"""How a raised character is written in the corpus.
+"""How a raised character is written in the corpus, and read in a quotation.
 
 Markdown has no superscript, and leaving the raise out joins an exponent to its
 base: ``1 x 10<sup>9</sup>`` was published as ``1 x 109``, a different number.
@@ -25,6 +25,7 @@ Not written with a caret:
 """
 
 import re
+import unicodedata
 from collections.abc import Iterator
 
 from lxml import etree
@@ -100,6 +101,16 @@ _BASE_OF_A_POWER = re.compile(
 )
 
 _SHOWS_ITS_END = re.compile(r"[-+\N{MINUS SIGN}\N{EN DASH}]?[^\W_]+")
+_RAISED_CHARACTERS = "".join(
+    character
+    for character in map(chr, range(0x10000))
+    if unicodedata.decomposition(character).startswith("<super>")
+)
+# ``[^1]`` is the corpus's footnote marker, not a superscript.
+_WRITTEN_SUPERSCRIPT = re.compile(
+    rf"(?P<gap>\s?)(?:(?<!\[)\^(?:\{{(?P<braced>[^{{}}]*)\}}|(?P<plain>{_SHOWS_ITS_END.pattern}))"
+    rf"|(?P<raised>[{re.escape(_RAISED_CHARACTERS)}]+))",
+)
 # Characters of context a reading looks at on either side.
 _CONTEXT = 20
 
@@ -137,6 +148,31 @@ def write_subscript(before: str, lowered: str) -> str:
     """``lowered`` joined to its base, unless a digit would extend the number there."""
     extends_number = before[-1:].isdigit() and lowered[:1].isdigit()
     return f"_{lowered}" if extends_number else lowered
+
+
+def canonical_superscripts(text: str) -> str:
+    """``text`` with every superscript in one notation, for comparing two texts.
+
+    ``10⁹``, ``10^9`` and ``10^{9}`` all become ``10^{9}``, which ``109`` never
+    is. After a letter the raise is left out: ``CO²-utslipp`` is an honest quote
+    of ``CO^2-utslipp``, and no number changes with it.
+    """
+    return _WRITTEN_SUPERSCRIPT.sub(_as_compared, text)
+
+
+def _as_compared(match: re.Match[str]) -> str:
+    raised = match["raised"]
+    exponent = (
+        unicodedata.normalize("NFKC", raised) if raised else match["braced"] or match["plain"] or ""
+    )
+    text, gap = match.string, match["gap"]
+    before = text[max(0, match.start() - _CONTEXT) : match.start()]
+    after = text[match.end() : match.end() + _CONTEXT]
+    if not _stands_raised(before + gap, exponent, after):
+        return f"{gap}{exponent}"
+    if before[-1:].isalpha():
+        return exponent
+    return f"^{{{exponent}}}"
 
 
 def _stands_raised(before: str, raised: str, after: str) -> bool:

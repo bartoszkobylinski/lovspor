@@ -7,6 +7,7 @@ is written by hand from what the source prints, never taken from the renderer.
 import pytest
 
 from lovspor.rendering.markdown_renderer import render_markdown
+from lovspor.rendering.superscript import canonical_superscripts
 
 
 def _paragraph(source: str) -> str:
@@ -264,3 +265,52 @@ def test_a_section_title_keeps_its_exponent_apart() -> None:
 
 def test_a_lowered_digit_does_not_extend_the_number_before_it() -> None:
     assert _paragraph("som NaNO3<sub>3</sub> )") == "som NaNO3_3 )"
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        # After a number the mark stays, always with its end showing.
+        ("1 x 10^9 Bq", "1 x 10^{9} Bq"),
+        ("1 x 10\N{SUPERSCRIPT NINE} Bq", "1 x 10^{9} Bq"),
+        ("1 x 10^{9} Bq", "1 x 10^{9} Bq"),
+        ("10^-6", "10^{-6}"),
+        ("10\N{SUPERSCRIPT MINUS}\N{SUPERSCRIPT SIX}", "10^{\N{MINUS SIGN}6}"),
+        ("(LOD/2)^2", "(LOD/2)^{2}"),
+        ("10 ^-9 s", "10^{-9} s"),
+        # An exponent without braces ends at its last letter or digit.
+        ("10^2-3 uker", "10^{2}-3 uker"),
+        ("10^2, 10^3.", "10^{2}, 10^{3}."),
+        # After a letter no number can change: the raise is not compared.
+        ("CO^2-utslipp", "CO2-utslipp"),
+        ("CO\N{SUPERSCRIPT TWO}-utslipp", "CO2-utslipp"),
+        ("\N{GREEK CAPITAL LETTER DELTA}^9-THC", "\N{GREEK CAPITAL LETTER DELTA}9-THC"),
+        ("PrP^{Sc}", "PrPSc"),
+        ("10^{-6}K^-1", "10^{-6}K-1"),
+        ("W m^-2", "W m-2"),
+        # Forms the corpus joins, and what is no exponent at all.
+        ("500 m\N{SUPERSCRIPT TWO}", "500 m2"),
+        ("13\N{MODIFIER LETTER SMALL T}\N{MODIFIER LETTER SMALL H} Edition", "13th Edition"),
+        ("17 \N{SUPERSCRIPT ONE}\N{SUPERSCRIPT THREE}C-merkede", "17 13C-merkede"),
+        ("tekst[^1] og § 5 a", "tekst[^1] og § 5 a"),
+        ("ACCUTRACE\N{TRADE MARK SIGN} PLUS", "ACCUTRACETM PLUS"),
+        ("$$x^{", "$$x^{"),
+    ],
+)
+def test_every_notation_of_a_superscript_is_read_as_one(written: str, read: str) -> None:
+    assert canonical_superscripts(written) == read
+    assert canonical_superscripts(read) == read
+
+
+def test_the_figure_of_a_note_is_not_read_as_no_figure() -> None:
+    # The limit 20 with note 2 is written 20[^2]. A caller who quotes 20 squared
+    # does not quote it, wherever the quote ends.
+    assert canonical_superscripts("20\N{SUPERSCRIPT TWO}") == "20^{2}"
+
+
+def test_a_long_hostile_text_is_read_in_one_pass() -> None:
+    # Any step that looks back over the whole text would take minutes here.
+    commas = "x^{" + "," * 100_000 + "a}"
+    carets = "10^9 " * 40_000
+    assert canonical_superscripts(commas) == "x" + "," * 100_000 + "a"
+    assert canonical_superscripts(carets) == "10^{9} " * 40_000
