@@ -210,6 +210,7 @@
   "2026-12-22T22:36:31Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:37:44Z #1417 acting: merge",
   "2026-12-22T22:37:58Z #1417 merged: every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426",
-  "2026-12-23T08:33:04Z #1420 authorised under auth-96f3b4b6407d at 1fc99773"
+  "2026-12-23T08:33:04Z #1420 authorised under auth-96f3b4b6407d at 1fc99773",
+  "2026-12-23T08:37:00Z #1420 acting: merge"
  ]
 }
