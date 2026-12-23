@@ -461,3 +461,122 @@ def test_a_footnote_reference_is_a_word_boundary_but_a_plain_sup_is_not() -> Non
     assert "Amtskasserere 1" in text
     assert "Amtskasserere1" not in text
     assert "km2" in text
+
+
+def _invented_words(source: str, markdown: str) -> set[str]:
+    root = etree.fromstring(f"<main><p>{source}</p></main>")
+    return set(audit._words(audit._md_body(markdown))) - set(audit._words(audit._all_text(root)))
+
+
+@pytest.mark.parametrize(
+    ("source", "joined", "apart"),
+    [
+        ("over 1 x 10<sup>9</sup> Bq", "over 1 x 109 Bq", "over 1 x 10^9 Bq"),
+        ("form 5 x 10<sup>n</sup> og", "form 5 x 10n og", "form 5 x 10^n og"),
+        ("SO<sub>4</sub><sup>2-</sup> i vann", "SO42- i vann", "SO4^{2-} i vann"),
+        ("grensen er 20<sup>2</sup>", "grensen er 202", "grensen er 20[^2]"),
+        ("som NaNO3<sub>3</sub> i", "som NaNO33 i", "som NaNO3_3 i"),
+    ],
+)
+def test_a_number_joined_to_its_exponent_is_an_invented_word(
+    source: str,
+    joined: str,
+    apart: str,
+) -> None:
+    # The audit compared letters and digits, so "109" for "10 to the 9" looked
+    # complete to it.
+    assert _invented_words(source, joined)
+    assert not _invented_words(source, apart)
+
+
+@pytest.mark.parametrize(
+    ("source", "markdown"),
+    [
+        ("500 km<sup>2</sup> og", "500 km2 og"),
+        ("S = v<sup>2</sup> /45", "S = v^2 /45"),
+        ("R<sup>1</sup>R<sup>2</sup> N", "R^{1}R^2 N"),
+        ("13<sup>th</sup> Edition", "13th Edition"),
+        ("alle 12 <sup>13</sup>C-merkede", "alle 12 13C-merkede"),
+        ("H<sub>2</sub>O", "H2O"),
+        ("$$S = L^{2} + v^2$$", "$$S = L^{2} + v^2$$"),
+    ],
+)
+def test_a_raise_that_changes_no_number_is_not_a_finding(source: str, markdown: str) -> None:
+    assert not _invented_words(source, markdown)
+
+
+def _raises(source: str, markdown: str) -> tuple[int, int]:
+    """How many raises after a digit the source asks for, and how many the Markdown shows."""
+    root = etree.fromstring(f"<main><p>{source}</p></main>")
+    shown = audit.SHOWN_RAISE_RE.findall(audit._md_body(markdown))
+    return audit._expected_raises(root, audit._all_text(root)), len(shown)
+
+
+@pytest.mark.parametrize(
+    ("source", "joined", "apart"),
+    [
+        ("risiko 10<sup>-2</sup> i året", "risiko 10-2 i året", "risiko 10^-2 i året"),
+        ("10<sup>-6</sup>K<sup>-1</sup>", "10-6K-1", "10^{-6}K^-1"),
+        ("(LOD/2)<sup>2</sup>", "(LOD/2)2", "(LOD/2)^2"),
+        ("<i>10</i><sup>-6</sup> m", "*10*-6 m", "*10*^-6 m"),
+        ("10<small><sup>-9</sup></small> s", "10-9 s", "10^-9 s"),
+        ("grensen er 20<sup>2</sup>", "grensen er 202", "grensen er 20[^2]"),
+        ("som NaNO3<sub>3</sub> i", "som NaNO33 i", "som NaNO3_3 i"),
+        ("$$10^{2}$$ og 10<sup>-2</sup>", "$$10^{2}$$ og 10-2", "$$10^{2}$$ og 10^-2"),
+        (
+            '<a href="eu/x">428/2009</a><a href="y"><sup class="footnotereference">1</sup></a>',
+            "[428/2009](eu/x)[1](y)",
+            "[428/2009](eu/x)[[^1]](y)",
+        ),
+        ("10<sup class='footnotereference'>***</sup> KDE", "10*** KDE", "10[^***] KDE"),
+    ],
+)
+def test_a_raise_lost_after_a_digit_is_counted(source: str, joined: str, apart: str) -> None:
+    # "10-2" holds the same words as 10 to the -2: no comparison of words sees it.
+    expected, shown = _raises(source, joined)
+    assert shown < expected
+    expected, shown = _raises(source, apart)
+    assert shown == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "markdown"),
+    [
+        ("500 km<sup>2</sup> og", "500 km2 og"),
+        ("13<sup>th</sup> Edition", "13th Edition"),
+        ("alle 12 <sup>13</sup>C-merkede", "alle 12 13C-merkede"),
+        ("NH4<sup>+</sup> og", "NH4+ og"),
+        ("(C6H9O5)<sub>2</sub>PO2H", "(C6H9O5)2PO2H"),
+        ("av 2009<br/><sup>1</sup> Se", "av 2009\n1 Se"),
+    ],
+)
+def test_a_raise_that_joins_no_number_is_not_counted(source: str, markdown: str) -> None:
+    assert _raises(source, markdown) == (0, 0)
+
+
+def test_a_document_that_lost_a_negative_exponent_is_flagged(tmp_path: Path) -> None:
+    xml = (
+        "<!DOCTYPE html><html><head><title>Forskrift</title></head><body>"
+        '<header class="documentHeader"><h1 class="documentTitle">Forskrift om risiko</h1></header>'
+        '<main class="documentBody"><p>En årlig sannsynlighet på 10<sup>-2</sup> i § 5.</p></main>'
+        "</body></html>"
+    ).encode()
+    record = {
+        "slug": "forskrift-om-risiko",
+        "source_dataset": "gjeldende-sentrale-forskrifter",
+        "xml_hash": audit.hash_normalized_xml(xml),
+        "last_seen": "2026-12-23T00:00:00Z",
+        "markdown_path": "forskrift-om-risiko.md",
+    }
+
+    def verdict(text: str) -> list[str]:
+        (tmp_path / "forskrift-om-risiko.md").write_text(text, encoding="utf-8")
+        result = audit.audit_one("sf-20260101-0001", record, xml, tmp_path, 0.995, 0.999)
+        assert result.vintage_match
+        return result.reasons
+
+    lost = verdict("En årlig sannsynlighet på 10-2 i § 5.\n")
+    kept = verdict("En årlig sannsynlighet på 10^-2 i § 5.\n")
+
+    assert "raises_after_digit 0!=1" in lost
+    assert not any(reason.startswith("raises_after_digit") for reason in kept)

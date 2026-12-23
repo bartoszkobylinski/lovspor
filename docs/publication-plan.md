@@ -83,6 +83,26 @@ the § number, so emitting them yields `### § 5.1` — a form that reads as a
 citation of subsection 5.1, which is worse than a missing pointer for a corpus
 queried through `validate_citation`.
 
+**Corrected 2026-12-23:** joining is right for `CO2` and `km2`, and this passage
+drew the line there without looking at powers. `10<sup>9</sup>` joined is `109`,
+another number: 4,211 superscripts in 80 regulations had lost their raise, and
+because the audit counted `<sup>` as glue on both sides, it called the result
+complete. Renderer 10 writes `10^9`, and a note mark on a limit value as `20[^2]`;
+the audit now counts a superscript after a digit as a word of its own. Words do not
+show every loss (`10<sup>-2</sup>` joined is `10-2`, the same two words), so it also
+counts such characters in the source and in the Markdown, and flags a difference:
+3,512 (3,510 raised, 2 lowered) are missing in 52 of the 80 regulations before the
+re-rendering, none after. In the other 28 the raise follows a letter or a bracket
+(`v^2`, `4 m ^2`, `(5:7,7)^{2/3}`), so no number was joined. It does not count a raise
+set off from a digit by a space (`10 ^-9`): that joins nothing either. The rule and its
+exceptions are in `src/lovspor/rendering/superscript.py`.
+
+In 34 places the source itself marks an exponent as a reference to a footnote: 32
+squares and cubes of a unit (`2 mg/dm<sup class="footnotereference">2</sup>`) and two
+powers of ten (`1 av 10` with 6, `≤ 10` with 5). They keep the reference the source
+gives them, `mg/dm[^2]`: nothing in its markup tells them from the real note marks
+beside them (`15 mg/l N[^3]`).
+
 Cost of class 3, measured against the class-1–2 tree: **217 documents change
 bytes**, 0 documents lose token coverage, 22 gain it. Classes 1–2 rewrote far
 more (222 751 articles in 3 514 documents, 184 344 list items in 3 478).
