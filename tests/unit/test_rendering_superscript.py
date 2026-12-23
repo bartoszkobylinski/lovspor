@@ -206,6 +206,12 @@ def test_only_the_square_and_cube_of_a_unit_are_joined(source: str, published: s
         ("a · <sup>1</sup> Se", "a · 1 Se"),
         ("a &lt; <sup>1</sup> Se", "a < 1 Se"),
         ("a &gt; <sup>1</sup> Se", "a > 1 Se"),
+        ("a =<sup>1</sup> Se", "a =1 Se"),
+        ("a +<sup>1</sup> Se", "a +1 Se"),
+        ("a \N{MULTIPLICATION SIGN}<sup>1</sup> Se", "a \N{MULTIPLICATION SIGN}1 Se"),
+        ("a ·<sup>1</sup> Se", "a ·1 Se"),
+        ("a &lt;<sup>1</sup> Se", "a <1 Se"),
+        ("a &gt;<sup>1</sup> Se", "a >1 Se"),
         ("etter [<sup>1</sup> Se", "etter [1 Se"),
         ("etter {<sup>1</sup> Se", "etter {1 Se"),
         (
@@ -293,6 +299,10 @@ def test_a_section_title_keeps_its_exponent_apart() -> None:
 
 def test_a_lowered_digit_does_not_extend_the_number_before_it() -> None:
     assert _paragraph("som NaNO3<sub>3</sub> )") == "som NaNO3_3 )"
+
+
+def test_a_lowered_text_that_opens_with_a_sign_joins_its_number() -> None:
+    assert _paragraph("parafiner C20<sub>-24</sub> og") == "parafiner C20-24 og"
 
 
 @pytest.mark.parametrize(
