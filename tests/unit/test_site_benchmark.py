@@ -19,6 +19,7 @@ from lovspor.site.benchmark import (
     load_publication,
 )
 from lovspor.site.errors import SiteBuildError
+from tests.unit.site_fixtures import add_publication, throwaway_checkout
 
 _REPO = Path(__file__).resolve().parents[2]
 _REPORT = "benchmarks/llhb/results/reports/pair.json"
@@ -371,11 +372,19 @@ class TestRefusals:
             PublicationManifest.model_validate(manifest)
 
 
-class TestTheRepositoryManifest:
+@pytest.fixture
+def withdrawn(tmp_path: Path) -> Path:
+    """A checkout with the manifest of 2026-10-07 and the reports it names."""
+    checkout, _ = throwaway_checkout(tmp_path / "lovspor")
+    add_publication(checkout)
+    return checkout
+
+
+class TestTheWithdrawnManifest:
     """The owner-approved values of 2026-10-07, read from the real reports."""
 
-    def test_reads_the_approved_values(self) -> None:
-        publication = load_publication(_REPO)
+    def test_reads_the_approved_values(self, withdrawn: Path) -> None:
+        publication = load_publication(withdrawn)
 
         assert publication is not None
         assert publication.manifest.approved_by_role == "project owner"
@@ -415,8 +424,8 @@ class TestTheRepositoryManifest:
         for key, value in expected.items():
             assert values[f"llhb.{key}"] == value, key
 
-    def test_every_source_lives_under_the_benchmark_tree(self) -> None:
-        publication = load_publication(_REPO)
+    def test_every_source_lives_under_the_benchmark_tree(self, withdrawn: Path) -> None:
+        publication = load_publication(withdrawn)
 
         assert publication is not None
         for path, _ in publication.artifact_hashes():
@@ -510,3 +519,39 @@ def test_oversized_integer_rate_is_refused_as_a_build_error(tmp_path: Path, raw:
 
     with pytest.raises(SiteBuildError, match="not a rate"):
         load_publication(checkout)
+
+
+_CLEARED_SCORERS: frozenset[str] = frozenset()
+"""Scorers whose counts are what the site's labels say; at present none (#1421).
+
+``llhb-score-v2`` marks "Jeg kan ikke bekrefte at bioteknologiloven har en § 2-13a" as an
+invented citation, and gives a real § to whichever act stands nearest. A name is added here
+by the change that publishes a manifest of it, with the reading that clears it.
+"""
+
+
+def _not_cleared(checkout: Path) -> set[str]:
+    """The published reports of a scorer nobody cleared, or that do not name theirs."""
+    published = load_publication(checkout)
+    named = {entry.source for entry in published.manifest.entries} if published else set()
+    reports = {source for source in named if "/results/reports/" in source}
+    return {source for source in reports if _scorer(checkout / source) not in _CLEARED_SCORERS}
+
+
+def _scorer(report: Path) -> str | None:
+    fields = json.loads(report.read_text())
+    return fields.get("scorer_version") or fields.get("semantic_scorer")
+
+
+def test_the_site_shows_only_counts_of_a_scorer_that_was_cleared() -> None:
+    assert _not_cleared(_REPO) == set()
+
+
+def test_the_withdrawn_manifest_names_no_cleared_scorer(withdrawn: Path) -> None:
+    """The report of the five repeats names no scorer at all: that is no way past the rule."""
+    reports = "benchmarks/llhb/results/reports"
+
+    assert _not_cleared(withdrawn) == {
+        f"{reports}/llhb-v1-run-20260812-frozen2-vs-treatfrozen4-scorev2.json",
+        f"{reports}/llhb-v1-stability30x5.json",
+    }
