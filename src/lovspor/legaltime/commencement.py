@@ -20,7 +20,7 @@ from pydantic import Field
 
 from lovspor.legaltime.attribution import INTRO
 from lovspor.legaltime.dated_titles import DatedTitle, titles_at
-from lovspor.legaltime.decision_text import decision_nodes
+from lovspor.legaltime.decision_text import WITHDRAWN, decision_nodes, withdrawal_note
 from lovspor.legaltime.document import Document, Frozen, Node, list_statements
 from lovspor.legaltime.instructions import Operation, classify
 from lovspor.legaltime.scopes import (
@@ -540,11 +540,11 @@ class _Decision:
     def __init__(
         self, decision: Document, law: Document, ordered: bool, chapter_of: ChapterOf | None = None
     ) -> None:
-        self.document = decision
+        self.document, self.title = decision, decision.header.title
         self.chapter_of = chapter_of or {}
-        self.title = decision.header.title
         self.block_problem: str | None = None
-        block = _block_for(decision, law.header.refid)
+        withdrawn = withdrawal_note(decision) is not None  # #1406, ADR-0031 C9: no sentence read
+        block = None if withdrawn else _block_for(decision, law.header.refid)
         scopes = _partial_scopes(list(block.sentences), _own_date(decision)) if block else None
         # A block is partial when its title says so, or when every sentence it has is a scope.
         self.partial = block is not None and (bool(_PARTIAL_TITLE.match(self.title))
@@ -553,7 +553,7 @@ class _Decision:
         raw = decision.header.date_in_force
         self.conditional = not self.partial and bool(_CONDITIONAL.match(raw))
         self.full_date = self._full_date(block) if block and not self.partial else None
-        self.unreadable = self._unreadable(law, ordered, block)
+        self.unreadable = WITHDRAWN if withdrawn else self._unreadable(law, ordered, block)
 
     def _full_date(self, block: _Block) -> date | None:
         """The header's date when the block agrees with it; the block's own date when shared."""
