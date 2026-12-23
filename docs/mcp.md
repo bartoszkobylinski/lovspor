@@ -420,11 +420,33 @@ names its own date. With `recorded_at` set (below), `temporal_notice` instead re
 historical corpus state, and `recorded_at` is never used as an evaluation date
 (ADR-0011 point 7).
 
-The `cross_references` field (Sprint 9 PR-B3.5) lists every `§ N-M` reference detected in the body, deduplicated by target, with each entry already validated against the manifest. `target_slug` defaults to the current act when no other slug appears within ~80 chars of the match (a same-act ref); a different slug means the resolver picked it up as a cross-act ref. `valid` is true only when the target section actually exists in the target act, and `reason` carries a short explanation when invalid.
+The `cross_references` field (Sprint 9 PR-B3.5) lists the sections the body refers to, in the order of the text and once per target, each already looked up. There are two kinds:
 
-Use this list to decide whether a referenced section is safe to quote without a follow-up `validate_citation` call. The field is an empty list when the body has no `§` patterns.
+- **A link to a section**, `[§ 5-2](lov/1969-06-13-26/§5-2)`, is checked where it points. Its target names the act and the section, whatever the words around it say (#1034); `text` is the text of the link.
+- **A `§` without a link** is looked up in the act whose slug stands within ~80 characters of it, else in the current act. That is a guess, so it can confirm a section but never deny one.
 
-Limitations: descriptive name references (*"i lov om X"* without a canonical slug) silently fall back to same-act and may false-positive validate. Chapter references (`kapittel 4`) and paragraph qualifiers (`første ledd`) are not extracted. `validate_citation` remains the off-ramp for ambiguous cases.
+| `valid` | `target_slug` | What it says |
+| --- | --- | --- |
+| `true` | the act | The act has the section `target_section_id`; `reason` is `null`. |
+| `false` | the act | A link names a section its act does not have. |
+| `null` | the act | The act has a heading the parser cannot read, so a section missing from its list may still exist. |
+| `null` | `null` | A link names an act that cannot be looked up here, for example because it was repealed, or a `§` without a link is not in the act it was looked up in. `reason` says which. |
+
+The link `[§ 4](lov/1903-06-09-7/§4)` in `skipssikkerhetsloven`, for example, points at an act the corpus does not hold:
+
+```json
+{
+  "text": "§ 4",
+  "target_slug": null,
+  "target_section_id": "4",
+  "valid": null,
+  "reason": "the link names lov/1903-06-09-7, and no current document can be looked up for it in this corpus state, so its sections cannot be checked here"
+}
+```
+
+Use this list to decide whether a referenced section is safe to quote without a follow-up `validate_citation` call. `null` is no denial: find out which act is meant and look the section up there. The field is an empty list when the body refers to no section.
+
+Limitations: a `§` without a link whose act is named by title or date only (*"§ 3 i lov om X"*) is looked up in the current act, and may false-positive validate there when that act has a section with the same number. Chapter references (`kapittel 4`), and a `§` in the text of a link that names no section, are not extracted; paragraph qualifiers (`første ledd`) are not checked. `validate_citation` remains the off-ramp for ambiguous cases.
 
 If the section is unknown the error message lists the act's available section ids in natural order (so `5-2` < `5-10`, not lexicographic) — the AI can recover without an extra `get_law` call. An act with more than 60 `§` (folketrygdloven has several hundred) lists only the requested chapter's ids, or the chapter numbers when that chapter has none, plus the total and a pointer to `list_sections`: the full inventory cost thousands of tokens per rejected citation. The same message is `validate_citation`'s `reason`.
 
@@ -1279,7 +1301,7 @@ A typical AI-assistant interaction with this server follows the same pattern:
 2. **`search_body("topic")`** — when the topic doesn't appear in any title (e.g., concepts like *"kryptovaluta"*), scan the body text by substring.
 3. **`semantic_search("question phrased naturally")`** — when the user's wording differs from the law's vocabulary (e.g. *"renter rights"* vs *manglende vedlikehold*), substring search misses but cosine-similarity over per-section embeddings finds the right section. Always follow up with `get_section` before quoting — score is similarity, not relevance proof.
 4. **`get_law(slug)`** — pull the full text of the chosen candidate.
-5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every internal `§` ref already validated) so the AI sees broken refs inline.
+5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every section it refers to, already looked up) so the AI sees broken refs inline.
 6. **`get_law_history(slug)`** — if the assistant needs to reason about *when the corpus recorded changes* to the law (e.g., "when did the corpus's text of § 5-12 last change?"), it pulls the history and inspects events. History events are corpus-recording dates, not entry-into-force dates (ADR-0002).
 7. **`list_recent_changes(...)`** — for "what's new in the corpus" queries that don't start from a specific law.
 8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote; words of the citation that were not looked up come back in `not_checked`.
@@ -1320,7 +1342,7 @@ The server also runs from a clone of this repo instead of the PyPI release — t
 - **No Stortinget enrichment.** Parliamentary metadata (saker, voteringer, publikasjoner) is not surfaced. See [`docs/decisions.md` §3](decisions.md) for the rationale.
 - **Limited body-level analytics.** `search_body` finds substrings; `semantic_search` (Sprint 9) finds section-level cosine matches; `get_section` retrieves one `§ N-M` and lists its internal cross-references. Cross-act analytics that go beyond per-section retrieval — e.g. "find every act citing Skatteloven", topic clustering across the whole corpus — are not in scope and would need a richer index than the current per-doc binary embedding files.
 - **No paraphrase verification.** `verify_quote` confirms a verbatim string appears in a section; it does NOT verify that a paraphrase faithfully captures legal meaning. For semantic faithfulness the AI consumer must ground in `get_section` and quote the original Norwegian text directly.
-- **`get_section` cross-references resolve canonical slugs only.** Descriptive name references in section bodies (*"i lov om X"* without a canonical slug) silently fall back to same-act in the `cross_references` list and may false-positive validate. `validate_citation` is the off-ramp for ambiguous cases.
+- **`get_section` finds the act of a `§` without a link by canonical slug only.** A link to a section is checked where it points, but a `§` whose act is named by title only (*"i lov om X"* without a canonical slug) falls back to the current act in the `cross_references` list and may false-positive validate there. `validate_citation` is the off-ramp for ambiguous cases.
 - **A removed law keeps its history, but nothing else.** A tombstoned document (manifest `status: "removed"`) keeps its `history/<slug>.json` — that file is the audit trail that the act existed and was removed, and `lovverk` keeps it deliberately (`lovverk` README, *Repository contents*: "History files for repealed documents are deliberately kept"). What it no longer has is Markdown: the rendered text is deleted (checked 2026-08-18 against `lovverk 86dc2dabf` — none of the 47 tombstones has the file named by its `markdown_path`), so a tombstone is not a current, searchable legal document and its text cannot be served. The original commits are in `lovverk`'s git log either way.
 - **Corpus freshness depends on the user.** The server reads whatever is in your local `lovverk` clone. If you don't `git pull`, you'll get stale data. The `corpus_status()` tool flags this (`is_stale: true` past 7 days) and gives the AI a `refresh_command` to suggest, but the server itself never pulls — that's an explicit user action.
 - **Body-text search uses substring matching, not BM25 / stemming.** Sprint 8 PR-A added `search_body` which scans full body text — a law mentioning "klima" only in its body IS findable via `search_body("klima")`. But matching is case-insensitive substring only: `search_body("skattefradrag")` will not find docs that only say "skattefradraget" (no stemming). Word-based / stemmed indexing is a follow-up if real use shows it matters.

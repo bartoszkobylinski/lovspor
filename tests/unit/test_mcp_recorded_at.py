@@ -193,7 +193,7 @@ def test_cross_reference_validates_against_the_state_not_head(
     reader: CorpusReader,
 ) -> None:
     # testloven § 9-9 exists at state 1 but was renamed to § 9-8 by HEAD.
-    # A leak to the current index would flag the historical ref invalid.
+    # A leak to the current index would leave the historical ref unconfirmed.
     historical = reader.at_state("2026-05-05").get_section("grunnloven-grl", "1-1")
     current = reader.get_section("grunnloven-grl", "1-1")
 
@@ -201,7 +201,7 @@ def test_cross_reference_validates_against_the_state_not_head(
     current_ref = current["cross_references"][0]
     assert historical_ref["target_slug"] == "testloven"
     assert historical_ref["valid"] is True
-    assert current_ref["valid"] is False
+    assert current_ref["valid"] is None
 
 
 # ---------- outcome taxonomy ----------

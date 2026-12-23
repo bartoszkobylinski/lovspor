@@ -43,7 +43,7 @@
     "wire": {
       "content": [
         {
-          "text": "{\n  \"slug\": \"proveloven\",\n  \"section_id\": \"2\",\n  \"occurrence\": 1,\n  \"heading\": \"§ 2. Virkeområde\",\n  \"parent_chapter\": \"Kapittel 1. Innledning\",\n  \"layer\": \"main\",\n  \"body\": \"Loven gjelder for alle prøver, jf. § 1 og prøveforskriften § 3.\",\n  \"cross_references\": [\n    {\n      \"text\": \"§ 1\",\n      \"target_slug\": \"proveloven\",\n      \"target_section_id\": \"1\",\n      \"valid\": true,\n      \"reason\": null\n    },\n    {\n      \"text\": \"§ 3\",\n      \"target_slug\": \"proveloven\",\n      \"target_section_id\": \"3\",\n      \"valid\": false,\n      \"reason\": \"§ 3 not found in 'proveloven'\"\n    }\n  ],\n  \"temporal_notice\": null\n}",
+          "text": "{\n  \"slug\": \"proveloven\",\n  \"section_id\": \"2\",\n  \"occurrence\": 1,\n  \"heading\": \"§ 2. Virkeområde\",\n  \"parent_chapter\": \"Kapittel 1. Innledning\",\n  \"layer\": \"main\",\n  \"body\": \"Loven gjelder for alle prøver, jf. § 1 og prøveforskriften § 3.\",\n  \"cross_references\": [\n    {\n      \"text\": \"§ 1\",\n      \"target_slug\": \"proveloven\",\n      \"target_section_id\": \"1\",\n      \"valid\": true,\n      \"reason\": null\n    },\n    {\n      \"text\": \"§ 3\",\n      \"target_slug\": null,\n      \"target_section_id\": \"3\",\n      \"valid\": null,\n      \"reason\": \"the text has no link that says which act it means, and § 3 is not in 'proveloven'\"\n    }\n  ],\n  \"temporal_notice\": null\n}",
           "type": "text"
         }
       ],
@@ -58,11 +58,11 @@
             "valid": true
           },
           {
-            "reason": "§ 3 not found in 'proveloven'",
+            "reason": "the text has no link that says which act it means, and § 3 is not in 'proveloven'",
             "target_section_id": "3",
-            "target_slug": "proveloven",
+            "target_slug": null,
             "text": "§ 3",
-            "valid": false
+            "valid": null
           }
         ],
         "heading": "§ 2. Virkeområde",

@@ -74,6 +74,14 @@ from lovspor.access import (
 from lovspor.attestation import compute_attestation, corpus_present
 from lovspor.citation_check import MAX_CITATION_CHARS, read_citation
 from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
+from lovspor.cross_references import (
+    KnownActs,
+    Verdict,
+    linked_reference,
+    loose_reference,
+    reference_marks,
+    window_of,
+)
 from lovspor.dated_identity import (
     DatedAct,
     act_named,
@@ -257,21 +265,6 @@ _MIN_SUGGESTION_TOKEN_CHARS = 4
 """Citation tokens shorter than this never feed slug suggestions —
 Norwegian filler words (``i``, ``jf``, ``og``, ``av``) are slug-shaped
 but would only produce noise matches."""
-
-_CROSS_REF_SECTION = re.compile(r"§\s*(\d+(?:-[\da-z]+)?)")
-"""Detect ``§ N-M`` (or just ``§ N``) section references inside a
-section body for cross-reference extraction. Captures the bare
-section_id (no ``§`` prefix). Permissive about whitespace between
-``§`` and the id, covering all section_id shapes the renderer
-produces: plain integer, chapter-section, trailing letter."""
-
-_CROSS_REF_CONTEXT_CHARS = 80
-"""Characters of context on each side of a ``§`` match to scan for
-slug tokens during cross-reference resolution. 80 chars typically
-captures a cue word (``i``, ``jf.``, ``iht.``) plus the slug
-token; longer windows risk picking up an unrelated slug from the
-previous sentence and false-positively classifying a same-act
-ref as cross-act."""
 
 _SLUG_TOKEN_PATTERN = re.compile(r"[a-z0-9æøåäöü-]+")
 """Tokenize text by sequences of slug-class characters.
@@ -592,15 +585,13 @@ class CorpusReader:
         most recent ``## Kapittel N. ...`` heading so the AI has
         structural context.
 
-        ``cross_references`` lists every ``§ N-M`` pattern detected
-        in the body, deduplicated by target, with each entry already
-        validated against the manifest. Each entry is
-        ``{text, target_slug, target_section_id, valid, reason}``;
-        ``target_slug`` defaults to the current act when no other
-        slug appears within ``±_CROSS_REF_CONTEXT_CHARS`` of the
-        match. The field is empty when the body has no ``§``
-        patterns. See ``_extract_cross_references`` for the parser
-        contract and its deliberate MVP limitations.
+        ``cross_references`` lists the links to a section and every
+        other ``§ N-M`` in the body, deduplicated by target, each
+        already looked up: a link in the act it names, a ``§``
+        without a link in the act near it, else in this one. Each entry is
+        ``{text, target_slug, target_section_id, valid, reason}``.
+        See ``_extract_cross_references`` for the contract and its
+        limitations.
 
         Raises ``CorpusNotFoundError`` if the slug is unknown OR the
         section is absent — the error message lists the act's
@@ -623,10 +614,10 @@ class CorpusReader:
         # parse above — seed the cache so same-act cross-refs don't
         # re-parse the body.
         self._remember_section_ids(record.slug or "", set(by_id), epoch)
-        cross_references = _cross_references_for(
+        cross_references = _extract_cross_references(
             section["body"],
             record.slug or "",
-            set(self._load_slug_index()),
+            KnownActs(self._load_slug_index()),
             self._section_index_for,
         )
         return _section_result(record.slug, section_id, section, cross_references)
@@ -2541,12 +2532,8 @@ def _compute_match_owner_starts(
 
 
 def _verdict(
-    section_id: str,
-    target_slug: str,
-    index: SectionIndex,
-    *,
-    known: bool,
-) -> tuple[bool | None, str | None]:
+    section_id: str, target_slug: str, index_for: Callable[[str], SectionIndex]
+) -> Verdict:
     """Decide whether a reference is valid, invalid, or unverifiable.
 
     ``None`` is not a third flavour of failure — it is the honest answer
@@ -2560,8 +2547,7 @@ def _verdict(
     visible to whoever reads the result; a wrong ``valid: false`` reads as
     a verified denial and is acted on as one.
     """
-    if not known:
-        return False, f"slug {target_slug!r} unknown"
+    index = index_for(target_slug)
     if section_id in index.ids:
         return True, None
     if not index.complete:
@@ -2576,86 +2562,67 @@ def _verdict(
 def _extract_cross_references(
     body: str,
     current_slug: str,
-    known_slugs: set[str],
+    known_slugs: KnownActs,
     section_index: Callable[[str], SectionIndex],
 ) -> list[dict[str, Any]]:
-    """Extract validated cross-references from a section body.
+    """Extract validated cross-references from a section body, in text order.
 
-    Walks the body for ``§ N-M`` patterns. For each match, scans a
-    ``±_CROSS_REF_CONTEXT_CHARS`` window for slug tokens; if a token
-    matches a current manifest slug different from ``current_slug``,
-    the reference is treated as cross-act. Otherwise it is treated
-    as a same-act reference (validated against ``current_slug``'s
-    section set).
+    A link to a section (``[§ 5-2](lov/1969-06-13-26/§5-2)``) is the
+    reference: its target names the act and the section, whatever the
+    link's text or the words around it say (#1034).
 
-    ``known_slugs`` is the full set of current manifest slugs (cheap
-    — no body parsing). ``section_index`` resolves one slug to its
-    section-id set lazily, so only acts actually referenced get
-    parsed, and carries whether that set is complete.
+    For a ``§`` outside links the slug tokens within ``±CONTEXT_CHARS``
+    decide: a current slug other than ``current_slug`` makes the
+    reference cross-act, otherwise it is same-act. That is a guess, so
+    it can confirm a section but never deny one.
 
-    Output is deduplicated by ``(target_slug, target_section_id)``
-    so a section that mentions ``§ 5-12`` three times produces one
-    entry. The first occurrence's verbatim ``text`` is kept.
+    ``known_slugs`` holds the current slugs and the documents behind
+    them (cheap — no body parsing). ``section_index`` resolves one slug
+    to its section-id set lazily, so only acts actually referenced get
+    parsed, and carries whether that set is complete. Both belong to the
+    SAME state the section came from, never a mix (ADR-0011 point 5).
 
-    Output entries: ``text`` (verbatim ``§ N-M`` substring as it
-    appears in the body), ``target_slug`` (resolved act, defaults
-    to ``current_slug`` when no other slug appears in the window),
-    ``target_section_id`` (the parsed id), ``valid`` (``True`` the
-    target section exists, ``False`` it provably does not, ``None``
-    the target act's index is incomplete so neither can be shown),
-    ``reason`` (null when valid; otherwise human-readable).
+    Output is deduplicated by target, so a section that mentions
+    ``§ 5-12`` three times produces one entry. The first occurrence's
+    verbatim ``text`` is kept.
 
-    Limitations (deliberate MVP scope, deferred to a possible
-    follow-up):
+    Output entries: ``text`` (the link's text, or the ``§ N-M``
+    substring, as it appears in the body), ``target_slug`` (``None``
+    when the act cannot be told or is not current in this state),
+    ``target_section_id``, ``valid`` (``True`` the target section
+    exists, ``False`` a link names a section its act does not have,
+    ``None`` neither can be shown), ``reason`` (null when valid;
+    otherwise human-readable).
 
-    - References by descriptive name (``i lov om X`` without a
-      canonical slug) are silently treated as same-act and may
-      false-positive validate against the current act.
+    Limitations:
+
+    - Without a link, a reference by descriptive name (``i lov om X``)
+      is looked up in the current act and may false-positive validate
+      there.
     - Chapter / part references (``kapittel 4``, ``del III``)
-      are not extracted.
-    - Paragraph qualifiers (``første ledd``) are stripped — only
-      the section_id is reported. A consumer that needs to verify
-      a paragraph-level quote falls back to ``verify_quote``.
+      are not extracted, nor is a ``§`` in the text of a link that
+      names no section.
+    - Paragraph qualifiers (``første ledd``) are not checked — only
+      the section_id is. A consumer that needs to verify a
+      paragraph-level quote falls back to ``verify_quote``.
     """
-    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: dict[tuple[str | None, ...], dict[str, Any]] = {}
+    judge = functools.partial(_verdict, index_for=functools.cache(section_index))
     body_lower = body.lower()
-    matches = list(_CROSS_REF_SECTION.finditer(body))
-    owner_starts = _compute_match_owner_starts(body_lower, matches, known_slugs)
-    for idx, match in enumerate(matches):
-        section_id = match.group(1)
-        # Bound the slug-resolution window by the surrounding ``§``
-        # matches so adjacent refs do not share context. Without this
-        # bound, ``"jf. § 5-13. Likevel kan det iht. § 9-3 i annen-
-        # lov"`` would resolve § 5-13 to ``annen-lov`` (which sits
-        # in § 9-3's clause) and falsely classify a same-act ref as
-        # cross-act. ``owner_starts`` further trims the AFTER-window
-        # when the next ``§`` has a slug owner that precedes it
-        # (slug-before-§ pattern, e.g. ``"annen-lov § 9-3"``);
-        # without that trim, the slug owner of the next ``§`` would
-        # leak backward into the current ``§``'s window.
-        prev_end = matches[idx - 1].end() if idx > 0 else 0
-        next_start = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
-        if idx in owner_starts:
-            next_start = min(next_start, owner_starts[idx])
-        start = max(prev_end, match.start() - _CROSS_REF_CONTEXT_CHARS)
-        end = min(next_start, match.end() + _CROSS_REF_CONTEXT_CHARS)
-        target_slug = _resolve_slug_in_window(
-            body_lower[start:end],
-            current_slug,
-            known_slugs,
-        )
-        known = target_slug in known_slugs
-        index = section_index(target_slug) if known else SectionIndex(ids=set(), complete=True)
-        valid, reason = _verdict(section_id, target_slug, index, known=known)
-        key = (target_slug, section_id)
-        if key not in seen:
-            seen[key] = {
-                "text": match.group(0),
-                "target_slug": target_slug,
-                "target_section_id": section_id,
-                "valid": valid,
-                "reason": reason,
-            }
+    marks = reference_marks(body)
+    owner_starts = _compute_match_owner_starts(body_lower, marks, known_slugs)
+    for idx, mark in enumerate(marks):
+        if mark["section"]:
+            reference = linked_reference(mark, known_slugs, judge)
+        elif mark["text"] is None:
+            window = window_of(body_lower, marks, idx, owner_starts)
+            target_slug = _resolve_slug_in_window(window, current_slug, known_slugs)
+            reference = loose_reference(mark[0], target_slug, judge)
+        else:
+            continue
+        # The reason keeps apart the references whose act is not known.
+        key = (reference["target_slug"], reference["target_section_id"], reference["reason"])
+        seen.setdefault(key, reference)
     return list(seen.values())
 
 
@@ -2744,20 +2711,6 @@ def _section_result(
         "body": section["body"],
         "cross_references": cross_references,
     }
-
-
-def _cross_references_for(
-    section_body: str,
-    slug: str,
-    known_slugs: set[str],
-    section_index_for: Callable[[str], SectionIndex],
-) -> list[dict[str, Any]]:
-    """Cross-references of one section, validated against the SAME state
-    the section came from — the caller supplies that state's slug set and
-    section indexes, never a mix (ADR-0011 point 5)."""
-    if not _CROSS_REF_SECTION.search(section_body):
-        return []
-    return _extract_cross_references(section_body, slug, known_slugs, section_index_for)
 
 
 def _section_index_from_body(body: str) -> SectionIndex:
@@ -3779,10 +3732,10 @@ class _SnapshotState:
         record, mapped_from = self._resolve_slug(slug)
         body = self._body_for_slug(record.slug or "") or ""
         section, _by_id = _section_from_body(record.slug or "", body, section_id, occurrence)
-        cross_references = _cross_references_for(
+        cross_references = _extract_cross_references(
             section["body"],
             record.slug or "",
-            set(self._slug_index()),
+            KnownActs(self._slug_index()),
             self._section_index_for,
         )
         result = _section_result(record.slug, section_id, section, cross_references)

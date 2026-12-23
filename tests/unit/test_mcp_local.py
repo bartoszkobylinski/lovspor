@@ -171,7 +171,27 @@ class TestGetSection:
 
         assert [(r["target_slug"], r["target_section_id"], r["valid"]) for r in references] == [
             ("ordensloven", "2", True),
-            ("ordensloven", "9", False),
+            (None, "9", None),
+        ]
+
+    def test_a_link_to_a_central_law_is_checked_in_that_law(self, corpus: Path) -> None:
+        """The regulation has a § 1 and a § 3 of its own; the links name the law."""
+        path = corpus / "lokale-forskrifter" / "9999" / f"{LOCAL_SLUG}.md"
+        links = ", ".join(f"[§ {n}](lov/2000-02-02-2/§{n})" for n in (1, 2, 3))
+        absent = "[§ 1](lov/1903-06-09-7/§1)"
+        path.write_text(
+            f"{path.read_text('utf-8')}\n## § 3 Hjemmel\n\nSe {links} og {absent}.\n", "utf-8"
+        )
+
+        references = _structured(corpus, "get_section", slug=ADDRESS, section_id="3")[
+            "cross_references"
+        ]
+
+        assert [(r["target_slug"], r["target_section_id"], r["valid"]) for r in references] == [
+            ("ordensloven", "1", True),
+            ("ordensloven", "2", True),
+            ("ordensloven", "3", False),
+            (None, "1", None),
         ]
 
     def test_an_absent_local_section_lists_the_available_ones(self, corpus: Path) -> None:
@@ -452,7 +472,7 @@ class TestPassThrough:
         ]
 
         assert [(r["target_slug"], r["target_section_id"], r["valid"]) for r in references] == [
-            ("ordensloven", "3", False)
+            (None, "3", None)
         ]
 
 

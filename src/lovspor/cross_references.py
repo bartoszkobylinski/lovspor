@@ -1,0 +1,133 @@
+"""What the text of one section refers to: a link to a section, or a ``§`` without a link.
+
+The renderer keeps Lovdata's references as Markdown links:
+``[§ 5-2](lov/1969-06-13-26/§5-2)``. The target names the act and the section exactly,
+while the words around it name the act by its date or title, seldom by the slug this
+server uses. So a link is checked where it points (#1034), and only a ``§`` outside
+links is left to the words around it.
+"""
+
+import re
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
+from lovspor.slug_index import SlugEntry
+
+Verdict = tuple[bool | None, str | None]
+Judge = Callable[[str, str], Verdict]
+"""Whether a section id is in the act with a slug, and the reason if it is not."""
+
+_REFERENCE = re.compile(
+    rf"""\[(?P<text>(?:\[[^\[\]]*\]|[^\[\]])*)\]          # the text may hold a mark like [^1]
+         \((?:(?P<act>(?P<kind>lov|forskrift)/(?P<date>\d{{4}}-\d{{2}}-\d{{2}})(?:-(?P<number>\d+))?)
+              /§(?P<section>[^/()\s]+))?
+           [^()\s]*\)
+        |§\s*{RUNNING_SECTION_ID.pattern}""",
+    re.VERBOSE,
+)
+"""A whole link, so that nothing inside it is read as a ``§`` in the text, or such a ``§``."""
+
+_DOC_ID = {"lov": ("nl", 3), "forskrift": ("sf", 4)}
+
+_PROSE_TAIL = re.compile(r"(?:\s+i)?(?:\.\d+)*$")
+"""What may follow a section number without being part of it: ``§ 3 i loven``, ``§ 14.3``."""
+
+CONTEXT_CHARS = 80
+"""Characters of context on each side of a ``§`` match to scan for
+slug tokens during cross-reference resolution. 80 chars typically
+captures a cue word (``i``, ``jf.``, ``iht.``) plus the slug
+token; longer windows risk picking up an unrelated slug from the
+previous sentence and false-positively classifying a same-act
+ref as cross-act."""
+
+
+class KnownActs(set[str]):
+    """The slugs of one state's index, and which slug each document has.
+
+    A set, so whatever takes the plain set of slugs keeps working.
+    """
+
+    def __init__(self, index: Mapping[str, SlugEntry]) -> None:
+        super().__init__(index)
+        self.by_doc_id = {doc_id: slug for slug, (doc_id, _record) in index.items()}
+
+
+def reference_marks(body: str) -> list[re.Match[str]]:
+    """The links and the ``§`` signs of a text, in order. A link without a ``§`` is plain text.
+
+    A link that names no section, as ``[forskrift etter jordlova § 11](forskrift/…)``, is no
+    reference, but like any other it ends the words that count for its neighbours.
+    """
+    return [mark for mark in _REFERENCE.finditer(body) if "§" in mark[0]]
+
+
+def window_of(
+    body_lower: str, marks: list[re.Match[str]], idx: int, owner_starts: dict[int, int]
+) -> str:
+    """The text around ``marks[idx]`` that may name its act.
+
+    Bounded by the surrounding marks so adjacent refs do not share context.
+    Without this bound, ``"jf. § 5-13. Likevel kan det iht. § 9-3 i annen-lov"`` would
+    resolve § 5-13 to ``annen-lov`` (which sits in § 9-3's clause) and falsely classify a
+    same-act ref as cross-act. ``owner_starts`` further trims the AFTER-window when the
+    next ``§`` has a slug owner that precedes it (slug-before-§, e.g. ``"annen-lov §
+    9-3"``); without that trim, the next ``§``'s slug owner would leak back into it.
+    """
+    mark = marks[idx]
+    prev_end = marks[idx - 1].end() if idx > 0 else 0
+    next_start = marks[idx + 1].start() if idx + 1 < len(marks) else len(body_lower)
+    if idx in owner_starts:
+        next_start = min(next_start, owner_starts[idx])
+    start = max(prev_end, mark.start() - CONTEXT_CHARS)
+    return body_lower[start : min(next_start, mark.end() + CONTEXT_CHARS)]
+
+
+def linked_reference(link: re.Match[str], acts: KnownActs, judge: Judge) -> dict[str, Any]:
+    """A link to a section: its target says which act and which section."""
+    section_id = canonical_section_id(link["section"])
+    slug = acts.by_doc_id.get(_doc_id_of(link))
+    if slug is not None:
+        return _reference(link["text"], slug, section_id, judge(section_id, slug))
+    reason = (
+        f"the link names {link['act']}, and no current document can be looked up for it in this "
+        "corpus state, so its sections cannot be checked here"
+    )
+    return _reference(link["text"], None, section_id, (None, reason))
+
+
+def _doc_id_of(link: re.Match[str]) -> str:
+    """``lov/1969-06-13-26`` is ``nl-19690613-026``; an act without a number has ``-000``."""
+    prefix, width = _DOC_ID[link["kind"]]
+    return f"{prefix}-{link['date'].replace('-', '')}-{(link['number'] or '0').zfill(width)}"
+
+
+def loose_reference(written: str, slug: str, judge: Judge) -> dict[str, Any]:
+    """A ``§`` outside links, looked up in the act the words around it point to.
+
+    Those words seldom name an act in a way that can be looked up. A section that is
+    not in that act is therefore most likely another act's, and the answer is left
+    open: ``false`` would deny a citation nobody checked.
+    """
+    for text in dict.fromkeys((written, _PROSE_TAIL.sub("", written))):
+        section_id = canonical_section_id(text)
+        valid, reason = judge(section_id, slug)
+        if valid:
+            break
+    if valid is not False:
+        return _reference(text, slug, section_id, (valid, reason))
+    reason = (
+        f"the text has no link that says which act it means, and § {section_id} is not in {slug!r}"
+    )
+    return _reference(text, None, section_id, (None, reason))
+
+
+def _reference(text: str, slug: str | None, section_id: str, verdict: Verdict) -> dict[str, Any]:
+    valid, reason = verdict
+    return {
+        "text": text,
+        "target_slug": slug,
+        "target_section_id": section_id,
+        "valid": valid,
+        "reason": reason,
+    }

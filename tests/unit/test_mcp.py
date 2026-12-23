@@ -40,6 +40,7 @@ from lovspor.access import (
     write_credential_file,
 )
 from lovspor.attestation import ProcessAttestation, RuntimeIdentity, compute_attestation
+from lovspor.cross_references import KnownActs, reference_marks
 from lovspor.embeddings import (
     LEGACY_SPACE_DESCRIPTOR,
     OpenAIEmbedder,
@@ -54,7 +55,6 @@ from lovspor.errors import (
     UnsupportedSidecarVersionError,
 )
 from lovspor.mcp import (
-    _CROSS_REF_SECTION,
     _MAX_MARKER_TOLERANT_QUERY,
     _MAX_RESULT_LIMIT,
     _MCP_EMBED_MAX_RETRIES,
@@ -2907,10 +2907,12 @@ def test_get_section_extracts_same_act_cross_references(tmp_path: Path) -> None:
         },
         {
             "text": "§ 1-99",
-            "target_slug": "egen-lov",
+            "target_slug": None,
             "target_section_id": "1-99",
-            "valid": False,
-            "reason": "§ 1-99 not found in 'egen-lov'",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, and § 1-99 is not in 'egen-lov'"
+            ),
         },
     ]
 
@@ -2948,10 +2950,12 @@ def test_get_section_extracts_cross_act_references_from_slug_window(
         },
         {
             "text": "§ 9-9",
-            "target_slug": "annen-lov",
+            "target_slug": None,
             "target_section_id": "9-9",
-            "valid": False,
-            "reason": "§ 9-9 not found in 'annen-lov'",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, and § 9-9 is not in 'annen-lov'"
+            ),
         },
     ]
 
@@ -3275,21 +3279,28 @@ def test_get_section_does_not_load_full_body_index(tmp_path: Path) -> None:
     assert set(reader._doc_bodies) == {"egen-lov", "annen-lov"}
 
 
-def test_extract_cross_references_reports_unknown_current_slug() -> None:
-    assert _extract_cross_references("Se § 1-1.", "missing-lov", set(), lambda _slug: set()) == [
+def test_extract_cross_references_leaves_a_section_of_an_unknown_act_open() -> None:
+    nothing = SectionIndex(ids=set(), complete=True)
+    refs = _extract_cross_references(
+        "Se § 1-1.", "missing-lov", KnownActs({}), lambda _slug: nothing
+    )
+    assert refs == [
         {
             "text": "§ 1-1",
-            "target_slug": "missing-lov",
+            "target_slug": None,
             "target_section_id": "1-1",
-            "valid": False,
-            "reason": "slug 'missing-lov' unknown",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, "
+                "and § 1-1 is not in 'missing-lov'"
+            ),
         },
     ]
 
 
 def test_compute_match_owner_starts_detects_first_adjacent_slug_owner() -> None:
     body = "Se § 5-13. Etter annen-lov § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3298,7 +3309,7 @@ def test_compute_match_owner_starts_detects_first_adjacent_slug_owner() -> None:
 
 def test_compute_match_owner_starts_ignores_unknown_slug_shaped_filler() -> None:
     body = "Se § 5-13 samt § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3307,7 +3318,7 @@ def test_compute_match_owner_starts_ignores_unknown_slug_shaped_filler() -> None
 
 def test_compute_match_owner_starts_continues_after_pair_without_owner() -> None:
     body = "Se § 1-1 og § 2-1. Deretter annen-lov § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3316,7 +3327,7 @@ def test_compute_match_owner_starts_continues_after_pair_without_owner() -> None
 
 def test_compute_match_owner_starts_requires_owner_immediately_before_section() -> None:
     body = "Se § 5-13. Etter annen-lov gjelder § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -8100,11 +8111,13 @@ def test_cross_reference_is_unverifiable_when_the_target_index_is_incomplete() -
 
 def test_cross_reference_is_invalid_when_the_target_index_is_complete() -> None:
     """The degradation is narrow on purpose: a complete index still yields a
-    firm `false`, or the field would stop carrying information."""
+    firm `false`, or the field would stop carrying information. It takes a
+    link: only that says for certain which act is meant."""
+    record = _record(slug="folketrygdloven", title="Folketrygdloven")
     refs = _extract_cross_references(
-        "Se § 9-99.",
+        "Se [§ 9-99](lov/1997-02-28-19/§9-99).",
         "folketrygdloven",
-        {"folketrygdloven"},
+        KnownActs({"folketrygdloven": ("nl-19970228-019", record)}),
         lambda _slug: SectionIndex(ids={"8-7"}, complete=True),
     )
 
