@@ -56,6 +56,7 @@ facade.
 | `retry.py` | Dependency-free exponential-backoff retry helper. | `retry_with_backoff(...)` |
 | `history.py` | Per-act change history from `git log --follow --numstat`; writes `history/<slug>.{json,md}`. | `extract_history()`, `write_history()`, `render_history_markdown()` |
 | `timetravel.py` | Time-machine: a doc's text as of a past date via `git log --follow` + `git show <sha>:<path>`. | `get_law_at_revision(...)`, `resolve_law_at_revision(...)` |
+| `dated_identity.py` | One act through the corpus history: what `timetravel.py` finds is served only as the act asked for, else the act is looked up by id in that day's manifest; the notice of a `recorded_at` answer about another act than the name means today. | `version_in_state()`, `with_identity_notice()`, `IdentityNotice` |
 | `mcp.py` | Stdio MCP server exposing 16 read-only tools over a local `lovverk` clone. | `serve()`, `build_server()`, `CorpusReader` |
 | `corpus_fetch.py` | Clone / fast-forward the local `lovverk` cache (`~/.cache/lovverk`) that `lovspor fetch-corpus` populates and `lovspor mcp` reads by default. | `fetch_corpus()`, `default_corpus_path()`, `is_corpus()`, `FetchResult`, `CorpusFetchError` |
 | `corpus_readme.py` | The generated corpus-status block of `lovverk`'s `README.md` (#661): per-dataset counts and the local dataset's state, rendered deterministically from both manifests and spliced between its markers; prose outside them is never touched. Called by sync and every `promote` write. | `refresh_readme()`, `render_block()`, `read_status()`, `splice()` |
