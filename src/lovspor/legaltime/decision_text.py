@@ -26,6 +26,7 @@ _RETTELSER = re.compile(r"^\s*Rettels(?:e|er|ar)\s*:?\s*$", re.I)  # "Rettelser:
 _NOTES = frozenset({"footnotes", "footnote"})  # a gazettenote outside Rettelser is read as before
 WITHDRAWN = "decision withdrawn (utgått notice)"
 _UTGATT = "utgått"
+_TYPED = b"data-gazette-note-type"  # the value may be printed as a character reference
 
 
 def decision_nodes(decision: Document) -> Iterator[Node]:
@@ -52,7 +53,7 @@ def withdrawal_note(decision: Document) -> str | None:
         for node in part.nodes:
             if node.note_type == _UTGATT:
                 return node.text
-    return _printed_note(decision.raw) if _UTGATT.encode() in decision.raw else None
+    return _printed_note(decision.raw) if _TYPED in decision.raw else None
 
 
 def _printed_note(raw: bytes) -> str | None:

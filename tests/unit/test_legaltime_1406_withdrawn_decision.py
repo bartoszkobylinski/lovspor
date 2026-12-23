@@ -191,10 +191,11 @@ def test_a_replacement_read_alone_dates_the_law_from_its_own_text() -> None:
 
 def test_a_replacement_does_not_lift_the_refusal_of_the_withdrawn_decision() -> None:
     """No link is drawn between the two: the withdrawn decision stays refused (ADR-0031 C9)."""
-    withdrawn = _decision(SHAPES["FOR-2025-05-26-1115"])
     replacement = _decision(_own(), REPLACEMENT, "2021-01-05 10:00")
-    for order in ((withdrawn, replacement), (replacement, withdrawn)):
-        timings = _timings(_law(), *order)
+    for published in ("2021-01-04 10:00", "2021-01-06 10:00"):  # before and after it
+        withdrawn = _decision(SHAPES["FOR-2025-05-26-1115"], published=published)
+        timings = _timings(_law(), withdrawn, replacement)
+        assert all(_refused(t, withdrawn) or t.reason == WITHDRAWN for t in timings)
         assert all(t.status == "unresolved" and t.reason == WITHDRAWN for t in timings)
 
 
@@ -256,4 +257,19 @@ def test_the_act_baseline_per_unit_is_not_dated_by_a_withdrawn_decision() -> Non
 def test_a_withdrawn_decision_waiting_on_an_event_is_refused_not_pending() -> None:
     waiting = "Fra den tid Kongen bestemmer trer i kraft"
     decision = _decision(_note("Vedtaket utgår.") + _own(f"{waiting}."), in_force=waiting)
+    assert all(_refused(t, decision) for t in _timings(_law(), decision))
+
+
+def test_only_a_gazette_note_typed_utgatt_withdraws_a_decision() -> None:
+    """The type alone, on an element that is not a gazette note, withdraws nothing."""
+    stray = '<footer class="footnotes"><article class="footnote" data-gazette-note-type="utgått">'
+    decision = _decision(_own() + stray + "Utgått.</article></footer>")
+    assert withdrawal_note(decision) is None
+    assert all(t.status == "dated" for t in _timings(_law(), decision))
+
+
+def test_a_withdrawal_type_printed_as_a_character_reference_is_found() -> None:
+    footer = f'<footer class="footnotes">{NULLITY.replace("utgått", "utg&#229;tt")}</footer>'
+    decision = _decision(_own() + footer)
+    assert withdrawal_note(decision) is not None
     assert all(_refused(t, decision) for t in _timings(_law(), decision))
