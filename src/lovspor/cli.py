@@ -54,7 +54,8 @@ from lovspor.site.probe_credential import ProbeTokenFileOption, load_probe_token
 from lovspor.sync.input_annotation import annotate_embedding_input_identity
 from lovspor.sync.lspe_cutover import migrate_lspe_v2
 from lovspor.sync.notices import warn_schema_drift
-from lovspor.sync.orchestrator import mark_undersized_embeddings_stale, run_sync
+from lovspor.sync.orchestrator import run_sync
+from lovspor.sync.undersized import mark_undersized_embeddings_stale
 from lovspor.temporal_epoch_cli import temporal_epoch_app
 from lovspor.tokens_cli import CredentialsOption as _CredentialsOption
 from lovspor.tokens_cli import tokens_app
@@ -545,13 +546,11 @@ def sync(
         False,
         "--allow-mass-reembed",
         help=(
-            "Explicitly authorize an embedding workload larger than the "
-            "ADR-0006 mass-re-embed guard allows. Default is fail-closed: a "
-            "keyed sync whose repair selection or changed documents (#790) exceed "
-            "the configured document-fraction or token-workload threshold aborts "
-            "BEFORE any provider call. The scheduled workflow never passes "
-            "this flag; it is a deliberate operator action for intended "
-            "large repairs (unannotated corpus, deliberate pipeline change)."
+            "Authorize an embedding workload of any size, and a change of any share "
+            "of the sources. By default a workload above the ADR-0006 guard is not "
+            "bought: the text is published and the vectors wait. The scheduled "
+            "workflow never passes this flag; it is a deliberate operator action for "
+            "intended large repairs (unannotated corpus, deliberate pipeline change)."
         ),
     ),
 ) -> None:
