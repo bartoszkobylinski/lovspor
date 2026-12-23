@@ -83,13 +83,16 @@ _JOINED_FORMS = (
 # Nothing that could be raised: the start, an opening mark, an operator. A quote
 # mark after a letter or digit is a prime or closes a word.
 _NO_BASE = re.compile(
-    r"(?:^|[(\[{«“„|/=+\N{MULTIPLICATION SIGN}\N{MIDDLE DOT}<>]|(?<![^\W_])[\"'])$",
+    r"(?:^|[(\[{«“„/=+\N{MULTIPLICATION SIGN}\N{MIDDLE DOT}<>]|(?<![^\W_])[\"'])$",
 )
 # Before a space: a word, a closed bracket, or a word with the minus sign of
 # its exponent still on the line (``kWm- <sup>2</sup>``).
 _ENDS_A_QUANTITY = re.compile(r"(?:[^\W_][-\N{MINUS SIGN}\N{EN DASH}]?|[)\]}])$")
-# What follows directly makes the superscript a prefix: ``13C``, ``2 /3``.
-_CARRIED_BY_WHAT_FOLLOWS = re.compile(r"[^\W_]|\s*[/\N{FRACTION SLASH}]\s*\d")
+# What follows directly makes the superscript a prefix: ``13C``, ``2 /3``, and in
+# a quotation ``²/₃``.
+_CARRIED_BY_WHAT_FOLLOWS = re.compile(
+    r"[^\W_]|\s*[/\N{FRACTION SLASH}]\s*[\d\N{SUBSCRIPT ZERO}-\N{SUBSCRIPT NINE}]"
+)
 
 # A note mark: figures, after a number that is no variable's index (``x1``) and
 # no base of a power (ten, or a factor).
@@ -97,7 +100,8 @@ _NOTE_FIGURES = re.compile(r"\d{1,2}(?:,\d{1,2})*")
 _NUMBER = re.compile(r"(?<![^\W_])\d+\s?$")
 _BASE_OF_A_POWER = re.compile(
     r"(?:(?<![\d,])10"
-    r"|(?:(?<![^\W\d_])x|[*\N{MULTIPLICATION SIGN}\N{MIDDLE DOT}\N{DOT OPERATOR}])\s?\d+)\s?$",
+    r"|(?:(?<![^\W\d_])x|[*\N{MULTIPLICATION SIGN}\N{MIDDLE DOT}\N{DOT OPERATOR}])"
+    r"\s?\d+(?:[.,]\d+)?)\s?$",
 )
 
 _SHOWS_ITS_END = re.compile(r"[-+\N{MINUS SIGN}\N{EN DASH}]?[^\W_]+")

@@ -21,6 +21,7 @@ _SOURCE = """<!DOCTYPE html><html lang="nb"><body><main><section><h2>Kapittel 1<
 500 m<sup>2</sup>, og 5 x 10<sup>n</sup> etter avtale.</article>
 <article class="legalP">CO<sup>2</sup>-utslipp og &#916;<sup>9</sup>-THC over
 3 x 10<sup>-6</sup>K<sup>-1</sup>, eller 4 x 10<sup>12</sup> Bq.</article>
+<article class="legalP">Renten er 8 <sup>1</sup>/<sub>3</sub> prosent.</article>
 <article class="legalP">Grensen er 20<sup>2</sup></article></article></section></main>
 </body></html>"""
 
@@ -70,6 +71,9 @@ def reader(tmp_path: Path) -> CorpusReader:
         "over 3 x 10^{-6}",
         "over 3 x 10\N{SUPERSCRIPT MINUS}\N{SUPERSCRIPT SIX}",
         "3 x 10^{-6}K^-1",
+        "Renten er 8 1/3 prosent",
+        "Renten er 8 \N{SUPERSCRIPT ONE}/3 prosent",
+        "Renten er 8 \N{SUPERSCRIPT ONE}/\N{SUBSCRIPT THREE} prosent",
         "Grensen er 20",
     ],
 )
