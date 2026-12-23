@@ -267,6 +267,47 @@ def test_citation_valid_in_state_where_section_existed(reader: CorpusReader) -> 
     assert current["valid"] is False
 
 
+def test_dated_citation_reports_the_words_it_did_not_check(
+    reader: CorpusReader,
+    corpus: tuple[Path, str, str],
+) -> None:
+    _, sha1, _ = corpus
+
+    verdict = reader.at_state("2026-05-05").validate_citation("§ 9-9 første ledd i testloven")
+
+    assert verdict == {
+        "valid": True,
+        "slug": "testloven",
+        "section_id": "9-9",
+        "heading": "§ 9-9. Regel",
+        "reason": None,
+        "not_checked": "første ledd",
+        "recorded_at": "2026-05-05",
+        "corpus_commit": sha1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("citation", "why"),
+    [
+        ("testloven § 9-9 og § 999-1", "more than one provision"),
+        ("testloven § 9-9 grunnloven-grl", "more than one act (grunnloven-grl, testloven)"),
+        ("testloven kapittel 9", "'kapittel 9' was not read"),
+        ("testloven § 9-9 " + "x" * 100_000, "100016 characters long and at most 1000"),
+    ],
+)
+def test_dated_citation_refuses_what_the_live_one_refuses(
+    reader: CorpusReader, citation: str, why: str
+) -> None:
+    dated = reader.at_state("2026-05-05").validate_citation(citation)
+    live = reader.validate_citation(citation)
+
+    assert dated["valid"] is False
+    assert why in dated["reason"]
+    assert dated.items() >= live.items()
+    assert dated["recorded_at"] == "2026-05-05"
+
+
 # ---------- verify_quote against a state ----------
 
 
@@ -630,6 +671,23 @@ def test_validate_citation_resolves_through_the_same_lineage(
     assert verdict["slug"] == "testloven"
     assert verdict["section_id"] == "9-9"
     assert verdict["mapped_from_slug"] == "testloven-tl"
+    assert "not_checked" not in verdict
+
+
+def test_a_mapped_citation_reports_the_words_it_did_not_check(
+    corpus_with_rename: tuple[Path, str, str, str],
+) -> None:
+    repo, _, _, _ = corpus_with_rename
+
+    verdict = (
+        CorpusReader(repo)
+        .at_state("2026-05-05")
+        .validate_citation("testloven-tl § 9-9 bokstav a nr. 2")
+    )
+
+    assert (verdict["valid"], verdict["slug"]) == (True, "testloven")
+    assert verdict["mapped_from_slug"] == "testloven-tl"
+    assert verdict["not_checked"] == "bokstav a nr. 2"
 
 
 def test_citation_lineage_never_overrides_the_state_namespace(
@@ -794,14 +852,14 @@ def test_parse_recorded_at_evaluates_today_in_utc(
     assert seen == [UTC]
 
 
-def test_citation_core_prefers_the_longest_matching_slug() -> None:
+def test_citation_core_prefers_the_act_beside_the_section() -> None:
     def resolve(_slug: str, section_id: str) -> tuple[str, dict[str, object], None]:
         return section_id, {"heading": "h"}, None
 
     verdict = _citation_verdict("a-lov lov § 1", {"a-lov", "lov"}, resolve)
 
-    # "lov" wins a plain lexicographic max; the longest token must win.
-    assert verdict["slug"] == "a-lov"
+    # Neither the longest slug nor the first: § 1 is cited of "lov".
+    assert (verdict["slug"], verdict["not_checked"]) == ("lov", "a-lov")
 
 
 def test_citation_core_keeps_an_empty_injected_reason_empty() -> None:

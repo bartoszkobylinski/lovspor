@@ -11,6 +11,7 @@ import pytest
 
 from lovspor.headings import (
     _MAX_BLOCK_ID_CHARS,
+    RUNNING_SECTION_ID,
     SECTION_HEADING,
     SECTION_ID,
     block_id,
@@ -18,6 +19,35 @@ from lovspor.headings import (
     parse_section_heading,
     raw_section_id,
 )
+
+
+@pytest.mark.parametrize(
+    ("text", "section_id"),
+    [
+        ("5-12 skatteloven", "5-12"),
+        ("8-7 a første ledd", "8-7 a"),
+        ("2 A-1 og 2 A-2", "2 A-1"),
+        ("9 a.1 gjelder", "9 a.1"),
+        ("x-1 gjelder", "x-1"),
+        ("17aa.", "17aa"),
+        ("5-12, jf.", "5-12"),
+        # The first letter of the next word is not a suffix, whatever follows it.
+        ("2-1 første ledd", "2-1"),
+        ("2-1 få", "2-1"),
+        ("5 og 7", "5"),
+        ("14. 3. ledd", "14"),
+        # Read whole or not at all: never the shorter neighbour.
+        ("5-12ø", None),
+        ("5-12første ledd", None),
+        ("1234567ø", None),
+        ("5-1a-2ø", None),
+        # Only the act can tell this i from the preposition.
+        ("12 i skatteloven", "12 i"),
+    ],
+)
+def test_a_section_id_in_running_text_is_read_whole(text: str, section_id: str | None) -> None:
+    match = RUNNING_SECTION_ID.match(text)
+    assert (match[0] if match else None) == section_id
 
 
 @pytest.mark.parametrize(

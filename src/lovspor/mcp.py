@@ -72,6 +72,7 @@ from lovspor.access import (
     self_service_limits_from_env,
 )
 from lovspor.attestation import compute_attestation, corpus_present
+from lovspor.citation_check import MAX_CITATION_CHARS, read_citation
 from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
 from lovspor.dated_identity import (
     DatedAct,
@@ -104,7 +105,6 @@ from lovspor.headings import (
     ANY_HEADING,
     BLOCK_ID_PREFIX,
     SECTION_HEADING,
-    SECTION_ID,
     block_id,
     canonical_section_id,
     is_block_id,
@@ -163,30 +163,6 @@ Adjustable later if production cadence changes — keep documented in
 docs/mcp.md if changed."""
 
 _GIT_HEAD_FIELDS = 3  # sha + ISO date + subject from the --format string
-
-_CITATION_SECTION_ID = re.compile(rf"§\s*({SECTION_ID.pattern})")
-"""Matcher for the ``§ <id>`` part of a citation string, built on the SAME
-grammar the heading parsers use (:data:`lovspor.headings.SECTION_ID`).
-
-Allows whitespace between ``§`` and the id; matches anywhere in the
-input. Citations occur in many forms in real AI prompts —
-``§ 5-12 skatteloven``, ``skatteloven § 5-12``, ``§ 5-12 i skatteloven``,
-``§5-12``, etc. — so the parser doesn't pin a fixed order; it extracts
-each component independently from wherever it appears.
-
-The previous private pattern (``[\\d-]+[a-z]?``) was NARROWER than the
-section grammar, and the gap was not a miss but a mis-hit: ``§ 9 a``
-truncated to ``9`` and ``§ 17aa`` to ``17a``, so the validator could
-confirm a DIFFERENT section than the one cited — an anti-hallucination
-guard hallucinating. Sharing the grammar removes the divergence; what
-the heading parsers can address, the citation parser can extract.
-
-The shared grammar is anchored-use-only because of its spaced-letter
-suffix (``§ 8-7 a``): unanchored, ``§ 12 i skatteloven`` reads as id
-``12 i``. Here that ambiguity is resolved against the cited act itself
-— see ``_resolve_cited_section`` — instead of by truncating the
-pattern, because the corpus really does contain both readings
-(15 sections carry a genuine `` i`` suffix)."""
 
 _CITATION_PROSE_TAIL = re.compile(r"\s+i$")
 """The one spaced-letter tail that is also a Norwegian preposition.
@@ -723,16 +699,17 @@ class CorpusReader:
         ``§ 5-12``) — flagged invalid with a reason. Unparseable
         citations likewise return invalid + reason.
 
+        One act and one ``§`` are checked (``lovspor.citation_check``). A
+        second provision, a range or a chapter is refused: validating one
+        end of a range as if it were the citation would confirm something
+        the caller never cited. A valid citation with words that nothing
+        looked up (``første ledd``) carries them in ``not_checked``.
+
         The section id is read at its LONGEST and resolved against the
         cited act (``_resolve_cited_section``): an id the act does not
         contain fails closed instead of being truncated to a shorter
-        neighbour that happens to exist. ``§§`` range citations are
-        refused outright — the grammar does not model ranges, and
-        validating one endpoint of a range as if it were the citation
-        would confirm something the caller never cited.
+        neighbour that happens to exist.
         """
-        # Slug matching is token-based and longest-wins; the reasoning
-        # lives on ``_citation_verdict`` and ``_slug_token_in_citation``.
         index = self._load_slug_index()
         return _citation_verdict(citation, index, self._resolve_cited_section, index.ambiguous)
 
@@ -2069,6 +2046,10 @@ def _slug_token_in_citation(slug: str, citation_lower: str) -> bool:
     ``finditer`` pass, overlapping ones included: a manual ``find`` loop
     with a broken advance repeats forever, a mutation-gate timeout (#674).
     """
+    # Asked for every act of the corpus: a pattern is worth compiling only
+    # for a slug that is there at all.
+    if slug not in citation_lower:
+        return False
     for match in re.finditer(f"(?={re.escape(slug)})", citation_lower):
         idx = match.start()
         before_ok = idx == 0 or not _SLUG_CHARACTER.match(citation_lower[idx - 1])
@@ -2847,37 +2828,28 @@ def _citation_verdict(
     claimed: Collection[str] = (),
 ) -> dict[str, Any]:
     """The whole ``validate_citation`` algorithm against one state: its slug
-    namespace, its cited-section resolution, its slugs several records claim."""
-    if "§§" in citation:
-        return _citation_invalid(
-            "range citations (§§) are not supported; cite a single § section instead",
-        )
-    section_match = _CITATION_SECTION_ID.search(citation)
-    section_id = section_match.group(1) if section_match else None
-    citation_lower = citation.lower()
-    candidates, ambiguity = cited_acts(slugs, citation_lower, _slug_token_in_citation, claimed)
-    matched_slug = max(candidates, key=len) if candidates else None
-    if matched_slug is None:
-        why = ambiguity or _no_act_reason(citation, section_id, slugs)
-        return _citation_invalid(why, section_id=section_id)
-    if section_id is None:
-        return {
-            "valid": True,
-            "slug": matched_slug,
-            "section_id": None,
-            "heading": None,
-            "reason": None,
-        }
-    resolved_id, section, reason = resolve(matched_slug, section_id)
-    if section is None:
-        return _citation_invalid(reason or "", slug=matched_slug, section_id=resolved_id)
-    return {
-        "valid": True,
-        "slug": matched_slug,
-        "section_id": resolved_id,
-        "heading": section["heading"],
-        "reason": None,
-    }
+    namespace, its cited-section resolution, its slugs several records claim.
+
+    ``not_checked`` is there only when words were left that nothing looked up.
+    """
+    read = read_citation(
+        citation, lambda text: cited_acts(slugs, text, _slug_token_in_citation, claimed)
+    )
+    if read.slug is None:
+        why = read.refusal or _no_act_reason(citation, read.section_id, slugs)
+        return _citation_invalid(why, section_id=read.section_id)
+    if read.refusal is not None:
+        return _citation_invalid(read.refusal, slug=read.slug)
+    section_id: str | None = None
+    heading: str | None = None
+    if read.section_id is not None:
+        section_id, section, reason = resolve(read.slug, read.section_id)
+        if section is None:
+            return _citation_invalid(reason or "", slug=read.slug, section_id=section_id)
+        heading = section["heading"]
+    valid = {"valid": True, "slug": read.slug, "section_id": section_id, "heading": heading}
+    not_checked = {"not_checked": read.not_checked} if read.not_checked else {}
+    return {**valid, "reason": None, **not_checked}
 
 
 def _resolve_cited_section_with(
@@ -3829,7 +3801,8 @@ class _SnapshotState:
         The verdict then reports the slug as it stood at the date, plus
         ``mapped_from_slug``.
         """
-        text = citation.lower()
+        # This walk over every slug comes before the verdict can refuse the length.
+        text = citation[:MAX_CITATION_CHARS].lower()
         state = self._slug_index()
         aliases, unread = aliases_in(state, self._today(), text, _slug_token_in_citation)
         verdict = _citation_verdict(

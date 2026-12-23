@@ -920,7 +920,7 @@ If the corpus has no `.bin` files (early bootstrap state) or every `.bin` is fro
 
 Verify that a Norwegian-law citation string actually resolves in the corpus. **Citation-grounding guard** — call this before quoting a citation in a final answer to confirm both the act and the section exist.
 
-- **`citation`** — a free-form citation string. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work.
+- **`citation`** — a free-form citation string of at most 1,000 characters, naming one act and at most one `§`. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work, and `"paragraf 5-12"` is read as `"§ 5-12"`. An act alone (`"skatteloven-sktl"`) is valid too.
 
 **Sample call:** `validate_citation(citation="§ 5-12 skatteloven-sktl")`
 
@@ -936,6 +936,21 @@ Verify that a Norwegian-law citation string actually resolves in the corpus. **C
 }
 ```
 
+**Sample output (valid, with words that were not checked — `"skatteloven-sktl § 5-12 første ledd nr. 2"`):**
+
+```json
+{
+  "valid": true,
+  "slug": "skatteloven-sktl",
+  "section_id": "5-12",
+  "heading": "§ 5-12. Boligsparing for ungdom",
+  "reason": null,
+  "not_checked": "første ledd nr. 2"
+}
+```
+
+`valid: true` covers the act and the `§`, never more. Words that nothing looked up — `første ledd`, `bokstav a`, `nr. 2`, the date of the act, another act named in the same citation — come back as written in **`not_checked`**; two separate runs of words are joined with `; `. The key is absent when nothing was left over. Read it before you repeat the citation: `første ledd` was not confirmed (check the wording with `verify_quote`), and `"forskrift til skatteloven § 5-12"` is answered for `skatteloven` with `not_checked: "forskrift til"`.
+
 **Sample output (invalid — slug not in canonical form):**
 
 ```json
@@ -948,7 +963,18 @@ Verify that a Norwegian-law citation string actually resolves in the corpus. **C
 }
 ```
 
-The `reason` field is human-readable and the AI can quote it verbatim to explain to the user why the citation couldn't be confirmed. Act match is **exact, never fuzzy**. A canonical slug token resolves; so does an act's exact **short name** when it names one act (#585): the kortform without Lovdata's abbreviation (`"skatteloven § 5-12"` resolves to `skatteloven-sktl`) or the abbreviation written with its dot (`"sktl. § 5-12"`). The response's `slug` is always the canonical slug it resolved to. A short name several acts carry is refused with them listed (`ambiguous citation: 'skatteloven' names 2 acts: …; cite the canonical slug`), and a near miss (`"skattelov"`) never matches: the `reason` then appends an advisory `did you mean skatteloven-sktl?` hint (the same hint appears in `get_law`/`get_section` unknown-slug errors) and AI consumers should confirm via `search_laws`. The same short-name rule applies to the `slug` parameter of `get_law`, `get_section`, `verify_quote` and the other slug-taking tools.
+The `reason` field is human-readable and the AI can quote it verbatim to explain to the user why the citation couldn't be confirmed. Besides an unknown act, a `§` without an act and a `§` the act does not have, these are refused, because a confirmation would cover something that was not looked up:
+
+| Citation | Answer |
+|---|---|
+| a second `§`, a list or a range: `"… § 3-4 og § 3-5"`, `"… § 3-4, 3-5"`, `"… § 3-4 til 3-9"`, `"… § 3-4 flg."`, `"… §§ 3-4 og 3-5"` | check one act and one `§` at a time |
+| a chapter, an article, an appendix or a number without `§`: `"… kapittel 5"`, `"… artikkel 6"`, `"… 3-4"`, and the English `"… section 3-4"` | write the provision as `§` and its number, or cite the act alone |
+| a `§` whose number cannot be read whole: `"… § 5-12ø"` | the same |
+| two acts, with none or several of them beside the `§` | both are named; check one at a time |
+
+Of several acts, the one that stands beside the `§` is checked (`"skatteloven-sktl § 5-12, jf. opplaeringslova"` is answered for `skatteloven-sktl`) and the other one is listed in `not_checked`.
+
+Act match is **exact, never fuzzy**. A canonical slug token resolves; so does an act's exact **short name** when it names one act (#585): the kortform without Lovdata's abbreviation (`"skatteloven § 5-12"` resolves to `skatteloven-sktl`) or the abbreviation written with its dot (`"sktl. § 5-12"`). The response's `slug` is always the canonical slug it resolved to. A short name several acts carry is refused with them listed (`ambiguous citation: 'skatteloven' names 2 acts: …; cite the canonical slug`), and a near miss (`"skattelov"`) never matches: the `reason` then appends an advisory `did you mean skatteloven-sktl?` hint (the same hint appears in `get_law`/`get_section` unknown-slug errors) and AI consumers should confirm via `search_laws`. The same short-name rule applies to the `slug` parameter of `get_law`, `get_section`, `verify_quote` and the other slug-taking tools.
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — validate against the corpus
 state at UTC end-of-day on that date. `valid` then means *"resolved in the corpus state at
@@ -1256,7 +1282,7 @@ A typical AI-assistant interaction with this server follows the same pattern:
 5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every internal `§` ref already validated) so the AI sees broken refs inline.
 6. **`get_law_history(slug)`** — if the assistant needs to reason about *when the corpus recorded changes* to the law (e.g., "when did the corpus's text of § 5-12 last change?"), it pulls the history and inspects events. History events are corpus-recording dates, not entry-into-force dates (ADR-0002).
 7. **`list_recent_changes(...)`** — for "what's new in the corpus" queries that don't start from a specific law.
-8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote.
+8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote; words of the citation that were not looked up come back in `not_checked`.
 9. **`verify_quote(slug, section_id, quote)`** — anti-hallucination final check. After writing a verbatim quote attributed to a section, call this to confirm the quote actually appears in that section. Catches the most common citation hallucination (AI quotes words that are not in the cited section).
 10. **`get_eu_basis(slug)`** — when the user asks about a Norwegian act's EU origin ("does Personopplysningsloven implement GDPR?"), pull the list of CELEX identifiers the act implements.
 11. **`search_eu_implementations(eu_doc_id)`** — reverse direction: when the user asks which Norwegian laws implement a given EU document ("which Norwegian laws implement GDPR?"), use the CELEX as the lookup key.

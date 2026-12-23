@@ -74,9 +74,20 @@ skatteloven`` reads as id ``12 i``, because ``i`` is a legitimate
 suffix letter and a legitimate Norwegian preposition. Nothing in the
 text distinguishes them. Both current uses pin their ends —
 ``canonical_section_id`` calls ``fullmatch`` and :data:`SECTION_HEADING`
-anchors the whole line — so the ambiguity never arises. A future
-unanchored use (scanning body prose for references) would need a
-different, stricter pattern."""
+anchors the whole line — so the ambiguity never arises. Text that
+nothing pins takes :data:`RUNNING_SECTION_ID`."""
+
+RUNNING_SECTION_ID = re.compile(rf"{SECTION_ID.pattern}(?![^\W_]|-\d)")
+"""A section id in running text: the whole id, or no match at all.
+
+The look-ahead gives back what is not part of the id. Without it
+``§ 2-1 første ledd`` reads as ``2-1 f``, because ``ø`` ends the a-z run
+that :data:`_ID_PART` looks for, and ``§ 5-12ø`` reads as ``5-12``. Every
+caller puts its own sign (``§``) before it.
+
+One reading stays open: ``12 i`` in ``§ 12 i skatteloven`` has the shape of
+a real id. Only the act can settle it, so a caller looks up the whole id
+first and drops the ``i`` when the act has no such section."""
 
 _TITLE = r"(?:\.(?:\s+(.+?))?|\s+([A-ZÆØÅÄÖÜ].+?))?"
 """The title, reachable two ways, and the asymmetry between them is the point.

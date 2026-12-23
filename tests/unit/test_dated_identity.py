@@ -817,7 +817,8 @@ def test_two_acts_of_one_day_and_of_today_are_read_in_the_same_order_every_time(
 
     answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("andrelova § 1, tredjelov")
 
-    assert answer["slug"] == "tredjelov"
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert "it names more than one act (andrelova, tredjelov)" in answer["reason"]
 
 
 def test_the_section_is_looked_up_in_the_act_that_was_found(repo: Path) -> None:

@@ -3734,8 +3734,9 @@ def test_validate_citation_short_names_of_two_acts_in_one_citation_are_ambiguous
     result = _seed_for_citation(tmp_path).validate_citation(
         "skatteloven § 5-12, jf. opplaeringslova"
     )
-    # opplaeringslova is itself a slug: an exact slug match wins over any short name.
-    assert result["slug"] == "opplaeringslova"
+    # opplaeringslova is itself a slug, but the § stands beside the other act.
+    assert (result["valid"], result["slug"]) == (False, None)
+    assert "more than one act (opplaeringslova, skatteloven-sktl)" in result["reason"]
     _seed_corpus(
         tmp_path / "two",
         {
