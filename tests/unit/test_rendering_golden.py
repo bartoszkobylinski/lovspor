@@ -163,8 +163,10 @@ _SURFACE = (
 # gained such a table and its digest moved with it; without that table it is still
 # the digest of renderer 10. The flat-law fixture has no table and only its stamp
 # advanced.
-_PINNED_DOCUMENT = (11, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
-_PINNED_SURFACE = (11, "a8e4987682c79002b6eca6c6aec0ecf53464246258bb916f629507d3f3059dc1")
+# Renderer 12 begins a list item with the mark of the law. The SURFACE has one such
+# item, "(1) Polysorbater", which was counted as "1."; nothing else in it moved.
+_PINNED_DOCUMENT = (12, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
+_PINNED_SURFACE = (12, "9e2e8879929ad0525d40013c2293f8fc4245d14e93038b5ad0d9d05b49442d6b")
 
 
 def _digest(text: str) -> str:
@@ -211,8 +213,8 @@ def test_surface_actually_exercises_the_table_paths() -> None:
     # content column so the item does not end at the block.
     assert "Polysorbater:Innledende" not in md
     assert "E 432Polysorbat" not in md
-    assert "1. Polysorbater:" in md
-    assert "\n   | E 432 | Polysorbat 20 |" in md
+    assert "- (1) Polysorbater:" in md
+    assert "\n  | E 432 | Polysorbat 20 |" in md
     # Block-level wrappers: each keeps its children apart instead of collapsing
     # the whole subtree into the surrounding paragraph.
     assert "dieselmotorer.2" not in md  # <footer class="footnotes">

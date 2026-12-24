@@ -17,11 +17,11 @@ reconnaissance notes). Element-by-element mapping:
     <article class='legalArticle'>          -> (container, walk children)
     <article class='legalP'>                -> plain paragraph
     <article class='numberedLegalP'>        -> plain paragraph (numbering is in text)
-    <article class='listArticle'>           -> plain paragraph (marker is in text)
+    <article class='listArticle'>           -> plain paragraph (its <li> has the mark)
     <article class='changesToParent'>       -> > blockquote
     <p> (bare, e.g. 'leddfortsettelse')     -> paragraph (EU consolidated regs)
-    <ol>                                    -> 1. 2. 3. numbered list
-    <ul>                                    -> -  -  -  bullet list
+    <ol>, <ul> marked 1. 2. 3.              -> 1. 2. 3. numbered list
+    <ol>, <ul> marked a. b. c. and others   -> -  bullets, then the mark (list_marks.py)
     <table>                                 -> GFM table (<caption> as a lead-in)
 
 Inline elements (inside any rendered text content):
@@ -61,10 +61,11 @@ from lovspor.errors import ParseError, RenderError
 from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.rendering.anchors import markdown_link
 from lovspor.rendering.escape import escape_block_leading, escape_inline_text
+from lovspor.rendering.list_marks import behind_mark, item_marks
 from lovspor.rendering.superscript import apart_from_base, is_footnote_marker
 from lovspor.rendering.table_layout import BLANK, DITTO, Slot, lay_out_table
 
-RENDERER_VERSION = 11
+RENDERER_VERSION = 12
 """Stamp recorded on every rendered document (``ManifestRecord.renderer_version``).
 
 Change detection keys on the *upstream XML* hash, so a renderer fix leaves every
@@ -606,9 +607,8 @@ def _render_list_lines(
     items = elem.findall("./li")
     lines: list[str] = []
     indent = "  " * depth
-    for index, li in enumerate(items, start=1):
-        prefix = f"{index}. " if ordered else "- "
-        lines.extend(_list_item_lines(li, prefix=prefix, indent=indent))
+    for li, (marker, mark) in zip(items, item_marks(items, ordered=ordered), strict=True):
+        lines.extend(_list_item_lines(li, marker=marker, mark=mark, indent=indent))
         for child in li:
             if child.tag in _LIST_TAGS:
                 lines.extend(
@@ -621,7 +621,7 @@ def _render_list_lines(
     return lines
 
 
-def _list_item_lines(li: etree._Element, *, prefix: str, indent: str) -> list[str]:
+def _list_item_lines(li: etree._Element, *, marker: str, mark: str, indent: str) -> list[str]:
     """One ``<li>`` as Markdown lines: the marker first, content column after.
 
     A block child other than a nested list — in this corpus always an
@@ -631,13 +631,13 @@ def _list_item_lines(li: etree._Element, *, prefix: str, indent: str) -> list[st
     it as a block and re-indenting to the item's content column keeps the
     boundaries and keeps the item a single list item.
     """
-    body = _render_mixed_article(li, skip_tags=_LIST_TAGS).rstrip("\n")
+    body = behind_mark(mark, _render_mixed_article(li, skip_tags=_LIST_TAGS).rstrip("\n"))
     if not body:
-        return [f"{indent}{prefix.rstrip()}"]
+        return [f"{indent}{marker}"]
     first, *rest = body.split("\n")
-    pad = " " * len(prefix)
+    pad = " " * (len(marker) + 1)
     return [
-        f"{indent}{prefix}{first}",
+        f"{indent}{marker} {first}",
         *(f"{indent}{pad}{line}" if line else "" for line in rest),
     ]
 
