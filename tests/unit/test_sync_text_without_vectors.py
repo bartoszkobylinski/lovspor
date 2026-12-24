@@ -183,8 +183,8 @@ def _reformatted(count: int) -> list:
 @pytest.mark.parametrize(
     ("docs", "said"),
     [
-        (_docs(set(range(34))), "34 changed document.* have new words in the text"),
-        (_reformatted(3), "3 changed document.* no new word in the text and the same ministry"),
+        (_docs(set(range(34))), "34 changed document.* have other words in the text"),
+        (_reformatted(3), "3 changed document.* kept the words of their text and their ministry"),
     ],
     ids=["a third has new words", "a few keep their words"],
 )

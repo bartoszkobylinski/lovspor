@@ -251,7 +251,7 @@ In order:
 | **Tar safety / CVE-2007-4559** | `extraction/tarball.py` | Never `extractall`/`extract`; reads members into memory via `extractfile()`; rejects null bytes, absolute names, and `..` components. |
 | **Mass-removal guard** | `sync/orchestrator.py:_guard_mass_removal` | Per-dataset abort if removed/total exceeds `max_removal_ratio`; guards against a truncated/empty upstream tarball wiping the corpus. |
 | **The law does not wait for its vectors** | `sync/vector_supply.py`, `sync/orchestrator.py:_guard_change_reembed` | A refused or failed embedding purchase leaves `embedding_hash` empty and the text is published. |
-| **A change of the source format is not published as law** | `sync/source_change.py:stop_on_format_change` | Too many documents that changed with no new word in the text (2 %), or with new words at once (a third of the laws, a tenth of the regulations), or with another ministry (a third of either), stop the run before anything is written (#679). |
+| **A change of the source format is not published as law** | `sync/source_change.py:stop_on_format_change` | Too many documents that changed and kept the words of their text (2 %), or got other words at once (a third of the laws, a tenth of the regulations), or another ministry (a third of either), stop the run before anything is written (#679). |
 | **Tombstones** (removals are permanent) | `sync/orchestrator.py` (`_tombstone`, `_carry_tombstones`) | Removed docs keep their record with `status="removed"`, carried forward every sync. |
 | **No shell injection** | `sync/git_commit.py`, `history.py`, `timetravel.py` | Every `subprocess.run` uses list args, never `shell=True`. |
 

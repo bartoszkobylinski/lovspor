@@ -114,7 +114,7 @@ def test_a_change_that_is_not_in_the_text_is_no_wave_of_new_law(
     corpus = _Corpus(tmp_path, laws=100)
 
     corpus.night(_some(source, 2))
-    with pytest.raises(MassReembedError, match="3 changed .* no new word in the text"):
+    with pytest.raises(MassReembedError, match="3 changed .* kept the words of their text"):
         corpus.night(_some(source, 3))
 
 
@@ -123,7 +123,7 @@ def test_a_change_of_a_word_is_a_change_of_the_law(tmp_path: Path, source: str) 
     corpus = _Corpus(tmp_path, laws=100)
 
     corpus.night(_some(source, 33))
-    with pytest.raises(MassReembedError, match="34 changed .* have new words in the text"):
+    with pytest.raises(MassReembedError, match="34 changed .* have other words in the text"):
         corpus.night(_some(source, 34))
 
 
@@ -136,10 +136,24 @@ def test_a_ministry_is_renamed_in_all_its_acts_at_once(tmp_path: Path) -> None:
         corpus.night(_some(_MINISTRY, 34))
 
 
+def test_the_share_of_a_ministry_is_one_of_its_dataset(tmp_path: Path) -> None:
+    corpus = _Corpus(tmp_path, laws=100, regulations=300)
+
+    with pytest.raises(MassReembedError, match="34 changed .* have another ministry"):
+        corpus.night(_some(_MINISTRY, 34))
+
+
+def test_every_ministry_of_an_act_is_read(tmp_path: Path) -> None:
+    """144 current acts have more than one."""
+    second = _SOURCE.replace("</li></ul>", "</li><li>Finansdepartementet</li></ul>")
+
+    _Corpus(tmp_path, laws=100).night(_some(second, 33))
+
+
 def test_an_act_with_new_words_and_another_ministry_counts_as_its_text(tmp_path: Path) -> None:
     both = _MINISTRY.replace("gjelder i", "gjelder ikke i")
 
-    with pytest.raises(MassReembedError, match="34 changed .* have new words in the text"):
+    with pytest.raises(MassReembedError, match="34 changed .* have other words in the text"):
         _Corpus(tmp_path, laws=100).night(_some(both, 34))
 
 
@@ -147,9 +161,9 @@ def test_a_document_that_only_moves_keeps_its_words(tmp_path: Path) -> None:
     corpus = _Corpus(tmp_path, laws=100)
 
     corpus.night({}, lov_0="a", lov_1="b")
-    with pytest.raises(MassReembedError, match="3 changed .* no new word in the text"):
+    with pytest.raises(MassReembedError, match="3 changed .* kept the words of their text"):
         corpus.night({}, lov_0="a", lov_1="b", lov_2="c")
-    with pytest.raises(MassReembedError, match="3 changed .* no new word in the text"):
+    with pytest.raises(MassReembedError, match="3 changed .* kept the words of their text"):
         corpus.night(_some(_DEEPER, 3), lov_0="a", lov_1="b", lov_2="c")
 
 
@@ -181,7 +195,7 @@ def test_what_changes_nothing_published_does_not_count(
 
 
 def test_a_night_of_new_law_goes_out(tmp_path: Path) -> None:
-    """Two per cent have no new word and a third has some: each at its limit."""
+    """Two per cent keep their words and a third gets others: each at its limit."""
     changes = {**_some(_WORD, 35), **_some(_ROW, 2)}
 
     _Corpus(tmp_path, laws=100).night(changes)
@@ -196,8 +210,8 @@ def test_the_refusal_says_what_happened_and_what_to_do(tmp_path: Path) -> None:
 
     message = str(stopped.value)
     assert message.startswith(
-        "3 changed document(s) (3.0% of 100 current documents) have no new word in the text "
-        "and the same ministry (lov-0, sf-0, sf-1): that looks like a change of the source "
+        "3 changed document(s) (3.0% of 100 current documents) kept the words of their text "
+        "and their ministry (lov-0, sf-0, sf-1): that looks like a change of the source "
         "format and not of the law"
     )
     assert "No provider call was made and nothing was written." in message
@@ -216,7 +230,7 @@ def test_new_words_in_more_than_a_third_of_the_laws_stop_the_run(tmp_path: Path)
 
     assert str(stopped.value).startswith(
         "34 changed document(s) (34.0% of 100 current documents in gjeldende-lover) "
-        "have new words in the text (lov-0, lov-1, lov-2, lov-3, lov-4, …): "
+        "have other words in the text (lov-0, lov-1, lov-2, lov-3, lov-4, …): "
     )
 
 

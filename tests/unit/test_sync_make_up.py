@@ -74,6 +74,20 @@ class _PickyEmbedder(_TextEmbedder):
         return super().encode(texts)
 
 
+class _FailingEmbedder(_TextEmbedder):
+    """The provider, failing in another way for each act of ``failures``."""
+
+    def __init__(self, failures: dict[str, Exception]) -> None:
+        super().__init__()
+        self.failures = failures
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        for name, failure in self.failures.items():
+            if any(f"Ny ordlyd {name}" in text for text in texts):
+                raise failure
+        return super().encode(texts)
+
+
 class _SlowEmbedder(_TextEmbedder):
     """The provider on a night every request takes twenty minutes."""
 
@@ -422,6 +436,20 @@ def test_a_waiting_act_that_always_times_out_does_not_hide_those_behind_it(
     assert report.waiting_vectors.reason == (
         "ReadTimeout: the embedding service could not be reached for lov-a."
     )
+
+
+def test_acts_that_are_turned_down_do_not_count_as_requests_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _corpus(tmp_path, *(_act(f"lov-{n}", _SECTION_ONE, _SECTION_TWO) for n in "abcd"))
+    waiting = [_act(f"lov-{n}", _SECTION_ONE, f"Ny ordlyd {n}.") for n in "abcd"]
+    _night(_refusing(settings), monkeypatch, _TextEmbedder(), *waiting)
+    failures = {"a": _answered(400), "b": _answered(400), "c": httpx.ReadTimeout("no answer")}
+
+    report = _night(settings, monkeypatch, _FailingEmbedder(failures), *waiting)
+
+    assert report.waiting_vectors.documents == 3
+    assert _record(settings, "lov-d").embedding_hash == _record(settings, "lov-d").xml_hash
 
 
 @pytest.mark.parametrize(

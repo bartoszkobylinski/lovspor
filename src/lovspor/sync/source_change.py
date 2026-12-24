@@ -5,9 +5,9 @@ hashed as changed. Publishing such a night would record thousands of changes
 nobody made, so it stops the sync before anything is written. Two measures tell
 it from new law, both over what is already published:
 
-* a document with no new word in its text, whose ministry is the same, did not change
-  as law. Of the 155 nights published until 2026-12-23, one had 321 such documents
-  (2026-09-09) and the next highest 92;
+* a document that kept the words of its text, and its ministry, did not change as law.
+  Of the 155 nights published until 2026-12-23, one had 321 such documents (2026-09-09)
+  and the next highest 92;
 * the words of many acts change at once when a wave of new law comes into force:
   125 of 776 laws (16 %) on 2026-06-20 and 100 of 5,155 regulations (1.9 %) on
   2026-07-01, the most so far. The acts known in December 2026 to come into force
@@ -37,14 +37,14 @@ from lovspor.sync.document_io import SourceDocument, frontmatter_context, render
 from lovspor.sync.reembed_guard import FLAG_HINT, REEMBED_GUARD_MIN_DOCS
 
 SAME_TEXT_SHARE = 0.02
-"""Share of all current documents that may change with no new word in the text."""
+"""Share of all current documents that may change and keep the words of their text."""
 
 NEW_TEXT_SHARE = {"gjeldende-lover": 1 / 3, "gjeldende-sentrale-forskrifter": 1 / 10}
-"""Share of each dataset that may get new words in the text at once."""
+"""Share of each dataset that may get other words in the text at once."""
 
 NEW_MINISTRY_SHARE = 1 / 3
-"""Share of a dataset that may get another ministry at once, and nothing else. One stands
-in 791 of the 5,347 regulations (15 %), and several can be renamed on one day."""
+"""Share of a dataset that may get another ministry at once and keep the words of the text.
+One stands in 791 of the 5,347 regulations (15 %), and several can be renamed on one day."""
 
 _NAMED = 5
 """Documents the refusal names, for the operator to compare."""
@@ -104,13 +104,13 @@ def stop_on_format_change(
 
 def _kinds(changed: Mapping[_SourceChange, list[str]], current: Counter[str]) -> Iterator[_Kind]:
     same = [doc_id for change, ids in changed.items() if change.news is None for doc_id in ids]
-    what = "have no new word in the text and the same ministry"
+    what = "kept the words of their text and their ministry"
     yield _Kind(same, what, SAME_TEXT_SHARE, current.total(), "current documents")
     for (dataset, news), ids in changed.items():
         among, total = f"current documents in {dataset}", current[dataset]
         if news == "text":
             share = NEW_TEXT_SHARE[dataset]
-            yield _Kind(ids, "have new words in the text", share, total, among)
+            yield _Kind(ids, "have other words in the text", share, total, among)
         elif news == "ministry":
             yield _Kind(ids, "have another ministry", NEW_MINISTRY_SHARE, total, among)
 

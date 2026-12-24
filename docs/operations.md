@@ -54,28 +54,31 @@ law: on 2026-10-20/21 Lovdata added an ELI row to every header and all documents
 as changed (#679), and publishing that would have recorded thousands of changes nobody
 made. The run stops when, since the last published state,
 
-- more than 2 % of all current documents changed with no new word in the text and the same
+- more than 2 % of all current documents changed and kept the words of their text and their
   ministry (`SAME_TEXT_SHARE`): a row added to every header, a field that is renamed or
   written in another way; an address change counts as such a change, or
-- more than a third of the laws or a tenth of the regulations got new words in the text
+- more than a third of the laws or a tenth of the regulations got other words in the text
   (`NEW_TEXT_SHARE`), or
-- more than a third of one dataset got another ministry and nothing else
+- more than a third of one dataset got another ministry and kept the words of the text
   (`NEW_MINISTRY_SHARE`): a renamed ministry changes all its acts at once, up to 791 of
   5,347 regulations.
 
 New documents, and documents whose source is unchanged and only their rendering is new,
 count towards none. Of the 155 nights published until 2026-12-23 one would have stopped:
-2026-09-09, when 321 documents (5.5 %) changed with no new word; the next highest night
-had 92. The most new words in the text came on 2026-06-20, in 125 of 776 laws (16 %), and
-on 2026-07-01, in 100 of 5,155 regulations (1.9 %); the acts known in December 2026 to
-come into force on 1 January 2027 amend 116 of 782 laws and 166 of 5,347 regulations. Six
-documents got another ministry and nothing else, in all those nights.
+2026-09-09, when 321 documents (5.5 %) kept their words; the next highest night had 92.
+Most texts changed on 2026-06-20, in 125 of 776 laws (16 %), and on 2026-07-01, in 100 of
+5,155 regulations (1.9 %); the acts known in December 2026 to come into force on 1 January
+2027 amend 116 of 782 laws and 166 of 5,347 regulations. In all those nights six documents
+got another ministry and kept their words.
 
-The shares are measured against the last published state, so several missed nights add up.
+The shares are measured against the last published state, so missed nights add up, and after
+a week or more without a sync ordinary changes can pass the 2 % as well: the nights of 27
+October to 6 November 2026 in one run would have, with 121 documents against a limit of 117.
 If such a state is to be published all the same, the override is `lovspor sync
 --allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for. To
 approve a purchase and nothing else, raise the two limits of the cost guard for that one
-run instead; what is not bought in 45 minutes then waits for the next run.
+run instead. What is not bought in 45 minutes waits for the next run, which needs the raised
+limits again if the rest is still above the ordinary ones.
 
 The token count is the tokenizer's count of the
 inputs to be sent, an estimate: a retried request can be billed again. The
@@ -167,7 +170,8 @@ What to do depends on the reason:
   had bought vectors for 45 minutes): the service failed or is slow. The run ends the repair
   of earlier nights when three documents could not be asked for, or at the first answer that
   is the same for all of them (a wrong key, an empty account). It tries tonight's documents
-  in the same way, unless the 45 minutes are over. The next sync that reaches the service
+  in the same way, unless the vocabulary is missing or the 45 minutes are over; it begins no
+  document after them. The next sync that reaches the service
   makes the vectors up, as long as the guard allows what they then cost; a document that is
   named every night needs a look, because its own request may be the reason. The service's
   message is in the run log and not in the issue, because it can quote the key. A run with
