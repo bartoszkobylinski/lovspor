@@ -84,6 +84,7 @@ facade.
 | Module | Responsibility | Key public API |
 |---|---|---|
 | `rendering/markdown_renderer.py` | Deterministic Lovdata-HTML → Markdown body; escapes Markdown specials; raises `RenderError` on dropped text. | `render_markdown()` |
+| `rendering/{escape,superscript,table_layout,list_marks}.py` | What Markdown has no form for: words that look like Markdown, raised figures (`10^9`), cells that span rows (`〃`), and the marks the law gives its list items (`c.`). | `escape_inline_text()`, `apart_from_base()`, `lay_out_table()`, `item_marks()` |
 | `rendering/document.py` | Extract doc metadata from `<header><dl>`; build the full front-matter model incl. EU basis (CELEX). | `build_frontmatter()`, `extract_xml_metadata()`, `LegalDocumentFrontMatter` |
 | `rendering/frontmatter.py` | Deterministic minimal YAML serializer (no PyYAML). | `serialize_frontmatter()` |
 | `rendering/slug.py` | Human-readable filename slug (short_title→title→doc_id), UTF-8 byte cap, deterministic collision resolution. | `derive_slug()`, `resolve_collisions()` |

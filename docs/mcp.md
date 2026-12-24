@@ -918,6 +918,8 @@ Two texts hold a power without its caret, and there only what they hold is verif
 
 **Table cells that span rows.** Markdown has no such cell. The corpus writes its text in every row it covers, and from the second row on behind a ditto mark: `| Snus | 〃 Til sammen 500 gram |` is the one limit that snus shares with the goods in the rows above it, not a limit of its own. No source document holds the sign `〃` itself. A version read with `recorded_at` from before the corpus was rendered again with renderer 11 has the text in the first row only, and the other values of the rows below it stand too far to the left.
 
+**Marks of list items.** An item begins with the mark the source gives it: `- c. arbeidsmengde og tidspress …` in arbeidsmiljøloven § 4-3 is bokstav c. A number that is not the item's place in the list is written in the same way, with a backslash that keeps Markdown from counting it (`- 4\. …`). Only a list that runs 1., 2., 3. is a numbered Markdown list. The source writes `c.` also where the printed act has `c)`. A version read with `recorded_at` from before the corpus was rendered again with renderer 12 has `1.`, `2.`, `3.` or plain bullets where the law has marks of its own: its `3.` can be bokstav c.
+
 **Sample call:** `verify_quote(slug="skatteloven-sktl", section_id="5-12", quote="Skattefradraget gis for sparing til bolig")`
 
 **Sample output (verified):**
