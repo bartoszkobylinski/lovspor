@@ -51,13 +51,14 @@ class _Nights:
         self.regulations = {"sf-1": REGULATION}
         _git_init_corpus(self.corpus)
 
-    def sync(self, **options: str) -> SyncReport:
+    def sync(self, *, force_rerender: bool = False, **options: str) -> SyncReport:
         lover, forskrifter = self.tmp_path / "lover.tar.bz2", self.tmp_path / "forskrifter.tar.bz2"
         _build_tarball(lover, [(f"nl/{i}.xml", xml) for i, xml in self.laws.items()])
         _build_tarball(forskrifter, [(f"sf/{i}.xml", x) for i, x in self.regulations.items()])
         _register_lovdata_mocks(self.httpx_mock, lover, forskrifter)
         paths = {"data_dir": self.tmp_path / "data", "lovverk_repo_path": self.corpus}
-        return run_sync(Settings.model_validate({**paths, **options}))
+        settings = Settings.model_validate({**paths, **options})
+        return run_sync(settings, force_rerender=force_rerender)
 
     def records(self) -> dict[str, ManifestRecord]:
         return read_manifest(self.corpus / "manifest.json").documents
@@ -175,6 +176,20 @@ def test_other_changes_of_the_night_do_not_hold_the_words_back(nights: _Nights) 
     counts = (report.new_count, report.changed_count, report.removed_count, report.unchanged_count)
     assert counts == (1, 1, 1, 2)
     assert nights.words() == {**WORDS, "nl-3": None, "nl-4": "Ikkje i kraft"}
+
+
+def test_an_act_that_is_rendered_again_gets_the_words_as_well(nights: _Nights) -> None:
+    """A run over the whole corpus writes one act anew and finds the others as they were."""
+    nights.sync()
+    nights.forget_the_words()
+    page = nights.corpus / nights.records()["nl-1"].markdown_path
+    page.write_text(page.read_text(encoding="utf-8") + "An older renderer.\n", encoding="utf-8")
+    _git(nights.corpus, "commit", "-q", "-am", "an older renderer")
+
+    report = nights.sync(force_rerender=True)
+
+    assert (report.rerendered_count, report.changed_count) == (1, 0)
+    assert nights.words() == WORDS
 
 
 def test_a_tombstone_gets_no_words(nights: _Nights) -> None:
