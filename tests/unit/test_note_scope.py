@@ -283,6 +283,23 @@ def test_one_act_twice_under_one_heading_is_a_repeated_event() -> None:
     assert (problem["kind"], problem["provision"]) == ("duplicate_event", "Vedlegg 1")
 
 
+def test_duplicate_detection_uses_served_labels_across_parser_sections() -> None:
+    body = (
+        _under("### § 1. Formål", "### Vedlegg 1", note=_note(7))
+        + f"\n### § 2. Virkeområde\n\nLovtekst.\n\n### Vedlegg 1\n\n{_note(7)}"
+    )
+
+    parsed = derive_temporal_layer(body)
+    answer = _serve(body, section_id="#vedlegg-1")
+
+    assert [event.provision for event in parsed.events] == ["§ 1", "§ 2"]
+    assert not [problem for problem in parsed.problems if problem.kind == "duplicate_event"]
+    assert _acts(answer) == ["7", "7"]
+    assert [(problem["kind"], problem["provision"]) for problem in answer["problems"]] == [
+        ("duplicate_event", "Vedlegg 1")
+    ]
+
+
 def test_the_parser_keeps_its_labels_and_loses_no_event_to_the_answer() -> None:
     """An attestation counts what the parser finds, so the answer may change labels only."""
     parsed = derive_temporal_layer(REPEALED_CHAPTER)
