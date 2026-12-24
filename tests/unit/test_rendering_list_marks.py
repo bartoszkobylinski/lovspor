@@ -5,8 +5,10 @@ provision was published as 3., and a list that goes 1., 2., 4. as 1., 2., 3.
 """
 
 import pytest
+from lxml import etree
 from markdown_it import MarkdownIt
 
+from lovspor.rendering.list_marks import behind_mark, item_marks
 from lovspor.rendering.markdown_renderer import render_markdown
 
 
@@ -112,6 +114,50 @@ def test_a_block_that_opens_an_item_keeps_a_line_of_its_own(content: str, shown:
     assert (
         _render(_list(_item("a.", content), _item("b.", _p("Slutt.")))) == f"{shown}- b. Slutt.\n"
     )
+
+
+def _li(mark: str | None) -> etree._Element:
+    return etree.fromstring("<li/>" if mark is None else f'<li data-name="{mark}"/>')
+
+
+def test_item_marks_counts_a_single_item_from_one() -> None:
+    assert item_marks([_li("1.")], ordered=True) == [("1.", "")]
+
+
+def test_item_marks_bullets_a_single_item_with_another_mark() -> None:
+    assert item_marks([_li("a.")], ordered=True) == [("-", "a.")]
+
+
+def test_item_marks_defaults_an_unordered_item_without_a_mark_to_a_bullet() -> None:
+    assert item_marks([_li(None)], ordered=False) == [("-", "")]
+
+
+def test_item_marks_defaults_an_ordered_item_without_a_mark_to_its_count() -> None:
+    assert item_marks([_li(None), _li(None)], ordered=True) == [("1.", ""), ("2.", "")]
+
+
+def test_item_marks_bullets_every_item_once_the_count_breaks() -> None:
+    """The exact shape this module exists to fix: 1., 2., 4. was published as 1., 2., 3."""
+    marks = item_marks([_li("1."), _li("2."), _li("4.")], ordered=True)
+
+    assert marks == [("-", "1."), ("-", "2."), ("-", "4.")]
+
+
+def test_behind_mark_returns_the_body_unchanged_without_a_mark() -> None:
+    assert behind_mark("", "X") == "X"
+
+
+def test_behind_mark_joins_a_mark_and_an_inline_body_with_a_space() -> None:
+    assert behind_mark("a.", "X") == "a. X"
+
+
+@pytest.mark.parametrize("body", ["- X", "1. X", "# X", "> X", "| X"])
+def test_behind_mark_separates_a_mark_from_a_block_body_with_a_blank_line(body: str) -> None:
+    assert behind_mark("a.", body) == f"a.\n\n{body}"
+
+
+def test_behind_mark_escapes_a_mark_that_needs_it() -> None:
+    assert behind_mark("*", "X") == "\\* X"
 
 
 def test_a_reader_of_markdown_sees_the_marks_of_the_law() -> None:
