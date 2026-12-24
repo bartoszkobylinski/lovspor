@@ -20,6 +20,8 @@ abbreviation, or the abbreviation written with its dot. It is never a
 prefix, a near miss (``folketrygd`` names nothing) or a number, and a name that
 several slugs carry (``skatteloven-sktl`` beside ``skatteloven-2``) is
 ambiguous: the callers refuse it with the candidates instead of guessing.
+A word is no name because a slug begins or ends with it: the ``REACH`` of
+``reach-forskriften`` and the ``ledd.`` of ``…-fjerde-ledd`` name nothing.
 """
 
 import re
@@ -34,6 +36,11 @@ _MIN_SHORT_NAME_CHARS = 4
 _MIN_ABBREVIATION_CHARS = 3
 # A slug-shaped token with the dot an abbreviation is written with (``ftrl.``).
 _NAME_TOKEN = re.compile(r"[a-z0-9æøåäöü-]+\.?")
+_ACT = r"(?:lov(?:en|a)?|forskrift(?:en|a)?|reglement(?:et)?|instruks(?:en)?)"
+_ENDS_LIKE_AN_ACT = re.compile(rf"{_ACT}$")
+# Lovdata's abbreviations stand behind the act's name (``…loven-aml``) or end in the
+# l of "lov" behind a consonant (``lov-om-forsvunne-personar-fsvl``).
+_ENDS_IN_AN_ABBREVIATION = re.compile(rf"{_ACT}-[^-]+$|[^\W\d_aeiouyæøål]l$")
 
 
 class SlugIndex(dict[str, SlugEntry]):
@@ -88,18 +95,37 @@ def slugs_named(slugs: Iterable[str], name: str) -> list[str]:
 
     ``name`` is the slug itself, the kortform without Lovdata's abbreviation
     (``folketrygdloven`` names ``folketrygdloven-ftrl``), or the abbreviation
-    written with its dot (``ftrl.``). Short tokens are words, not names, and
-    the year that ends a sentence is no abbreviation, although slugs end in years.
+    written with its dot (``ftrl.``). Short tokens are words, not names, and so
+    is what does not look like a name or an abbreviation; the slug itself always
+    counts. The year that ends a sentence is neither, although slugs end in years.
     """
     key = name.lower().rstrip(".")
     abbreviated = name.endswith(".")
     shortest = _MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS
     if len(key) < shortest or key.isdecimal():
         return []
-    named = [slug for slug in slugs if slug == key or slug.rpartition("-")[0] == key]
+    named = [slug for slug in slugs if slug.startswith(key) and _is_name(key, slug)]
     if named or not abbreviated:
         return named
-    return [slug for slug in slugs if "-" in slug and slug.rpartition("-")[2] == key]
+    ending = [
+        slug for slug in slugs if slug.endswith(key) and slug.rpartition("-")[1:] == ("-", key)
+    ]
+    # One slug that shows it is an abbreviation keeps every other: fewer would be a guess.
+    return ending if any(_ENDS_IN_AN_ABBREVIATION.search(slug) for slug in ending) else []
+
+
+def _is_name(key: str, slug: str) -> bool:
+    """Whether ``key`` is ``slug`` itself, or a name that leaves off its last part.
+
+    A name of one word must end like that of an act, unless only a number is left
+    off (``tolltariffen-2026``).
+    """
+    if key == slug:
+        return True
+    kortform, _, left_off = slug.rpartition("-")
+    if kortform != key:
+        return False
+    return "-" in key or left_off.isdigit() or _ENDS_LIKE_AN_ACT.search(key) is not None
 
 
 def short_name_entry(index: SlugIndex, name: str) -> SlugEntry | None:

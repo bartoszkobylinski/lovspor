@@ -44,6 +44,15 @@ def test_genuine_i_suffix_section_resolves(reader: CorpusReader) -> None:
     assert resolved.section_id == "33 i"
 
 
+def test_a_missing_section_before_the_preposition_is_reported_without_it(
+    reader: CorpusReader,
+) -> None:
+    resolved = _resolve_one(reader, "Det følger av § 99 i testloven.")
+    assert resolved.status is ResolutionStatus.NONEXISTENT_SECTION
+    assert resolved.section_id == "99"
+    assert resolved.reason is not None and "'99' not found" in resolved.reason
+
+
 def test_nonexistent_section_fails_closed(reader: CorpusReader) -> None:
     resolved = _resolve_one(reader, "Etter testloven § 15-99 kan avtalen heves.")
     assert resolved.status is ResolutionStatus.NONEXISTENT_SECTION
