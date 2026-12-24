@@ -253,7 +253,7 @@ WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # short enough that a single lost cell boundary perturbs only ~k n-grams.
 CHAR_NGRAM = 12
 # Renderer escapes these in inline text (_INLINE_ESCAPE, plus the "(" of a "]("
-# pair since renderer 6) and at line starts (_escape_line_leading: # > | - + and
+# pair since renderer 6) and at line starts (escape_line_leading: # > | - + and
 # the dot/paren of an ordered marker).
 MD_ESCAPE_ANY_RE = re.compile(r"\\([\\`*#>|\-+.()])")
 # [text](destination) -> the destination is an XML attribute, not text.
@@ -535,7 +535,7 @@ def _md_body(md_text: str) -> str:
       * ordered/bullet list markers — ``_render_list_lines`` prefixes
         ``"{index}. "`` / ``"- "``, numbering the XML never spelled out.
         Body text that genuinely starts that way is backslash-escaped by
-        ``_escape_line_leading``, so matching the *unescaped* form only
+        ``escape_line_leading``, so matching the *unescaped* form only
         removes synthesized markers — and matching a *run* of them is safe
         for the same reason, which is what a nested list sharing its parent's
         line ("9. 1. ") needs.
