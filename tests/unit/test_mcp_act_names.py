@@ -263,6 +263,39 @@ def test_a_slug_is_an_address_and_never_leads_to_another_act(corpus: Path) -> No
     assert "Kongen bestemmer" in _answer(corpus, "get_law", slug="forvaltningsloven")
 
 
+def test_a_cross_reference_keeps_the_slug_the_text_itself_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``cross_references`` is not read as a citation (docs/mcp.md): the bare name in a
+    section's own prose resolves to the literal act it is a slug of, not to whichever act
+    a reader citing it would mean."""
+    monkeypatch.setattr(mcp_local, "evaluation_date_today", lambda: CHRISTMAS_EVE)
+    root = tmp_path / "corpus"
+    records = {
+        doc_id: _record(slug=slug, title=title)
+        for doc_id, (slug, title, _) in ACTS.items()
+        if doc_id in ("nl-19670210-000", "nl-20250620-081")
+    }
+    bodies = {
+        "forvaltningsloven-fvl": "## § 1. Virkeområde\n\nSe forvaltningsloven § 13.\n\n",
+        "forvaltningsloven": "## § 13. Habilitet\n\nTekst.\n\n",
+    }
+    _seed_corpus(root, records, body_for=bodies)
+    tell(root, {"forvaltningsloven-fvl": "1970-01-01", "forvaltningsloven": "Kongen bestemmer"})
+
+    section = _answer(root, "get_section", slug="forvaltningsloven-fvl", section_id="1")
+
+    assert section["cross_references"] == [
+        {
+            "text": "§ 13",
+            "target_slug": "forvaltningsloven",
+            "target_section_id": "13",
+            "valid": True,
+            "reason": None,
+        },
+    ]
+
+
 def test_a_manifest_without_the_words_is_answered_as_before(corpus: Path) -> None:
     tell(corpus, {})
 
