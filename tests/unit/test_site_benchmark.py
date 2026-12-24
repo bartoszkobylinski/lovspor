@@ -531,15 +531,18 @@ by the change that publishes a manifest of it, with the reading that clears it.
 
 
 def _not_cleared(checkout: Path) -> set[str]:
-    """The published reports of a scorer nobody cleared, or that do not name theirs."""
+    """The published files with counts of a scorer nobody cleared, or that do not name theirs.
+
+    Wherever the file lies: only the metadata of a run holds no counts.
+    """
     published = load_publication(checkout)
     named = {entry.source for entry in published.manifest.entries} if published else set()
-    reports = {source for source in named if "/results/reports/" in source}
-    return {source for source in reports if _scorer(checkout / source) not in _CLEARED_SCORERS}
+    counted = {source for source in named if Path(source).name != "run-metadata.json"}
+    return {source for source in counted if _scorer(checkout / source) not in _CLEARED_SCORERS}
 
 
-def _scorer(report: Path) -> str | None:
-    fields = json.loads(report.read_text())
+def _scorer(counts: Path) -> str | None:
+    fields = json.loads(counts.read_text())
     return fields.get("scorer_version") or fields.get("semantic_scorer")
 
 
@@ -555,3 +558,11 @@ def test_the_withdrawn_manifest_names_no_cleared_scorer(withdrawn: Path) -> None
         f"{reports}/llhb-v1-run-20260812-frozen2-vs-treatfrozen4-scorev2.json",
         f"{reports}/llhb-v1-stability30x5.json",
     }
+
+
+def test_uncleared_report_outside_reports_directory_is_not_cleared(tmp_path: Path) -> None:
+    source = "benchmarks/llhb/relocated-pair.json"
+    checkout = _checkout(tmp_path, _manifest(_entry(source=source)), _report())
+    (checkout / source).write_text(json.dumps(_report()), encoding="utf-8")
+
+    assert _not_cleared(checkout) == {source}
