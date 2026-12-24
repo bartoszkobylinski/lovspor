@@ -79,6 +79,7 @@ from lovspor.cross_references import (
     Verdict,
     linked_reference,
     loose_reference,
+    loose_signs,
     reference_marks,
     window_of,
 )
@@ -176,11 +177,11 @@ _CITATION_PROSE_TAIL = re.compile(r"\s+i$")
 """The one spaced-letter tail that is also a Norwegian preposition.
 
 ``§ 12 i skatteloven`` means "§ 12 OF the tax act" — but ``§ 33 i``
-is also a real section id shape (15 in the corpus). The tail is
-therefore dropped only AFTER the full id failed to resolve in the
-cited act (``_resolve_cited_section``); every other letter tail
-(``§ 9 a``) fails closed rather than validating the shorter
-neighbour. ``i`` is the only single-letter Norwegian word that
+is also a real section id shape (30 in the corpus). Right before the
+act it is read as the preposition, elsewhere it is dropped only AFTER
+the full id failed to resolve (``_resolve_cited_section``); every
+other letter tail (``§ 9 a``) fails closed rather than validating the
+shorter neighbour. ``i`` is the only single-letter Norwegian word that
 plausibly follows a section number in a citation, so the special
 case stays exactly this narrow."""
 
@@ -699,26 +700,24 @@ class CorpusReader:
         The section id is read at its LONGEST and resolved against the
         cited act (``_resolve_cited_section``): an id the act does not
         contain fails closed instead of being truncated to a shorter
-        neighbour that happens to exist.
+        neighbour that happens to exist. In ``§ 28 i ACT`` the ``i`` is
+        the preposition, unless the act has a § 28 i and no § 28.
         """
         index = self._load_slug_index()
         return _citation_verdict(citation, index, self._resolve_cited_section, index.ambiguous)
 
     def _resolve_cited_section(
-        self,
-        slug: str,
-        section_id: str,
+        self, slug: str, *section_ids: str
     ) -> tuple[str, dict[str, Any] | None, str | None]:
         """Resolve a citation-extracted id against the cited act itself.
 
-        The extracted candidate is the LONGEST read of the citation
-        (``§ 12 i skatteloven`` extracts ``12 i``), because the corpus
-        contains genuine `` i``-suffixed sections and truncating up front
-        would validate a different section than the one cited. Order:
+        The corpus contains genuine `` i``-suffixed sections, so an id
+        with that tail can be read in two ways. Order:
 
-        1. The full candidate resolves — done. ``§ 33 i`` finds § 33 i.
-        2. It does not, and its tail is the preposition ``i`` — retry
-           without the tail: ``§ 12 i skatteloven`` falls back to § 12.
+        1. The ids in the order the citation gives them: 12 before 12 i
+           for ``§ 12 i skatteloven``, only 33 i for ``skatteloven § 33 i``.
+        2. None resolves, and the tail is still on — retry without it:
+           ``skatteloven § 12 i`` falls back to § 12.
         3. Any other unresolved candidate fails closed with get_section's
            available-sections message. ``§ 9 a`` in an act with only a
            § 9 is NOT reduced to § 9 — citing a section that does not
@@ -732,7 +731,7 @@ class CorpusReader:
         that path — the id exists; re-reading it would change what the
         caller cited.
         """
-        return _resolve_cited_section_with(self.get_section, slug, section_id)
+        return _resolve_cited_section_with(self.get_section, slug, *section_ids)
 
     def get_law_history(self, slug: str) -> dict[str, Any]:
         """Return the parsed ``history/<slug>.json`` for ``slug``."""
@@ -2571,10 +2570,12 @@ def _extract_cross_references(
     reference: its target names the act and the section, whatever the
     link's text or the words around it say (#1034).
 
-    For a ``§`` outside links the slug tokens within ``±CONTEXT_CHARS``
-    decide: a current slug other than ``current_slug`` makes the
-    reference cross-act, otherwise it is same-act. That is a guess, so
-    it can confirm a section but never deny one.
+    For a ``§`` outside links the words decide. Directly beside it they
+    may call it an earlier number or name another act
+    (``lovspor.act_beside``); then it is not looked up. Otherwise a
+    current slug within ``±CONTEXT_CHARS`` makes the reference
+    cross-act, and without one it is same-act. That is a guess, so it
+    can confirm a section but never deny one.
 
     ``known_slugs`` holds the current slugs and the documents behind
     them (cheap — no body parsing). ``section_index`` resolves one slug
@@ -2596,9 +2597,8 @@ def _extract_cross_references(
 
     Limitations:
 
-    - Without a link, a reference by descriptive name (``i lov om X``)
-      is looked up in the current act and may false-positive validate
-      there.
+    - Without a link, an act named further away than directly beside the
+      ``§`` is not seen, and the current act may confirm the section.
     - Chapter / part references (``kapittel 4``, ``del III``)
       are not extracted, nor is a ``§`` in the text of a link that
       names no section.
@@ -2611,13 +2611,16 @@ def _extract_cross_references(
     body_lower = body.lower()
     marks = reference_marks(body)
     owner_starts = _compute_match_owner_starts(body_lower, marks, known_slugs)
+    slug_in = functools.partial(
+        _resolve_slug_in_window, current_slug=current_slug, known_slugs=known_slugs
+    )
+    signs = loose_signs(body, marks, known_slugs.act(current_slug), slug_in)
     for idx, mark in enumerate(marks):
         if mark["section"]:
             reference = linked_reference(mark, known_slugs, judge)
-        elif mark["text"] is None:
+        elif idx in signs:
             window = window_of(body_lower, marks, idx, owner_starts)
-            target_slug = _resolve_slug_in_window(window, current_slug, known_slugs)
-            reference = loose_reference(mark[0], target_slug, judge)
+            reference = loose_reference(signs[idx], signs[idx].slug or slug_in(window), judge)
         else:
             continue
         # The reason keeps apart the references whose act is not known.
@@ -2777,7 +2780,7 @@ def _no_act_reason(citation: str, section_id: str | None, slugs: Collection[str]
 def _citation_verdict(
     citation: str,
     slugs: Collection[str],
-    resolve: Callable[[str, str], tuple[str, dict[str, Any] | None, str | None]],
+    resolve: Callable[..., tuple[str, dict[str, Any] | None, str | None]],
     claimed: Collection[str] = (),
 ) -> dict[str, Any]:
     """The whole ``validate_citation`` algorithm against one state: its slug
@@ -2788,15 +2791,15 @@ def _citation_verdict(
     read = read_citation(
         citation, lambda text: cited_acts(slugs, text, _slug_token_in_citation, claimed)
     )
+    section_id = next(iter(read.section_ids), None)
     if read.slug is None:
-        why = read.refusal or _no_act_reason(citation, read.section_id, slugs)
-        return _citation_invalid(why, section_id=read.section_id)
+        why = read.refusal or _no_act_reason(citation, section_id, slugs)
+        return _citation_invalid(why, section_id=section_id)
     if read.refusal is not None:
         return _citation_invalid(read.refusal, slug=read.slug)
-    section_id: str | None = None
     heading: str | None = None
-    if read.section_id is not None:
-        section_id, section, reason = resolve(read.slug, read.section_id)
+    if read.section_ids:
+        section_id, section, reason = resolve(read.slug, *read.section_ids)
         if section is None:
             return _citation_invalid(reason or "", slug=read.slug, section_id=section_id)
         heading = section["heading"]
@@ -2806,26 +2809,20 @@ def _citation_verdict(
 
 
 def _resolve_cited_section_with(
-    get_section: Callable[[str, str], dict[str, Any]],
-    slug: str,
-    section_id: str,
+    get_section: Callable[[str, str], dict[str, Any]], slug: str, *section_ids: str
 ) -> tuple[str, dict[str, Any] | None, str | None]:
     """Resolve a citation-extracted id via one state's ``get_section`` — the
     live ``_resolve_cited_section`` contract, parameterized on the lookup."""
-    try:
-        return section_id, get_section(slug, section_id), None
-    except CorpusAmbiguousSectionError as exc:
-        return section_id, None, str(exc)
-    except CorpusNotFoundError as exc:
-        stripped = _CITATION_PROSE_TAIL.sub("", section_id)
-        if stripped == section_id:
-            return section_id, None, str(exc)
+    stripped = _CITATION_PROSE_TAIL.sub("", section_ids[0])
+    failures = []
+    for section_id in dict.fromkeys((*section_ids, stripped)):
         try:
-            return stripped, get_section(slug, stripped), None
-        except CorpusAmbiguousSectionError as ambiguous:
-            return stripped, None, str(ambiguous)
-        except CorpusNotFoundError:
-            return stripped, None, str(exc)
+            return section_id, get_section(slug, section_id), None
+        except CorpusAmbiguousSectionError as exc:
+            return section_id, None, str(exc)
+        except CorpusNotFoundError as exc:
+            failures.append(str(exc))
+    return stripped, None, failures[0]
 
 
 class _QuoteQuery(NamedTuple):
@@ -3761,8 +3758,8 @@ class _SnapshotState:
         verdict = _citation_verdict(
             citation,
             [*state, *aliases],
-            lambda slug, section_id: _resolve_cited_section_with(
-                self.get_section, aliases.get(slug, slug), section_id
+            lambda slug, *section_ids: _resolve_cited_section_with(
+                self.get_section, aliases.get(slug, slug), *section_ids
             ),
             [*state.ambiguous, *unread],
         )

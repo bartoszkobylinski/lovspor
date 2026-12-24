@@ -308,6 +308,31 @@ def test_dated_citation_refuses_what_the_live_one_refuses(
     assert dated["recorded_at"] == "2026-05-05"
 
 
+def test_dated_citation_reads_an_i_before_the_act_like_the_live_one(tmp_path: Path) -> None:
+    """The letter counts only where the act has no § 14."""
+    repo = tmp_path / "corpus"
+    (repo / "lover").mkdir(parents=True)
+    _run_git(repo, "init", "-b", "main")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    _run_git(repo, "config", "user.name", "Test")
+    _run_git(repo, "config", "commit.gpgsign", "false")
+    sections = {"testloven": ["14", "14 i"], "nyloven": ["14 i"]}
+    for slug, ids in sections.items():
+        body = "".join(f"### § {section_id}. Regel\n\nTekst.\n\n" for section_id in ids)
+        (repo / "lover" / f"{slug}.md").write_text(_doc(slug, body), "utf-8")
+    records = {f"doc-{slug}": _record(slug, "hash") for slug in sections}
+    (repo / "manifest.json").write_text(_manifest(records), "utf-8")
+    _commit_all(repo, "sync", "2026-05-01T12:00:00Z")
+    state = CorpusReader(repo).at_state("2026-05-05")
+
+    answers = [state.validate_citation(f"§ 14 i {slug}") for slug in sections]
+
+    assert [(answer["valid"], answer["heading"]) for answer in answers] == [
+        (True, "§ 14. Regel"),
+        (True, "§ 14 i. Regel"),
+    ]
+
+
 # ---------- verify_quote against a state ----------
 
 

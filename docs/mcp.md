@@ -423,14 +423,14 @@ historical corpus state, and `recorded_at` is never used as an evaluation date
 The `cross_references` field (Sprint 9 PR-B3.5) lists the sections the body refers to, in the order of the text and once per target, each already looked up. There are two kinds:
 
 - **A link to a section**, `[§ 5-2](lov/1969-06-13-26/§5-2)`, is checked where it points. Its target names the act and the section, whatever the words around it say (#1034); `text` is the text of the link.
-- **A `§` without a link** is looked up in the act whose slug stands within ~80 characters of it, else in the current act. That is a guess, so it can confirm a section but never deny one.
+- **A `§` without a link** is left to the words around it. The words directly beside it can say that it is no section of the current act, and then it is not looked up (see below). Otherwise it is looked up in the act whose slug stands within ~80 characters of it, else in the current act. That is a guess, so it can confirm a section but never deny one.
 
 | `valid` | `target_slug` | What it says |
 | --- | --- | --- |
 | `true` | the act | The act has the section `target_section_id`; `reason` is `null`. |
 | `false` | the act | A link names a section its act does not have. |
 | `null` | the act | The act has a heading the parser cannot read, so a section missing from its list may still exist. |
-| `null` | `null` | A link names an act that cannot be looked up here, for example because it was repealed, or a `§` without a link is not in the act it was looked up in. `reason` says which. |
+| `null` | `null` | A link names an act that cannot be looked up here, for example because it was repealed, a `§` without a link is not in the act it was looked up in, or it was not looked up at all. `reason` says which. |
 
 The link `[§ 4](lov/1903-06-09-7/§4)` in `skipssikkerhetsloven`, for example, points at an act the corpus does not hold:
 
@@ -444,9 +444,16 @@ The link `[§ 4](lov/1903-06-09-7/§4)` in `skipssikkerhetsloven`, for example, 
 }
 ```
 
+A `§` without a link is not looked up, and has both `null`, when the words beside it make it
+
+- **an earlier number**: *"(i kraft 1 jan 2019, tidligere § 32)"*, *"tidligere § 4 og § 5"*. Today's § 32 is another provision. The reason is `the text calls this an earlier number, not a section of today`.
+- **a section of another act named in words**: *"regnskapsloven § 2-7"*, *"avtaleloven av 31 mai 1918 § 28"*, *"§ 3-6 annet ledd i forskrift om opptak"*, *"§ 5-1 i"* before a link to a whole act, and in a regulation *"lovens § 16"*, the law it was made under. The reason quotes the words: `the text names another act beside it, 'regnskapsloven', so it was not looked up`. They are not turned into a slug, since `straffeloven` may be the act of 1902; only an exact slug among them is looked up. One act counts for a whole list (*"§ 3, § 5 og § 7 i lov om X"*), and a list that a link begins or ends goes on in the act of that link.
+
+*"denne loven"*, *"§ 5 i forskriften her"*, *"loven"* in a law, *"forskriften"* in a regulation and the act's own name mean the current act. One `§` can stand twice in the list, as an earlier number and as a section of today. In *"§ 28 i"* right before the act, the `i` is read as the preposition when the act has a § 28.
+
 Use this list to decide whether a referenced section is safe to quote without a follow-up `validate_citation` call. `null` is no denial: find out which act is meant and look the section up there. The field is an empty list when the body refers to no section.
 
-Limitations: a `§` without a link whose act is named by title or date only (*"§ 3 i lov om X"*) is looked up in the current act, and may false-positive validate there when that act has a section with the same number. Chapter references (`kapittel 4`), and a `§` in the text of a link that names no section, are not extracted; paragraph qualifiers (`første ledd`) are not checked. `validate_citation` remains the off-ramp for ambiguous cases.
+Limitations: a `§` without a link whose act is named further away than directly beside it, or in words that do not look like the name of an act (*"§ 16 i ministerens bekjentgjørelse"*), is looked up in the current act, and may false-positive validate there when that act has a section with the same number. A link is checked where it points also when the text calls it an earlier number (*"tidligere [§ 19](…)"*). Chapter references (`kapittel 4`), and a `§` in the text of a link that names no section, are not extracted; paragraph qualifiers (`første ledd`) are not checked. `validate_citation` remains the off-ramp for ambiguous cases.
 
 If the section is unknown the error message lists the act's available section ids in natural order (so `5-2` < `5-10`, not lexicographic) — the AI can recover without an extra `get_law` call. An act with more than 60 `§` (folketrygdloven has several hundred) lists only the requested chapter's ids, or the chapter numbers when that chapter has none, plus the total and a pointer to `list_sections`: the full inventory cost thousands of tokens per rejected citation. The same message is `validate_citation`'s `reason`.
 
@@ -942,7 +949,7 @@ If the corpus has no `.bin` files (early bootstrap state) or every `.bin` is fro
 
 Verify that a Norwegian-law citation string actually resolves in the corpus. **Citation-grounding guard** — call this before quoting a citation in a final answer to confirm both the act and the section exist.
 
-- **`citation`** — a free-form citation string of at most 1,000 characters, naming one act and at most one `§`. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work, and `"paragraf 5-12"` is read as `"§ 5-12"`. An act alone (`"skatteloven-sktl"`) is valid too.
+- **`citation`** — a free-form citation string of at most 1,000 characters, naming one act and at most one `§`. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work, and `"paragraf 5-12"` is read as `"§ 5-12"`. In `"§ 28 i sivilbeskyttelsesloven"` the `i` right before the act is the preposition: § 28 is checked, and § 28 i only when the act has no § 28. Write `"sivilbeskyttelsesloven § 28 i"` for the latter. An act alone (`"skatteloven-sktl"`) is valid too.
 
 **Sample call:** `validate_citation(citation="§ 5-12 skatteloven-sktl")`
 
@@ -1342,7 +1349,7 @@ The server also runs from a clone of this repo instead of the PyPI release — t
 - **No Stortinget enrichment.** Parliamentary metadata (saker, voteringer, publikasjoner) is not surfaced. See [`docs/decisions.md` §3](decisions.md) for the rationale.
 - **Limited body-level analytics.** `search_body` finds substrings; `semantic_search` (Sprint 9) finds section-level cosine matches; `get_section` retrieves one `§ N-M` and lists its internal cross-references. Cross-act analytics that go beyond per-section retrieval — e.g. "find every act citing Skatteloven", topic clustering across the whole corpus — are not in scope and would need a richer index than the current per-doc binary embedding files.
 - **No paraphrase verification.** `verify_quote` confirms a verbatim string appears in a section; it does NOT verify that a paraphrase faithfully captures legal meaning. For semantic faithfulness the AI consumer must ground in `get_section` and quote the original Norwegian text directly.
-- **`get_section` finds the act of a `§` without a link by canonical slug only.** A link to a section is checked where it points, but a `§` whose act is named by title only (*"i lov om X"* without a canonical slug) falls back to the current act in the `cross_references` list and may false-positive validate there. `validate_citation` is the off-ramp for ambiguous cases.
+- **`get_section` finds the act of a `§` without a link by canonical slug only.** A link to a section is checked where it points, but a `§` whose act is named directly beside it by title only (*"i lov om X"* without a canonical slug) is not looked up, and one whose act is named further away falls back to the current act in the `cross_references` list and may false-positive validate there. `validate_citation` is the off-ramp for ambiguous cases.
 - **A removed law keeps its history, but nothing else.** A tombstoned document (manifest `status: "removed"`) keeps its `history/<slug>.json` — that file is the audit trail that the act existed and was removed, and `lovverk` keeps it deliberately (`lovverk` README, *Repository contents*: "History files for repealed documents are deliberately kept"). What it no longer has is Markdown: the rendered text is deleted (checked 2026-08-18 against `lovverk 86dc2dabf` — none of the 47 tombstones has the file named by its `markdown_path`), so a tombstone is not a current, searchable legal document and its text cannot be served. The original commits are in `lovverk`'s git log either way.
 - **Corpus freshness depends on the user.** The server reads whatever is in your local `lovverk` clone. If you don't `git pull`, you'll get stale data. The `corpus_status()` tool flags this (`is_stale: true` past 7 days) and gives the AI a `refresh_command` to suggest, but the server itself never pulls — that's an explicit user action.
 - **Body-text search uses substring matching, not BM25 / stemming.** Sprint 8 PR-A added `search_body` which scans full body text — a law mentioning "klima" only in its body IS findable via `search_body("klima")`. But matching is case-insensitive substring only: `search_body("skattefradrag")` will not find docs that only say "skattefradraget" (no stemming). Word-based / stemmed indexing is a follow-up if real use shows it matters.

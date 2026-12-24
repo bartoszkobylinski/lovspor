@@ -21,6 +21,8 @@ ACTS = {
     "barnelova-bl": ["43", "43 a"],
     "straffeprosessloven-strpl": ["216", "216 i"],
     "forvaltningsloven-fvl": ["12", "13", "13 f"],
+    "politiloven-politil": ["14 i"],
+    "taubaneloven": ["23", "23", "23 i"],
     "a-opplysningsloven": ["6", "6 a"],
     "opplaeringslova": ["1-1"],
     "nytek23": ["1"],
@@ -102,9 +104,15 @@ def _refused(slug: str | None, reason: str, section_id: str | None = None) -> di
         ("§ 6 a-opplysningsloven", "a-opplysningsloven", "6", None),
         ("a-opplysningsloven § 6 a", "a-opplysningsloven", "6 a", None),
         ("barnelova-bl § 43 a første ledd", "barnelova-bl", "43 a", "første ledd"),
-        # A real § 216 i wins over the preposition; an act without § 12 i is cited with "i".
-        ("§ 216 i straffeprosessloven", "straffeprosessloven-strpl", "216 i", None),
+        # Right before the act the "i" is the preposition, though the act has a § 216 i too.
+        ("§ 216 i straffeprosessloven", "straffeprosessloven-strpl", "216", None),
+        ("§ 216 i\u00a0 strpl.", "straffeprosessloven-strpl", "216", None),
         ("§ 12 i forvaltningsloven-fvl", "forvaltningsloven-fvl", "12", None),
+        # Where it can only be the letter, or the act has no § 14, it is the letter.
+        ("§ 216 i i straffeprosessloven", "straffeprosessloven-strpl", "216 i", None),
+        ("§ 216 i (straffeprosessloven)", "straffeprosessloven-strpl", "216 i", None),
+        ("straffeprosessloven § 216 i", "straffeprosessloven-strpl", "216 i", None),
+        ("§ 14 i politiloven", "politiloven-politil", "14 i", None),
     ],
 )
 def test_the_cited_section_is_neither_cut_nor_lengthened(
@@ -115,6 +123,31 @@ def test_the_cited_section_is_neither_cut_nor_lengthened(
     not_checked: str | None,
 ) -> None:
     assert reader.validate_citation(citation) == _confirmed(slug, section_id, not_checked)
+
+
+def test_a_section_that_stands_twice_is_not_exchanged_for_its_lettered_neighbour(
+    reader: CorpusReader,
+) -> None:
+    """Two § 23 are not no § 23: the citation is ambiguous, not § 23 i."""
+    result = reader.validate_citation("§ 23 i taubaneloven")
+
+    assert (result["valid"], result["section_id"]) == (False, "23")
+    assert "ambiguous" in result["reason"]
+
+
+def test_an_i_written_to_the_number_is_never_the_preposition(reader: CorpusReader) -> None:
+    result = reader.validate_citation("§ 216i straffeprosessloven")
+
+    assert (result["valid"], result["heading"]) == (True, "§ 216 i. Regel")
+
+
+def test_a_missing_section_before_the_preposition_is_named_without_it(
+    reader: CorpusReader,
+) -> None:
+    result = reader.validate_citation("§ 99 i skatteloven")
+
+    assert (result["valid"], result["section_id"]) == (False, "99")
+    assert result["reason"].startswith("section '99' not found in 'skatteloven-sktl'")
 
 
 @pytest.mark.parametrize(

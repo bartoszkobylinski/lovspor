@@ -8091,10 +8091,11 @@ def test_cross_reference_is_unverifiable_when_the_target_index_is_incomplete() -
     produce. Missing data is visible to whoever reads it; a wrong denial reads
     as verified and gets acted on. 1 585 same-act references were reported
     invalid that way, against sections present in the file being read."""
+    record = _record(slug="folketrygdloven", title="Folketrygdloven")
     refs = _extract_cross_references(
         "Se § 8-9.",
         "folketrygdloven",
-        {"folketrygdloven"},
+        KnownActs({"folketrygdloven": ("nl-19970228-019", record)}),
         lambda _slug: SectionIndex(ids={"8-7"}, complete=False),
     )
 
