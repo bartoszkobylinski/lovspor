@@ -125,6 +125,9 @@ def repo(tmp_path: Path) -> Path:
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     _git(corpus, "init", "-b", "main")
+    # The engine writes its own notes, and a runner has no identity to lend it.
+    _git(corpus, "config", "user.name", "Test")
+    _git(corpus, "config", "user.email", "test@example.com")
     return corpus
 
 
