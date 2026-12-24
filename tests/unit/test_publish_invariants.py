@@ -266,6 +266,31 @@ class TestNoWallClock:
         assert sorted(one) == sorted(two)
         assert [path for path in one if one[path] != two[path]] == []
 
+    def test_no_page_changes_on_the_day_an_act_starts(
+        self,
+        corpus: tuple[Path, str],  # noqa: F811
+        clock: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """A page quotes the start and leaves the day to its reader, because it is built
+        once and read for weeks."""
+        repo, _ = corpus
+        manifest = json.loads((repo / "manifest.json").read_text(encoding="utf-8"))
+        manifest["documents"]["doc-1"]["commencement_source"] = "2027-01-01"
+        (repo / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        _run_git(repo, "add", "-A")
+        _run_git(repo, "commit", "-q", "-m", "the words")
+        snapshot = (repo, _head(repo))
+
+        for day in (31, 32):
+            noon = _REAL_DATETIME(2026, 12, 1, 12, tzinfo=datetime_module.UTC)
+            moment = (noon + datetime_module.timedelta(days=day - 1), "Europe/Oslo")
+            _build_under_clock(clock, snapshot, moment, tmp_path / str(day))
+
+        before, after = _tree(tmp_path / "31"), _tree(tmp_path / "32")
+        assert before == after
+        assert b"<dt>I kraft</dt><dd>2027-01-01</dd>" in after[Path("lov/testloven/index.html")]
+
     def test_the_frozen_clock_reaches_the_publish_modules_own_names(
         self,
         clock: pytest.MonkeyPatch,

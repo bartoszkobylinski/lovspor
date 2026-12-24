@@ -147,6 +147,15 @@ their own contract.
 - The JSON `temporal` block carries `date_in_force` and `last_change_in_force` as the source
   states them for the current text, with the fixed note "Current corpus state; not an
   applicability-at-date determination."
+- The block also carries `commencement_source`, the source's own words about the start of the
+  act, such as `Kongen bestemmer` or `2027-01-01, Kongen bestemmer`. The page shows them in the
+  row "I kraft". `date_in_force` is only the leading date of these words, and it is `null` when
+  they begin with anything else. `""` means that the source states no start. The key is absent
+  when the manifest of the corpus commit does not hold the words, and the row then shows
+  `date_in_force`.
+- The site quotes the words and does not say whether the act has started. A page is built once
+  and read for weeks, and the answer can change on any day. The MCP server evaluates the words
+  on the day of the question (`act_commencement` in [`docs/mcp.md`](mcp.md)).
 
 ## 6. Official identifiers
 

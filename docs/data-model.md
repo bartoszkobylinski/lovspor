@@ -151,6 +151,10 @@ changed, and no Markdown, history or vector is written. A tombstone has no
 next sync of this engine adds it again. The Markdown and its front matter do not hold the
 words.
 
+Two places serve them. The MCP server holds them against the day of the question
+([`act_commencement`](mcp.md#the-start-of-an-act-act_commencement)). The site quotes them and
+does not evaluate them ([`url-contract.md`](url-contract.md), section 5).
+
 `embedding_input_hash` records the **Embedding Input Identity** (ADR-0006): the
 canonical SHA-256 of the exact ordered `(section_id, chunk_text)` stream the sidecar's
 vectors were generated from — a freshness axis, distinct from the source hash, the

@@ -8,6 +8,8 @@ and the duplicate-pid rule (no provision links, anchors only for unique
 pids).
 """
 
+import pytest
+
 from lovspor.publish.inventory import DocumentPlan, ProvisionRef
 from lovspor.publish.pages import (
     PageHead,
@@ -155,6 +157,34 @@ class TestDocumentPage:
     def test_last_change_provenance_label_is_exact(self) -> None:
         html = _document(_plan(last_change_in_force="2026-08-15"))
         assert "<dt>Siste endring i kraft</dt><dd>2026-08-15</dd>" in html
+
+    @pytest.mark.parametrize(
+        ("words", "leading_date", "shown"),
+        [
+            ("Kongen bestemmer", None, "Kongen bestemmer"),
+            ("2027-01-01, Kongen bestemmer", "2027-01-01", "2027-01-01, Kongen bestemmer"),
+            ("2025-06-01", "2025-06-01", "2025-06-01"),
+            ("Kapittel 2 & 3 <snart>", None, "Kapittel 2 &amp; 3 &lt;snart&gt;"),
+            (None, "2025-06-01", "2025-06-01"),  # a manifest older than the words
+        ],
+    )
+    def test_the_start_is_shown_in_the_words_of_the_source(
+        self, words: str | None, leading_date: str | None, shown: str
+    ) -> None:
+        plan = _plan(commencement_source=words, date_in_force=leading_date)
+        section = provision_page_html(
+            plan, plan.provisions[0], PROVENANCE, BODY_LINES[4:7], lambda t: None
+        )
+
+        for html in (_document(plan), section):
+            assert f"<dt>I kraft</dt><dd>{shown}</dd>" in html
+            assert html.count("<dt>I kraft</dt>") == 1
+
+    @pytest.mark.parametrize("words", ["", None])
+    def test_a_source_that_states_no_start_gets_no_row(self, words: str | None) -> None:
+        html = _document(_plan(commencement_source=words, date_in_force=None))
+
+        assert "<dt>I kraft</dt>" not in html
 
     def test_no_script_and_no_inline_handlers(self) -> None:
         html = _document()
