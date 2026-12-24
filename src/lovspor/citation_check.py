@@ -9,16 +9,13 @@ more than was checked.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, NamedTuple
 
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
 from lovspor.rendering.slug import derive_slug
-from lovspor.slug_index import ENDS_LIKE_AN_ACT, slugs_named
-
-ActsIn = Callable[[str], tuple[list[str], str | None]]
-"""The acts a lowercased text names in one corpus state, or why that is unclear."""
+from lovspor.slug_index import ENDS_LIKE_AN_ACT, CitedNames, as_a_word, slugs_named
 
 DocIdOf = Callable[[str], str | None]
 
@@ -64,6 +61,10 @@ _BESIDE = re.compile(rf"{_ACT}[\W_]*{_SECTION}|{_SECTION}[\W_]*(?:i\s+)?{_ACT}",
 """``ACT § 1``, ``§ 1 ACT`` and ``§ 1 i ACT``."""
 
 _NO_WORD = rf"(?:[^\w{_ACT}{_SECTION}]|_)*"
+_BEHIND_A_PAUSE = re.compile(
+    rf"^(?!.*{_ACT}{_NO_WORD}{_SECTION})(.*?){_SECTION}{_NO_WORD}[,;:.]{_NO_WORD}{_ACT}"
+)
+"""``§ 1, ACT``. The ``§`` can be one of another act that is named before it."""
 _WORD_BESIDE = re.compile(
     rf"(?<!{_SLUG_CHARACTER})({_NAME.pattern})(?={_NO_WORD}{_SECTION})"
     rf"|{_SECTION}{_NO_WORD}(?:i\s+)?(?:{_SLUG_CHARACTER}+-\s+(?:og|eller)\s+)?({_NAME.pattern})",
@@ -201,6 +202,15 @@ _ONE_AT_A_TIME = "check one act and one § at a time"
 _SEVERAL_PROVISIONS = f"the citation names more than one provision; {_ONE_AT_A_TIME}"
 
 
+class CitedText(NamedTuple):
+    """A citation, and the text it is read in: there each name of an act is one word."""
+
+    citation: str
+    text: str
+    names: dict[str, str]
+    """How the citation writes each name that ``text`` spells otherwise."""
+
+
 class CitationRead(NamedTuple):
     """One citation, read: its act and ``§``, or why it cannot be checked."""
 
@@ -214,21 +224,47 @@ class CitationRead(NamedTuple):
     rival: str | None = None
     """A number the text may mean just as well. If the act has it too, nothing is confirmed."""
 
+    @property
+    def section_id(self) -> str | None:
+        """The likeliest number of the ``§``."""
+        return next(iter(self.section_ids), None)
 
-def read_citation(citation: str, acts_in: ActsIn, doc_id_of: DocIdOf) -> CitationRead:
-    """What ``citation`` names, by the act lookup of one corpus state.
+
+def spelled(citation: str, slugs: Collection[str]) -> CitedText:
+    """``citation`` with each name of several words spelled as in a slug, if one of ``slugs``
+    has that name.
+
+    ``Plan- og bygningsloven`` becomes ``plan-og-bygningsloven``, one word like any other
+    name. A single word is spelled anew if a slug cannot hold it: ``medisinfôrforskriften``.
+    Of a citation too long to be checked nothing is read.
+    """
+    if len(citation) > MAX_CITATION_CHARS:
+        return CitedText(citation, "", {})
+    text = " ".join(citation.translate(_PLAIN).split())
+    names: dict[str, str] = {}
+    words = list(_WORD_OF_A_NAME.finditer(text))
+    for last in reversed(range(len(words))):
+        name = _name_that_ends_in(text, words[: last + 1], slugs)
+        if name is not None:
+            start, as_slug = name
+            names[as_slug] = text[start : words[last].end()]
+            text = text[:start] + as_slug + text[words[last].end() :]
+    return CitedText(citation, text, names)
+
+
+def read_citation(cited: CitedText, names: CitedNames, doc_id_of: DocIdOf) -> CitationRead:
+    """What ``cited`` names, by what its ``names`` mean in one corpus state.
 
     ``slug`` is ``None`` when no single act can be told; ``refusal`` is then
     set only if there is more to say than that. ``section_ids`` is empty
     for an act alone, and for a citation that is refused with its act known.
     """
-    refusal = _unreadable(citation)
+    refusal = _unreadable(cited.citation)
     if refusal is not None:
         return CitationRead(refusal=refusal)
-    written, names = _names_as_slugs(" ".join(citation.translate(_PLAIN).split()), acts_in)
-    text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), written)
-    slug, refusal = _cited_act(text, acts_in, doc_id_of)
-    marked = _BEFORE_PREPOSITION.sub(rf"\1{_IN}", _mark_act(text, slug))
+    text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), cited.text)
+    slug, refusal = _cited_act(text, names, doc_id_of)
+    marked = _BEFORE_PREPOSITION.sub(rf"\1{_IN}", _mark_act(text, slug, names))
     sections: list[str] = _CITED_SECTION.findall(marked)
     rest = _mark_sections(marked)
     if slug is None:
@@ -236,8 +272,8 @@ def read_citation(citation: str, acts_in: ActsIn, doc_id_of: DocIdOf) -> Citatio
     rest, refusal = _without_own_date(rest, slug, act_date(doc_id_of(slug) or ""))
     if refusal is not None:
         return CitationRead(slug=slug, refusal=refusal)
-    read = _read_provision(slug, sections, _as_written(rest, names))
-    return read if text == written else read._replace(otherwise=_SEVERAL_PROVISIONS)
+    read = _read_provision(slug, sections, _as_written(rest, cited.names))
+    return read if text == cited.text else read._replace(otherwise=_SEVERAL_PROVISIONS)
 
 
 def look_up(read: CitationRead, resolve: Lookup) -> tuple[str | None, str | None, str | None]:
@@ -281,25 +317,8 @@ def _unreadable(citation: str) -> str | None:
     return None
 
 
-def _names_as_slugs(text: str, acts_in: ActsIn) -> tuple[str, dict[str, str]]:
-    """``text`` with each name of several words spelled as in a slug, and how it was written.
-
-    ``Plan- og bygningsloven`` becomes ``plan-og-bygningsloven``, one word like any other
-    name. A single word is spelled anew if a slug cannot hold it: ``medisinfôrforskriften``.
-    """
-    names: dict[str, str] = {}
-    words = list(_WORD_OF_A_NAME.finditer(text))
-    for last in reversed(range(len(words))):
-        name = _name_that_ends_in(text, words[: last + 1], acts_in)
-        if name is not None:
-            start, spelled = name
-            names[spelled] = text[start : words[last].end()]
-            text = text[:start] + spelled + text[words[last].end() :]
-    return text, names
-
-
 def _name_that_ends_in(
-    text: str, words: list[re.Match[str]], acts_in: ActsIn
+    text: str, words: list[re.Match[str]], slugs: Collection[str]
 ) -> tuple[int, str] | None:
     """The longest name whose last word is the last of ``words``: its start and its slug form."""
     last, end = words[-1][0].lower(), words[-1].end()
@@ -312,9 +331,9 @@ def _name_that_ends_in(
             break
         starts.append(word.start())
     for start in reversed(starts[1:]):
-        spelled = derive_slug(text[start:end], "", "")
-        if spelled != text[start:end].lower() and any(acts_in(spelled)):
-            return start, spelled
+        as_slug = derive_slug(text[start:end], "", "")
+        if as_slug != text[start:end].lower() and slugs_named(slugs, as_slug):
+            return start, as_slug
     return None
 
 
@@ -322,38 +341,38 @@ def _as_written(rest: str, names: dict[str, str]) -> str:
     return _SLUG.sub(lambda name: names.get(name[0], name[0]), rest) if names else rest
 
 
-def _cited_act(text: str, acts_in: ActsIn, doc_id_of: DocIdOf) -> tuple[str | None, str | None]:
+def _cited_act(text: str, names: CitedNames, doc_id_of: DocIdOf) -> tuple[str | None, str | None]:
     """The act the citation is about; ``None`` and the refusal when it names several.
 
     Of several acts the one beside the ``§`` counts, unless another name stands on its
-    other side: ``ekteskapsloven § 5, arveloven``. The acts are asked for again, because
-    the first lookup stops at exact slugs and does not say that another act was named by
-    its short name.
+    other side: ``ekteskapsloven § 5, arveloven``. The names are asked again, because the
+    first lookup stops at slugs and does not say that another act was named by its short name.
     """
-    acts, refusal = acts_in(text.lower())
+    acts, refusal = names.acts_in(text.lower())
     if not acts:
         return None, refusal
-    beside = [slug for slug in acts if _BESIDE.search(_undated(text, slug))]
+    beside = [slug for slug in acts if _BESIDE.search(_undated(text, slug, names))]
     slug = beside[0] if len(beside) == 1 else acts[0]
-    words = [before or behind for before, behind in _WORD_BESIDE.findall(_undated(text, slug))]
-    others, unclear = _other_acts(words if len(beside) == 1 else [_mark_act(text, slug)], acts_in)
+    marked = _undated(text, slug, names)
+    words = [before or behind for before, behind in _WORD_BESIDE.findall(marked)]
+    rest = _mark_act(text, slug, names)
+    if len(beside) == 1:
+        behind_a_pause = _BEHIND_A_PAUSE.search(marked)
+        rest = " ".join(words) if behind_a_pause is None else behind_a_pause[1]
+    others, unclear = names.acts_in(rest.lower())
     if others:
         named = ", ".join(sorted([slug, *others]))
         unclear = f"ambiguous citation: it names more than one act ({named}); {_ONE_AT_A_TIME}"
     if unclear is None:
         unclear = _another_act_beside(words, slug, doc_id_of(slug) or "")
     if unclear is None:
-        unclear = _another_act_before(_mark_sections(_mark_act(text, slug)), slug, doc_id_of)
+        unclear = _another_act_before(_mark_sections(_mark_act(text, slug, names)), slug, doc_id_of)
     return (slug if unclear is None else None), unclear
 
 
-def _undated(text: str, slug: str) -> str:
+def _undated(text: str, slug: str, names: CitedNames) -> str:
     """``text`` with the act and the ``§`` marked, and no date between the two."""
-    return DATED.sub(" ", _mark_sections(_mark_act(text, slug)))
-
-
-def _other_acts(words: list[str], acts_in: ActsIn) -> tuple[list[str], str | None]:
-    return acts_in(" ".join(words).lower()) if words else ([], None)
+    return DATED.sub(" ", _mark_sections(_mark_act(text, slug, names)))
 
 
 def _another_act_beside(words: list[str], slug: str, doc_id: str) -> str | None:
@@ -394,17 +413,17 @@ def _another_act_before(marked: str, slug: str, doc_id_of: DocIdOf) -> str | Non
     )
 
 
-def _mark_act(text: str, slug: str | None) -> str:
+def _mark_act(text: str, slug: str | None, names: CitedNames) -> str:
     """``text`` with every name of the act replaced by :data:`_ACT`.
 
     The names go first: in ``§ 6 a-opplysningsloven`` the ``a`` is not part
     of the section id.
     """
-    if slug is None:
-        return text
-    exact = rf"(?<!{_SLUG_CHARACTER}){re.escape(slug)}(?!{_SLUG_CHARACTER})"
-    text = re.sub(exact, _ACT, text, flags=re.IGNORECASE)
-    return _NAME.sub(lambda word: _ACT if slugs_named([slug], word[0]) else word[0], text)
+    of_the_act = [name for name, acts in names.acts.items() if slug in acts]
+    # The dot behind a slug ends the sentence, and the one of an abbreviation is its own.
+    words = [name.rstrip(".") if name in names.slugs else name for name in of_the_act]
+    either = "|".join(as_a_word(word) for word in sorted(words, key=len, reverse=True))
+    return re.sub(either, _ACT, text, flags=re.IGNORECASE) if words else text
 
 
 def _mark_sections(text: str) -> str:
