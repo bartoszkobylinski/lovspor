@@ -188,6 +188,7 @@ def test_any_other_act_shares_no_name(slug: str | None) -> None:
         "§ 13 endring av forvaltningsloven av 2025",
         "endret § 13 forvaltningsloven av 2025",
         "uendret § 13 i forvaltningsloven (2025)",
+        "uendret forvaltningsloven (2025) § 13",
         # the word
         "den nye forvaltningsloven § 13",
         "§ 13 i ny  forvaltningsloven",
@@ -237,6 +238,14 @@ def test_a_citation_can_say_that_it_means_the_new_act(citation: str) -> None:
             "forvaltningsloven-fvl av 1967 § 13, sist endret 2025",
         ),
         (
+            "forvaltningsloven (sist endret 2025) § 13",
+            "forvaltningsloven-fvl (sist endret 2025) § 13",
+        ),
+        (
+            "sak 12025 etter forvaltningsloven § 13",
+            "sak 12025 etter forvaltningsloven-fvl § 13",
+        ),
+        (
             "forvaltningsloven § 13, endra ved lov 20. juni 2025 nr. 81",
             "forvaltningsloven-fvl § 13, endra ved lov 20. juni 2025 nr. 81",
         ),
@@ -267,7 +276,20 @@ def test_a_citation_can_say_that_it_means_the_new_act(citation: str) -> None:
             "forvaltningsloven § 13, jf. forvaltningsloven av 2025 § 13",
             "forvaltningsloven-fvl § 13, jf. forvaltningsloven-fvl av 2025 § 13",
         ),
+        # an id behind the §: the first of the two acts, and no other act's
         ("forvaltningsloven § 13 (LOV-1967-02-10)", "forvaltningsloven-fvl § 13 (LOV-1967-02-10)"),
+        (
+            "forvaltningsloven § 13 (LOV-1967-02-10), avløses av LOV-2025-06-20-81",
+            "forvaltningsloven-fvl § 13 (LOV-1967-02-10), avløses av LOV-2025-06-20-81",
+        ),
+        (
+            "forvaltningsloven § 13, jf. LOV-2025-06-03-28",
+            "forvaltningsloven-fvl § 13, jf. LOV-2025-06-03-28",
+        ),
+        (
+            "forvaltningsloven § 13 og skattelov-2025-06-20-81",
+            "forvaltningsloven-fvl § 13 og skattelov-2025-06-20-81",
+        ),
         (
             "forvaltningsloven § 13, endret ved LOV-2025-06-20-81",
             "forvaltningsloven-fvl § 13, endret ved LOV-2025-06-20-81",

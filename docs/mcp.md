@@ -1037,14 +1037,17 @@ first. Of these words the first that belong to one of the two acts count:
 
 - `ny` or `nye` right before the name (the act that has not started);
 - the year of an act, also as a part of its id or date, unless a word like `endret` stands
-  before it. Right after the name (`forvaltningsloven av 2025`) it counts in any case;
+  before it. In `forvaltningsloven av 2025`, right after the name, it counts even then;
 - the title of an act from "om" on, if the two titles differ.
 
 Without such words the id of an act, as in `forvaltningsloven § 13 (LOV-2025-06-20-81)`,
-says which one is meant. A short date (`20.06.25`) or the number of the act alone does not.
+says which one is meant: its date does, and the number behind the date is not compared. A year
+behind the `§` (`forvaltningsloven § 13 (2025)`), a short date (`20.06.25`) or the number of
+the act alone does not.
 
 The answer names the other act in either case. Only a citation that holds the slug of the
-older act (`forvaltningsloven-fvl`) is read there and names no other.
+older act (`forvaltningsloven-fvl`) or its abbreviation (`inkl.`) is read there and names no
+other.
 
 With `recorded_at` nothing is evaluated, so a name is read as the slug it was on that day.
 A `slug` parameter is an address and never leads to another act:
@@ -1103,8 +1106,8 @@ Empty quote returns `verified=false` with a clear reason. Unknown slug or sectio
 
 An answer about a known act also carries `act_commencement` when the manifest holds the
 source's words, whether the quote was verified or not. With `recorded_at`, an answer about an
-act that had another slug on that day carries it only when the quote was compared with a
-section. See [The start of an act](#the-start-of-an-act-act_commencement).
+act that is asked for by its slug of today, and had another on that day, carries it only when
+the quote was compared with a section. See [The start of an act](#the-start-of-an-act-act_commencement).
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — verify against the corpus
 state at UTC end-of-day on that date. `verified` then means *"this wording appeared in the
