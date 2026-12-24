@@ -926,7 +926,7 @@ Top-K cosine semantic search over per-section embeddings. Use when the user's qu
 Each hit also carries `commencement_status` when the manifest holds the source's words. See
 [The start of an act](#the-start-of-an-act-act_commencement).
 
-Score is cosine similarity in `[-1, 1]`; useful matches are usually `> 0.4`. `citation_hint` is a paste-ready `§ <id> <slug>` string for quoting next to a claim. `heading` and `snippet` are the section's **actual corpus text** (first ~200 chars of the body), so every hit is self-grounding; `last_changed` is the act's last content change, for currency caveats. Null `heading`/`snippet` mean the hit could not be grounded without guessing: either the embedding `.bin` references a section that no longer exists in the rendered Markdown (corpus drift), or the act has more than one `§` under that id — the hit then carries `ambiguous_section: true` with `occurrence: null`, because the vector store cannot know which occurrence it matched. Verify such hits via `get_section` before trusting them; for the ambiguous case, follow the occurrence-recovery flow under `verify_quote`. Each result row also always carries `occurrence` and `ambiguous_section` — the samples above omit them (and any other null-valued optional field) for brevity, not because they are absent from real responses.
+Score is cosine similarity in `[-1, 1]`; useful matches are usually `> 0.4`. `citation_hint` is a paste-ready `§ <id> <slug>` string for quoting next to a claim; for an act that has not started and has the name of an older one the string gives its year after the slug (see `validate_citation`). `heading` and `snippet` are the section's **actual corpus text** (first ~200 chars of the body), so every hit is self-grounding; `last_changed` is the act's last content change, for currency caveats. Null `heading`/`snippet` mean the hit could not be grounded without guessing: either the embedding `.bin` references a section that no longer exists in the rendered Markdown (corpus drift), or the act has more than one `§` under that id — the hit then carries `ambiguous_section: true` with `occurrence: null`, because the vector store cannot know which occurrence it matched. Verify such hits via `get_section` before trusting them; for the ambiguous case, follow the occurrence-recovery flow under `verify_quote`. Each result row also always carries `occurrence` and `ambiguous_section` — the samples above omit them (and any other null-valued optional field) for brevity, not because they are absent from real responses.
 
 **Sample output (no strong match):**
 
@@ -986,6 +986,67 @@ The `reason` field is human-readable and the AI can quote it verbatim to explain
 **`valid: true` says that the citation exists, not that the act has started.** An answer
 whose `slug` names an act also carries `act_commencement` when the manifest holds the
 source's words. See [The start of an act](#the-start-of-an-act-act_commencement).
+
+**A name that a new act has taken over (#1397).** A new act often carries the name of the
+act it will replace. The bare name is its slug from the day it is passed, before it has
+started: `forvaltningsloven` is the act of 2025, and `forvaltningsloven-fvl` is the act of
+1967. In a citation the bare name means the act that has started, and the answer names the
+other act in `act_with_same_name`. From `validate_citation("forvaltningsloven § 13 b")` on
+2026-12-24:
+
+```json
+{
+  "valid": true,
+  "slug": "forvaltningsloven-fvl",
+  "section_id": "13 b",
+  "heading": "§ 13 b. (begrensninger av taushetsplikten ut fra private eller offentlige interesser).",
+  "reason": null,
+  "act_commencement": {
+    "source_text": "1970-01-01",
+    "commencement_status": "in_effect",
+    "status_reason": null,
+    "dates": ["1970-01-01"],
+    "evaluation_date": "2026-12-24"
+  },
+  "act_with_same_name": {
+    "slug": "forvaltningsloven",
+    "doc_id": "nl-20250620-081",
+    "cite_as": "forvaltningsloven av 2025",
+    "commencement_status": "not_in_effect"
+  }
+}
+```
+
+`cite_as` is how a citation names that other act. `citation_hint` of `semantic_search`
+names the one that has not started in the same way (`"§ 13 forvaltningsloven av 2025"`).
+
+Two acts share a name only when all of this holds:
+
+- the citation names the slug of an act whose `commencement_status` is `not_in_effect`;
+- exactly one act that has started, at least in part, has the same short name;
+- the titles of both acts end with that name in brackets, as in "Lov om barn og foreldre
+  (barnelova)";
+- the two acts are not of the same year.
+
+The citation then means the act that has not started only when it says so. The words beside
+the name decide, up to the next `§`; where the name stands more than once, those beside the
+first. Of these words the first that belong to one of the two acts count:
+
+- `ny` or `nye` right before the name (the act that has not started);
+- the year of an act, also as a part of its id or date, unless a word like `endret` stands
+  before it. Right after the name (`forvaltningsloven av 2025`) it counts in any case;
+- the title of an act from "om" on, if the two titles differ.
+
+Without such words the id of an act, as in `forvaltningsloven § 13 (LOV-2025-06-20-81)`,
+says which one is meant. A short date (`20.06.25`) or the number of the act alone does not.
+
+The answer names the other act in either case. Only a citation that holds the slug of the
+older act (`forvaltningsloven-fvl`) is read there and names no other.
+
+With `recorded_at` nothing is evaluated, so a name is read as the slug it was on that day.
+A `slug` parameter is an address and never leads to another act:
+`get_section("forvaltningsloven", "13")` serves the act of 2025, and its `act_commencement`
+says that this act has not started.
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — validate against the corpus
 state at UTC end-of-day on that date. `valid` then means *"resolved in the corpus state at

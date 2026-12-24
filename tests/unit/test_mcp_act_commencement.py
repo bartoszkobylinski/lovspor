@@ -329,16 +329,20 @@ def _commit(root: Path, iso_date: str) -> None:
         )
 
 
-@pytest.fixture
-def recorded(corpus: Path) -> Path:
-    """The King had not decided on 1 December; two weeks later the date was set."""
+def _init_repository(root: Path) -> None:
     for args in (
         ["init", "-q", "-b", "main"],
         ["config", "user.email", "test@example.com"],
         ["config", "user.name", "Test"],
         ["config", "commit.gpgsign", "false"],
     ):
-        subprocess.run(["git", *args], cwd=corpus, check=True, capture_output=True)
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.fixture
+def recorded(corpus: Path) -> Path:
+    """The King had not decided on 1 December; two weeks later the date was set."""
+    _init_repository(corpus)
     tell(corpus, {})
     _commit(corpus, "2026-11-01T12:00:00Z")
     tell(corpus, WORDS)

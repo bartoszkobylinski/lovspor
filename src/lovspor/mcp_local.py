@@ -60,6 +60,7 @@ from lovspor.mcp import (
 )
 from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.observation_history import observation_history
+from lovspor.shared_names import NamedAct, shared_name
 from lovspor.slug_index import SlugIndex, short_name_entry
 from lovspor.temporal import append_notice, evaluation_date_today
 
@@ -216,7 +217,10 @@ class ServedCorpus:
         answer = self._reader.semantic_search(
             query, dataset=dataset, limit=limit, min_score=min_score
         )
-        return {**answer, "results": self._with_status(answer["results"])}
+        return {
+            **answer,
+            "results": [self._citable(hit) for hit in self._with_status(answer["results"])],
+        }
 
     def get_temporal_events(
         self, slug: str, section_id: str | None, recorded_at: str | None, valid_at: str | None
@@ -229,8 +233,18 @@ class ServedCorpus:
         if recorded_at is not None:
             state = self._reader.at_state(recorded_at)
             return _with_start(state.validate_citation(citation), state._slug_index(), None)
+        index, day = self._reader._load_slug_index(), evaluation_date_today()
         verdict = self._reader.validate_citation(citation)
-        return _with_start(verdict, self._reader._load_slug_index(), evaluation_date_today())
+        shared = shared_name(index, verdict["slug"], day)
+        if shared is None:
+            return _with_start(verdict, index, day)
+        in_started_act = shared.in_started_act(citation)
+        if in_started_act is None:
+            other = self._with_status([_as_hit(shared.started)])
+        else:
+            verdict = self._reader.validate_citation(in_started_act)
+            other = self._with_status([_as_hit(shared.waiting)])
+        return {**_with_start(verdict, index, day), "act_with_same_name": other[0]}
 
     def verify_quote(
         self, slug: str, section_id: str, quote: str, where: tuple[int | None, str | None]
@@ -301,6 +315,16 @@ class ServedCorpus:
         day = evaluation_date_today()
         return [_hit_with_status(hit, self._words_of(hit), day) for hit in hits]
 
+    def _citable(self, hit: dict[str, Any]) -> dict[str, Any]:
+        """``hit``, cited so that ``validate_citation`` reads its own act: the bare name
+        would mean the act that has started (#1397)."""
+        index = self._reader._load_slug_index()
+        shared = shared_name(index, hit["slug"], evaluation_date_today())
+        if shared is None:
+            return hit
+        cited = hit["citation_hint"].replace(hit["slug"], shared.waiting.cite_as, 1)
+        return {**hit, "citation_hint": cited}
+
     def _words_of(self, hit: dict[str, Any]) -> str | None:
         """By document where the hit names one, because two acts can share a slug (#243)."""
         if "doc_id" not in hit:
@@ -350,6 +374,10 @@ def _with_start(answer: dict[str, Any], index: SlugIndex, day: date | None) -> d
         return answer
     start = stated_start(words) if day is None else evaluate_act_commencement(words, day)
     return {**answer, "act_commencement": start.model_dump(mode="json")}
+
+
+def _as_hit(act: NamedAct) -> dict[str, Any]:
+    return {"slug": act.slug, "doc_id": act.doc_id, "cite_as": act.cite_as}
 
 
 def _hit_with_status(hit: dict[str, Any], words: str | None, day: date) -> dict[str, Any]:
