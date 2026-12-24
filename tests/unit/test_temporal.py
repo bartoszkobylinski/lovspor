@@ -108,6 +108,13 @@ REPEALED_LIST_NOTE = (
     ">\n> - (1) Skattyter gis særfradrag.\n> - (2) Kostnader gir bare rett til særfradrag.\n"
 )
 
+# Same shape, but the law marks the items with a letter rather than a digit.
+REPEALED_LETTERED_LIST_NOTE = (
+    "> Opphevet ved [lov 9 des 2011 nr. 52](lov/2011-12-09-52) (f o m inntektsåret 2012). "
+    "Paragrafen lød før oppheving:\n"
+    ">\n> - (a) Skattyter gis særfradrag.\n> - (b) Kostnader gir bare rett til særfradrag.\n"
+)
+
 
 def _doc(note: str, heading: str = "### § 1. Formål") -> str:
     return f"{heading}\n\nLovtekst.\n\n{note}"
@@ -237,6 +244,14 @@ class TestExtractEvents:
         assert [event.raw_marker for event in layer.events] == ["(f o m inntektsåret 2012)"]
         assert not [
             problem.raw_value for problem in layer.problems if problem.raw_value in ("(1)", "(2)")
+        ]
+
+    def test_the_mark_of_a_lettered_list_item_is_no_marker(self) -> None:
+        layer = derive_temporal_layer(_doc(REPEALED_LETTERED_LIST_NOTE))
+
+        assert [event.raw_marker for event in layer.events] == ["(f o m inntektsåret 2012)"]
+        assert not [
+            problem.raw_value for problem in layer.problems if problem.raw_value in ("(a)", "(b)")
         ]
 
     def test_a_marker_behind_a_dash_is_read(self) -> None:
