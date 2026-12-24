@@ -4,13 +4,15 @@ The renderer keeps Lovdata's references as Markdown links:
 ``[§ 5-2](lov/1969-06-13-26/§5-2)``. The target names the act and the section exactly,
 while the words around it name the act by its date or title, seldom by the slug this
 server uses. So a link is checked where it points (#1034), and only a ``§`` outside
-links is left to the words around it.
+links is left to the words around it. Those words can show that it is no section of the
+act it stands in (:mod:`lovspor.act_beside`), and then it is not looked up there.
 """
 
 import re
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
+from lovspor.act_beside import LINK, Beside, ThisAct, acts_beside, doc_id_of
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
 from lovspor.slug_index import SlugEntry
 
@@ -18,17 +20,8 @@ Verdict = tuple[bool | None, str | None]
 Judge = Callable[[str, str], Verdict]
 """Whether a section id is in the act with a slug, and the reason if it is not."""
 
-_REFERENCE = re.compile(
-    rf"""\[(?P<text>(?:\[[^\[\]]*\]|[^\[\]])*)\]          # the text may hold a mark like [^1]
-         \((?:(?P<act>(?P<kind>lov|forskrift)/(?P<date>\d{{4}}-\d{{2}}-\d{{2}})(?:-(?P<number>\d+))?)
-              /§(?P<section>[^/()\s]+))?
-           [^()\s]*\)
-        |§\s*{RUNNING_SECTION_ID.pattern}""",
-    re.VERBOSE,
-)
+_REFERENCE = re.compile(rf"{LINK}|§\s*{RUNNING_SECTION_ID.pattern}")
 """A whole link, so that nothing inside it is read as a ``§`` in the text, or such a ``§``."""
-
-_DOC_ID = {"lov": ("nl", 3), "forskrift": ("sf", 4)}
 
 _PROSE_TAIL = re.compile(r"(?:\s+i)?(?:\.\d+)*$")
 """What may follow a section number without being part of it: ``§ 3 i loven``, ``§ 14.3``."""
@@ -51,6 +44,27 @@ class KnownActs(set[str]):
     def __init__(self, index: Mapping[str, SlugEntry]) -> None:
         super().__init__(index)
         self.by_doc_id = {doc_id: slug for slug, (doc_id, _record) in index.items()}
+        self._index = index
+
+    def act(self, slug: str) -> ThisAct:
+        """The act with this slug; the index does not hold a local regulation."""
+        if slug not in self._index:
+            return ThisAct(slug, None, is_law=False)
+        doc_id, record = self._index[slug]
+        return ThisAct(slug, doc_id, is_law=record.doc_type == "lov")
+
+
+class LooseSign(NamedTuple):
+    """A ``§`` outside links, and what the words directly beside it say."""
+
+    text: str
+    """The sign and its number, without a preposition: ``§ 3`` of ``§ 3 i loven``."""
+    readings: tuple[str, ...]
+    """What to look up, the likeliest first: the ``i`` may be a letter of the number."""
+    slug: str | None = None
+    """The act they name by its slug, or this act; ``None`` leaves it to the wider window."""
+    refusal: str | None = None
+    """Why it is looked up nowhere."""
 
 
 def reference_marks(body: str) -> list[re.Match[str]]:
@@ -86,7 +100,7 @@ def window_of(
 def linked_reference(link: re.Match[str], acts: KnownActs, judge: Judge) -> dict[str, Any]:
     """A link to a section: its target says which act and which section."""
     section_id = canonical_section_id(link["section"])
-    slug = acts.by_doc_id.get(_doc_id_of(link))
+    slug = acts.by_doc_id.get(doc_id_of(link["act"]))
     if slug is not None:
         return _reference(link["text"], slug, section_id, judge(section_id, slug))
     reason = (
@@ -96,30 +110,58 @@ def linked_reference(link: re.Match[str], acts: KnownActs, judge: Judge) -> dict
     return _reference(link["text"], None, section_id, (None, reason))
 
 
-def _doc_id_of(link: re.Match[str]) -> str:
-    """``lov/1969-06-13-26`` is ``nl-19690613-026``; an act without a number has ``-000``."""
-    prefix, width = _DOC_ID[link["kind"]]
-    return f"{prefix}-{link['date'].replace('-', '')}-{(link['number'] or '0').zfill(width)}"
+def loose_signs(
+    body: str, marks: list[re.Match[str]], this: ThisAct, slug_in: Callable[[str], str]
+) -> dict[int, LooseSign]:
+    """The marks that are a ``§`` outside links, by their place among the marks.
+
+    ``slug_in`` says which slug some words hold, and the slug of this act when they hold none.
+    """
+    beside = acts_beside(body, marks, this)
+    return {
+        idx: _loose_sign(mark[0], beside[idx], this, slug_in)
+        for idx, mark in enumerate(marks)
+        if mark["text"] is None
+    }
 
 
-def loose_reference(written: str, slug: str, judge: Judge) -> dict[str, Any]:
+def _loose_sign(
+    written: str, beside: Beside | None, this: ThisAct, slug_in: Callable[[str], str]
+) -> LooseSign:
+    text = _PROSE_TAIL.sub("", written)
+    if beside is None:
+        return LooseSign(text, (written, text))
+    readings = (text, written) if beside.after_i else (written, text)
+    if beside.meaning == "earlier number":
+        reason = "the text calls this an earlier number, not a section of today"
+        return LooseSign(text, readings, refusal=reason)
+    slug = slug_in(beside.words.lower())
+    if beside.meaning == "another act" and slug == this.slug:
+        reason = f"the text names another act beside it, {beside.words!r}, so it was not looked up"
+        return LooseSign(text, readings, refusal=reason)
+    return LooseSign(text, readings, slug)
+
+
+def loose_reference(sign: LooseSign, slug: str, judge: Judge) -> dict[str, Any]:
     """A ``§`` outside links, looked up in the act the words around it point to.
 
     Those words seldom name an act in a way that can be looked up. A section that is
     not in that act is therefore most likely another act's, and the answer is left
     open: ``false`` would deny a citation nobody checked.
     """
-    for text in dict.fromkeys((written, _PROSE_TAIL.sub("", written))):
-        section_id = canonical_section_id(text)
-        valid, reason = judge(section_id, slug)
-        if valid:
-            break
-    if valid is not False:
-        return _reference(text, slug, section_id, (valid, reason))
+    section_id = canonical_section_id(sign.text)
+    if sign.refusal is not None:
+        return _reference(sign.text, None, section_id, (None, sign.refusal))
+    for text in sign.readings:
+        if judge(canonical_section_id(text), slug)[0]:
+            return _reference(text, slug, canonical_section_id(text), (True, None))
+    valid, reason = judge(section_id, slug)
+    if valid is None:
+        return _reference(sign.text, slug, section_id, (None, reason))
     reason = (
         f"the text has no link that says which act it means, and § {section_id} is not in {slug!r}"
     )
-    return _reference(text, None, section_id, (None, reason))
+    return _reference(sign.text, None, section_id, (None, reason))
 
 
 def _reference(text: str, slug: str | None, section_id: str, verdict: Verdict) -> dict[str, Any]:

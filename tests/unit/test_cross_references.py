@@ -6,6 +6,10 @@ by its date or title, seldom by the address this server uses. Found on åndsverk
 § 81 (#1034): its reference to skadeserstatningsloven § 5-2 was handed on as
 ``§ 5-2 not found in 'åndsverkloven'``, a denial of a true citation.
 
+What has no link is often about something else than the act it stands in: an earlier number
+(``tidligere § 20`` in atomenergiloven § 19), or a section of an act named in words
+(``regnskapsloven § 2-7``). Such a ``§`` is never confirmed in the act it stands in.
+
 The acts are invented; only their names and numbers are real.
 """
 
@@ -25,6 +29,7 @@ SKL = "skadeserstatningsloven-skl"
 STRL = "straffeloven-strl"
 STRPL = "straffeprosessloven-strpl"
 WASTE = "avfallsforskriften"
+REGULATION = "nyforskriften"
 
 ACTS: dict[str, tuple[str, list[str]]] = {
     "nl-20180615-040": (OWN, ["3", "7", "14", "43 a"]),
@@ -33,22 +38,27 @@ ACTS: dict[str, tuple[str, list[str]]] = {
     "nl-19810522-025": (STRPL, ["216", "216 e", "216 i"]),
     "nl-18140517-000": ("grunnloven", ["100"]),
     "sf-20040601-0930": (WASTE, ["18-3", "18-3-17"]),
-    "sf-20260911-1775": ("nyforskriften", ["2"]),
+    "sf-20260911-1775": (REGULATION, ["2", "3", "7", "14", "20 i"]),
 }
+DATASETS = {"nl": "gjeldende-lover", "sf": "gjeldende-sentrale-forskrifter"}
 NO_LINK = "the text has no link that says which act it means"
+EARLIER = "the text calls this an earlier number, not a section of today"
 
 
 def _sections(section_ids: list[str]) -> str:
     return "".join(f"### § {section_id}. Regel\n\nTekst.\n\n" for section_id in section_ids)
 
 
-def _references(root: Path, text: str) -> list[dict[str, Any]]:
-    """The references of a section with this text, in an act that has § 3, § 7, § 14 and § 43 a."""
+def _references(root: Path, text: str, own: str = OWN) -> list[dict[str, Any]]:
+    """The references of § 1 with this text; the law and the regulation have § 3, § 7 and § 14."""
     bodies = {slug: _sections(section_ids) for slug, section_ids in ACTS.values()}
-    bodies[OWN] = f"### § 1. Formål\n\n{text}\n\n{bodies[OWN]}"
-    records = {doc_id: _record(slug=slug, title=slug) for doc_id, (slug, _ids) in ACTS.items()}
+    bodies[own] = f"### § 1. Formål\n\n{text}\n\n{bodies[own]}"
+    records = {
+        doc_id: _record(slug=slug, title=slug, source_dataset=DATASETS[doc_id[:2]])
+        for doc_id, (slug, _ids) in ACTS.items()
+    }
     _seed_corpus(root, records, body_for=bodies)
-    references = CorpusReader(root).get_section(OWN, "1")["cross_references"]
+    references = CorpusReader(root).get_section(own, "1")["cross_references"]
     assert isinstance(references, list)
     return references
 
@@ -72,6 +82,10 @@ def _open(text: str, section_id: str, reason: str) -> dict[str, Any]:
         "valid": None,
         "reason": reason,
     }
+
+
+def _another(words: str) -> str:
+    return f"the text names another act beside it, {words!r}, so it was not looked up"
 
 
 def _not_here(act: str) -> str:
@@ -224,9 +238,13 @@ def test_a_link_that_names_no_section_of_an_act_is_no_reference(tmp_path: Path, 
     [
         ("Se § 3 første ledd.", "§ 3", OWN, "3"),
         ("Se § 43 a første ledd.", "§ 43 a", OWN, "43a"),
-        ("Etter § 3 i forskriften gjelder dette.", "§ 3", OWN, "3"),
-        # Here the act has a § 216 i, so the letter is part of the number.
-        ("Etter § 216 i straffeprosessloven-strpl.", "§ 216 i", STRPL, "216i"),
+        ("Etter § 3 i andre tilfeller gjelder dette.", "§ 3", OWN, "3"),
+        # Right before the name of the act the "i" is the preposition, though § 216 i exists.
+        ("Etter § 216 i straffeprosessloven-strpl.", "§ 216", STRPL, "216"),
+        ("Etter § 5-2 i lov skadeserstatningsloven-skl.", "§ 5-2", SKL, "5-2"),
+        ("Etter Straffeloven-strl § 251.", "§ 251", STRL, "251"),
+        # The act beside the § wins over a longer address further away.
+        ("Som skadeserstatningsloven-skl og grunnloven § 100.", "§ 100", "grunnloven", "100"),
         ("Se § 14.3.", "§ 14", OWN, "14"),
         ("Se § 18-3-17 i avfallsforskriften.", "§ 18-3-17", WASTE, "18-3-17"),
         # The act named by a link right before the § is seen as before, by its address.
@@ -242,7 +260,7 @@ def test_a_section_sign_in_the_text_is_confirmed_in_the_act_near_it(
 @pytest.mark.parametrize(
     ("text", "written", "section_id", "looked_in"),
     [
-        ("Etter § 5-2 i lov om skadeserstatning.", "§ 5-2", "5-2", OWN),
+        ("Etter § 5-2 i slike saker.", "§ 5-2", "5-2", OWN),
         ("Etter § 9 i skadeserstatningsloven-skl.", "§ 9", "9", SKL),
         # § 43 a exists, § 3 exists; neither is what was cited.
         ("Se § 43 b.", "§ 43 b", "43b", OWN),
@@ -269,7 +287,7 @@ def test_a_number_that_cannot_be_a_section_is_no_reference(tmp_path: Path) -> No
     "text",
     [
         "Etter straffeloven-strl. Se [x](lov/2018-06-15-40/§3) og § 7.",
-        "[straffeloven-strl § 251](lov/2005-05-20-28/§251) og § 7",
+        "[straffeloven-strl § 251](lov/2005-05-20-28/§251) gjelder ikke, men § 7",
         "§ 7 og [straffeloven-strl om vold](lov/2005-05-20-28/§251)",
         "§ 7 og [vedtak etter straffeloven-strl § 251](forskrift/1997-05-02-423)",
     ],
@@ -281,7 +299,10 @@ def test_a_link_with_a_section_ends_the_words_that_count_for_its_neighbour(
 
 
 def test_the_references_stand_in_the_order_of_the_text(tmp_path: Path) -> None:
-    text = "§ 7, [§ 5-2](lov/1969-06-13-26/§5-2), § 3 og [§ 14](lov/2018-06-15-40/§14)"
+    text = (
+        "Se § 7. Når [§ 5-2](lov/1969-06-13-26/§5-2) er brukt, "
+        "gjelder § 3 og [§ 14](lov/2018-06-15-40/§14)."
+    )
 
     assert _references(tmp_path, text) == [
         _found("§ 7", OWN, "7"),
@@ -303,6 +324,333 @@ def test_a_missing_section_is_left_open_without_a_link_and_denied_with_one(tmp_p
 
     assert first == _open("§ 99", "99", f"{NO_LINK}, and § 99 is not in '{OWN}'")
     assert (second["target_slug"], second["valid"]) == (OWN, False)
+
+
+# --- a number the text calls an earlier one ---
+
+
+@pytest.mark.parametrize(
+    ("text", "numbers"),
+    [
+        ("> Endret ved lov 20 des 2018 nr. 117 (i kraft 1 jan 2019, tidligere § 3).", ["3"]),
+        ("> Endra ved lov 20 des 2018 nr. 117, tidlegare § 3.", ["3"]),
+        ("(tidl. § 3)", ["3"]),
+        ("\u2013 tidl § 3 (se noten)", ["3"]),
+        ("den dagjeldende § 3", ["3"]),
+        ("(tidligere § 3 og § 7)", ["3", "7"]),
+        ("(tidligere § 3, § 7 og § 14)", ["3", "7", "14"]),
+        ("(tidligere § 3 første ledd nr. 2 bokstav a, jf. § 7)", ["3", "7"]),
+        # The second number has no § of its own and is not read.
+        ("(tidligere §§ 3 til 7)", ["3"]),
+        ("(tidligere §§ 9)", ["9"]),
+        # The "i" that follows is never part of such a number in the corpus.
+        ("Loven trådte ifølge tidligere § 3 i kraft straks.", ["3"]),
+    ],
+)
+def test_an_earlier_number_is_never_confirmed(
+    tmp_path: Path, text: str, numbers: list[str]
+) -> None:
+    assert _references(tmp_path, text) == [_open(f"§ {n}", n, EARLIER) for n in numbers]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(tidligere § 3 og ny § 7)",
+        "(tidligere § 3, nå § 7)",
+        "Endret paragrafnummer fra § 3 til § 7.",
+        "Endra frå § 3 til § 7.",
+        "(tidligere § 3). Se § 7.",
+    ],
+)
+def test_the_present_number_beside_an_earlier_one_is_still_confirmed(
+    tmp_path: Path, text: str
+) -> None:
+    assert _references(tmp_path, text) == [_open("§ 3", "3", EARLIER), _found("§ 7", OWN, "7")]
+
+
+@pytest.mark.parametrize(
+    ("text", "earlier_first"),
+    [
+        ("Etter § 3 gjelder dette.\n\n> Endret ved lov 1 juni 2020 (tidligere § 3).", False),
+        ("(tidligere § 3). Etter § 3 gjelder dette, jf. § 3.", True),
+    ],
+)
+def test_an_earlier_number_and_the_same_number_of_today_are_two_references(
+    tmp_path: Path, text: str, earlier_first: bool
+) -> None:
+    both = [_open("§ 3", "3", EARLIER), _found("§ 3", OWN, "3")]
+
+    assert _references(tmp_path, text) == (both if earlier_first else both[::-1])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Som tidligere nevnt i § 7 gjelder dette.",
+        "Et tidligere vedtak etter § 7 står ved lag.",
+        "Tidligere gjaldt § 7.",
+        "Saken er avgjort tidligere. § 7 gjelder da ikke.",
+        "Det er endret fra 1. januar, jf. § 7.",
+    ],
+)
+def test_the_word_tidligere_alone_makes_no_earlier_number(tmp_path: Path, text: str) -> None:
+    assert _references(tmp_path, text) == [_found("§ 7", OWN, "7")]
+
+
+# --- an act named in words beside the § ---
+
+
+@pytest.mark.parametrize(
+    ("before", "words"),
+    [
+        ("regnskapsloven", "regnskapsloven"),
+        ("Regnskapslovens", "Regnskapslovens"),
+        ("avtaleloven av 31 mai 1918", "avtaleloven av 31 mai 1918"),
+        ("avtaleloven (avtl.) av 31. mai 1918 nr. 4", "avtaleloven (avtl.) av 31. mai 1918 nr. 4"),
+        ("lov nr. 2 av 21. juli 1916", "lov nr. 2 av 21. juli 1916"),
+        ("lov 17. desember 1976 nr. 100 om renter m.m.", None),
+        ("lov om merking av fartøyer,", "lov om merking av fartøyer"),
+        ("lov av 3 mai 1871 angående ildsfarlige Gjenstande", None),
+        ("lov om aksjeselskaper mv. (aksjeloven)", "aksjeloven"),
+        ("forskrift til utfylling av kapittel 3", None),
+        ("studietilsynsforskriften kapittel 3", None),
+        ("kjøre- og hviletidsforskriften", None),
+        ("samme lovs", None),
+        ("den nevnte forskriften", None),
+        ("tidligere lov", None),
+        ("endringslovens", None),
+        ("økonomireglementet", None),
+        ("asl.", None),
+        ("mval", None),
+        ("forskr. 15 okt 2004 nr. 1338", None),
+        ("forskrift av 4.9.1987 nr. 790", None),
+        # An address that no act has today.
+        ("regnskapsloven-rskl", None),
+        ("traktatens artikkel 14", "artikkel 14"),
+        # The link names the whole act, the § after it is its own.
+        ("[lov om jakt](lov/1925-07-17-11) av 17. juli 1925", "lov om jakt av 17. juli 1925"),
+        ("regnskapsloven[^1]", "regnskapsloven"),
+        # A regulation in a law, and an earlier act with the name of this one.
+        ("forskriften", None),
+        ("åndsverkloven av 1961", None),
+    ],
+)
+def test_a_section_of_an_act_named_before_it_is_not_looked_up_here(
+    tmp_path: Path, before: str, words: str | None
+) -> None:
+    references = _references(tmp_path, f"Dette gjelder etter {before} § 3 første ledd.")
+
+    assert references == [_open("§ 3", "3", _another(words or before))]
+
+
+@pytest.mark.parametrize(
+    ("part", "after", "words"),
+    [
+        ("", "regnskapsloven gjelder", "regnskapsloven"),
+        ("", "forskrift om opptak til høyere utdanning", "forskrift om opptak"),
+        (" annet ledd bokstav a nr. 2", "lov om tvister", "lov om tvister"),
+        (
+            " bokstavene d), e) og f)",
+            "forskrift 1. mars 2007 nr. 2",
+            "forskrift 1. mars 2007 nr. 2",
+        ),
+        (" siste ledd,", "lov nr. 3 av 23. juni 1888", "lov nr. 3 av 23. juni 1888"),
+        (" nr. 2.1", "forskrift av 4.9.1987 om sikring", "forskrift av 4.9.1987 om sikring"),
+        ("", "den nevnte loven gjelder", "den nevnte loven"),
+        ("", "ftrl. gjelder", "ftrl."),
+        ("", "forskriften gjelder", "forskriften"),
+        ("", "[forskrift av 8. juni 2005](forskrift/2005-06-08-539)", "forskrift av 8. juni 2005"),
+        ("", "lov av [21. juni 1963](lov/1963-06-21-12) om veg", "lov av 21. juni 1963 om veg"),
+        # A § in the text of the link does not make the link a section.
+        ("", "[forskrift etter jordlova § 7](forskrift/1997-05-02-4)", "forskrift etter jordlova"),
+    ],
+)
+def test_a_section_of_an_act_named_after_it_is_not_looked_up_here(
+    tmp_path: Path, part: str, after: str, words: str
+) -> None:
+    references = _references(tmp_path, f"Etter § 3{part} i {after}.")
+
+    assert references == [_open("§ 3", "3", _another(words))]
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("Etter § 3, § 7 første ledd og § 14 i lov om tvister.", "lov om tvister"),
+        ("Etter regnskapsloven § 3 første ledd, § 7 og § 14.", "regnskapsloven"),
+        ("Etter regnskapsloven §§ 3, § 7 jf. § 14.", "regnskapsloven"),
+    ],
+)
+def test_an_act_named_once_counts_for_the_whole_list(tmp_path: Path, text: str, words: str) -> None:
+    assert _references(tmp_path, text) == [
+        _open(f"§ {n}", n, _another(words)) for n in ("3", "7", "14")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Etter [skatteloven § 4](lov/1903-06-09-7/§4), § 3 og § 7.",
+        "Etter [§ 4](lov/1903-06-09-7/§4) \u2013 § 3 første ledd og § 7.",
+        "Etter § 3, § 7 og [§ 4](lov/1903-06-09-7/§4).",
+        "Etter [§ 4](lov/1903-06-09-7/§4) tredje ledd, jf. § 3 og § 7.",
+    ],
+)
+def test_a_list_goes_on_in_the_act_its_link_names(tmp_path: Path, text: str) -> None:
+    loose = [ref for ref in _references(tmp_path, text) if ref["target_section_id"] != "4"]
+
+    assert loose == [_open(f"§ {n}", n, _another("lov/1903-06-09-7")) for n in ("3", "7")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Etter regnskapsloven § 3 skal styret melde fra, og § 7 gjelder tilsvarende.",
+        "- regnskapsloven § 3\n- § 7",
+        "- § 7\n- § 3 i regnskapsloven",
+        "| § 7 | § 3 i regnskapsloven |",
+    ],
+)
+def test_a_list_ends_with_its_line_and_at_any_other_word(tmp_path: Path, text: str) -> None:
+    references = _references(tmp_path, text)
+
+    assert _found("§ 7", OWN, "7") in references
+    assert _open("§ 3", "3", _another("regnskapsloven")) in references
+
+
+def test_the_same_number_of_two_named_acts_is_two_references(tmp_path: Path) -> None:
+    text = "Etter regnskapsloven § 3 og aksjeloven § 3. Se § 3."
+
+    assert _references(tmp_path, text) == [
+        _open("§ 3", "3", _another("regnskapsloven")),
+        _open("§ 3", "3", _another("aksjeloven")),
+        _found("§ 3", OWN, "3"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Regnskap føres etter regnskapsloven. Se § 7.",
+        "Regnskap føres etter regnskapsloven. § 7 gjelder tilsvarende.",
+        "Regnskap føres etter lov om årsregnskap. § 7 gjelder tilsvarende.",
+        "Uten hinder av forvaltningsloven gjelder § 7.",
+        "Brudd på regnskapsloven eller § 7 straffes.",
+        "a) regnskapsloven\n\n§ 7 gjelder også her.",
+        "Disse gjelder:\n\n- § 7\n\nI regnskapsloven finnes flere.",
+        "Etter § 7 og i forskrift om opptak kan det gjøres unntak.",
+        "Departementet kan i forskrift gjøre unntak fra § 7.",
+        "Departementet kan gi forskrift om unntak fra § 7.",
+        "Departementet gir forskrift til gjennomføring av § 7.",
+        "Forskrift om gebyr er gitt. Etter avtale brukes § 7.",
+        "Se lov om gebyr (gebyrloven). Etter avtale brukes § 7.",
+        "Vedtak gitt for å håndheve § 7 kan påklages.",
+        "Etter forutgående varsel. § 7 gjelder likevel.",
+        "Ved import, evtl. § 7 om eksport.",
+        "Etter § 7 i alle saker om lov og rett.",
+        "Etter § 7 gjelder regnskapsloven § 99.",
+    ],
+)
+def test_an_act_mentioned_elsewhere_does_not_take_the_section(tmp_path: Path, text: str) -> None:
+    assert _references(tmp_path, text)[0] == _found("§ 7", OWN, "7")
+
+
+# --- the act the text stands in, named in words ---
+
+
+@pytest.mark.parametrize(
+    ("own", "text"),
+    [
+        (OWN, "Etter denne loven § 3."),
+        (OWN, "Etter § 3 i denne lova."),
+        (OWN, "Etter § 3 i loven her."),
+        (OWN, "Etter § 3 i nærværende lov."),
+        (OWN, "Etter loven § 3."),
+        (OWN, "Etter lovens § 3."),
+        (OWN, "Etter § 3 annet ledd i lova."),
+        (OWN, "Etter lovas § 3."),
+        (OWN, "Etter åndsverkloven § 3."),
+        (OWN, "Etter § 3 i åndsverkloven."),
+        (OWN, "Etter åndsverklovens § 3."),
+        (OWN, "Etter [loven](lov/2018-06-15-40) § 3."),
+        (OWN, "Etter § 3 i [lov om opphavsrett](lov/2018-06-15-40)."),
+        (REGULATION, "Etter denne forskriften § 3."),
+        (REGULATION, "Etter § 3 i denne forskrift."),
+        (REGULATION, "Etter § 3 i forskrifta her."),
+        (REGULATION, "Etter § 3 i instruksen her."),
+        (REGULATION, "Etter forskriften § 3."),
+        (REGULATION, "Etter forskriftens § 3."),
+        (REGULATION, "Etter § 3 første ledd i forskrifta."),
+        (REGULATION, "Etter disse forskrifter § 3."),
+        (REGULATION, "Etter [forskriften](forskrift/2026-09-11-1775) § 3."),
+    ],
+)
+def test_words_for_the_act_itself_keep_the_section_there(
+    tmp_path: Path, own: str, text: str
+) -> None:
+    """Even when another act is named by its address in the same breath."""
+    found = [_found("§ 3", own, "3")]
+
+    assert _references(tmp_path, text, own) == found
+    assert _references(tmp_path, f"Som grunnloven. {text}", own) == found
+
+
+def test_the_short_name_of_the_act_itself_is_that_act(tmp_path: Path) -> None:
+    text = "Se straffeprosessloven § 216 e, strpl. § 216 og § 216 e i straffeprosessloven."
+
+    assert _references(tmp_path, text, STRPL) == [
+        _found("§ 216 e", STRPL, "216e"),
+        _found("§ 216", STRPL, "216"),
+    ]
+
+
+@pytest.mark.parametrize("text", ["(lov/2018-06-15-40/§14) og § 3", "(lov/2018-06-15-40/§14), § 3"])
+def test_a_list_after_a_link_to_the_act_itself_stays_there(tmp_path: Path, text: str) -> None:
+    assert _references(tmp_path, f"Etter [§ 14]{text}.")[1:] == [_found("§ 3", OWN, "3")]
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("Etter loven § 3.", "loven"),
+        ("Etter lovens § 3.", "lovens"),
+        ("Etter § 3 annet ledd i lova.", "lova"),
+        ("Etter § 3 og 7 i loven.", "loven"),
+        ("Etter grunnloven av 1814 med lovens § 3.", "lovens"),
+    ],
+)
+def test_the_law_in_a_regulation_is_the_law_it_was_made_under(
+    tmp_path: Path, text: str, words: str
+) -> None:
+    assert _references(tmp_path, text, REGULATION) == [_open("§ 3", "3", _another(words))]
+
+
+@pytest.mark.parametrize(
+    ("own", "text", "written", "section_id"),
+    [
+        # The act has both § 216 and § 216 i.
+        (STRPL, "Etter § 216 i denne loven.", "§ 216", "216"),
+        (STRPL, "Etter § 216 i straffeprosessloven.", "§ 216", "216"),
+        (STRPL, "Etter § 216 i i denne loven.", "§ 216 i", "216i"),
+        (STRPL, "Etter § 216 i første ledd.", "§ 216 i", "216i"),
+        (STRPL, "Etter denne loven § 216 i.", "§ 216 i", "216i"),
+        # The act has a § 20 i and no § 20.
+        (REGULATION, "Etter § 20 i denne forskriften.", "§ 20 i", "20i"),
+    ],
+)
+def test_an_i_before_the_act_is_the_preposition_when_the_section_exists_without_it(
+    tmp_path: Path, own: str, text: str, written: str, section_id: str
+) -> None:
+    assert _references(tmp_path, text, own) == [_found(written, own, section_id)]
+
+
+def test_each_section_of_a_list_keeps_its_own_letter(tmp_path: Path) -> None:
+    """Only the second "i" stands before the act."""
+    assert _references(tmp_path, "Etter § 216 i og § 216 i denne loven.", STRPL) == [
+        _found("§ 216 i", STRPL, "216i"),
+        _found("§ 216", STRPL, "216"),
+    ]
 
 
 # --- the same rule for a dated state ---
@@ -343,14 +691,53 @@ def test_a_dated_reference_is_checked_in_the_state_of_that_date(tmp_path: Path) 
     assert [(ref["target_slug"], ref["valid"]) for ref in now] == [(SKL, False), ("nyloven", True)]
 
 
+def test_the_words_beside_a_section_count_in_a_dated_state_too(tmp_path: Path) -> None:
+    repo = tmp_path / "corpus"
+    (repo / "lover").mkdir(parents=True)
+    _run_git(repo, "init", "-b", "main")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    _run_git(repo, "config", "user.name", "Test")
+    _run_git(repo, "config", "commit.gpgsign", "false")
+    text = "Etter § 3 i denne loven og regnskapsloven § 3 (tidligere § 3)."
+    body = f"### § 1. Formål\n\n{text}\n\n{_sections(['3'])}"
+    (repo / "lover" / f"{OWN}.md").write_text(_doc(OWN, body), "utf-8")
+    (repo / "manifest.json").write_text(
+        _manifest({"nl-20180615-040": _dated_record(OWN, "hash")}), "utf-8"
+    )
+    _commit_all(repo, "sync", "2026-05-01T12:00:00Z")
+
+    references = CorpusReader(repo).at_state("2026-05-05").get_section(OWN, "1")["cross_references"]
+
+    assert references == [
+        _found("§ 3", OWN, "3"),
+        _open("§ 3", "3", _another("regnskapsloven")),
+        _open("§ 3", "3", EARLIER),
+    ]
+
+
 # --- length ---
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["[" * 100_000, "[§ 1](" * 20_000, "[a[b]" * 20_000, "[" + "[b]" * 30_000, "§ 1.1" * 20_000],
-    ids=["brackets", "open-links", "open-texts", "nested", "signs"],
-)
+LONG_TEXTS = {
+    "brackets": "[" * 100_000,
+    "open-links": "[§ 1](" * 20_000,
+    "open-texts": "[a[b]" * 20_000,
+    "nested": "[" + "[b]" * 30_000,
+    "signs": "§ 1.1" * 20_000,
+    "list": "§ 1, " * 20_000,
+    "list-of-one-act": "regnskapsloven § 1" + " og § 1" * 14_000,
+    "earlier": "tidligere § 1, " * 7_000,
+    "acts-before": "etter lov om tvister av 1. mai 2005 nr. 3 § 1 " * 2_200,
+    "acts-after": "§ 1 i lov om tvister, " * 4_500,
+    "links-between": "[lov](lov/2005-06-17-90) § 1 " * 3_500,
+    "long-word": "lov-" * 25_000 + " § 1 i " + "lov-" * 25_000,
+    "long-title": "lov om " * 14_000 + "§ 1",
+    "open-round-brackets": "lov (" * 20_000 + "§ 1",
+    "one-letters": "§ 1 a b c " * 10_000,
+}
+
+
+@pytest.mark.parametrize("text", LONG_TEXTS.values(), ids=LONG_TEXTS)
 def test_a_very_long_section_is_read_at_once(tmp_path: Path, text: str) -> None:
     _references(tmp_path, "")
     reader = CorpusReader(tmp_path)

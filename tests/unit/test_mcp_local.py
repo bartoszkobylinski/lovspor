@@ -194,6 +194,33 @@ class TestGetSection:
             (None, "1", None),
         ]
 
+    def test_the_words_beside_a_section_say_which_regulation_or_law(self, corpus: Path) -> None:
+        """In a local regulation too "loven" is the law it was made under."""
+        path = corpus / "lokale-forskrifter" / "9999" / f"{LOCAL_SLUG}.md"
+        text = (
+            "Se forskriften § 1, § 2 i denne forskriften, lovens § 1, § 2 i plan- og bygningsloven "
+            "og tidligere § 1."
+        )
+        path.write_text(f"{path.read_text('utf-8')}\n## § 3 Hjemmel\n\n{text}\n", "utf-8")
+
+        references = _structured(corpus, "get_section", slug=ADDRESS, section_id="3")[
+            "cross_references"
+        ]
+
+        assert [(r["target_slug"], r["target_section_id"], r["valid"]) for r in references] == [
+            (ADDRESS, "1", True),
+            (ADDRESS, "2", True),
+            (None, "1", None),
+            (None, "2", None),
+            (None, "1", None),
+        ]
+        assert [r["reason"] for r in references[2:]] == [
+            "the text names another act beside it, 'lovens', so it was not looked up",
+            "the text names another act beside it, 'plan- og bygningsloven', "
+            "so it was not looked up",
+            "the text calls this an earlier number, not a section of today",
+        ]
+
     def test_an_absent_local_section_lists_the_available_ones(self, corpus: Path) -> None:
         error = _call(corpus, "get_section", slug=ADDRESS, section_id="7")["error"]
 

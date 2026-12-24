@@ -38,6 +38,9 @@ _CITED_SECTION = re.compile(
     rf"(?:§|\bparagraf(?:en)?\b)\s*({RUNNING_SECTION_ID.pattern})", re.IGNORECASE
 )
 
+_PREPOSITION = re.compile(rf"\s+i(?=\s+{_ACT})", re.IGNORECASE)
+"""The ``i`` right before the act, which may look like a letter of the number: ``§ 28 i ACT``."""
+
 _BESIDE = re.compile(rf"{_ACT}[\W_]*{_SECTION}|{_SECTION}[\W_]*(?:i\s+)?{_ACT}", re.IGNORECASE)
 """``ACT § 1``, ``§ 1 ACT`` and ``§ 1 i ACT``."""
 
@@ -93,7 +96,8 @@ class CitationRead(NamedTuple):
     """One citation, read: its act and ``§``, or why it cannot be checked."""
 
     slug: str | None = None
-    section_id: str | None = None
+    section_ids: tuple[str, ...] = ()
+    """The number of the ``§``, and where it can be read in two ways the likeliest first."""
     refusal: str | None = None
     not_checked: str = ""
 
@@ -102,7 +106,7 @@ def read_citation(citation: str, acts_in: ActsIn) -> CitationRead:
     """What ``citation`` names, by the act lookup of one corpus state.
 
     ``slug`` is ``None`` when no single act can be told; ``refusal`` is then
-    set only if there is more to say than that. ``section_id`` is ``None``
+    set only if there is more to say than that. ``section_ids`` is empty
     for an act alone, and for a citation that is refused with its act known.
     """
     refusal = _unreadable(citation)
@@ -112,15 +116,16 @@ def read_citation(citation: str, acts_in: ActsIn) -> CitationRead:
     slug, refusal = _cited_act(text, acts_in)
     marked = _mark_act(text, slug)
     sections: list[str] = _CITED_SECTION.findall(marked)
-    section_id = sections[0] if sections else None
+    likeliest: list[str] = _CITED_SECTION.findall(_PREPOSITION.sub("", marked))
+    section_ids = tuple(dict.fromkeys((*likeliest[:1], *sections[:1])))
     if slug is None:
-        return CitationRead(section_id=section_id, refusal=refusal)
+        return CitationRead(section_ids=section_ids, refusal=refusal)
     rest = _mark_sections(marked)
     not_checked = _words_left(rest)
     refusal = _provision_refusal(sections, rest, not_checked)
     if refusal is not None:
         return CitationRead(slug=slug, refusal=refusal)
-    return CitationRead(slug=slug, section_id=section_id, not_checked=not_checked)
+    return CitationRead(slug=slug, section_ids=section_ids, not_checked=not_checked)
 
 
 def _unreadable(citation: str) -> str | None:
