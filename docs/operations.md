@@ -1193,11 +1193,13 @@ The logs only grow: each has to begin with what the older one holds.
 ```bash
 OLDER="/absolute/path/on/another/disk/observatory-copy-1"
 
-(cd "${OLDER:?}" && find . -name "*.jsonl") | while IFS= read -r log; do
+(cd "${OLDER:?}" && find -L . -name "*.jsonl") | while IFS= read -r log; do
   head -c "$(($(wc -c < "${OLDER:?}/$log")))" "${COPY:?}/$log" | cmp -s - "${OLDER:?}/$log" ||
     echo "records are missing or changed: ${log#./}"
 done
-diff -rq "${OLDER:?}" "${COPY:?}" | grep -F "Only in ${OLDER%/}"
+(cd "${OLDER:?}" && find -L . -type f) | while IFS= read -r file; do
+  [ -f "${COPY:?}/$file" ] || echo "only in the older copy: ${file#./}"
+done
 diff "${OLDER:?}/sources.json" "${COPY:?}/sources.json"
 ```
 

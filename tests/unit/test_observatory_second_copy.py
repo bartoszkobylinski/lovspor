@@ -22,6 +22,7 @@ from tests.unit.test_observatory_log import make_log, observation
 _OPERATIONS_DOC = Path(__file__).parents[2] / "docs" / "operations.md"
 _CHECKED = "artifacts checked: {}\nsnapshot ok\n"
 _MISSING = "records are missing or changed: {}\n"
+_GONE = "only in the older copy: {}\n"
 _MAKE, _COMPARE, _REMOVALS, _REGISTRY, _DECISIONS = range(5)
 """The blocks of the section, in order: they share the variables of the first."""
 
@@ -223,9 +224,8 @@ def test_an_archive_that_lost_its_newest_page_and_record_is_only_found_out_here(
 
     done = _run(tmp_path, _COMPARE, OLDER=older, COPY=archive)
 
-    folder = lost.relative_to(archive).parent
-    named = f"Only in {older / folder.parent}: {folder.name}\n"
-    assert done.stdout == _MISSING.format("observations.jsonl") + named
+    named = _MISSING.format("observations.jsonl") + _GONE.format(lost.relative_to(archive))
+    assert (done.stdout, done.stderr) == (named, "")
 
 
 def test_a_log_that_is_gone_is_named(tmp_path: Path, archive: Path, older: Path) -> None:
@@ -233,8 +233,8 @@ def test_a_log_that_is_gone_is_named(tmp_path: Path, archive: Path, older: Path)
 
     done = _run(tmp_path, _COMPARE, OLDER=older, COPY=archive)
 
-    named = f"Only in {older}: source-events.jsonl\n"
-    assert done.stdout == _MISSING.format("source-events.jsonl") + named
+    log = "source-events.jsonl"
+    assert done.stdout == _MISSING.format(log) + _GONE.format(log)
 
 
 @pytest.mark.parametrize("slash", ["", "/"])
@@ -248,7 +248,7 @@ def test_a_folder_that_is_gone_is_named(
 
     done = _run(tmp_path, _COMPARE, OLDER=f"{older}{slash}", COPY=archive)
 
-    assert done.stdout == _MISSING.format(survey) + f"Only in {older}: survey\n"
+    assert done.stdout == _MISSING.format(survey) + _GONE.format(survey)
 
 
 def test_an_emptied_log_in_a_folder_is_named(tmp_path: Path, archive: Path, older: Path) -> None:
@@ -260,6 +260,31 @@ def test_an_emptied_log_in_a_folder_is_named(tmp_path: Path, archive: Path, olde
     done = _run(tmp_path, _COMPARE, OLDER=older, COPY=archive)
 
     assert done.stdout == _MISSING.format(survey)
+
+
+def test_an_emptied_log_behind_a_link_is_named(tmp_path: Path, archive: Path, older: Path) -> None:
+    """An older copy that was made in another way can hold a folder as a link."""
+    survey = Path("survey") / "2026-09-19.jsonl"
+    elsewhere = tmp_path / "elsewhere"
+    for folder, text in ((elsewhere, "{}\n"), (archive / "survey", "")):
+        folder.mkdir()
+        (folder / survey.name).write_text(text, encoding="utf-8")
+    (older / "survey").symlink_to(elsewhere)
+
+    done = _run(tmp_path, _COMPARE, OLDER=older, COPY=archive)
+
+    assert done.stdout == _MISSING.format(survey)
+
+
+def test_a_folder_in_the_place_of_a_file_is_named(
+    tmp_path: Path, archive: Path, older: Path
+) -> None:
+    (older / "index.json").write_text("{}\n", encoding="utf-8")
+    (archive / "index.json").mkdir()
+
+    done = _run(tmp_path, _COMPARE, OLDER=older, COPY=archive)
+
+    assert done.stdout == _GONE.format("index.json")
 
 
 def test_an_emptied_registry_is_shown(tmp_path: Path, archive: Path, older: Path) -> None:
