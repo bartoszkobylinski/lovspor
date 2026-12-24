@@ -14,6 +14,11 @@ document from the resolved commit, exactly as for a central act (ADR-0011);
 ``observed_at`` on ``get_observation_history`` is the observation axis and
 reads only the observation intervals (:mod:`lovspor.observation_history`).
 
+A central answer about an act also says whether the start that its source
+states has been reached today (:mod:`lovspor.act_commencement`), when the
+manifest holds the source's words. It is composed here for the reason the
+temporal notice is: the day is an input of serving, not of the corpus.
+
 A sibling of ``mcp.py`` rather than a section of it, for the reason
 ``tool_surface.py`` gives (issue #102). It builds on ``mcp.py``'s section
 parser, so ``build_server`` imports it at call time.
@@ -23,9 +28,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from datetime import date
 from typing import Any, NamedTuple
 
-from lovspor.errors import LocalScopeError
+from lovspor.act_commencement import (
+    evaluate_act_commencement,
+    stated_start,
+    with_commencement_notice,
+)
+from lovspor.errors import CorpusNotFoundError, LocalScopeError
 from lovspor.local_corpus import (
     LOCAL_DATASET,
     LocalDataset,
@@ -49,6 +60,7 @@ from lovspor.mcp import (
 )
 from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.observation_history import observation_history
+from lovspor.slug_index import SlugIndex, short_name_entry
 from lovspor.temporal import append_notice, evaluation_date_today
 
 ToolDecorator = Callable[[], Callable[[Callable[..., Any]], Callable[..., Any]]]
@@ -88,7 +100,12 @@ class ServedCorpus:
     def get_law(self, slug: str) -> str:
         if is_local_address(slug):
             return _with_observation(self._local.document(slug))
-        return append_notice(self._reader.get_law(slug), evaluation_date_today())
+        day = evaluation_date_today()
+        text = append_notice(self._reader.get_law(slug), day)
+        words = _start_words(self._reader._load_slug_index(), slug)
+        if words is None:
+            return text
+        return with_commencement_notice(text, evaluate_act_commencement(words, day))
 
     def get_section(
         self, slug: str, section_id: str, occurrence: int | None, recorded_at: str | None
@@ -97,9 +114,11 @@ class ServedCorpus:
             return self._local_section(slug, (section_id, occurrence), recorded_at)
         if recorded_at is not None:
             state = self._reader.at_state(recorded_at)
-            return _stamp_not_evaluated(state.get_section(slug, section_id, occurrence))
-        section = self._reader.get_section(slug, section_id, occurrence)
-        return _with_section_notice(section, evaluation_date_today())
+            recorded = _stamp_not_evaluated(state.get_section(slug, section_id, occurrence))
+            return _with_start(recorded, state._slug_index(), None)
+        day = evaluation_date_today()
+        section = _with_section_notice(self._reader.get_section(slug, section_id, occurrence), day)
+        return _with_start(section, self._reader._load_slug_index(), day)
 
     def search_laws(
         self, query: str, dataset: str | None = None, limit: int = 20, authority: str | None = None
@@ -124,7 +143,7 @@ class ServedCorpus:
         if dataset != LOCAL_DATASET:
             if authority is not None:
                 raise LocalScopeError(_AUTHORITY_SCOPE)
-            return self._reader.search_laws(query, dataset=dataset, limit=limit)
+            return self._with_status(self._reader.search_laws(query, dataset=dataset, limit=limit))
         bounded = _bounded_limit(limit)
         found = self._local.matches(query, _klass_code(authority))
         return [self._local.hit(i, r) for i, r in found[:bounded]]
@@ -183,7 +202,21 @@ class ServedCorpus:
         if recorded_at is not None:
             state = self._reader.at_state(recorded_at)
             return state.search_body(query, dataset=dataset, limit=limit)
-        return self._reader.search_body(query, dataset=dataset, limit=limit)
+        return self._with_status(self._reader.search_body(query, dataset=dataset, limit=limit))
+
+    def list_recent_changes(
+        self, dataset: str | None, since: str | None, limit: int
+    ) -> list[dict[str, Any]]:
+        hits = self._reader.list_recent_changes(dataset=dataset, since=since, limit=limit)
+        return self._with_status(hits)
+
+    def semantic_search(
+        self, query: str, dataset: str | None, limit: int, min_score: float
+    ) -> dict[str, Any]:
+        answer = self._reader.semantic_search(
+            query, dataset=dataset, limit=limit, min_score=min_score
+        )
+        return {**answer, "results": self._with_status(answer["results"])}
 
     def get_temporal_events(
         self, slug: str, section_id: str | None, recorded_at: str | None, valid_at: str | None
@@ -194,8 +227,10 @@ class ServedCorpus:
 
     def validate_citation(self, citation: str, recorded_at: str | None) -> dict[str, Any]:
         if recorded_at is not None:
-            return self._reader.at_state(recorded_at).validate_citation(citation)
-        return self._reader.validate_citation(citation)
+            state = self._reader.at_state(recorded_at)
+            return _with_start(state.validate_citation(citation), state._slug_index(), None)
+        verdict = self._reader.validate_citation(citation)
+        return _with_start(verdict, self._reader._load_slug_index(), evaluation_date_today())
 
     def verify_quote(
         self, slug: str, section_id: str, quote: str, where: tuple[int | None, str | None]
@@ -204,8 +239,10 @@ class ServedCorpus:
         occurrence, recorded_at = where
         if recorded_at is not None:
             state = self._reader.at_state(recorded_at)
-            return state.verify_quote(slug, section_id, quote, occurrence)
-        return self._reader.verify_quote(slug, section_id, quote, occurrence)
+            recorded = state.verify_quote(slug, section_id, quote, occurrence)
+            return _with_start(recorded, state._slug_index(), None)
+        verdict = self._reader.verify_quote(slug, section_id, quote, occurrence)
+        return _with_start(verdict, self._reader._load_slug_index(), evaluation_date_today())
 
     def get_observation_history(
         self, document: str, observed_at: str | None = None, include_text: bool = False
@@ -259,6 +296,18 @@ class ServedCorpus:
         """
         return observation_history(self._local, document, observed_at, include_text)
 
+    def _with_status(self, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``hits``, each with the status of its act, where the manifest has the words."""
+        day = evaluation_date_today()
+        return [_hit_with_status(hit, self._words_of(hit), day) for hit in hits]
+
+    def _words_of(self, hit: dict[str, Any]) -> str | None:
+        """By document where the hit names one, because two acts can share a slug (#243)."""
+        if "doc_id" not in hit:
+            return _start_words(self._reader._load_slug_index(), hit["slug"])
+        record = self._reader.manifest.documents.get(hit["doc_id"])
+        return None if record is None else record.commencement_source
+
     def _local_section(
         self, address: str, where: tuple[str, int | None], recorded_at: str | None
     ) -> dict[str, Any]:
@@ -273,6 +322,41 @@ class ServedCorpus:
         central = _Central(state._slug_index, state._section_index_for)
         section = state._stamp(_local_section(served, where, central), None)
         return {**section, "content_hash": served.record.content_hash}
+
+
+def _start_words(index: SlugIndex, name: str | None) -> str | None:
+    """What the source says about the start of the one act that ``name`` leads to.
+
+    ``None`` when it leads to no act or to several, and when the manifest is older than
+    the words: nothing is known then, and the answer adds nothing.
+    """
+    if name is None:
+        return None
+    try:
+        entry = index.resolve(name) or short_name_entry(index, name)
+    except CorpusNotFoundError:
+        return None
+    return None if entry is None else entry[1].commencement_source
+
+
+def _with_start(answer: dict[str, Any], index: SlugIndex, day: date | None) -> dict[str, Any]:
+    """``answer`` about one act, with ``act_commencement`` where the words are known.
+
+    ``day`` is ``None`` for a recorded state. Its words and dates are served, and they are
+    not evaluated: ``recorded_at`` is never an evaluation date (ADR-0011 point 7).
+    """
+    words = _start_words(index, answer["slug"])
+    if words is None:
+        return answer
+    start = stated_start(words) if day is None else evaluate_act_commencement(words, day)
+    return {**answer, "act_commencement": start.model_dump(mode="json")}
+
+
+def _hit_with_status(hit: dict[str, Any], words: str | None, day: date) -> dict[str, Any]:
+    if words is None:
+        return hit
+    status = evaluate_act_commencement(words, day).commencement_status
+    return {**hit, "commencement_status": status.value}
 
 
 def _local_section(

@@ -4,6 +4,11 @@ The words are the source's own (``<dd class="dateInForce">``, "I kraft fra"); th
 acts around them are made up. No Lovdata text is copied here.
 """
 
+from collections.abc import Mapping
+from pathlib import Path
+
+from lovspor.storage.manifest import read_manifest, write_manifest
+
 
 def act_xml(title: str, starts: str | None, text: str = "Loven gjelder.") -> bytes:
     """One act with one section; ``starts=None`` gives a header without the field."""
@@ -25,3 +30,14 @@ def act_xml(title: str, starts: str | None, text: str = "Loven gjelder.") -> byt
         f'<article class="legalP">{text}</article></article>'
         "</main></body></html>"
     ).encode()
+
+
+def tell(root: Path, words: Mapping[str, str | None]) -> None:
+    """Put the source's words into the manifest at ``root``, by slug, as a sync does."""
+    path = root / "manifest.json"
+    manifest = read_manifest(path)
+    records = {
+        doc_id: record.model_copy(update={"commencement_source": words.get(record.slug or "")})
+        for doc_id, record in manifest.documents.items()
+    }
+    write_manifest(manifest.model_copy(update={"documents": records}), path)

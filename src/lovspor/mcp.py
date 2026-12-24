@@ -4385,7 +4385,7 @@ def build_server(
         laws whose last change is on or after this date.
         ``limit``: max results (default 20).
         """
-        return reader.list_recent_changes(dataset=dataset, since=since, limit=limit)
+        return served.list_recent_changes(dataset=dataset, since=since, limit=limit)
 
     @_tool()
     def search_body(
@@ -4511,7 +4511,7 @@ def build_server(
         started, or if the corpus has no per-doc ``.bin`` files
         yet (early bootstrap state — run ``lovspor sync``).
         """
-        return reader.semantic_search(
+        return served.semantic_search(
             query,
             dataset=dataset,
             limit=limit,
