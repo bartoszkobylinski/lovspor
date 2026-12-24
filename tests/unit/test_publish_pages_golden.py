@@ -68,7 +68,7 @@ PROVENANCE_BLOCK = (
     f"<p>{NLOD} "
     '<a href="https://data.norge.no/nlod/no/2.0">Lisenstekst</a>.</p>\n'
     "<dl>\n"
-    "<dt>Kilde</dt><dd>Lovdata (gjeldende regelverk)</dd>\n"
+    "<dt>Kilde</dt><dd>Lovdata (åpne data)</dd>\n"
     "<dt>Referanse</dt><dd>lov/2020-01-01-1</dd>\n"
     "<dt>Hentet</dt><dd>2026-01-01T00:00:00+00:00</dd>\n"
     f"<dt>Kilderevisjon</dt><dd>{'b' * 12}</dd>\n"

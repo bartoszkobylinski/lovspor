@@ -304,7 +304,7 @@ def _provenance_rows(
     provenance: PageProvenance,
 ) -> list[tuple[str, str]]:
     rows = [
-        ("Kilde", "Lovdata (gjeldende regelverk)"),
+        ("Kilde", "Lovdata (åpne data)"),
         ("Referanse", plan.ref_id),
         ("Hentet", plan.retrieved_at),
         ("Kilderevisjon", provenance.source_revision[:12]),

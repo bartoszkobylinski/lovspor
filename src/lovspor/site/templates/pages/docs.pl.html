@@ -28,7 +28,7 @@
 </ul>
 
 <h2>Korpus</h2>
-<p>{{ fact("corpus.documents", kind="corpus") }} dokumentów w ostatnim wydaniu: obowiązujące norweskie ustawy i centralne rozporządzenia, pobrane z otwartych danych Lovdata i zapisane jako Markdown. Możesz je przeglądać tutaj — <a href="/lov/">ustawy</a> i <a href="/forskrift/">rozporządzenia</a> (po norwesku).</p>
+<p>{{ fact("corpus.documents", kind="corpus") }} dokumentów w ostatnim wydaniu: aktualne norweskie ustawy i centralne rozporządzenia z otwartych danych Lovdata, zapisane jako Markdown. Część z nich została uchwalona, ale jeszcze nie weszła w życie. Możesz je przeglądać tutaj — <a href="/lov/">ustawy</a> i <a href="/forskrift/">rozporządzenia</a> (po norwesku).</p>
 <p>Liczby dla każdego zbioru, częstotliwość aktualizacji, zasięg zarejestrowanej historii i los usuniętych aktów: <a href="/pl/status/#coverage">zakres i aktualność korpusu</a>.</p>
 <p>Podział pochodzi od samego źródła: <em lang="nb">lover</em> (ustawy) uchwala Storting, a <em lang="nb">sentrale forskrifter</em> (centralne rozporządzenia) wydaje ministerstwo lub dyrektoriat na podstawie upoważnienia ustawowego.</p>
 <p>Lokalne rozporządzenia to osobny zbiór danych, <code>lokale-forskrifter</code>: rozporządzenia zaobserwowane na stronach internetowych samych gmin, publikowane na podstawie <span data-literal>åndsverkloven § 14</span> i oznaczone jako zaobserwowane, bez twierdzenia, że obowiązują (<code>asserted: false</code>). Zbiór jest mały i rośnie. Narzędzia czytają go tylko wtedy, gdy o niego poprosisz przez <code>dataset="lokale-forskrifter"</code>; w przeciwnym razie odpowiadają z ustaw i centralnych rozporządzeń.</p>
