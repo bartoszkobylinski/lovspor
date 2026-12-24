@@ -12,7 +12,8 @@ The grammar handled is the closed body grammar of the corpus renderer:
 headings, paragraphs, lists with whatever is indented under their items, pipe
 tables, blockquotes, ``**``/``*`` emphasis and ``[text](target)`` links.
 Anything else is a paragraph. A standard Markdown reader is not used because
-it leaves the stars of ``lakto-*N-*tetraose`` standing.
+it leaves the stars of ``lakto-*N-*tetraose`` standing; ``publish-check``
+compares every page with its Markdown instead (:mod:`lovspor.publish.shown`).
 """
 
 import html
