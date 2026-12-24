@@ -106,6 +106,7 @@ from lovspor.hosted_calls import record_usage
 from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
+from lovspor.quote_match import NOTE_MARK, quote_refusal
 from lovspor.rendering.superscript import canonical_superscripts
 from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
@@ -1509,10 +1510,11 @@ class CorpusReader:
         Anti-hallucination guard for the AI: before claiming *"§ 5-12
         of Skatteloven says X"*, call this with the verbatim text of
         X. Returns ``{verified, slug, section_id, reason}``. ``verified``
-        is true only when the quote, after case, whitespace and
-        typographic-punctuation normalization (see
-        ``_normalize_for_quote_match``), appears as a substring of
-        the section body.
+        is true only when the quote stands in the section as a reader
+        sees it (heading included, Markdown left out), with whole words
+        and numbers at both ends. ``quote_match`` holds that rule;
+        ``_normalize_for_quote_match`` folds case, whitespace and
+        typographic punctuation for it.
 
         ``occurrence`` disambiguates the rare act where one id names
         more than one ``§`` — same one-based semantics as
@@ -1523,7 +1525,7 @@ class CorpusReader:
         quietly picked one occurrence (or matched the quote against
         all of them) would convert ambiguity into exactly the
         hallucination it exists to catch. With an occurrence set, the
-        quote is checked against that occurrence's body ONLY — a quote
+        quote is checked against that occurrence's text ONLY — a quote
         that lives in the other duplicate returns ``verified=false``.
 
         Catches the most common citation hallucination — the AI quotes
@@ -2970,21 +2972,8 @@ def _quote_verdict(
     except (CorpusAmbiguousSectionError, CorpusNotFoundError) as exc:
         return _quote_result(False, query.slug, section_id, str(exc))
     slug = section["slug"]  # canonical: the query may name the act by a short name (#585)
-    section_normalized = _normalize_for_quote_match(section["body"])
-    quote_normalized = _normalize_for_quote_match(query.quote)
-    if quote_normalized in section_normalized:
-        return _quote_result(True, slug, section_id, None)
-    return _quote_result(False, slug, section_id, _quote_not_found(slug, section_id))
-
-
-def _quote_not_found(slug: str, section_id: str) -> str:
-    return (
-        f"quote not found in § {section_id} of {slug!r} after case, "
-        f"whitespace and typographic-punctuation normalization. The quote "
-        f"may be from a different section, paraphrased rather than "
-        f"verbatim, or hallucinated. "
-        f"Call get_section({slug!r}, {section_id!r}) to read the actual text."
-    )
+    refusal = quote_refusal(query.quote, section, _normalize_for_quote_match)
+    return _quote_result(refusal is None, slug, section_id, refusal)
 
 
 def _iter_search_docs(
@@ -3065,27 +3054,11 @@ rewrite between the corpus and what the AI pastes back; an honest
 quote must not fail verification over typography. ``§`` and digits
 are deliberately NOT in this table."""
 
-_FOOTNOTE_REFERENCE_RE = re.compile(r"\[\^[^\]\s]{1,16}\]")
-"""A rendered footnote marker (``[^1]``), dropped before quote matching.
-
-The marker is the renderer's own annotation, not words of the statute: it sits
-mid-sentence, flush against the word it annotates, and no one quoting the law
-reproduces it. Leaving it in makes an honest quote fail — the state this guard
-must never reach, because a guard that rejects real text teaches the AI to stop
-calling it. Verified on the live corpus before renderer 5: the faithful quote of
-``§ 8`` in ``lov-om-omordning-af-det-civile-embedsverk`` came back
-``verified: false`` while only the marker-carrying variant passed.
-
-Dropped rather than folded to a space: the marker interrupts the sentence
-without being a word boundary of it, so removing it rejoins the text exactly as
-the statute reads. Bounded and whitespace-free so the pattern cannot swallow a
-span of real legal text between two unrelated brackets."""
-
 _FOOTNOTE_MARKER_OPENER = "[^"
 """Cheap precondition for the marker-tolerant scan: no ``[^`` in a body means
 no marker can be interrupting a phrase in it."""
 
-_OPTIONAL_FOOTNOTE_REFERENCE = f"(?:{_FOOTNOTE_REFERENCE_RE.pattern})?"
+_OPTIONAL_FOOTNOTE_REFERENCE = f"(?:{NOTE_MARK.pattern})?"
 
 _MAX_MARKER_TOLERANT_QUERY = 2000
 """Above this many characters a query is matched literally, as before.
@@ -3118,7 +3091,7 @@ def _marker_tolerant_query(needle: str) -> re.Pattern[str]:
 
 
 def _normalize_for_quote_match(text: str) -> str:
-    """Normalize text for ``verify_quote`` substring matching.
+    """Bring text into the one form in which ``verify_quote`` compares it.
 
     Writes superscripts as the corpus does, so that ``10⁹`` meets ``10^9`` and
     never ``109``, then applies Unicode NFKC, folds typographic quotes/dashes
@@ -3139,7 +3112,7 @@ def _normalize_for_quote_match(text: str) -> str:
     not the same as ``$``, ``§ 5-12`` is not the same as ``§ 512``).
     """
     folded = unicodedata.normalize("NFKC", canonical_superscripts(text))
-    folded = _FOOTNOTE_REFERENCE_RE.sub("", folded.translate(_QUOTE_FOLD_TABLE))
+    folded = NOTE_MARK.sub("", folded.translate(_QUOTE_FOLD_TABLE))
     return " ".join(folded.lower().split())
 
 
