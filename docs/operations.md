@@ -1136,14 +1136,115 @@ point of it: only that one kind is safe to fix by deleting.
 
 **A corrupted line anywhere else** — the audit names the line numbers and says
 `Do not truncate` — is not a crash. An interrupted append can only ever damage the last line, so damage
-elsewhere means the storage itself is failing. Restore from backup and check
-the disk; `repair` refuses this case for you, but the judgement is still
-yours.
+elsewhere means the storage itself is failing. Restore from the second copy
+(next section) and check the disk; `repair` refuses this case for you, but the
+judgement is still yours.
 
 While the log cannot be read to the end, blob findings are suppressed rather
 than reported — every blob the unread lines account for would otherwise show
 up as an orphan, burying the real defect under invented ones. Re-run the audit
 after recovery to get the full picture.
+
+## Observatory: a second copy of the evidence
+
+A past state of a website cannot be fetched again, so this archive may be the only place
+that holds it. ADR-0010 makes backup and retention an operational duty. The copy belongs on
+another disk, best in another place. Every copy goes into a **new folder**: a copy made over
+an older one can replace good bytes with damaged ones.
+
+```bash
+ORIGINAL="/absolute/path/of/the/archive"
+COPY="/absolute/path/on/another/disk/observatory-copy-2"
+
+mkdir "${COPY:?}" && cp -RLp "${ORIGINAL:?}/." "${COPY:?}/" &&
+  df "${ORIGINAL:?}" "${COPY:?}" &&
+  diff -rq "${ORIGINAL:?}" "${COPY:?}" &&
+  LOVSPOR_OBSERVATORY_ROOT="${COPY:?}" uv run lovspor observatory verify
+```
+
+The copy is good when all of this holds: `df` names two disks (`disk3s1` and `disk3s5` are
+two parts of one), `cp` and `diff` say nothing, `artifacts checked` is not 0, and the last
+line is `snapshot ok`. In any other case keep every older copy. `diff -rq` between the
+original and an older copy then names the pages that differ or are gone.
+
+- **Make it while no sweep runs.** If one did, `diff` names the files that changed meanwhile.
+  Make another copy.
+- **A page that no record mentions** is left by an interrupted write (see the section above).
+  One is harmless, but it goes into every copy, and `verify` counts it each time: with no
+  other line before `snapshot NOT ok`, and none from `diff`, the copy is as good as the
+  original. If the number has grown by more, the log has lost its newest records.
+- **What `verify` reads** is the log and the stored pages, each page against the hash in its
+  record. It does not read the registry (`sources.json`) or the other logs, and it cannot
+  show that nobody changed a record. Documents received through innsyn have a workspace of
+  their own (`LOVSPOR_INNSYN_DIR`), which is not part of this copy.
+- **The disk** needs a file system that keeps the attributes of a file, such as APFS. On
+  exFAT macOS puts a `._` file beside each page, and `verify` counts each of them.
+- **A removal has to reach every copy.** A copy made before a page was removed under a
+  tombstone still holds that page. Make a new copy after a removal and delete the older
+  ones. Every copy holds the same personal data as the original and needs the same
+  protection, an encrypted disk included.
+- **A copy nobody has read back is not a backup.** Run the last command again from time to
+  time, and note the date and the number.
+
+**Before an older copy is deleted**, compare it with the new one. An archive that lost its
+newest records and their pages holds together by itself, so `verify` does not see the loss.
+The logs only grow: each has to begin with what the older one holds.
+
+```bash
+OLDER="/absolute/path/on/another/disk/observatory-copy-1"
+
+(cd "${OLDER:?}" && find . -name "*.jsonl") | while IFS= read -r log; do
+  head -c "$(($(wc -c < "${OLDER:?}/$log")))" "${COPY:?}/$log" | cmp -s - "${OLDER:?}/$log" ||
+    echo "records are missing or changed: ${log#./}"
+done
+diff -rq "${OLDER:?}" "${COPY:?}" | grep -F "Only in ${OLDER%/}"
+diff "${OLDER:?}/sources.json" "${COPY:?}/sources.json"
+```
+
+The older copy may go when the new one is good and you can explain every line that this
+prints. Pages removed under a tombstone since then are only in the older one, and the
+registry changes in place. Records do not go missing.
+
+**To restore**, make a copy of the copy with the first block: `ORIGINAL` is the good copy, and
+`COPY` a new folder where the archive is to live. Keep the damaged archive: what was recorded
+since the copy was made is only there. Four things from that time have to be brought over
+before a job runs on the new folder.
+
+1. **Removed pages.** Without their tombstones, the next sweep stores them again. The lines
+   are in the damaged log, with the records of pages that were first stored after the copy:
+
+   ```bash
+   DAMAGED="/absolute/path/of/the/damaged/archive"
+
+   gone=$(grep -a '"kind":"tombstone"' "${DAMAGED:?}/observations.jsonl" |
+     grep -ao '"sha256":"[0-9a-f]*"')
+   tail -c "+$(($(wc -c < "${COPY:?}/observations.jsonl") + 1))" \
+     "${DAMAGED:?}/observations.jsonl" |
+     grep -aF "${gone:?the damaged log names no removal}" >> "${COPY:?}/observations.jsonl"
+   ```
+
+   A log that lost its newest lines may have lost a removal too: compare with your own record
+   of removals.
+   If `verify` then counts `tombstoned blobs still on disk`, delete the page that each of
+   these tombstones names, `blobs/<first two characters of its sha256>/<sha256>`.
+2. **Changes of the registry.** Make each of them again with the command that made it. Until
+   then, a source whose clearance was withdrawn is active.
+
+   ```bash
+   diff "${COPY:?}/sources.json" "${DAMAGED:?}/sources.json"
+   ```
+3. **Corrections.** Run `reattribute` again with the same decision file.
+4. **Decisions of the review.** Without the newest, an earlier `approve` counts again although
+   a later `reject` took it back:
+
+   ```bash
+   tail -c "+$(($(wc -c < "${COPY:?}/promotions.jsonl") + 1))" \
+     "${DAMAGED:?}/promotions.jsonl" >> "${COPY:?}/promotions.jsonl"
+   ```
+
+When `verify` has passed, name the new folder wherever `LOVSPOR_OBSERVATORY_ROOT` is set: in
+the shell, in `.env`, and in the installed plist of the nightly job, which has a value of its
+own. The agent keeps the old value until it is loaded anew (see "Installing the job").
 
 ## Observatory: correcting a misattributed record (ADR-0015)
 
@@ -2439,6 +2540,14 @@ cp deploy/launchd/no.lovspor.observatory.nightly.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
 launchctl list | grep lovspor          # confirm it is registered
 launchctl start no.lovspor.observatory.nightly   # one manual run, to prove the wiring
+```
+
+launchd reads the plist when the agent is loaded, and an agent that is loaded already keeps
+its old values. So after a change of the installed plist, while no sweep runs:
+
+```bash
+launchctl unload ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
+launchctl load ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
 ```
 
 `RunAtLoad` is true, guarded (issue #356): the job runs whenever the agent loads — at
