@@ -53,7 +53,6 @@ except a single trailing newline.
 """
 
 import copy
-import re
 from io import BytesIO
 
 from lxml import etree
@@ -61,6 +60,7 @@ from lxml import etree
 from lovspor.errors import ParseError, RenderError
 from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.rendering.anchors import markdown_link
+from lovspor.rendering.escape import escape_block_leading, escape_inline_text
 from lovspor.rendering.superscript import apart_from_base, is_footnote_marker
 from lovspor.rendering.table_layout import BLANK, DITTO, Slot, lay_out_table
 
@@ -119,65 +119,6 @@ _BLOCK_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "article", "p", "ol
 _WRAPPER_TAGS = frozenset(
     {"div", "footer", "figure", "figcaption", "blockquote", "li", "dl", "dt", "dd"},
 )
-
-_INLINE_ESCAPE = str.maketrans(
-    {
-        "\\": "\\\\",
-        "`": "\\`",
-        "*": "\\*",
-    },
-)
-_ORDERED_LIST_MARKER = re.compile(r"^(\d{1,9})([.)])(?=\s|$)")
-# The "(" that turns a preceding "]" into an inline link destination.
-_LINK_DEST_OPEN = re.compile(r"(?<=\])\(")
-
-
-def _escape_inline_text(text: str) -> str:
-    """Escape inline Markdown specials in a raw text run so law text cannot
-    turn into emphasis, a code span, a link, or a stray escape.
-
-    Deliberately conservative: only backslash, backtick, and asterisk are
-    escaped, plus the ``(`` of a ``](`` sequence. Brackets, underscores, and
-    angle brackets are left verbatim — a lone bracket is literal in CommonMark,
-    ``_`` inside a word is not emphasis, and escaping them would pepper legal
-    citations and identifiers with backslashes for no real ambiguity.
-
-    ``](`` is the exception, because a lone bracket being literal does not make
-    the *pair* literal: it closes a link text and opens a destination. Chemical
-    nomenclature writes exactly that shape —
-    ``[1-(5-fluoropentyl)-1H-indol-3-yl](2,2,3,3-tetrametylsyklopropyl)metanon``
-    — and a CommonMark reader then renders the parenthesised fragment as a URL
-    it never displays, so the legal text becomes invisible and unquotable. Only
-    the paren is escaped; the brackets stay readable in the raw file.
-    """
-    return _LINK_DEST_OPEN.sub(r"\\\g<0>", text.translate(_INLINE_ESCAPE))
-
-
-def _escape_block_leading(text: str) -> str:
-    """Escape a leading block-structural token so text starting with
-    ``- ``/``# ``/``> ``/``| ``/``1. `` is not reparsed as a list, heading,
-    quote, or table row.
-
-    Markdown block parsing is line-oriented, and a ``<br/>`` renders as a
-    newline inside a paragraph / blockquote / list item, so the check runs
-    on EVERY line — not just the first character of the block. A ``- `` on
-    line two would otherwise start a list (and break out of a blockquote).
-    Asterisk-led bullets are already handled by ``_escape_inline_text``.
-    """
-    return "\n".join(_escape_line_leading(line) for line in text.split("\n"))
-
-
-def _escape_line_leading(line: str) -> str:
-    if not line:
-        return line
-    if line[0] in "#>|":
-        return "\\" + line
-    if line[0] in "-+" and (len(line) == 1 or line[1].isspace()):
-        return "\\" + line
-    marker = _ORDERED_LIST_MARKER.match(line)
-    if marker:
-        return f"{marker.group(1)}\\{marker.group(2)}{line[marker.end() :]}"
-    return line
 
 
 def render_markdown(xml_bytes: bytes) -> str:
@@ -278,7 +219,7 @@ def _atx_heading(marker: str, text: str) -> str:
     spill = spill.strip()
     if not spill:
         return heading
-    return heading + f"{_escape_block_leading(spill)}\n\n"
+    return heading + f"{escape_block_leading(spill)}\n\n"
 
 
 def _render_heading_div(elem: etree._Element) -> str:
@@ -386,7 +327,7 @@ def _render_change_note(elem: etree._Element) -> str:
     exist, exactly 1 carries a block child, and none carries a table.
     """
     if not any(_is_block_element(child) for child in elem):
-        text = _escape_block_leading(_inline(elem))
+        text = escape_block_leading(_inline(elem))
         return f"> {text}\n\n" if text else ""
     body = _render_mixed_article(elem).rstrip("\n")
     if not body:
@@ -526,24 +467,24 @@ def _render_mixed_article(
     rather than a block rendered in place.
     """
     blocks: list[str] = []
-    inline: list[str] = [_escape_inline_text(elem.text or "")]
+    inline: list[str] = [escape_inline_text(elem.text or "")]
     for child in elem:
         if child.tag in skip_tags:
-            _append_inline(inline, _escape_inline_text(child.tail or ""))
+            _append_inline(inline, escape_inline_text(child.tail or ""))
         elif _is_block_element(child):
             blocks.append(_flush_inline(inline))
             blocks.append(_render_element(child))
-            inline = [_escape_inline_text(child.tail or "")]
+            inline = [escape_inline_text(child.tail or "")]
         else:
             _append_inline(inline, _child_chunk(child, inline))
-            _append_inline(inline, _escape_inline_text(child.tail or ""))
+            _append_inline(inline, escape_inline_text(child.tail or ""))
     blocks.append(_flush_inline(inline))
     return "".join(block for block in blocks if block)
 
 
 def _flush_inline(parts: list[str]) -> str:
     text = "".join(parts).strip()
-    return f"{_escape_block_leading(text)}\n\n" if text else ""
+    return f"{escape_block_leading(text)}\n\n" if text else ""
 
 
 def _render_table(elem: etree._Element) -> str:
@@ -568,7 +509,7 @@ def _table_caption(elem: etree._Element) -> str:
     caption = elem.find("caption")
     if caption is None:
         return ""
-    text = _escape_block_leading(_inline(caption))
+    text = escape_block_leading(_inline(caption))
     return f"{text}\n\n" if text else ""
 
 
@@ -610,7 +551,7 @@ def _span_text(span: etree._Element | None) -> str:
     """
     if span is None:
         return ""
-    return _escape_inline_text(_span_inner(span).strip())
+    return escape_inline_text(_span_inner(span).strip())
 
 
 def _span_inner(elem: etree._Element) -> str:
@@ -702,10 +643,10 @@ def _list_item_lines(li: etree._Element, *, prefix: str, indent: str) -> list[st
 
 
 def _inline(elem: etree._Element) -> str:
-    parts = [_escape_inline_text(elem.text or "")]
+    parts = [escape_inline_text(elem.text or "")]
     for child in elem:
         _append_inline(parts, _child_chunk(child, parts))
-        _append_inline(parts, _escape_inline_text(child.tail or ""))
+        _append_inline(parts, escape_inline_text(child.tail or ""))
     return "".join(parts).strip()
 
 
@@ -713,7 +654,7 @@ def _append_inline(parts: list[str], chunk: str) -> None:
     """Append ``chunk``, escaping a leading ``(`` that a preceding ``]`` would
     turn into a link destination.
 
-    ``_escape_inline_text`` cannot see this case: the bracket and the paren come
+    ``escape_inline_text`` cannot see this case: the bracket and the paren come
     from different nodes. It happens when the renderer's own footnote marker
     supplies the bracket and the source's next text node the paren —
     ``på 2<sup class="footnotereference">7</sup>(2)`` rendered as ``2[^7](2)``,
