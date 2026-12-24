@@ -22,6 +22,7 @@ import pytest
 from lxml import etree
 
 from lovspor.errors import ParseError
+from lovspor.rendering.markdown_renderer import render_markdown
 
 _SCRIPT = Path(__file__).parent.parent.parent / "scripts" / "audit_render_bytes.py"
 
@@ -486,6 +487,25 @@ def test_a_cell_in_another_place_is_flagged(
     reasons = _reasons(tmp_path, _SPANNING, _FIRST_ROW + second_row + "\n")
 
     assert [r for r in reasons if r.startswith(("cells", "tables"))] == ([reason] if reason else [])
+
+
+def test_repeated_formatted_cell_keeps_escaped_pipe_and_does_not_hide_its_neighbor(
+    tmp_path: Path,
+) -> None:
+    source = (
+        '<table><tbody><tr><td rowspan="2"><strong>Fisk | kjøtt</strong></td>'
+        "<td>først</td></tr><tr><td>deretter</td></tr></tbody></table>"
+    )
+    xml = f'<html><body><main class="documentBody">{source}</main></body></html>'
+    markdown = render_markdown(xml.encode())
+
+    assert "| 〃 **Fisk \\| kjøtt** | deretter |" in markdown
+    assert not [
+        r for r in _reasons(tmp_path, source, markdown) if r.startswith(("cells", "tables"))
+    ]
+    body = audit._md_body(markdown)
+    assert "deretter" in body
+    assert body.count("Fisk") == 1
 
 
 # --------------------------------------------------------------------------
