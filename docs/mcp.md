@@ -343,8 +343,11 @@ are a list.
 - **With `recorded_at`** the object holds the `source_text` and the `dates` of that state.
   Nothing is evaluated (ADR-0011 point 7), so a hit of `search_body` carries nothing.
 - **When the keys are missing**, nothing is known. The manifest was written by an engine
-  before the words were kept, or the answer leads to no act. Every answer is then the same
-  as before the keys existed. A local regulation never has them.
+  before the words were kept, or the answer leads to no single act. Every answer is then the
+  same as before the keys existed. A local regulation never has them.
+- **Every other tool** says nothing about the start of an act. The text of `get_law_at` has
+  no notice, `search_eu_implementations` lists acts without a status, and an error that lists
+  the sections of an act does not say whether the act has started.
 - **An older corpus** does not know a date that was decided later. `corpus_status` says how
   old it is.
 
@@ -1046,7 +1049,9 @@ older act (`forvaltningsloven-fvl`) is read there and names no other.
 With `recorded_at` nothing is evaluated, so a name is read as the slug it was on that day.
 A `slug` parameter is an address and never leads to another act:
 `get_section("forvaltningsloven", "13")` serves the act of 2025, and its `act_commencement`
-says that this act has not started.
+says that this act has not started. The `cross_references` of `get_section` are not read this
+way either: where the text of an act says `forvaltningsloven § 13`, `target_slug` is the act
+of 2025.
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — validate against the corpus
 state at UTC end-of-day on that date. `valid` then means *"resolved in the corpus state at
@@ -1097,8 +1102,9 @@ Catches the most common citation hallucination: AI quotes words that are NOT in 
 Empty quote returns `verified=false` with a clear reason. Unknown slug or section returns `verified=false` with the `get_section` error message in `reason` (which already lists available sections).
 
 An answer about a known act also carries `act_commencement` when the manifest holds the
-source's words, whether the quote was verified or not. See
-[The start of an act](#the-start-of-an-act-act_commencement).
+source's words, whether the quote was verified or not. With `recorded_at`, an answer about an
+act that had another slug on that day carries it only when the quote was compared with a
+section. See [The start of an act](#the-start-of-an-act-act_commencement).
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — verify against the corpus
 state at UTC end-of-day on that date. `verified` then means *"this wording appeared in the
