@@ -14,10 +14,13 @@ from typing import Any, NamedTuple
 
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
-from lovspor.slug_index import slugs_named
+from lovspor.rendering.slug import derive_slug
+from lovspor.slug_index import ENDS_LIKE_AN_ACT, slugs_named
 
 ActsIn = Callable[[str], tuple[list[str], str | None]]
 """The acts a lowercased text names in one corpus state, or why that is unclear."""
+
+DocIdOf = Callable[[str], str | None]
 
 Lookup = Callable[..., tuple[str, dict[str, Any] | None, str | None]]
 """The first of the numbers that an act has, with its section, or why there is none."""
@@ -41,7 +44,15 @@ _DASHED_NUMBER = re.compile(
 )
 """``§ 14\u20139``: § 14-9 with a dash for its hyphen, or §§ 14 to 9. The act decides."""
 
+_WORD_OF_A_NAME = re.compile(r"[^\s,;:.()\[\]§«»\"“”'`*]+")
+_NO_WORD_OF_A_NAME = r"[^\W\d_]|av|etter|for|iht|innen|lar|om|se|som|til"
+"""``forskrift til skatteloven`` describes an act and is the name of none, and ``se loven``
+is no ``se-loven``. A single letter is part of the number before it: ``§ 6 a``."""
+_LONGEST_NAME = 5
+"""Words in the longest name of the corpus of December 2026 that has none of those."""
+
 _SLUG_CHARACTER = r"[a-z0-9æøåäöü-]"
+_SLUG = re.compile(rf"{_SLUG_CHARACTER}+")
 _NAME = re.compile(rf"{_SLUG_CHARACTER}+\.?", re.IGNORECASE)
 """One word that may name an act, cut as :mod:`lovspor.slug_index` cuts it."""
 
@@ -61,10 +72,44 @@ _WORD_BESIDE = re.compile(
 """The word directly before the ``§``, and the one directly behind it. Of ``plan- og
 bygningsloven`` it is the second, which has the ending of both."""
 
+_HALF_A_NAME = re.compile(rf"(?<!\w)([^\W\d_]+-\s+(?:og|eller)){_NO_WORD}{_ACT}", re.IGNORECASE)
+"""``aksje- og allmennaksjeloven``: two acts. A name that has the form is one word by now."""
+
 _ACT_WORD = re.compile(
     r"(?P<name>.*[^\W_]-?(?:lov|forskrift|reglement|instruks))(?:en|et|a)?s?\.?", re.IGNORECASE
 )
 """``ekteskapslovens``: the name of an act by its ending, unlike ``lovens`` alone."""
+_THE_LAW = re.compile(r"lov(?:en|a)s?", re.IGNORECASE)
+_THE_REGULATION = re.compile(r"(?:forskrift(?:en|a)|reglementet|instruksen)s?", re.IGNORECASE)
+
+_POWER_TO_REGULATE = re.compile(
+    r"\b(?:gis?|gje|fastset(?:tes?|je)|vedtas?"
+    r"|(?:kongen|kommunen|[^\W\d_]+(?:mentet|oratet))\s+(?:gir|gjev|fastset(?:ter)?))"
+    r"\s+(?:[^\W\d_]+e\s+)?[^\W\d_]*(?-i:forskrift)(?:er)?\b",
+    re.IGNORECASE,
+)
+"""``Kongen kan gi nærmere forskrifter om gebyr etter ACT § 1``: the ``§`` that gives the power.
+Not ``I tillegg gir forskrift til ACT § 1``, where the regulation gives something, nor one that
+``er fastsatt``."""
+
+_TRANSITION = r"overgangs(?:regl|bestemmels|føresegn)[^\W\d_]*"
+_TITLE_OF_A_REGULATION = re.compile(
+    rf"""(?<!\w)(?P<title>
+            (?:{_TRANSITION}(?=\s+etter\b)
+              |(?:[^\W\d_]*forskrift(?:ene(?=\s+til\b)|en|er|a)?|forskr\.?|{_TRANSITION})
+               (?:\s+(?:(?:av|nr\.?)\s+)?\d[^;,(){_ACT}{_SECTION}]{{0,40}}?  # its own date, number
+                 |\s+\([^(){_ACT}{_SECTION}]{{0,40}}\))?
+               \s+(?:om|til|for)\b)
+            (?:(?!\b(?:jfr?|se|hjemmel|heimel|hjemlet|hjemla|heimla
+                      |gitt|gjeve|gjevne|fastsatt|fastsett)\b
+                 |[.!?]\s+(?-i:[A-ZÆØÅ])|[^\W\d_]{{4}}[.!?]\s+{_ACT})
+               [^;{_ACT}{_SECTION}])*
+         )(?<!\bog\ )(?<!\beller\ )(?<!\bsamt\ ){_ACT}(?:\s*\({_ACT}\))*""",
+    re.IGNORECASE | re.VERBOSE,
+)
+"""``Forskrift til ACT``, ``Forskrift om gebyr etter ACT``: the regulation has a ``§`` 1 too,
+and the title does not say what the act is called. Not ``forskrift etter ACT § 1`` or
+``gitt med hjemmel i ACT § 1``, where the ``§`` is the one of the law it is made under."""
 
 _BEHIND_THE_ACT = re.compile(rf"{_ACT}[^\w{_SECTION}]*$")
 _IN_FRONT = re.compile(
@@ -73,6 +118,23 @@ _IN_FRONT = re.compile(
     re.IGNORECASE,
 )
 """Where ``lov 20. mai 2005 nr. 28`` names the act of the citation: before a title or a name."""
+_SECTION_BEHIND = re.compile(rf"(?:\s+om\s[^(),\d{_ACT}{_SECTION}]*)?\s*{_SECTION}")
+"""And right before the ``§``, which is then one of the act of that date."""
+_NAME_BEHIND = re.compile(
+    rf"(?:[^()\d{_ACT}{_SECTION}]*\({_NO_WORD}(?:(?:heretter|også|kalt)\b{_NO_WORD})*|{_NO_WORD})"
+    rf"{_ACT}",
+    re.IGNORECASE,
+)
+"""And before the name in brackets or right before it, if that is an act of the same kind. The
+law in ``Forskrift til lov 24. mars 2000 nr. 16 (…forskriften)`` is not the regulation."""
+_TITLE_BEFORE = re.compile(
+    rf"(?<![\w-])(lov|forskrift)\s+om\s(?:(?!\b(?:lov|forskrift)\b"
+    rf"|(?:lov(?:en|a)|avtale|konvensjon|overenskomst|res\.)\s+(?:av\s+)?$)"
+    rf"[^()\d{_ACT}{_SECTION}])*$",
+    re.IGNORECASE,
+)
+"""``Lov om arv m.m.`` before ``av 3. mars 1972 nr. 5``, not ``Forskrift om gjennomføring av
+nordisk konvensjon``: that date is the one of the convention. One without a number can be, too."""
 _NUMBER_OF_THE_ACT = re.compile(
     rf"(?<={_ACT} )(?P<said>{ACT_NUMBER})(?= ?{_SECTION})", re.IGNORECASE
 )
@@ -84,13 +146,13 @@ _JOINT = (
 )
 _LEDD_NUMBERS = rf"\d+\.?(?:\s*{_JOINT}\s*\d+\.?)*\s*{_PART}"
 
-_OPENING = r"[«\"“”„\u2018\u2019*_]*"
+_OPENING = r"[\[`'«\"“”„\u2018\u2019*_]*"
 _PREPOSITION = (
-    rf"i(?:\.[^\W\d_]\b|\s+{_OPENING}(?:{_ACT}"
+    rf"i(?:\.[^\W\d_]\b|\s+{_OPENING}(?:{_ACT}|(?:1[6-9]|20)\d\d\b(?!\.?\s*{_PART})"
     rf"|(?!i\b|(?:\S+\s+)?{_PART}|(?:nr|bokstav\w*|litra|flg|ff)\b|{_JOINT})[^\W\d_]))"
 )
-"""An ``i`` before the act or another word, or in ``i.f.``. Before anything else it is a
-letter of the number: ``§ 28 i``, ``§ 28 i første ledd``, ``§ 28 i (ACT)``."""
+"""An ``i`` before the act, a year or another word, or in ``i.f.``. Before anything else it
+is a letter of the number: ``§ 28 i``, ``§ 28 i første ledd``, ``§ 28 i (ACT)``."""
 _BEFORE_PREPOSITION = re.compile(rf"(?<=\d)(\s+)(?={_PREPOSITION})", re.IGNORECASE)
 _NUMBER_THEN_IN = re.compile(rf"{_SECTION}\s+{_IN}i\s+{_OPENING}({_ACT})?", re.IGNORECASE)
 
@@ -134,7 +196,7 @@ _JOINING_WORD = re.compile(
 """What only joins an act and a ``§``, an empty word included: nothing to report. The
 ``i`` does so only right before the act (:data:`_LAST_I`)."""
 
-_EDGES = " ,;:?!«»\"'“”\u2018\u2019\u2013\u2014-"
+_EDGES = " ,;:?!«»\"'`“”\u2018\u2019\u2013\u2014-"
 _ONE_AT_A_TIME = "check one act and one § at a time"
 _SEVERAL_PROVISIONS = f"the citation names more than one provision; {_ONE_AT_A_TIME}"
 
@@ -153,9 +215,7 @@ class CitationRead(NamedTuple):
     """A number the text may mean just as well. If the act has it too, nothing is confirmed."""
 
 
-def read_citation(
-    citation: str, acts_in: ActsIn, doc_id_of: Callable[[str], str | None]
-) -> CitationRead:
+def read_citation(citation: str, acts_in: ActsIn, doc_id_of: DocIdOf) -> CitationRead:
     """What ``citation`` names, by the act lookup of one corpus state.
 
     ``slug`` is ``None`` when no single act can be told; ``refusal`` is then
@@ -165,17 +225,18 @@ def read_citation(
     refusal = _unreadable(citation)
     if refusal is not None:
         return CitationRead(refusal=refusal)
-    written = " ".join(citation.translate(_PLAIN).split())
+    written, names = _names_as_slugs(" ".join(citation.translate(_PLAIN).split()), acts_in)
     text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), written)
-    slug, refusal = _cited_act(text, acts_in)
+    slug, refusal = _cited_act(text, acts_in, doc_id_of)
     marked = _BEFORE_PREPOSITION.sub(rf"\1{_IN}", _mark_act(text, slug))
     sections: list[str] = _CITED_SECTION.findall(marked)
     rest = _mark_sections(marked)
-    if slug is not None:
-        rest, refusal = _without_own_date(rest, slug, act_date(doc_id_of(slug) or ""))
-    if slug is None or refusal is not None:
+    if slug is None:
         return CitationRead(section_ids=tuple(sections[:1]), refusal=refusal)
-    read = _read_provision(slug, sections, rest)
+    rest, refusal = _without_own_date(rest, slug, act_date(doc_id_of(slug) or ""))
+    if refusal is not None:
+        return CitationRead(slug=slug, refusal=refusal)
+    read = _read_provision(slug, sections, _as_written(rest, names))
     return read if text == written else read._replace(otherwise=_SEVERAL_PROVISIONS)
 
 
@@ -220,7 +281,48 @@ def _unreadable(citation: str) -> str | None:
     return None
 
 
-def _cited_act(text: str, acts_in: ActsIn) -> tuple[str | None, str | None]:
+def _names_as_slugs(text: str, acts_in: ActsIn) -> tuple[str, dict[str, str]]:
+    """``text`` with each name of several words spelled as in a slug, and how it was written.
+
+    ``Plan- og bygningsloven`` becomes ``plan-og-bygningsloven``, one word like any other
+    name. A single word is spelled anew if a slug cannot hold it: ``medisinfôrforskriften``.
+    """
+    names: dict[str, str] = {}
+    words = list(_WORD_OF_A_NAME.finditer(text))
+    for last in reversed(range(len(words))):
+        name = _name_that_ends_in(text, words[: last + 1], acts_in)
+        if name is not None:
+            start, spelled = name
+            names[spelled] = text[start : words[last].end()]
+            text = text[:start] + spelled + text[words[last].end() :]
+    return text, names
+
+
+def _name_that_ends_in(
+    text: str, words: list[re.Match[str]], acts_in: ActsIn
+) -> tuple[int, str] | None:
+    """The longest name whose last word is the last of ``words``: its start and its slug form."""
+    last, end = words[-1][0].lower(), words[-1].end()
+    if last != "forretningsorden" and not ENDS_LIKE_AN_ACT.search(last):
+        return None
+    starts = [end]
+    for word in reversed(words[-_LONGEST_NAME:]):
+        joined = len(starts) == 1 or text[word.end() : starts[-1]] == " "
+        if not joined or re.fullmatch(_NO_WORD_OF_A_NAME, word[0], re.IGNORECASE):
+            break
+        starts.append(word.start())
+    for start in reversed(starts[1:]):
+        spelled = derive_slug(text[start:end], "", "")
+        if spelled != text[start:end].lower() and any(acts_in(spelled)):
+            return start, spelled
+    return None
+
+
+def _as_written(rest: str, names: dict[str, str]) -> str:
+    return _SLUG.sub(lambda name: names.get(name[0], name[0]), rest) if names else rest
+
+
+def _cited_act(text: str, acts_in: ActsIn, doc_id_of: DocIdOf) -> tuple[str | None, str | None]:
     """The act the citation is about; ``None`` and the refusal when it names several.
 
     Of several acts the one beside the ``§`` counts, unless another name stands on its
@@ -239,7 +341,9 @@ def _cited_act(text: str, acts_in: ActsIn) -> tuple[str | None, str | None]:
         named = ", ".join(sorted([slug, *others]))
         unclear = f"ambiguous citation: it names more than one act ({named}); {_ONE_AT_A_TIME}"
     if unclear is None:
-        unclear = _unknown_act_beside(words, slug)
+        unclear = _another_act_beside(words, slug, doc_id_of(slug) or "")
+    if unclear is None:
+        unclear = _another_act_before(_mark_sections(_mark_act(text, slug)), slug, doc_id_of)
     return (slug if unclear is None else None), unclear
 
 
@@ -252,16 +356,42 @@ def _other_acts(words: list[str], acts_in: ActsIn) -> tuple[list[str], str | Non
     return acts_in(" ".join(words).lower()) if words else ([], None)
 
 
-def _unknown_act_beside(words: list[str], slug: str) -> str | None:
-    """Why a word beside the ``§`` that looks like the name of an act unsettles ``slug``."""
+def _another_act_beside(words: list[str], slug: str, doc_id: str) -> str | None:
+    """Why a word beside the ``§`` that means an act unsettles ``slug``."""
     for word in words:
         act = _ACT_WORD.fullmatch(word)
-        if act is not None and act["name"].lower() not in slug:
-            return (
-                f"ambiguous citation: {word!r} stands beside the §, and the slug {slug!r} does "
-                f"not carry that name; {_ONE_AT_A_TIME}"
-            )
+        if act is not None and f"-{act['name'].lower()}" not in f"-{slug}":
+            why = f"the slug {slug!r} does not carry that name"
+        elif doc_id.startswith("nl-") and _THE_REGULATION.fullmatch(word):
+            why = f"{slug!r} is a law"
+        elif doc_id.startswith("sf-") and _THE_LAW.fullmatch(word):
+            why = f"{slug!r} is a regulation"
+        else:
+            continue
+        return f"ambiguous citation: {word!r} stands beside the §, and {why}; {_ONE_AT_A_TIME}"
     return None
+
+
+def _another_act_before(marked: str, slug: str, doc_id_of: DocIdOf) -> str | None:
+    """Why the words before the name of ``slug`` mean another act than ``slug`` alone."""
+    half = _HALF_A_NAME.search(marked)
+    if half is not None:
+        return (
+            f"ambiguous citation: {half[1]!r} before {slug!r} names another act too; "
+            f"{_ONE_AT_A_TIME}"
+        )
+    marked = _POWER_TO_REGULATE.sub(" ", marked)
+    title = _TITLE_OF_A_REGULATION.search(marked)
+    if title is None or not (doc_id_of(slug) or "").startswith("nl-"):
+        return None
+    # "skatteloven § 5-12, jf. forskrift til skatteloven" names the law beside the § as well.
+    rest = DATED.sub(" ", _TITLE_OF_A_REGULATION.sub(" ", marked))
+    if _BESIDE.search(rest) or (_SECTION not in rest and _ACT in rest):
+        return None
+    return (
+        f"ambiguous citation: {title['title'].strip(_EDGES + '([')!r} before {slug!r} can begin "
+        "the title of a regulation; cite the regulation by its slug or short name, or the law alone"
+    )
 
 
 def _mark_act(text: str, slug: str | None) -> str:
@@ -285,24 +415,36 @@ def _without_own_date(rest: str, slug: str, own: ActDate | None) -> tuple[str, s
     """``rest`` without the date and number the act has, or why they are those of another."""
     if own is None:
         return rest, None
-    dates = [date for date in DATED.finditer(rest) if _is_of_the_act(rest, date)]
-    for date in reversed([*dates, *_NUMBER_OF_THE_ACT.finditer(rest)]):
-        said = date["said"]
+    dates = [date for date in DATED.finditer(rest) if _is_of_the_act(rest, date, own)]
+    said = [*dates, *_NUMBER_OF_THE_ACT.finditer(rest)]
+    # From the last to the first, so that no cut moves the next one.
+    for date in sorted(said, key=re.Match.start, reverse=True):
+        kind = date.groupdict().get("kind")
         # tolltariffen-2026 is the tariff of 2026, though it was adopted in 2025.
-        if not date_said(said).agrees_with(own) and said not in slug.split("-"):
-            other = f"the citation says {said!r}, but {slug!r} is the act of {own}"
+        same = date_said(date["said"], kind).agrees_with(own)
+        if not same and date["said"] not in slug.split("-"):
+            words = date[0] if kind else date["said"]
+            other = f"the citation says {words!r}, but {slug!r} is {own}"
             return rest, f"{other}; check which act is meant"
         rest = rest[: date.start()] + rest[date.end() :]
     return rest, None
 
 
-def _is_of_the_act(rest: str, date: re.Match[str]) -> bool:
-    before = rest[: date.start()]
-    behind = _BEHIND_THE_ACT.search(before)
+def _is_of_the_act(rest: str, date: re.Match[str], own: ActDate) -> bool:
+    start, kind = date.start(), date["kind"]
+    if kind is None and re.search(ACT_NUMBER, date["said"], re.IGNORECASE):
+        title = _TITLE_BEFORE.search(rest, 0, start)
+        start, kind = (title.start(), title[1]) if title else (start, None)
+    behind = _BEHIND_THE_ACT.search(rest, 0, start)
     if behind is not None:
         # "skatteloven, 1999" is not the way to write the year of an act.
-        return bool(date["kind"] or date["full"]) or "," not in behind[0]
-    return date["kind"] is not None and _IN_FRONT.search(before) is not None
+        return bool(kind or date["full"]) or "," not in behind[0]
+    if kind is None:
+        return False
+    if _IN_FRONT.search(rest, 0, start) or _SECTION_BEHIND.match(rest, date.end()):
+        return True
+    same_kind = date_said(date["said"], kind).is_law == own.is_law
+    return same_kind and _NAME_BEHIND.match(rest, date.end()) is not None
 
 
 def _read_provision(slug: str, sections: list[str], rest: str) -> CitationRead:
@@ -353,4 +495,4 @@ def _trimmed(run: str, before_the_act: bool) -> str:
 
 
 def _joins(word: str) -> bool:
-    return _JOINING_WORD.fullmatch(word.strip(_EDGES + ".()")) is not None
+    return _JOINING_WORD.fullmatch(word.strip(_EDGES + ".()[]")) is not None

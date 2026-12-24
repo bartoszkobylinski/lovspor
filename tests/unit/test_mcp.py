@@ -9085,6 +9085,7 @@ def test_two_names_naming_overlapping_acts_list_every_act_per_name(tmp_path: Pat
         {
             "nl-1": _record(slug="skatteloven-sktl", title="Skatteloven"),
             "nl-2": _record(slug="skatteloven-2", title="Skatteloven (gammel)"),
+            "nl-3": _record(slug="delegering-etter-sktl", title="Delegering etter skatteloven"),
         },
     )
     result = CorpusReader(tmp_path).validate_citation("skatteloven (sktl.) § 5-12")
@@ -9092,5 +9093,5 @@ def test_two_names_naming_overlapping_acts_list_every_act_per_name(tmp_path: Pat
     assert result["slug"] is None
     assert result["reason"] == (
         "ambiguous citation: 'skatteloven' names skatteloven-sktl, skatteloven-2; "
-        "'sktl.' names skatteloven-sktl; cite the canonical slug"
+        "'sktl.' names skatteloven-sktl, delegering-etter-sktl; cite the canonical slug"
     )

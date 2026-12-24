@@ -30,7 +30,7 @@ DATED = re.compile(
 )
 """``lov av 26. mars 1999 nr. 14``, ``LOV-1999-03-26-14``, ``(26.03.1999 nr 14)``, ``av 1999``."""
 
-_DOC_ID = re.compile(r"(?:nl|sf)-(\d{4})(\d{2})(\d{2})-(\d+)")
+_DOC_ID = re.compile(r"(nl|sf)-(\d{4})(\d{2})(\d{2})-(\d+)")
 
 
 class ActDate(NamedTuple):
@@ -40,6 +40,8 @@ class ActDate(NamedTuple):
     month: int | None
     day: int | None
     number: int | None
+    is_law: bool | None = None
+    """``False`` for a regulation, which may have the date and number of a law."""
 
     def agrees_with(self, own: "ActDate") -> bool:
         """Whether every part that was given is the same in ``own``."""
@@ -47,17 +49,29 @@ class ActDate(NamedTuple):
 
     def __str__(self) -> str:
         date = f"{self.year}-{self.month:02}-{self.day:02}"
-        return f"{date} nr. {self.number}" if self.number else date
+        kind = "law" if self.is_law else "regulation"
+        return f"the {kind} of {date}" + (f" nr. {self.number}" if self.number else "")
 
 
 def act_date(doc_id: str) -> ActDate | None:
     """The date and number in a document id; an act without a number has the number 0."""
     parts = _DOC_ID.match(doc_id)
-    return None if parts is None else ActDate(*map(int, parts.groups()))
+    if parts is None:
+        return None
+    kind, year, month, day, number = parts.groups()
+    return ActDate(int(year), int(month), int(day), int(number), kind == "nl")
 
 
-def date_said(words: str) -> ActDate:
-    """The date and number in the words of a citation, ``nr. 14`` alone included."""
+def date_said(words: str, kind: str | None = None) -> ActDate:
+    """The date and number in the words of a citation, ``nr. 14`` alone included.
+
+    ``kind`` is the word before them, ``lov`` or ``forskrift``, if there is one.
+    """
+    is_law = kind.lower().startswith("lov") if kind else None
+    return _date_said(words)._replace(is_law=is_law)
+
+
+def _date_said(words: str) -> ActDate:
     number = re.search(ACT_NUMBER, words, re.IGNORECASE)
     given = int(number[1]) if number else None
     if found := re.search(_IN_WORDS, words, re.IGNORECASE):

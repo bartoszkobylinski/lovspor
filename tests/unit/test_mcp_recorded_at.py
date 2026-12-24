@@ -308,29 +308,47 @@ def test_dated_citation_refuses_what_the_live_one_refuses(
     assert dated["recorded_at"] == "2026-05-05"
 
 
-def test_dated_citation_reads_an_i_before_the_act_like_the_live_one(tmp_path: Path) -> None:
-    """The letter counts only where the act has no § 14."""
-    repo = tmp_path / "corpus"
+def _reader_of(repo: Path, acts: dict[str, dict[str, list[str]]]) -> CorpusReader:
+    """A corpus of one commit: ``{doc_id: {slug: [section ids]}}``."""
     (repo / "lover").mkdir(parents=True)
     _run_git(repo, "init", "-b", "main")
     _run_git(repo, "config", "user.email", "test@example.com")
     _run_git(repo, "config", "user.name", "Test")
     _run_git(repo, "config", "commit.gpgsign", "false")
-    sections = {"testloven": ["14", "14 i"], "nyloven": ["14 i"]}
-    for slug, ids in sections.items():
+    records = {}
+    for doc_id, act in acts.items():
+        [(slug, ids)] = act.items()
         body = "".join(f"### § {section_id}. Regel\n\nTekst.\n\n" for section_id in ids)
         (repo / "lover" / f"{slug}.md").write_text(_doc(slug, body), "utf-8")
-    records = {f"doc-{slug}": _record(slug, "hash") for slug in sections}
+        records[doc_id] = _record(slug, "hash")
     (repo / "manifest.json").write_text(_manifest(records), "utf-8")
     _commit_all(repo, "sync", "2026-05-01T12:00:00Z")
-    state = CorpusReader(repo).at_state("2026-05-05")
+    return CorpusReader(repo)
 
-    answers = [state.validate_citation(f"§ 14 i {slug}") for slug in sections]
+
+def test_dated_citation_reads_an_i_before_the_act_like_the_live_one(tmp_path: Path) -> None:
+    """The letter counts only where the act has no § 14."""
+    acts = {"doc-a": {"testloven": ["14", "14 i"]}, "doc-b": {"nyloven": ["14 i"]}}
+    state = _reader_of(tmp_path / "corpus", acts).at_state("2026-05-05")
+
+    answers = [state.validate_citation(f"§ 14 i {slug}") for slug in ("testloven", "nyloven")]
 
     assert [(answer["valid"], answer["heading"]) for answer in answers] == [
         (True, "§ 14. Regel"),
         (True, "§ 14 i. Regel"),
     ]
+
+
+def test_dated_citation_with_the_date_of_another_act_is_refused(tmp_path: Path) -> None:
+    acts = {"nl-20050520-028": {"straffeloven-strl": ["257"]}}
+    state = _reader_of(tmp_path / "corpus", acts).at_state("2026-05-05")
+
+    own = state.validate_citation("straffeloven av 20. mai 2005 nr. 28 § 257")
+    other = state.validate_citation("straffeloven av 22. mai 1902 nr. 10 § 257")
+
+    assert (own["valid"], own["section_id"], "not_checked" in own) == (True, "257", False)
+    assert (other["valid"], other["slug"]) == (False, "straffeloven-strl")
+    assert other["reason"].startswith("the citation says '22. mai 1902 nr. 10', but")
 
 
 # ---------- verify_quote against a state ----------

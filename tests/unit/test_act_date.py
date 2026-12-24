@@ -5,19 +5,22 @@ import pytest
 from lovspor.act_date import DATED, ActDate, act_date, date_said
 
 SKATTELOVEN = ActDate(1999, 3, 26, 14)
+"""As a citation gives it, without the kind of act."""
 
 
 @pytest.mark.parametrize(
     ("doc_id", "expected"),
     [
-        ("nl-19990326-014", SKATTELOVEN),
-        ("sf-20040601-0930", ActDate(2004, 6, 1, 930)),
-        ("nl-18140517-000", ActDate(1814, 5, 17, 0)),
+        ("nl-19990326-014", ActDate(1999, 3, 26, 14, is_law=True)),
+        ("sf-20040601-0930", ActDate(2004, 6, 1, 930, is_law=False)),
+        ("nl-18140517-000", ActDate(1814, 5, 17, 0, is_law=True)),
         ("lf-20040601-0930", None),
         ("", None),
     ],
 )
-def test_the_document_id_holds_the_date_and_number(doc_id: str, expected: ActDate | None) -> None:
+def test_the_document_id_holds_the_kind_the_date_and_the_number(
+    doc_id: str, expected: ActDate | None
+) -> None:
     assert act_date(doc_id) == expected
 
 
@@ -64,11 +67,26 @@ def test_one_part_that_differs_makes_it_another_act(words: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("kind", "is_law"),
+    [("lov ", True), ("LOV-", True), ("Forskrift ", False), ("FOR-", False), (None, None)],
+)
+def test_the_word_before_a_date_says_what_kind_of_act_it_is_of(
+    kind: str | None, is_law: bool | None
+) -> None:
+    said = date_said("26. mars 1999 nr. 14", kind)
+
+    assert said == ActDate(1999, 3, 26, 14, is_law)
+    assert said.agrees_with(ActDate(1999, 3, 26, 14, is_law=True)) is (is_law is not False)
+    assert said.agrees_with(ActDate(1999, 3, 26, 14, is_law=False)) is (is_law is not True)
+
+
+@pytest.mark.parametrize(
     ("date", "expected"),
     [
-        (SKATTELOVEN, "1999-03-26 nr. 14"),
+        (ActDate(1999, 3, 26, 14, is_law=True), "the law of 1999-03-26 nr. 14"),
+        (ActDate(2004, 6, 1, 930, is_law=False), "the regulation of 2004-06-01 nr. 930"),
         # Grunnloven has no number, and its document id the number 0.
-        (ActDate(1814, 5, 17, 0), "1814-05-17"),
+        (ActDate(1814, 5, 17, 0, is_law=True), "the law of 1814-05-17"),
     ],
 )
 def test_a_date_is_written_as_a_reader_can_check_it(date: ActDate, expected: str) -> None:

@@ -37,10 +37,15 @@ _MIN_ABBREVIATION_CHARS = 3
 # A slug-shaped token with the dot an abbreviation is written with (``ftrl.``).
 _NAME_TOKEN = re.compile(r"[a-z0-9æøåäöü-]+\.?")
 _ACT = r"(?:lov(?:en|a)?|forskrift(?:en|a)?|reglement(?:et)?|instruks(?:en)?)"
-_ENDS_LIKE_AN_ACT = re.compile(rf"{_ACT}$")
-# Lovdata's abbreviations stand behind the act's name (``…loven-aml``) or end in the
-# l of "lov" behind a consonant (``lov-om-forsvunne-personar-fsvl``).
-_ENDS_IN_AN_ABBREVIATION = re.compile(rf"{_ACT}-[^-]+$|[^\W\d_aeiouyæøål]l$")
+ENDS_LIKE_AN_ACT = re.compile(rf"{_ACT}$")
+# Lovdata's abbreviations stand behind the act's name and are short, a name themselves,
+# or end in the l of "lov" or in a year (``…loven-aml``, ``…forskriften-sak10``, but not
+# ``…forskriften-jordbruksvarer``); or they end in that l behind a consonant
+# (``lov-om-forsvunne-personar-fsvl``). The rest have to be known.
+_ENDS_IN_AN_ABBREVIATION = re.compile(
+    rf"{_ACT}-(?:[^\W\d_][^-]{{0,2}}|[^-]*(?:l|{_ACT}|\d\d))$|[^\W\d_aeiouyæøål]l$"
+    r"|-(?:fel|fiskekspal|fosa|pkk|spn|spu)$"
+)
 
 
 class SlugIndex(dict[str, SlugEntry]):
@@ -97,12 +102,11 @@ def slugs_named(slugs: Iterable[str], name: str) -> list[str]:
     (``folketrygdloven`` names ``folketrygdloven-ftrl``), or the abbreviation
     written with its dot (``ftrl.``). Short tokens are words, not names, and so
     is what does not look like a name or an abbreviation; the slug itself always
-    counts. The year that ends a sentence is neither, although slugs end in years.
+    counts. ``17a.`` is a number at the end of a sentence, though a slug may end in it.
     """
     key = name.lower().rstrip(".")
-    abbreviated = name.endswith(".")
-    shortest = _MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS
-    if len(key) < shortest or key.isdecimal():
+    abbreviated = name.endswith(".") and not key[:1].isdigit()
+    if len(key) < (_MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS):
         return []
     named = [slug for slug in slugs if slug.startswith(key) and _is_name(key, slug)]
     if named or not abbreviated:
@@ -125,7 +129,7 @@ def _is_name(key: str, slug: str) -> bool:
     kortform, _, left_off = slug.rpartition("-")
     if kortform != key:
         return False
-    return "-" in key or left_off.isdigit() or _ENDS_LIKE_AN_ACT.search(key) is not None
+    return "-" in key or left_off.isdigit() or ENDS_LIKE_AN_ACT.search(key) is not None
 
 
 def short_name_entry(index: SlugIndex, name: str) -> SlugEntry | None:
@@ -160,7 +164,7 @@ def cited_acts(
     candidates = [slug for slug in slugs if token_in(slug, citation_lower)]
     if candidates:
         return candidates, None
-    named = _short_names_in([*slugs, *claimed], citation_lower)
+    named = _by_the_sure_name(_short_names_in([*slugs, *claimed], citation_lower))
     acts = list(dict.fromkeys(slug for found in named.values() for slug in found))
     if len(acts) > 1:
         return [], _short_name_ambiguity(named)
@@ -234,6 +238,14 @@ def _short_names_in(slugs: Collection[str], citation_lower: str) -> dict[str, li
         if named and token not in found:
             found[token] = named
     return found
+
+
+def _by_the_sure_name(named: dict[str, list[str]]) -> dict[str, list[str]]:
+    """``arbeidsmiljøloven (aml.)``: the name of one act says which of six ``aml.`` means."""
+    sure = {found[0] for found in named.values() if len(found) == 1}
+    return {
+        name: [slug for slug in found if slug in sure] or found for name, found in named.items()
+    }
 
 
 def _short_name_ambiguity(named: dict[str, list[str]]) -> str:
