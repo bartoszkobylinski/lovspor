@@ -112,6 +112,7 @@ facade.
 |---|---|---|
 | `sync/orchestrator.py` | **The pipeline.** `run_sync()` composes download→extract→hash→diff→render→embed→commit; handles renames, tombstones, the mass-removal guard, and one-time migrations. | `run_sync()`, `SyncReport` |
 | `sync/change_detector.py` | Pure classifier: upstream hashes vs prior manifest → new/changed/removed/unchanged. | `detect_changes()`, `ChangeSet` |
+| `sync/commencement_source.py` | Adds the source's words about an act's start to the records of an older manifest. Pure; no document is written for it. | `with_commencement_source()` |
 | `sync/document_io.py` | Compose renderer + front matter + filesystem IO; dataset↔subdir mapping; write/delete docs; generate `INDEX.md` and, with it, the README status block. | `render_full_document()`, `write_document()`, `generate_index()`, `write_derived_views()` |
 | `sync/reembed_guard.py` | Sizes a run's embedding purchase before the first paid call and refuses a large one. | `enforce_reembed_guard()` |
 | `sync/source_change.py` | Tells a change of the source format from new law, by the words of the published text, and stops the run on one. | `stop_on_format_change()` |
@@ -223,11 +224,13 @@ In order:
    sorted `new/changed/removed/unchanged`; renames are then identified among
    unchanged-content docs whose slug/path moved. **No-op fast path:** if nothing is
    new/changed/removed/renamed, return early *without* rewriting the manifest or
-   committing — the "nothing to do → zero commits" contract.
+   committing — the "nothing to do → zero commits" contract. A manifest whose records
+   lack `commencement_source` is the one exception: it is completed and committed, once.
 6. **Mass-removal guard** — abort with `MassRemovalError` if any single dataset
    (≥ 20 current docs) would lose more than `max_removal_ratio` (default 10%).
 7. **Carry forward** — unchanged records are copied verbatim (preserving
-   `last_seen` so the manifest stays byte-identical); tombstones (`status="removed"`)
+   `last_seen` so the manifest stays byte-identical); only a missing
+   `commencement_source` is added. Tombstones (`status="removed"`)
    are carried so removals stay permanent.
 8. **Render + embed** — for each new/changed/renamed doc, write the `.md`
    (front matter + body) and, when an embedder is available and its purchase was not

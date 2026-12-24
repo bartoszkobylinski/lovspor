@@ -97,6 +97,7 @@ defaults) — the XML cannot supply provenance, so the caller provides it.
 | `embedding_space_id` | `str \| None` | `None` |
 | `embedding_input_hash` | `str \| None` | `None` |
 | `embedding_sidecar_sha256` | `str \| None` | `None` (omitted from the JSON) |
+| `commencement_source` | `str \| None` | `None` (omitted from the JSON) |
 | `removed_reason` | `str \| None` | `None` |
 
 The optional fields default to `None` for backward compatibility with older-sprint
@@ -130,6 +131,26 @@ record's `embedding_input_hash`); any other sidecar has unknown
 provenance and its document is re-embedded in full. While `None` the key is left out of
 `manifest.json`, so manifests that never carried it serialize byte-identically.
 
+`commencement_source` holds the source's own words about the act's start: the header
+field `dateInForce` ("I kraft fra"), with blanks collapsed and nothing else changed, for
+example `Kongen bestemmer` or `2027-01-01, Kongen bestemmer`. The front matter key
+`date_in_force` keeps only a leading date, so it is `null` both for `Kongen bestemmer` and
+for an act without the field. The manifest tells them apart:
+
+| Value | Meaning |
+|---|---|
+| words | what the source says |
+| `""` | the source has no such field, or an empty one |
+| key absent | the record was written by an engine before the field |
+
+The words come from the version of the source that `xml_hash` names. They are written with
+every document that is written. A record without the key is completed by the next sync from
+that night's archive, also when nothing else changed. The document does not count as
+changed, and no Markdown, history or vector is written. A tombstone has no
+`commencement_source`. An older engine that rewrites the manifest drops the key, and the
+next sync of this engine adds it again. The Markdown and its front matter do not hold the
+words.
+
 `embedding_input_hash` records the **Embedding Input Identity** (ADR-0006): the
 canonical SHA-256 of the exact ordered `(section_id, chunk_text)` stream the sidecar's
 vectors were generated from — a freshness axis, distinct from the source hash, the
@@ -152,7 +173,7 @@ A `removed` record is a **tombstone** — `status` is flipped to
 `"removed"`, `doc_type` / `xml_hash` / `markdown_path` / `source_dataset` / `last_seen` / `slug` / `title` are kept,
 `removed_reason` is set as above, and
 `total_changes` / `last_changed` / `eu_basis` / `embedding_hash` / `renderer_version` /
-`embedding_space` / `embedding_space_id` / `embedding_input_hash` revert to `None` — a tombstone claims no
+`embedding_space` / `embedding_space_id` / `embedding_input_hash` / `commencement_source` revert to `None` — a tombstone claims no
 embedding identity because it has no current sidecar to describe.
 
 **Detached tombstone paths (#871 migration, #912).** One `markdown_path` has one
@@ -305,6 +326,7 @@ deterministic, keys sorted, Norwegian characters literal.
       "last_changed": "2026-04-15",    // ISO date str | null
       "eu_basis": ["32016R0679"],      // list[str] | null
       "embedding_hash": "<hex>",       // str | null; == xml_hash when fresh
+      "commencement_source": "2000-01-01",  // str; key absent in an older record
       "renderer_version": 1            // int | null; == RENDERER_VERSION when fresh
     }
   }
