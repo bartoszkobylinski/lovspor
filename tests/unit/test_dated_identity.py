@@ -824,6 +824,267 @@ def test_two_names_of_one_act_are_no_two_acts(repo: Path, today: str, citation: 
     assert (answer["valid"], answer["slug"]) == (True, "førstelova-fsl")
 
 
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "rhjl. (rettshjelpsloven) § 1",
+        "rettshjelpsloven (rhjl.) § 1",
+        "§ 1 i rettshjelpsloven (rhjl.)",
+        "rettshjelpsloven § 1 (rhjl.)",
+        "rettshjelploven (rettshjelpsloven) § 1",
+        "Rettshjelpsloven-rhjl, rettshjelploven-rhjl § 1",
+    ],
+)
+def test_the_name_of_today_beside_the_one_of_that_day_is_the_same_act(
+    repo: Path, citation: str
+) -> None:
+    """The act of 1980 as lovverk calls it now and called it in May 2026: the word beside
+    the ``§`` was said to be a name the slug does not carry."""
+    _state(repo, "2026-05-01", Act(NEW, "rettshjelploven-rhjl", _wording("ny")))
+    _state(repo, "2026-05-10", Act(NEW, "rettshjelpsloven-rhjl", _wording("ny")))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (True, "rettshjelploven-rhjl")
+    assert "not_checked" not in answer
+    assert "identity_notice" not in answer
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        f"{NEW} (plan- og bygningsloven) § 1",
+        f"Plan- og bygningsloven ({NEW}) § 1",
+        f"§ 1 i plan- og bygningsloven ({NEW})",
+        f"{NEW} (plan-og-bygningsloven-pbl) § 1",
+        f"{NEW} (pbl.) § 1",
+        f"pbl. ({NEW}) § 1",
+    ],
+)
+def test_a_name_of_today_beside_the_id_of_the_act_is_the_same_act(
+    repo: Path, citation: str
+) -> None:
+    """``nl-19990326-014 (skatteloven) § 5-12`` on 2026-04-26, when the slug of an act was its
+    id. ``pbl.`` means two acts today, and the id says which."""
+    _state(repo, "2026-05-01", Act(NEW, NEW, _wording("ny")), Act(OLD, OLD, "Tekst."))
+    today = Act(NEW, "plan-og-bygningsloven-pbl", _wording("ny"))
+    _state(repo, "2026-05-10", today, Act(OLD, "byggesaksloven-pbl", "Tekst."))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (True, NEW)
+    assert "not_checked" not in answer
+
+
+@pytest.mark.parametrize("slug", [OLD, NEW])
+@pytest.mark.parametrize("citation", ["{} (prøveloven) § 1", "prøveloven ({}) § 1"])
+def test_the_id_says_which_act_a_name_of_today_means(repo: Path, slug: str, citation: str) -> None:
+    """``forvaltningsloven`` is the slug of the act of 2025 now, and the one of 1967 is
+    ``forvaltningsloven-fvl``: both go by the name."""
+    _state(repo, "2026-05-01", Act(OLD, OLD, _wording("gammel")), Act(NEW, NEW, _wording("ny")))
+    now = (Act(OLD, "prøveloven-prl", _wording("gammel")), Act(NEW, "prøveloven", _wording("ny")))
+    _state(repo, "2026-05-10", *now)
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation.format(slug))
+
+    assert (answer["valid"], answer["slug"]) == (True, slug)
+    assert "not_checked" not in answer
+
+
+@pytest.mark.parametrize("then", [NEW, "plan-og-byggelova-pbl"])
+@pytest.mark.parametrize(
+    "citation", ["Plan- og bygningsloven § 1", "plan- og bygningsloven (pbl.) § 1"]
+)
+def test_a_name_of_several_words_of_today_is_mapped_by_the_acts_id(
+    repo: Path, then: str, citation: str
+) -> None:
+    """It was looked for word by word, and none of its words names an act."""
+    _state(repo, "2026-05-01", Act(NEW, then, _wording("ny")), Act(OLD, OLD, "Tekst."))
+    today = Act(NEW, "plan-og-bygningsloven-pbl", _wording("ny"))
+    _state(repo, "2026-05-10", today, Act(OLD, "byggesaksloven-pbl", "Tekst."))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (True, then)
+    assert "not_checked" not in answer
+
+
+def test_a_name_of_today_that_no_slug_can_hold_is_mapped_too(repo: Path) -> None:
+    """``medisinfôrforskriften`` is ``medisinf-rforskriften`` in its slug."""
+    _state(repo, "2026-05-01", Act(NEW, NEW, _wording("ny")))
+    _state(repo, "2026-05-10", Act(NEW, "medisinf-rloven", _wording("ny")))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("Medisinfôrloven § 1")
+
+    assert (answer["valid"], answer["slug"]) == (True, NEW)
+    assert answer["mapped_from_slug"] == "medisinf-rloven"
+
+
+@pytest.mark.parametrize("slug", ["annenloven-al", OLD])
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "annenloven, jf. Stortingets forretningsorden § 1",
+        "Stortingets forretningsorden § 1, annenloven",
+        "Stortingets forretningsorden § 1, jf. annenloven",
+    ],
+)
+def test_an_act_of_several_words_that_was_not_there_yet_is_never_left_out(
+    repo: Path, slug: str, citation: str
+) -> None:
+    """``straffeloven, jf. Stortingets forretningsorden § 5`` was confirmed for § 5 of
+    straffeloven on 2026-05-15, before lovverk held the act of the second name."""
+    known = Act(OLD, slug, _wording("gammel"))
+    _state(repo, "2026-05-01", known)
+    now = (
+        Act(OLD, "annenloven-al", _wording("gammel")),
+        Act(NEW, "stortingets-forretningsorden", "T."),
+    )
+    _state(repo, "2026-05-10", *now)
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert "'stortingets-forretningsorden' names stortingets-forretningsorden" in answer["reason"]
+    assert "'annenloven' names annenloven-al" in answer["reason"]
+
+
+def test_a_longer_name_of_today_is_not_read_as_the_shorter_one_of_that_day(repo: Path) -> None:
+    """Its last word names another act, which has the ``§`` too."""
+    known = Act(OLD, "prøveloven", _wording("gammel"))
+    _state(repo, "2026-05-01", known)
+    _state(repo, "2026-05-10", known, Act(NEW, "midlertidig-prøveloven", _wording("ny")))
+
+    answer = (
+        CorpusReader(repo).at_state("2026-05-03").validate_citation("Midlertidig prøveloven § 1")
+    )
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert "no act identifier" in answer["reason"]
+
+
+@pytest.mark.parametrize("citation", ["annenloven-al § 1, nyloven", "§ 1 nyloven, annenloven-al"])
+def test_the_reason_never_says_that_an_absent_act_is_claimed_by_several(
+    repo: Path, citation: str
+) -> None:
+    """``skatteloven-sktl § 5-12, dataforvaltningsloven`` on 2026-05-15."""
+    known = Act(OLD, "annenloven-al", _wording("gammel"))
+    _state(repo, "2026-05-01", known)
+    _state(repo, "2026-05-10", known, Act(NEW, "nyloven-nyl", _wording("ny")))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert answer["reason"] == (
+        "ambiguous citation: 'nyloven' names 'nyloven-nyl', an act the corpus did not hold at "
+        "that date; get_law_history shows when it first appeared"
+    )
+
+
+def test_words_beside_the_act_are_handed_back_as_they_were_written(repo: Path) -> None:
+    """Also a second act that is named as today and as that day."""
+    first = Act(OLD, "annenloven-al", _wording("gammel"))
+    _state(repo, "2026-05-01", first, Act(NEW, "rettshjelploven-rhjl", "Tekst."))
+    _state(repo, "2026-05-10", first, Act(NEW, "rettshjelpsloven-rhjl", "Tekst."))
+    citation = "annenloven-al § 1, jf. Rettshjelpsloven (rhjl.)"
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (True, "annenloven-al")
+    assert answer["not_checked"] == "Rettshjelpsloven (rhjl.)"
+
+
+@pytest.mark.parametrize("slugs", [("strafflova-strl", "rettshjelploven-rhjl"), (OLD, NEW)])
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "straffeloven § 1",
+        "straffeloven (strl.) § 1 første ledd",
+        "rettshjelpsloven-rhjl § 1, jf. straffeloven",
+        "straffeloven § 1, jf. rettshjelpsloven-rhjl (rettshjelpsloven)",
+        "straffeloven-strl § 1, jf. Rettshjelpsloven (rhjl.)",
+        # The § was confirmed for the act of the second name.
+        "Straffeloven, særlig § 1, rettshjelpsloven (rhjl.)",
+        "straffeloven kapittel 1 § 1, rettshjelpsloven (rhjl.)",
+        "straffeloven § 1, rettshjelpsloven",
+        "straffeloven og rettshjelpsloven § 1",
+        "straffeloven av 1980 § 1",
+        "rettshjelpsloven-rhjl § 9",
+    ],
+)
+def test_a_citation_by_the_names_of_today_is_read_as_it_is_today(
+    repo: Path, slugs: tuple[str, str], citation: str
+) -> None:
+    """Two acts that have another slug now, and two from the time before slugs."""
+    texts = (_wording("gammel"), _wording("ny"))
+    then = zip((OLD, NEW), slugs, texts, strict=True)
+    names = ("straffeloven-strl", "rettshjelpsloven-rhjl")
+    _state(repo, "2026-05-01", *(Act(*parts) for parts in then))
+    now = zip((OLD, NEW), names, texts, strict=True)
+    _state(repo, "2026-05-10", *(Act(*parts) for parts in now))
+    reader = CorpusReader(repo)
+
+    today = reader.validate_citation(citation)
+    that_day = reader.at_state("2026-05-03").validate_citation(citation)
+
+    told = ("valid", "section_id", "heading", "not_checked")
+    assert {key: that_day.get(key) for key in told} == {key: today.get(key) for key in told}
+    assert that_day["slug"] == dict(zip(names, slugs, strict=True)).get(today["slug"])
+
+
+@pytest.mark.parametrize(
+    ("citation", "doc_id", "not_checked"),
+    [
+        ("prøveloven § 1", NEW, None),
+        (f"prøveloven § 1, jf. {OLD}", NEW, OLD),
+        (f"prøveloven av 2. februar 2025 nr. 2 § 1, jf. {OLD}", NEW, OLD),
+        (f"{OLD} § 1, jf. prøveloven", OLD, "prøveloven"),
+        (f"{OLD} (prøveloven) § 1", OLD, None),
+        ("prøveloven (prl.) § 1", OLD, None),
+    ],
+)
+def test_the_id_settles_a_name_of_today_only_right_beside_it(
+    repo: Path, citation: str, doc_id: str, not_checked: str | None
+) -> None:
+    """``forvaltningsloven § 1, jf. nl-19670210-000`` was confirmed for the act of 1967."""
+    _state(repo, "2026-05-01", Act(OLD, OLD, _wording("gammel")), Act(NEW, NEW, _wording("ny")))
+    now = (Act(OLD, "prøveloven-prl", _wording("gammel")), Act(NEW, "prøveloven", _wording("ny")))
+    _state(repo, "2026-05-10", *now)
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
+
+    assert (answer["valid"], answer["slug"]) == (True, doc_id)
+    assert answer.get("not_checked") == not_checked
+
+
+def test_a_name_that_day_knows_is_never_read_by_the_names_of_today(repo: Path) -> None:
+    """``prøveloven`` was the first act's alone; the second got a slug with the name later."""
+    then = (Act(OLD, "prøveloven-prl", _wording("gammel")), Act(NEW, "andreloven", _wording("ny")))
+    _state(repo, "2026-05-01", *then)
+    _state(repo, "2026-05-10", then[0], Act(NEW, "prøveloven-2", _wording("ny")))
+
+    answer = (
+        CorpusReader(repo)
+        .at_state("2026-05-03")
+        .validate_citation("prøveloven § 1, jf. prøveloven-2")
+    )
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert "it names more than one act (prøveloven-2, prøveloven-prl)" in answer["reason"]
+
+
+def test_a_shared_name_of_that_day_and_one_of_today_settle_nothing(repo: Path) -> None:
+    """Either may mean the act that both can mean, and neither has to."""
+    then = (Act(OLD, "førsteloven-abc", "T."), Act(NEW, "andreloven-abc", _wording("ny")))
+    _state(repo, "2026-05-01", *then, Act(THIRD, "tredjeloven", "T."))
+    now = (Act(OLD, "førsteloven", "T."), Act(NEW, "andreloven-xyz", _wording("ny")))
+    _state(repo, "2026-05-10", *now, Act(THIRD, "tredjeloven-xyz", "T."))
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("abc. (xyz.) § 1")
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+
+
 def test_a_slug_two_acts_claimed_that_day_is_no_name_of_today(repo: Path) -> None:
     twice = (Act(OLD, "prøveloven", "Tekst."), Act(THIRD, "prøveloven", "Tekst."))
     _state(repo, "2026-05-01", *twice, Act(NEW, "førsteloven", _wording("ny")))
@@ -833,6 +1094,35 @@ def test_a_slug_two_acts_claimed_that_day_is_no_name_of_today(repo: Path) -> Non
 
     assert (answer["valid"], answer["slug"]) == (False, None)
     assert "a slug several current documents claim" in answer["reason"]
+
+
+def test_a_new_name_of_an_act_with_a_slug_two_acts_claimed_is_told_so(repo: Path) -> None:
+    """The reason said that several documents claim the new name; one does."""
+    twice = (Act(OLD, "prøveloven", "Tekst."), Act(THIRD, "prøveloven", "Tekst."))
+    _state(repo, "2026-05-01", *twice, Act(NEW, "annenloven-al", _wording("ny")))
+    now = (Act(OLD, "førsteloven", "Tekst."), Act(NEW, "annenloven-al", _wording("ny")))
+    _state(repo, "2026-05-10", *now)
+    state = CorpusReader(repo).at_state("2026-05-03")
+
+    for citation in ("førsteloven § 1", "annenloven-al § 1 førsteloven"):
+        answer = state.validate_citation(citation)
+        assert (answer["valid"], answer["slug"]) == (False, None)
+        assert "'førsteloven' names 'prøveloven', a slug several current" in answer["reason"]
+
+
+def test_a_slug_two_acts_claim_today_names_both_as_they_were_called(repo: Path) -> None:
+    """``bergverksordning-for-svalbard`` on 2026-04-26: "no act identifier", and both were there."""
+    _state(repo, "2026-05-01", Act(OLD, OLD, _wording("gammel")), Act(NEW, NEW, _wording("ny")))
+    twice = (Act(OLD, "prøveloven", _wording("gammel")), Act(NEW, "prøveloven", _wording("ny")))
+    _state(repo, "2026-05-10", *twice)
+    state = CorpusReader(repo).at_state("2026-05-03")
+
+    alone = state.validate_citation("prøveloven § 1")
+    beside = state.validate_citation(f"prøveloven ({NEW}) § 1")
+
+    assert (alone["valid"], alone["slug"]) == (False, None)
+    assert f"'prøveloven' names 2 acts: {OLD}, {NEW}; " in alone["reason"]
+    assert (beside["valid"], beside["slug"]) == (True, NEW)
 
 
 def test_two_acts_of_one_day_and_of_today_are_read_in_the_same_order_every_time(

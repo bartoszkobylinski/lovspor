@@ -72,12 +72,7 @@ from lovspor.access import (
     self_service_limits_from_env,
 )
 from lovspor.attestation import compute_attestation, corpus_present
-from lovspor.citation_check import (
-    MAX_CITATION_CHARS,
-    look_up,
-    no_act_reason,
-    read_citation,
-)
+from lovspor.citation_check import CitedText, look_up, no_act_reason, read_citation, spelled
 from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
 from lovspor.cross_references import (
     KnownActs,
@@ -133,12 +128,12 @@ from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
 from lovspor.slug_index import (
+    CitedNames,
     SlugEntry,
     SlugIndex,
-    aliases_in,
     build_slug_index,
-    cited_acts,
-    name_in,
+    names_in,
+    names_then,
     short_name_entry,
 )
 from lovspor.snapshot import (
@@ -2763,24 +2758,34 @@ def _citation_verdict(
     resolve: Callable[..., tuple[str, dict[str, Any] | None, str | None]],
     claimed: Collection[str] = (),
 ) -> dict[str, Any]:
-    """The whole ``validate_citation`` algorithm against one state: its slug
-    namespace, its cited-section resolution, its slugs several records claim.
+    """``validate_citation`` against one state; ``claimed`` are the slugs several records claim."""
+    cited = spelled(citation, [*slugs, *claimed])
+    names = names_in(slugs, cited.text.lower(), _slug_token_in_citation, claimed)
+    return _verdict_on(cited, names, slugs, resolve)
+
+
+def _verdict_on(
+    cited: CitedText,
+    names: CitedNames,
+    slugs: Collection[str],
+    resolve: Callable[..., tuple[str, dict[str, Any] | None, str | None]],
+) -> dict[str, Any]:
+    """The verdict on a citation, by what its names mean.
 
     A namespace that is a slug index also says which date and number an act has.
     ``not_checked`` is there only when words were left that nothing looked up.
     """
-    entries = slugs if isinstance(slugs, Mapping) else {}
     read = read_citation(
-        citation,
-        lambda text: cited_acts(slugs, text, _slug_token_in_citation, claimed),
-        lambda slug: entries[slug][0] if slug in entries else None,
+        cited,
+        names,
+        lambda slug: slugs[slug][0] if isinstance(slugs, Mapping) and slug in slugs else None,
     )
-    section_id = next(iter(read.section_ids), None)
     if read.slug is None:
+        said = cited.citation
         why = read.refusal or (
-            no_act_reason(citation, section_id) + _citation_hint_from(slugs, citation.lower())
+            no_act_reason(said, read.section_id) + _citation_hint_from(slugs, said.lower())
         )
-        return _citation_invalid(why, section_id=section_id)
+        return _citation_invalid(why, section_id=read.section_id)
     if read.refusal is not None:
         return _citation_invalid(read.refusal, slug=read.slug)
     section_id, heading, reason = look_up(read, resolve)
@@ -3727,31 +3732,26 @@ class _SnapshotState:
         sections. ``valid`` means "resolved in the corpus state at the
         requested date" — a corpus statement, not legal validity.
 
-        A citation written with a document's CURRENT slug resolves
-        through the same mapping as ``get_section`` and ``verify_quote``
-        — the three guards must agree about one document at one date.
-        The verdict then reports the slug as it stood at the date, plus
-        ``mapped_from_slug``.
+        A name of today is mapped as in ``get_section`` and ``verify_quote``: the
+        verdict reports the slug as it stood at the date, plus ``mapped_from_slug``.
         """
-        # This walk over every slug comes before the verdict can refuse the length.
-        text = citation[:MAX_CITATION_CHARS].lower()
-        state = self._slug_index()
-        aliases, unread = aliases_in(state, self._today(), text, _slug_token_in_citation)
-        verdict = _citation_verdict(
-            citation,
-            {**state, **{name: state[slug] for name, slug in aliases.items()}},
+        state, today = self._slug_index(), self._today()
+        cited = spelled(citation, [*state, *state.ambiguous, *today, *today.ambiguous])
+        names = names_then(state, today, cited.text.lower(), _slug_token_in_citation)
+        verdict = _verdict_on(
+            cited,
+            names,
+            {**state, **{now: state[then] for now, then in names.then.items()}},
             lambda slug, *section_ids: _resolve_cited_section_with(
-                self.get_section, aliases.get(slug, slug), *section_ids
+                self.get_section, names.then.get(slug, slug), *section_ids
             ),
-            [*state.ambiguous, *unread],
         )
-        matched = verdict["slug"]
-        if matched is None:
+        act = verdict["slug"]
+        if act is None:
             return self._stamp(verdict, None)
-        name = name_in(text, matched, _slug_token_in_citation)
-        if matched in aliases:
-            verdict["mapped_from_slug"] = name
-            verdict["slug"] = aliases[matched]
+        name = names.name_of(act)
+        if act in names.then:
+            verdict |= {"slug": names.then[act], "mapped_from_slug": name}
         return self._identified(self._stamp(verdict, None), state[verdict["slug"]][1], name)
 
     def verify_quote(

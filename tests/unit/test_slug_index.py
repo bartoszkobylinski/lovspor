@@ -1,12 +1,23 @@
 """Regression tests for the exact short-name citation contract (#585)."""
 
 import json
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
 
 from lovspor.mcp import CorpusReader, _slug_token_in_citation
-from lovspor.slug_index import cited_acts, slugs_named
+from lovspor.slug_index import names_in, slugs_named
+
+
+def cited_acts(
+    slugs: Collection[str],
+    citation_lower: str,
+    token_in: Callable[[str, str], bool],
+    claimed: Collection[str] = (),
+) -> tuple[list[str], str | None]:
+    """The acts that a whole citation names in one corpus state."""
+    return names_in(slugs, citation_lower, token_in, claimed).acts_in(citation_lower)
 
 
 @pytest.mark.parametrize("name", ["SKATTELOVEN", "SKTL."])

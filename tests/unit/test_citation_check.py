@@ -1041,6 +1041,67 @@ def test_an_abbreviation_beside_the_full_name_means_the_same_act(tmp_path: Path,
     assert result == _confirmed("arbeidsmiljøloven-aml", "2", None)
 
 
+@pytest.mark.parametrize(
+    "acts", [("prøveloven", "prøveloven-prl"), ("prøveloven-prl", "prøveloven")]
+)
+@pytest.mark.parametrize(
+    ("citation", "slug", "not_checked"),
+    [
+        ("prøveloven § 1", "prøveloven", None),
+        ("prøveloven § 1, jf. prøveloven-prl", "prøveloven", "prøveloven-prl"),
+        ("prøveloven-prl § 1, jf. prøveloven", "prøveloven-prl", "prøveloven"),
+        ("prøveloven-prl; prøveloven § 1", "prøveloven", "prøveloven-prl"),
+        # Two names side by side mean the act that both can mean.
+        ("prøveloven-prl (prøveloven) § 1", "prøveloven-prl", None),
+        ("Prøveloven (prøveloven-prl) § 1", "prøveloven-prl", None),
+        ("§ 1 i prøveloven-prl («prøveloven»)", "prøveloven-prl", None),
+        ("prøveloven (prl.) § 1", "prøveloven-prl", None),
+        ("prl. (prøveloven) § 1", "prøveloven-prl", None),
+        ("§ 1 i prøveloven, prl.", "prøveloven-prl", None),
+    ],
+)
+def test_the_slug_of_one_act_is_a_short_name_of_another(
+    tmp_path: Path, acts: tuple[str, str], citation: str, slug: str, not_checked: str | None
+) -> None:
+    """``forvaltningsloven`` and ``forvaltningsloven-fvl``. Which of the two was confirmed
+    hung on their order in the manifest, and the other was not mentioned."""
+    corpus = {slug: ["1"] for slug in (*acts, "delegering-etter-prl")}
+    result = _write_corpus(tmp_path, corpus).validate_citation(citation)
+    assert result == _confirmed(slug, "1", not_checked)
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "arveloven, særlig § 5, ekteskapsloven-el",
+        "Etter arveloven gjelder § 5; ekteskapsloven-el",
+        "arveloven første ledd § 5. Ekteskapsloven-el",
+        "ekteskapsloven, særlig § 5, arveloven",
+    ],
+)
+def test_a_section_between_two_acts_is_not_taken_for_one_of_the_second(
+    reader: CorpusReader, citation: str
+) -> None:
+    """It was, when the second was named by its slug; two short names were refused."""
+    reason = "ambiguous citation: it names more than one act (arveloven, ekteskapsloven-el)"
+    assert reader.validate_citation(citation) == _refused(None, f"{reason}; {ONE_AT_A_TIME}", "5")
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("arveloven, særlig § 5 i ekteskapsloven-el", "arveloven, særlig"),
+        ("Etter arveloven gjelder § 5 (ekteskapsloven-el)", "arveloven gjelder"),
+        ("Se særlig § 5, ekteskapsloven-el", "særlig"),
+        ("Etter § 5, ekteskapsloven-el, jf. arveloven", "arveloven"),
+    ],
+)
+def test_the_act_right_behind_the_section_is_the_one_it_is_of(
+    reader: CorpusReader, citation: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed("ekteskapsloven-el", "5", not_checked)
+
+
 # --- the title of a regulation names a law ---
 
 
