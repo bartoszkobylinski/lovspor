@@ -381,6 +381,10 @@ def test_body_root_refuses_a_document_without_a_main_element() -> None:
 
 def _reasons(tmp_path: Path, source: str, markdown: str) -> list[str]:
     """What the audit finds wrong with ``markdown`` as the text of ``source``."""
+    return _audited(tmp_path, source, markdown).reasons
+
+
+def _audited(tmp_path: Path, source: str, markdown: str) -> audit.DocResult:
     xml = (
         "<!DOCTYPE html><html><head><title>Forskrift</title></head><body>"
         '<header class="documentHeader"><h1 class="documentTitle">Forskrift om risiko</h1></header>'
@@ -396,7 +400,7 @@ def _reasons(tmp_path: Path, source: str, markdown: str) -> list[str]:
     (tmp_path / "forskrift-om-risiko.md").write_text(markdown, encoding="utf-8")
     result = audit.audit_one("sf-20260101-0001", record, xml, tmp_path, 0.995, 0.999)
     assert result.vintage_match
-    return result.reasons
+    return result
 
 
 def _grid(rows: str) -> list[list[str]]:
@@ -506,6 +510,75 @@ def test_repeated_formatted_cell_keeps_escaped_pipe_and_does_not_hide_its_neighb
     body = audit._md_body(markdown)
     assert "deretter" in body
     assert body.count("Fisk") == 1
+
+
+_LETTERED = (
+    '<ol><li data-name="a."><article>Innledning:<ol><li data-name="1."><p>en</p></li>'
+    '<li data-name="3."><p>tre</p></li></ol></article></li>'
+    '<li data-name="c."><article>Slutt.</article></li></ol>'
+)
+
+
+@pytest.mark.parametrize(
+    ("shown", "reason"),
+    [
+        ("- a. Innledning:\n\n  - 1\\. en\n  - 3\\. tre\n- c. Slutt.\n", None),
+        ("1. Innledning:\n\n   1. en\n   2. tre\n2. Slutt.\n", "marks_out_of_place=3"),
+        ("- c. Innledning:\n\n  - 1\\. en\n  - 3\\. tre\n- a. Slutt.\n", "marks_out_of_place=2"),
+        ("- a. Innledning:\n\n  - 1\\. en\n  - tre\n- c. Slutt.\n", "marks_out_of_place=1"),
+        ("- a. Innledning:\n\n  - 1\\. en 3. tre\n- c. Slutt.\n", "list_items 3!=4"),
+    ],
+    ids=["right", "counted anew", "swapped", "left out", "run together"],
+)
+def test_an_item_with_another_mark_is_flagged(
+    tmp_path: Path, shown: str, reason: str | None
+) -> None:
+    """Counted anew is what renderer 11 published, with every word of the text there."""
+    reasons = _reasons(tmp_path, _LETTERED, shown)
+
+    assert [r for r in reasons if r.startswith(("marks", "list"))] == ([reason] if reason else [])
+
+
+@pytest.mark.parametrize(
+    ("source", "shown", "wrong"),
+    [
+        # Numbers from one, and a list without marks: Markdown counts these itself.
+        ('<ol><li data-name="1.">x</li><li data-name="2.">y</li></ol>', "1. x\n2. y\n", 0),
+        ("<ol><li>x</li><li>y</li></ol>", "1. x\n2. y\n", 0),
+        ("<ol><li>x</li><li>y</li></ol>", "1. x\n3. y\n", 1),
+        # A dash in the source is the bullet; a number there would be an invented one.
+        ('<ul><li data-name="-">x</li><li>y</li></ul>', "- x\n- y\n", 0),
+        ('<ul><li data-name="-">x</li><li>y</li></ul>', "- x\n1. y\n", 1),
+        ('<ul><li data-name="\u2013">x</li><li data-name="\u2022">y</li></ul>', "- x\n- y\n", 0),
+        # Several items on one line, an item with nothing behind its mark, a quoted list.
+        ("<ol><li><ul><li>x</li></ul></li></ol>", "1. - x\n", 0),
+        ('<ol><li data-name="a."></li></ol>', "- a.\n", 0),
+        ('<ol><li data-name="*">x</li></ol>', "> - \\* x\n", 0),
+        # The mark is a word, not the beginning of one.
+        ('<ol><li data-name="a">x</li></ol>', "- av x\n", 1),
+        # A heading that begins with a number is no item.
+        ("<h3>2. Fangst</h3><ul><li>x</li></ul>", "### 2. Fangst\n\n- x\n", 0),
+    ],
+)
+def test_the_mark_of_every_item_is_read(source: str, shown: str, wrong: int) -> None:
+    main = etree.fromstring(f"<main>{source}</main>")
+
+    marks = audit._source_marks(main)
+
+    assert audit._marks_out_of_place(marks, audit._shown_items(shown)) == wrong
+
+
+def test_a_mark_written_as_text_costs_no_coverage(tmp_path: Path) -> None:
+    source = _LETTERED * 3 + '<ol><li data-name="1.">x</li><li data-name="2.">y</li></ol>'
+    shown = "- a. Innledning:\n\n  - 1\\. en\n  - 3\\. tre\n- c. Slutt.\n" * 3 + "\n1. x\n2. y\n"
+
+    assert not [r for r in _reasons(tmp_path, source, shown) if "coverage" in r]
+
+
+def test_a_mark_that_is_not_written_costs_coverage(tmp_path: Path) -> None:
+    result = _audited(tmp_path, '<ol><li data-name="a.">Fisk</li></ol>', "1. Fisk\n")
+
+    assert (result.coverage_raw, result.coverage_adjusted) == (4 / 5, 4 / 5)
 
 
 # --------------------------------------------------------------------------

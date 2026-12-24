@@ -263,6 +263,7 @@ MD_LINK_DEST_RE = re.compile(r"\]\([^)\s]*\)")
 # with two of them ("9. 1. Landbruksdepartementet..."); stripping only the
 # first leaves a bare "1" that reads as a word the renderer invented.
 MD_LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:(?:\d{1,9}[.)]|[-+])[ \t]+)+", re.MULTILINE)
+MD_HEADING_RE = re.compile(r"[ \t]*#{1,6}[ \t]")
 # Synthesized ATX heading / blockquote marks at line start.
 MD_BLOCK_MARK_RE = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?)", re.MULTILINE)
 FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
@@ -270,6 +271,9 @@ FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 # so on both sides: the formulas of the source hold carets of their own ("L^{2}").
 RAISED_AFTER_LETTER_RE = re.compile(r"(?<=[^\W\d_])\^(?:\{([^{}]*)\})?")
 RETRIEVED_AT_RE = re.compile(r'^retrieved_at:\s*"([^"]+)"', re.MULTILINE)
+LIST_TAGS = ("ol", "ul")
+# The mark of an item that says no more than the dash Markdown writes.
+PLAIN_BULLETS = frozenset({"-", "\N{EN DASH}", "\N{BULLET}"})
 # Written before the text of a table cell that the source has once, in a row above.
 REPEATED_CELL_MARK = "〃"
 MD_REPEATED_CELL_RE = re.compile(r"〃 (?:[^|\\\n]|\\.)*")
@@ -532,9 +536,9 @@ def _md_body(md_text: str) -> str:
         is an XML *attribute*, never a text node.
       * ``<br>`` inside table cells — ``_render_table_cell`` substitutes it
         for a newline that would otherwise break the GFM row.
-      * ordered/bullet list markers — ``_render_list_lines`` prefixes
-        ``"{index}. "`` / ``"- "``, numbering the XML never spelled out.
-        Body text that genuinely starts that way is backslash-escaped by
+      * the list markers of Markdown, ``"1. "`` and ``"- "``. The marks of the law
+        stand behind a dash and stay; ``_shown_items`` reads both kinds. Body
+        text that genuinely starts that way is backslash-escaped by
         ``escape_line_leading``, so matching the *unescaped* form only
         removes synthesized markers — and matching a *run* of them is safe
         for the same reason, which is what a nested list sharing its parent's
@@ -632,6 +636,62 @@ def _cells_out_of_place(source: list[list[list[str]]], shown: list[list[list[str
 
 
 # --------------------------------------------------------------------------
+# lists: does each item begin with the mark the source gives it?
+# --------------------------------------------------------------------------
+
+
+def _source_marks(main: etree._Element) -> list[str]:
+    """The mark of every list item in the order of the text; empty for a plain dash."""
+    return [_mark(item) for item in main.iter("li") if item.getparent().tag in LIST_TAGS]
+
+
+def _mark(item: etree._Element) -> str:
+    """The item's ``data-name``, or in an ``<ol>`` without one the number a browser counts."""
+    place = 1 + sum(1 for _ in item.itersiblings("li", preceding=True))
+    counted = f"{place}." if item.getparent().tag == "ol" else ""
+    mark = item.get("data-name", counted).strip()
+    return "" if mark in PLAIN_BULLETS else mark
+
+
+def _write_marks(main: etree._Element) -> None:
+    """Put each item's mark in front of its text: the source keeps it in an attribute.
+
+    Not where the items run 1., 2., 3.: Markdown counts those itself, and ``_md_body``
+    takes the numbers away.
+    """
+    for items in [marked.findall("li") for marked in main.iter(*LIST_TAGS)]:
+        marks = [_mark(item) for item in items]
+        if marks != [f"{number}." for number in range(1, len(items) + 1)]:
+            for item, mark in zip(items, marks, strict=True):
+                item.text = f"{mark} {item.text or ''}"
+
+
+def _shown_items(md_text: str) -> list[tuple[str, str]]:
+    """Marker and text of every list item in the Markdown; one line can open several.
+
+    ``## 1. kapitel`` is a heading, and no item begins on the line of one.
+    """
+    items: list[tuple[str, str]] = []
+    for line in FRONTMATTER_RE.sub("", md_text, count=1).splitlines():
+        if MD_HEADING_RE.match(line):
+            continue
+        shown = f"{MD_BLOCK_MARK_RE.sub('', line)} "
+        if markers := MD_LIST_MARKER_RE.match(shown):
+            *outer, last = markers[0].split()
+            items += [(marker, "") for marker in outer]
+            items.append((last, MD_ESCAPE_ANY_RE.sub(r"\1", shown[markers.end() :])))
+    return items
+
+
+def _marks_out_of_place(marks: list[str], items: list[tuple[str, str]]) -> int:
+    """How many items the Markdown begins with another mark than the source gives them."""
+    return sum(
+        marker != mark and not (marker == "-" and (not mark or text.startswith(f"{mark} ")))
+        for mark, (marker, text) in zip(marks, items, strict=False)
+    )
+
+
+# --------------------------------------------------------------------------
 # result model
 # --------------------------------------------------------------------------
 
@@ -660,6 +720,9 @@ class DocResult:
     xml_tables: int | None = None
     md_tables: int | None = None
     cells_out_of_place: int | None = None
+    xml_list_items: int | None = None
+    md_list_items: int | None = None
+    marks_out_of_place: int | None = None
     xml_raises: int | None = None
     md_raises: int | None = None
     missing_sample: list[str] = field(default_factory=list)
@@ -739,10 +802,13 @@ def audit_one(  # noqa: PLR0912, PLR0915
     # --- check B: content coverage (renderer-independent) ----------------
     try:
         main_raw = _body_root(xml_bytes)
+        _write_marks(main_raw)
         xml_text_raw = _all_text(main_raw)
         main_adj = _body_root(xml_bytes)
         _elide_not_in_force(main_adj)
         _elide_dropped_heading_marks(main_adj)
+        xml_marks = _source_marks(main_adj)
+        _write_marks(main_adj)
         xml_text_adj = _all_text(main_adj)
         xml_tr = len(main_adj.findall(".//tr"))
         xml_tables = _source_tables(main_adj)
@@ -771,6 +837,9 @@ def audit_one(  # noqa: PLR0912, PLR0915
     md_tables = _shown_tables(md_text)
     res.xml_tables, res.md_tables = len(xml_tables), len(md_tables)
     res.cells_out_of_place = _cells_out_of_place(xml_tables, md_tables)
+    md_items = _shown_items(md_text)
+    res.xml_list_items, res.md_list_items = len(xml_marks), len(md_items)
+    res.marks_out_of_place = _marks_out_of_place(xml_marks, md_items)
     res.xml_raises = _expected_raises(main_adj, xml_text_adj)
     res.md_raises = len(SHOWN_RAISE_RE.findall(md_body))
     res.missing_sample = _missing_words(adj_counts, md_counts)
@@ -796,6 +865,10 @@ def audit_one(  # noqa: PLR0912, PLR0915
         res.reasons.append(f"tables {res.md_tables}!={res.xml_tables}")
     elif res.cells_out_of_place:
         res.reasons.append(f"cells_out_of_place={res.cells_out_of_place}")
+    if res.md_list_items != res.xml_list_items:
+        res.reasons.append(f"list_items {res.md_list_items}!={res.xml_list_items}")
+    elif res.marks_out_of_place:
+        res.reasons.append(f"marks_out_of_place={res.marks_out_of_place}")
     if res.md_raises != res.xml_raises:
         res.reasons.append(f"raises_after_digit {res.md_raises}!={res.xml_raises}")
 
