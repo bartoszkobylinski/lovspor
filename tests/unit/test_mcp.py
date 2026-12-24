@@ -1541,6 +1541,19 @@ def test_search_body_finds_a_word_a_footnote_marker_splits(tmp_path: Path) -> No
     assert "HORRAT[^*]R" in rows[0]["snippet"]
 
 
+@pytest.mark.parametrize("note", ["", "[^1]"])
+def test_search_body_finds_a_phrase_with_an_escaped_sign(tmp_path: Path, note: str) -> None:
+    # A list that goes 1., 3. is written with escapes, or Markdown would count it 1., 2.
+    body = f"- 1\\. en oversikt over utvalget\n- 3\\. navn{note} på 5\\*3 medlemmer"
+    _seed_corpus(tmp_path, {"nl-1": _record(slug="x", title="X")}, body_for={"x": body})
+    reader = CorpusReader(tmp_path)
+    for query in ("1. en oversikt", "3. navn på", "5*3 medlemmer", "3\\. navn"):
+        (row,) = reader.search_body(query)
+        assert row["match_count"] == 1
+    assert "- 1\\. en oversikt over utvalget" in reader.search_body("1. en")[0]["snippet"]
+    assert reader.search_body("1 en oversikt") == []
+
+
 def test_search_body_marker_tolerance_does_not_invent_a_match(tmp_path: Path) -> None:
     # Tolerating a marker must not degrade into tolerating any bracketed run:
     # a link label or a bracketed aside between two words is real text, and

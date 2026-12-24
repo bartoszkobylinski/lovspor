@@ -1155,9 +1155,9 @@ class CorpusReader:
         ``snippet`` (~100 char window around the FIRST match). Sorted
         by match_count descending, then by slug for stable ordering.
 
-        A rendered footnote marker (``[^1]``) may interrupt the match
-        anywhere — see ``_marker_tolerant_query``. Without that the
-        scan silently loses every phrase the renderer annotated.
+        A rendered footnote marker (``[^1]``) or an escape (``1\\.``) may
+        interrupt the match anywhere — see ``_marker_tolerant_query``. Without
+        that the scan silently loses every phrase the renderer annotated.
 
         ``limit`` caps the result count, must be non-negative, and is
         clamped to ``_MAX_RESULT_LIMIT``. ``dataset`` accepts
@@ -2519,12 +2519,12 @@ def _body_match_summary(
 
     ``None`` when the body does not contain the query at all.
 
-    Bodies carrying no footnote marker keep the plain substring scan:
-    on those the tolerant pattern finds the very same spans — every
-    optional group fails — at a fraction of the speed, and 81.7% of the
-    body index (4,832 of 5,913 documents) carries no marker. The
-    snippet window is measured from the matched span, not from
-    ``len(needle)``, so a match the marker lengthened is not cut short.
+    Bodies with no footnote marker and no escape keep the plain substring
+    scan: on those the tolerant pattern finds the very same spans — every
+    optional group fails — at a fraction of the speed, and 77% of the body
+    index (4,732 of 6,131 documents) has neither. The snippet window is
+    measured from the matched span, not from ``len(needle)``, so a match
+    the marker lengthened is not cut short.
 
     ``tolerant`` is ``None`` for a query too long to be worth compiling
     a pattern for (``_MAX_MARKER_TOLERANT_QUERY``).
@@ -2534,7 +2534,7 @@ def _body_match_summary(
     lowercasing changed the length (see ``_original_offsets``).
     """
     haystack = body.lower()
-    if tolerant is None or _FOOTNOTE_MARKER_OPENER not in haystack:
+    if tolerant is None or not any(sign in haystack for sign in _INTERRUPTERS):
         count = haystack.count(needle)
         if count == 0:
             return None
@@ -3054,11 +3054,11 @@ rewrite between the corpus and what the AI pastes back; an honest
 quote must not fail verification over typography. ``§`` and digits
 are deliberately NOT in this table."""
 
-_FOOTNOTE_MARKER_OPENER = "[^"
-"""Cheap precondition for the marker-tolerant scan: no ``[^`` in a body means
-no marker can be interrupting a phrase in it."""
+_INTERRUPTERS = ("[^", "\\")
+"""Cheap precondition for the marker-tolerant scan: a body with neither has no
+footnote marker and no escape (``1\\. januar``) that interrupts a phrase."""
 
-_OPTIONAL_FOOTNOTE_REFERENCE = f"(?:{NOTE_MARK.pattern})?"
+_OPTIONAL_INTERRUPTER = rf"(?:{NOTE_MARK.pattern}|\\)?"
 
 _MAX_MARKER_TOLERANT_QUERY = 2000
 """Above this many characters a query is matched literally, as before.
@@ -3071,15 +3071,15 @@ any phrase someone searches for and still compiles in ~35 ms."""
 
 
 def _marker_tolerant_query(needle: str) -> re.Pattern[str]:
-    """Compile ``needle`` so a footnote marker may interrupt it anywhere.
+    """Compile ``needle`` so a footnote marker or an escape may interrupt it anywhere.
 
-    ``search_body`` is the same defect class as ``verify_quote`` was:
-    the renderer writes the marker flush against the word it annotates
-    (``tidspunktet[^1] Kongen``), nobody searching for that sentence
-    types it, and a plain substring scan then loses the phrase without
-    saying so. Measured on the renderer-5 body index (5,913 documents):
-    11,839 markers in 1,081 of them, and the character after a marker
-    is whitespace 10,131 times, ``,`` 728, ``.`` 511.
+    ``search_body`` is the same defect class as ``verify_quote`` was: the
+    renderer writes the marker flush against the word it annotates
+    (``tidspunktet[^1] Kongen``) and a backslash before the dot of
+    ``1\\. januar``, nobody searching for that sentence types it, and a plain
+    substring scan then loses the phrase without saying so. Measured on the
+    renderer-5 body index (5,913 documents): 11,839 markers in 1,081 of them,
+    then whitespace 10,131 times, ``,`` 728, ``.`` 511.
 
     The optional marker group goes between every pair of adjacent
     characters, not only at word boundaries. Exactly one marker in the
@@ -3087,7 +3087,7 @@ def _marker_tolerant_query(needle: str) -> re.Pattern[str]:
     covering the other 11,838 but not that one would be arbitrary
     rather than narrow.
     """
-    return re.compile(_OPTIONAL_FOOTNOTE_REFERENCE.join(map(re.escape, needle)))
+    return re.compile(_OPTIONAL_INTERRUPTER.join(map(re.escape, needle)))
 
 
 def _normalize_for_quote_match(text: str) -> str:

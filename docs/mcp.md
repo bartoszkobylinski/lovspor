@@ -753,7 +753,7 @@ Search the **full Markdown body** of every current law for a substring (case-ins
 
 Sorted by `match_count` descending, then by `slug` for stable ordering. The snippet is a ~100-char window around the **first** match (whitespace collapsed, leading/trailing `...` if not at the document boundaries).
 
-**Footnote markers do not break the match.** The corpus reads `fra det tidspunktet[^1] Kongen bestemmer`; searching for that phrase without the marker still finds it. The snippet comes back as the corpus stores it, marker included. Above 2,000 characters the query is matched literally instead, so a marker inside a pasted-paragraph query does break it — that cap bounds the regex compile cost a caller can drive.
+**Footnote markers do not break the match.** The corpus reads `fra det tidspunktet[^1] Kongen bestemmer`; searching for that phrase without the marker still finds it. Nor do the escapes of Markdown: `1. en oversikt` finds the item `- 1\. en oversikt`. The snippet comes back as the corpus stores it, marker included. Above 2,000 characters the query is matched literally instead, so a marker inside a pasted-paragraph query does break it — that cap bounds the regex compile cost a caller can drive.
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — search the corpus state at
 UTC end-of-day on that date (transaction time: what the corpus *recorded*, not what was in
