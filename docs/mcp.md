@@ -690,28 +690,64 @@ Raises if the slug is unknown or if the corpus pre-dates the Sprint 5 history la
 
 What changed in an act between two dates, section by section. Builds on `get_law_at` + `list_law_versions`: rather than fetching one historical version, it resolves both dates to their commits and compares them. `date_a` is the "before" side (a later `date_a` yields a reverse diff); future dates are refused.
 
-The comparison runs on rendered Markdown with the YAML frontmatter stripped, so metadata-only churn (`retrieved_at`, `xml_hash`) never surfaces as a change. Each added / removed / changed `§` section carries a stdlib unified diff of its heading and body; sections identical on both dates are omitted. `resolved_commit_a` / `resolved_commit_b` report which commits the two dates actually mapped to — a date rarely coincides with the day the law changed.
+`sections` lists every added / removed / changed `§` section with a stdlib unified diff of its heading and body; sections identical on both dates are omitted. `resolved_commit_a` / `resolved_commit_b` report which commits the two dates actually mapped to — a date rarely coincides with the day the law changed.
+
+**Read `comparison` first.** The section list alone does not tell a change of the law from a new rendering, and text that stands in no section is not in it. `comparison` is always present, and its `kind` says what the two versions differ in:
+
+| `kind` | Source document | What differs |
+|---|---|---|
+| `identical` | the same, or not known | nothing |
+| `rendering_only` | the same | only how the corpus renders it, **not the law**: `summary` is 0/0/0, `sections` is empty, and `rendering_differences` says how many sections look different |
+| `metadata_only` | another, or not known | header fields only |
+| `source_changed` | another, or not known | the text, as far as the file shows it |
+
+- `explanation` — the result in one or two sentences, to be read and passed on. It says when `source_changed` comes with nothing listed anywhere, because the source changed in something the corpus does not show, or because the text differs only in where a section stands, the level of a heading or blank lines. It also says when listed differences, added and removed sections included, may come from the rendering and not from the law, and that a `rendering_only` version may show text the other left out.
+- `source_hash_a` / `source_hash_b` — the hash of the source document each version was rendered from; `null` when the file carries none.
+- `renderer_version_a` / `renderer_version_b` — the renderer that wrote each version, from the corpus manifest of that day; recorded since 2026-07-10, `null` before. `renderer_changed` is `null` when either is. With `source_changed` and a `renderer_changed` that is not `false`, `sections` may hold mere rendering differences beside changes of the law, and the answer cannot tell them apart. Older renderers left some headings and text out, so a section listed as added may have been in the law all along. A new rendering seldom falls on a date that `list_law_versions` names. So compare such a date with the day before the next one, and that day with the next date: a rendering that came in between stands in the first answer, and the change of the law in the second.
+- `doc_id_a` / `doc_id_b` — the id each file carries.
+- `metadata_changes` — the header fields that differ, each with `before` and `after`: a `date_in_force` that was `null` and is a date now, a changed `title`, another `ministry`. `null` means that the header says nothing; a field left out, `null` and an empty list count as the same. When the corpus fetched the document is not listed.
+- `text_outside_sections` — the lines no section holds: the title, the chapter headings, and text before the first section or directly under a chapter heading, where annexes and their tables often stand. `lines_removed` and `lines_added` count every such line, blank ones left out. `unified_diff` ends at the last whole line within 20,000 characters, and `truncated: true` says that it does not show all the lines counted. For `rendering_only` it is empty.
+- `rendering_differences` — `null` for every other kind.
 
 The temporal contract of `get_law_at` (ADR-0002) applies to both sides: each resolves to the version available in the Lovspor corpus at the end of the given UTC date, and the diff shows how the corpus record changed — not when the law became legally applicable. The response restates this machine-readably: `temporal_basis` is always `"corpus_history"`, `cutoff_timezone` is always `"UTC"`, and `legal_validity_determined` is always `false`.
 
-**Sample call:** `diff_law_versions("skatteloven-sktl", "2020-01-01", "2024-01-01")`
+**Sample call:** `diff_law_versions("skatteloven-sktl", "2026-08-01", "2026-12-01")`
 
-**Sample output:**
+**Sample output** (the shape; the values are invented):
 
 ```json
 {
   "slug": "skatteloven-sktl",
-  "date_a": "2020-01-01",
-  "date_b": "2024-01-01",
+  "date_a": "2026-08-01",
+  "date_b": "2026-12-01",
   "resolved_commit_a": "57c3052e1b…",
   "resolved_commit_b": "9a1f3c8d04…",
   "temporal_basis": "corpus_history",
   "cutoff_timezone": "UTC",
   "legal_validity_determined": false,
-  "summary": { "sections_added": 1, "sections_removed": 0, "sections_changed": 1 },
+  "comparison": {
+    "kind": "source_changed",
+    "explanation": "The source document changed.",
+    "source_hash_a": "aaaa…",
+    "source_hash_b": "bbbb…",
+    "renderer_version_a": 8,
+    "renderer_version_b": 8,
+    "renderer_changed": false,
+    "doc_id_a": "nl-19990326-014",
+    "doc_id_b": "nl-19990326-014",
+    "metadata_changes": {
+      "last_change_in_force": { "before": "2026-01-01", "after": "2026-10-01" }
+    },
+    "text_outside_sections": {
+      "lines_removed": 0, "lines_added": 0, "unified_diff": "", "truncated": false
+    },
+    "rendering_differences": null
+  },
+  "summary": { "sections_added": 0, "sections_removed": 0, "sections_changed": 1 },
   "sections": [
     {
       "section_id": "5-12",
+      "occurrence": 1,
       "heading": "§ 5-12. Naturalytelser",
       "change_type": "changed",
       "unified_diff": "--- before\n+++ after\n@@ -1,2 +1,2 @@\n § 5-12. Naturalytelser\n-Gammel ordlyd.\n+Ny ordlyd."
@@ -802,7 +838,9 @@ used first. The default holds one production state, not two: the hosted unit run
 built plus `git archive`'s own peak in the same cgroup. A state whose bodies exceed the
 budget is still answered — they live for that one call and are then released — so a
 small budget costs a reload per call, never a refusal. Results are identical whether a
-state was cached or not; only the time differs.
+state was cached or not; only the time differs. `diff_law_versions` reads the manifests
+of both its days through this cache on every call, and `get_law_at` reads that of its day
+when git's walk does not end at the act's own text.
 
 **Performance:** the body index is loaded lazily on the first call and stays resident. Measured 2026-07-29 on the renderer-5 corpus (5,913 docs, 113,457,896 characters): **~270 MB peak RSS** — four runs across two machines landed at 247, 271, 278 and 280 MB, so size a droplet from the top of that range, not the bottom. The body strings alone are ~209 MB (`sum(getsizeof)`) plus ~0.8 MB of dict and keys; the rest is the transient load-time peak, which is the part that actually decides whether a small droplet survives the warm-up. Cold load 1.3–1.9 s off a warm page cache. Every call after that is a full scan of that text — ~0.4 s, or ~0.5–0.6 s once the marker-tolerant pass runs over the 18.3% of documents that carry a footnote marker. Server startup stays fast for clients that only query metadata.
 

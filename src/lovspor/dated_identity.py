@@ -132,6 +132,19 @@ def _other_holder(act: DatedAct, state: CorpusSnapshot) -> str:
     return ""
 
 
+def renderer_on(act: DatedAct, state_on: Callable[[date], CorpusSnapshot]) -> int | None:
+    """The renderer that wrote ``act``'s text of its day; ``None`` when that is not recorded.
+
+    The manifest names it, and only since 2026-07-10. A manifest that cannot be read leaves
+    the question open: the text itself was found without it.
+    """
+    try:
+        record = state_on(act.day).manifest.documents.get(act.doc_id)
+    except (HistoryBoundaryError, MissingManifestError, StateIntegrityError, *_UNREADABLE):
+        return None
+    return None if record is None else record.renderer_version
+
+
 def act_named(today: SlugIndex, name: str) -> str | None:
     """The id of the one act the current tools read ``name`` as; ``None`` for nobody or several."""
     try:

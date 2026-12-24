@@ -77,6 +77,7 @@ from lovspor.dated_identity import (
     DatedAct,
     act_named,
     is_text_of,
+    renderer_on,
     version_in_state,
     walked,
     with_identity_notice,
@@ -146,6 +147,7 @@ from lovspor.temporal_events import (
 from lovspor.temporal_gate import served_reconciliation
 from lovspor.timetravel import RevisionResult, get_law_at_revision, resolve_law_at_revision
 from lovspor.usage_metrics import UsageRecorder
+from lovspor.version_comparison import Version, diff_lines, with_comparison
 from lovspor.workos_auth import (
     CompositeVerifier,
     WorkOSTokenVerifier,
@@ -934,34 +936,37 @@ class CorpusReader:
     ) -> dict[str, Any]:
         """Diff a law between the versions current on ``date_a`` and ``date_b``.
 
-        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC,
-        rename-following resolution as ``get_law_at``. Each date is mapped to
+        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC
+        resolution, by the act's id, as ``get_law_at``. Each date is mapped to
         the latest commit on or before it; ``resolved_commit_a`` /
         ``resolved_commit_b`` report which two commits were actually compared
         (a date rarely coincides with the day the law changed). ``date_a`` is
         the "before" side — passing a later ``date_a`` yields a reverse diff.
 
-        Compares rendered Markdown section-by-section (frontmatter stripped, so
-        ``retrieved_at`` / hash churn never shows). Each changed / added /
+        Compares rendered Markdown section-by-section. Each changed / added /
         removed ``§`` section carries a stdlib unified diff of its heading and
-        body. Sections identical on both dates are omitted.
+        body. Sections identical on both dates are omitted. ``comparison``
+        (``lovspor.version_comparison``) says what kind of difference it is
+        and covers the header and the text no section holds; when only the
+        rendering differs, no section is listed.
 
         The response carries ADR-0002 temporal markers (``temporal_basis``,
         ``cutoff_timezone``, ``legal_validity_determined``) stating that both
         sides are corpus states, not legally-in-force reconstructions.
 
-        Raises ``CorpusNotFoundError`` for an unknown slug or a date before the
-        law first appeared; ``ValueError`` for a non-ISO or future date.
+        Raises ``CorpusNotFoundError`` for an unknown slug or a date on which the
+        corpus did not hold the act; ``ValueError`` for a non-ISO or future date.
         """
         parsed_a = self._parse_diff_date("date_a", date_a)
         parsed_b = self._parse_diff_date("date_b", date_b)
         doc_id, record = self._find_current_entry(slug)
-        act = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), parsed_a)
-        rev_a = self._resolve_diff_side(act)
-        rev_b = self._resolve_diff_side(replace(act, day=parsed_b))
+        act_a = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), parsed_a)
+        act_b = replace(act_a, day=parsed_b)
+        rev_a, rev_b = self._resolve_diff_side(act_a), self._resolve_diff_side(act_b)
         sections_a = _parse_sections(_strip_frontmatter_and_h1(rev_a.content))
         sections_b = _parse_sections(_strip_frontmatter_and_h1(rev_b.content))
-        diff = _diff_section_maps(sections_a, sections_b)
+        version_a = Version(rev_a.content, renderer_on(act_a, self._snapshot_on))
+        version_b = Version(rev_b.content, renderer_on(act_b, self._snapshot_on))
         return {
             "slug": record.slug,
             "date_a": parsed_a.isoformat(),
@@ -975,8 +980,7 @@ class CorpusReader:
             "temporal_basis": "corpus_history",
             "cutoff_timezone": "UTC",
             "legal_validity_determined": False,
-            "summary": diff["summary"],
-            "sections": diff["sections"],
+            **with_comparison(_diff_section_maps(sections_a, sections_b), version_a, version_b),
         }
 
     @staticmethod
@@ -2330,15 +2334,7 @@ def _section_unified_diff(
     side (added / removed) diffs against the empty document."""
     before_text = _section_text(before) if before is not None else ""
     after_text = _section_text(after) if after is not None else ""
-    return "\n".join(
-        difflib.unified_diff(
-            before_text.splitlines(),
-            after_text.splitlines(),
-            fromfile="before",
-            tofile="after",
-            lineterm="",
-        ),
-    )
+    return "\n".join(diff_lines(before_text.splitlines(), after_text.splitlines()))
 
 
 def _strip_frontmatter_and_h1(text: str) -> str:

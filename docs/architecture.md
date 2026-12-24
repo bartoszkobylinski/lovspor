@@ -57,6 +57,7 @@ facade.
 | `history.py` | Per-act change history from `git log --follow --numstat`; writes `history/<slug>.{json,md}`. | `extract_history()`, `write_history()`, `render_history_markdown()` |
 | `timetravel.py` | Time-machine: a doc's text as of a past date via `git log --follow` + `git show <sha>:<path>`. | `get_law_at_revision(...)`, `resolve_law_at_revision(...)` |
 | `dated_identity.py` | One act through the corpus history: what `timetravel.py` finds is served only as the act asked for, else the act is looked up by id in that day's manifest; the notice of a `recorded_at` answer about another act than the name means today. | `version_in_state()`, `with_identity_notice()`, `IdentityNotice` |
+| `version_comparison.py` | What kind of difference lies between two versions of an act: the hash of the source tells a change of the law from a new rendering; the header and the text no section holds are compared too. | `with_comparison()`, `compare_versions()`, `VersionComparison` |
 | `mcp.py` | Stdio MCP server exposing 16 read-only tools over a local `lovverk` clone. | `serve()`, `build_server()`, `CorpusReader` |
 | `corpus_fetch.py` | Clone / fast-forward the local `lovverk` cache (`~/.cache/lovverk`) that `lovspor fetch-corpus` populates and `lovspor mcp` reads by default. | `fetch_corpus()`, `default_corpus_path()`, `is_corpus()`, `FetchResult`, `CorpusFetchError` |
 | `corpus_readme.py` | The generated corpus-status block of `lovverk`'s `README.md` (#661): per-dataset counts and the local dataset's state, rendered deterministically from both manifests and spliced between its markers; prose outside them is never touched. Called by sync and every `promote` write. | `refresh_readme()`, `render_block()`, `read_status()`, `splice()` |
@@ -86,7 +87,7 @@ facade.
 |---|---|---|
 | `rendering/markdown_renderer.py` | Deterministic Lovdata-HTML → Markdown body; escapes Markdown specials; raises `RenderError` on dropped text. | `render_markdown()` |
 | `rendering/document.py` | Extract doc metadata from `<header><dl>`; build the full front-matter model incl. EU basis (CELEX). | `build_frontmatter()`, `extract_xml_metadata()`, `LegalDocumentFrontMatter` |
-| `rendering/frontmatter.py` | Deterministic minimal YAML serializer (no PyYAML). | `serialize_frontmatter()` |
+| `rendering/frontmatter.py` | Deterministic minimal YAML serializer (no PyYAML), and the reader of what it writes. | `serialize_frontmatter()`, `read_frontmatter()` |
 | `rendering/slug.py` | Human-readable filename slug (short_title→title→doc_id), UTF-8 byte cap, deterministic collision resolution. | `derive_slug()`, `resolve_collisions()` |
 
 ### `storage/` — manifest ledger
