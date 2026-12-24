@@ -692,6 +692,28 @@ def test_a_state_from_before_slugs_answers_for_the_names_of_today(repo: Path, na
     assert answers["verify_quote"]["verified"] is True
 
 
+def test_a_state_from_before_slugs_never_takes_the_section_of_another_act_for_its_own(
+    repo: Path,
+) -> None:
+    """lovverk on 2026-04-26: ``luftfartsloven § 13`` counted as § 13 of the act it stood in."""
+    linked = "Se [annenloven § 1](lov/2009-01-01-1/§1) og tredjeloven § 1."
+    unnamed = ("slug", "title")
+    _state(
+        repo,
+        "2026-05-01",
+        Act(NEW, NEW, linked, unnamed=unnamed),
+        Act(OLD, OLD, "Tekst.", unnamed=unnamed),
+    )
+    _state(repo, "2026-05-10", Act(NEW, "førsteloven", linked), Act(OLD, "annenloven", "Tekst."))
+
+    section = CorpusReader(repo).at_state("2026-05-03").get_section("førsteloven", "1")
+
+    link, loose = section["cross_references"]
+    assert (link["target_slug"], link["target_section_id"], link["valid"]) == (OLD, "1", True)
+    assert (loose["target_slug"], loose["valid"]) == (None, None)
+    assert "the text names another act beside it, 'tredjeloven'" in loose["reason"]
+
+
 @pytest.mark.parametrize("slugs", [("førsteloven", "annenloven-al"), (NEW, OLD)])
 def test_a_name_of_today_counts_beside_a_second_act(repo: Path, slugs: tuple[str, str]) -> None:
     """``rettshjelpsloven § 1, jf. straffeloven § 185`` was confirmed for straffeloven § 1:
@@ -735,10 +757,15 @@ def test_an_act_two_names_of_today_mean_is_listed_once(repo: Path) -> None:
     today = (Act(NEW, "delingslova-dsl", _wording("ny")), Act(OLD, "domstolloven-dsl", "Tekst."))
     _state(repo, "2026-05-10", *today)
 
-    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("delingslova (dsl.) § 1")
+    state = CorpusReader(repo).at_state("2026-05-03")
 
-    assert (answer["valid"], answer["slug"]) == (False, None)
-    assert answer["reason"].count("delingslova-dsl") == 2  # once for each of the names
+    alone = state.validate_citation("dsl. § 1")
+    sure = state.validate_citation("delingslova (dsl.) § 1")
+
+    assert (alone["valid"], alone["slug"]) == (False, None)
+    assert "'dsl.' names 2 acts: delingslova-dsl, domstolloven-dsl; " in alone["reason"]
+    # The name of one act says which of the two "dsl." means, as it does without a date.
+    assert (sure["valid"], sure["slug"]) == (True, "førsteloven")
 
 
 @pytest.mark.parametrize("name", ["nyloven", "nyloven-nyl", "nyl."])
