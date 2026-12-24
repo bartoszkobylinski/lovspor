@@ -15,6 +15,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
+from itertools import tee
 from typing import Any
 
 NOTE_MARK = re.compile(r"\[\^[^\]\s]{1,16}\]")
@@ -61,7 +62,10 @@ _FRACTION = re.compile(r"(?<=\d)(?=[\u00bc-\u00be\u2150-\u215e])")
 
 _TABLE_RULE = re.compile(r"^[ \t]*\|(?:[ \t]*-{3,}[ \t]*\|)+[ \t]*$", re.MULTILINE)
 _TABLE_ROW = re.compile(rf"^[ \t{_SHARED}]*\|(?:.*\|)?[ \t]*$", re.MULTILINE)
-_DATE = r"\d+\. (?:jan|feb|mars|apr|mai|jun|jul|aug|sept|okt|nov|des)"
+_DATE = (
+    r"\d+\\?\. (?:(?:jan|febr?)(?:uar)?|mars|apr(?:il)?|mai|ju[nl]i?|aug(?:ust)?|okt(?:ober)?"
+    r"|(?:sept?|nov|des)(?:ember)?)\b"
+)
 _UNIT = (
     r"(?:halv|kilo|milli)\w*|år|måned|månad|uke|veke|dag|døgn|time|prosent|krone|meter|tonn|liter"
 )
@@ -74,8 +78,27 @@ _LINE_MARK = re.compile(rf"^(?:>(?! *(?:{_AMOUNT}|{_DATE}))|#+ )", re.MULTILINE)
 """The mark of a change note, a heading or a quotation; in ``> 5 år``, ``> to år``, ``> kr 400``
 and ``> 1. juli`` the sign says "more than" or "after"."""
 _DASH = re.compile(r"^((?: *\d+\. ++)*) *(?:- +)+", re.MULTILINE)
-"""The bullet Markdown puts before an item."""
-_ITEM_MARK = re.compile(r"^ *(?:(?:-|\d+\.) +)+", re.MULTILINE)
+"""The bullet Markdown puts before an item; the number or letter behind it is the law's."""
+_COUNTED = re.compile(r"^ *(?:(?:-|\d+\.) +)+", re.MULTILINE)
+"""The number of a counted list as well: a browser shows it and does not copy it."""
+_LAW_MARK = (
+    r"«?\(?(?:[^\W\d_]a?|a[^\W\d_]|([^\W\d_])\1|[ivxl]+|\d+(?:\.\d+)*[a-z]?)\\?[.)]+"
+    r"|\.\d+(?:\.\d+)*[a-z]?"
+)
+_ITEM_MARK = re.compile(
+    rf"{_COUNTED.pattern}(?:(?!ca\.|{_DATE})(?:{_LAW_MARK})(?: |$))?",
+    re.MULTILINE | re.IGNORECASE,
+)
+"""All that stands before the text of an item: ``1. ``, ``- ba. ``, ``- (2) ``, ``- .1 ``. Not
+the first word of the text, as in ``- nr. 5``, ``- ca. 5 kg``, ``- 5 kg`` or ``- 1. januar``."""
+_LEFT_OUT = ((_DASH, r"\1"), (_COUNTED, ""), (_ITEM_MARK, ""))
+"""The marks of a list that a quotation may be without."""
+_NUMBERING = r"(?:[^\W\d_]{1,2}|[ivxl]{3,}|\d{1,2}(?:\.\d{1,2})*[a-z]?)"
+_DOTTED_MARK = re.compile(
+    rf"""(?:\A|[{_SIGNS}])(?:- )*"?(?!{_DATE}){_NUMBERING}\.(?=[ {_SIGNS}])"""
+)
+"""``c.`` at the start of a line: many write ``c)`` for it."""
+_MARK_WITH_BRACKET = re.compile(rf"(?<![^\W_]){_NUMBERING}\)")
 _BORDER = re.compile(r"(?<!\\)\|")
 _REPEATED_CELL = re.compile(r"(^[ \t|]*)?(?<!\\)\| *\N{DITTO MARK}(?:\\.|[^|\n])*", re.MULTILINE)
 """A cell of a row above that also covers this row; the source has it there and not here."""
@@ -137,6 +160,7 @@ _NUMBER = r"\d{1,3}(?:[a-z]|\ [a-z](?=-))?(?:-\d{1,3})*(?:\.\d{1,2})*[a-z]?"
 _MARK = rf"""(?:{_NUMBER}(?:\ [a-f])?                                     # 4-20, 2 A-1, 2.1, 5 a
     |(?=[\da-z\ ]+-){_NUMBER}\ [a-z]                                      # 5-12 h
     |[a-hj-z]|i(?=[.)])                                                   # b, i)
+    |(?!ca)(?:[æøå]|[^\W\d_]a|a[^\W\d_]|(?P<twin>[^\W\d_])(?P=twin))(?=[.)])  # å), ba), ab), bb)
     |(?=[ivxl]{{2}})(?:xl|l?x{{0,3}})(?:ix|iv|v?i{{0,3}}))"""  # ii, xiv
 """What a section or an item can have for its number; not a year, ``1 500``, ``2,5``, ``2.000``
 or ``5 m``."""
@@ -191,6 +215,9 @@ _A_MARK = (
 )
 _LOOK = "Call get_section({slug!r}, {section_id!r}) to read the actual text."
 
+Places = Callable[[str, str, str], Iterator[int]]
+"""Where words stand in a text, given with and without the signs for the ends of its lines."""
+
 
 def quote_refusal(quote: str, section: Mapping[str, Any], fold: Callable[[str], str]) -> str | None:
     """Why ``quote`` is not confirmed in this section, or ``None`` when it stands there.
@@ -202,43 +229,67 @@ def quote_refusal(quote: str, section: Mapping[str, Any], fold: Callable[[str], 
     if not _WORD.search(forms[1]):
         return "quote has no word or number to compare"
     whole = _without_signs(f"{section['heading']}\n\n{section['body']}")
-    fault = _fault(forms, (_comparable(reading, fold) for reading in _readings(whole)))
+    readings, again = tee(_comparable(reading, fold) for reading in _readings(whole))
+    fault = _fault(forms, readings, _places)
+    if fault is not None and _MARK_WITH_BRACKET.search(forms[1]):
+        with_dots = _fault(forms[1:], again, _places_with_dots)
+        fault = fault if with_dots == _NOT_FOUND else with_dots
     if fault is None and _ONLY_A_MARK.fullmatch(forms[1]):
         fault = _A_MARK
     if fault == _NOT_FOUND and _MARKUP.search(quote):
-        fault = _fault(forms, [_comparable(_with_row_signs(whole), fold)])
+        fault = _fault(forms, [_comparable(_with_row_signs(whole), fold)], _places)
     if fault is None:
         return None
     return f"{fault}{_LOOK}".format(slug=section["slug"], section_id=section["section_id"])
 
 
-def _fault(forms: Iterable[str], readings: Iterable[str]) -> str | None:
+def _fault(forms: Iterable[str], readings: Iterable[str], places: Places) -> str | None:
     """Why no form of the quotation counts in any reading, or ``None`` when one does."""
     fault = _NOT_FOUND
     for reading in readings:
+        text = _without_signs(reading)
         for form in dict.fromkeys(forms):
-            for found in _faults(form, reading):
+            for at in places(_without_signs(form), text, reading):
+                found = _fault_at(reading, at, form)
                 if found is None:
                     return None
                 fault = found
     return fault
 
 
-def _faults(quoted: str, reading: str) -> Iterator[str | None]:
-    """What is wrong at each place where ``quoted`` stands; ``None`` where nothing is."""
-    words, text = _without_signs(quoted), _without_signs(reading)
+def _places(words: str, text: str, _reading: str) -> Iterator[int]:
+    """Where ``words`` stand in ``text``, which is ``reading`` without its signs."""
     at = text.find(words)
     while at >= 0:
-        end = at + len(words)
-        if _is_cut(reading, at) or _is_cut(reading, end):
-            yield _CUT_SHORT
-        elif _joins_rows(reading, at, end):
-            yield _TWO_ROWS
-        elif _joins_lines(reading, at, quoted):
-            yield _ONE_LINE
-        else:
-            yield None
+        yield at
         at = text.find(words, at + 1)
+
+
+def _places_with_dots(words: str, text: str, reading: str) -> Iterator[int]:
+    """The same when a ``c)`` in ``words`` may be the ``c.`` that begins a line. Each mark is
+    looked at by itself: many write ``1. Unntatt er: a) fisk``."""
+    brackets = [mark.end() - 1 for mark in _MARK_WITH_BRACKET.finditer(words)]
+    signs = [*map(re.escape, words)]
+    for bracket in brackets:
+        signs[bracket] = "[.)]"
+    either = re.compile("".join(signs))
+    dots = {mark.end() - 1 for mark in _DOTTED_MARK.finditer(reading)}
+    found = either.search(text)
+    while found:
+        at = found.start()
+        if all(text[at + bracket] == ")" or at + bracket in dots for bracket in brackets):
+            yield at
+        found = either.search(text, at + 1)
+
+
+def _fault_at(reading: str, at: int, quoted: str) -> str | None:
+    """What is wrong with ``quoted`` at this place, ``None`` when nothing is."""
+    end = at + len(quoted)
+    if _is_cut(reading, at) or _is_cut(reading, end):
+        return _CUT_SHORT
+    if _joins_rows(reading, at, end):
+        return _TWO_ROWS
+    return _ONE_LINE if _joins_lines(reading, at, quoted) else None
 
 
 def _is_cut(text: str, at: int) -> bool:
@@ -355,8 +406,7 @@ def _readings(markdown: str) -> Iterator[str]:
     """The ways to read the section, the usual one first."""
     for text in dict.fromkeys((markdown, _REPEATED_CELL.sub(_left_out, markdown))):
         yield _as_read(text)
-        yield _as_one_run(text, numbered=True)
-        yield _as_one_run(text, numbered=False)
+        yield from (_as_one_run(text, *marks) for marks in _LEFT_OUT)
 
 
 def _left_out(cell: re.Match[str]) -> str:
@@ -369,11 +419,9 @@ def _as_read(markdown: str) -> str:
     return _without_inline_marks(_without_line_marks(markdown))
 
 
-def _as_one_run(markdown: str, *, numbered: bool) -> str:
-    """The same without the borders of table cells and the bullets of a list; without the
-    numbers of its items as well unless ``numbered``."""
-    text = _without_line_marks(markdown)
-    text = _DASH.sub(r"\1", text) if numbered else _ITEM_MARK.sub("", text)
+def _as_one_run(markdown: str, marks: re.Pattern[str], kept: str) -> str:
+    """The same without the borders of table cells and the ``marks`` of a list."""
+    text = marks.sub(kept, _without_line_marks(markdown))
     return _without_inline_marks(_BORDER.sub(f" {_CELL} ", text))
 
 

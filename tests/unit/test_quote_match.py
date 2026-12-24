@@ -43,6 +43,12 @@ PARAGRAPHS = (
 )
 CITED = "Unntak etter [§ 17](lov/1981-05-22-25/§17) d første ledd."
 
+MARKS = (
+    "Det skal legges vekt på\n\n- a. forhold som er kjent,\n- b. arbeidsmengde og tidspress:\n"
+    "  - i. om dagen,\n  - ii. nr. 5 om natten,\n  - iii. ellers,\n- ba. annet.\n- (3) Til slutt."
+)
+"""Items with the marks the law gives them."""
+
 CUT = (
     "the quote stands in § 1 of 'testloven' only with a word or number cut short at its "
     "start or end, and a piece can say something else ('skyldig' for 'uskyldig', 'og' for "
@@ -140,6 +146,176 @@ def test_the_borders_of_cells_and_the_numbers_of_a_list_may_be_left_out(
     tmp_path: Path, body: str, quote: str
 ) -> None:
     assert _answer(tmp_path, body, quote) == _said(None)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "b. arbeidsmengde og tidspress",
+        "- b. arbeidsmengde og tidspress",
+        "b) arbeidsmengde og tidspress",
+        "vekt på a. forhold som er kjent, b. arbeidsmengde og tidspress: i. om dagen, ii. nr. 5",
+        "vekt på a) forhold som er kjent, b) arbeidsmengde",
+        "iii) ellers, ba) annet.",
+        "forhold som er kjent, b)",
+        "er kjent, arbeidsmengde og tidspress: om dagen, nr. 5 om natten, ellers, annet",
+        "annet. (3) Til slutt.",
+        "annet. Til slutt.",
+        "arbeidsmengde og tidspress",
+    ],
+)
+def test_an_item_may_be_quoted_with_the_mark_of_the_law_or_without_it(
+    tmp_path: Path, quote: str
+) -> None:
+    assert _answer(tmp_path, MARKS, quote) == _said(None)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "c. arbeidsmengde og tidspress",
+        "2. arbeidsmengde og tidspress",
+        "a) arbeidsmengde og tidspress",
+        "kjent, c. arbeidsmengde",
+        "iv) ellers",
+        "om dagen, 5 om natten",
+    ],
+)
+def test_an_item_is_not_quoted_with_another_mark(tmp_path: Path, quote: str) -> None:
+    assert _answer(tmp_path, MARKS, quote) == _said(NOT_FOUND)
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        *("a.", "A.", "ba.", "bb.", "aa.", "ab.", "iv.", "IV.", "ii)", "(2)", "(a)", "a))", "«a)"),
+        *("4\\.", "12.", "1.1.", "2.10.3.", "3a.", "(4b)", ".1", ".1.2", ".1a"),
+    ],
+)
+def test_the_marks_of_neighbouring_items_may_be_left_out(tmp_path: Path, mark: str) -> None:
+    body = f"Som annet regnes\n\n- {mark} fisk og\n- {mark} kjøtt."
+
+    assert _answer(tmp_path, body, "regnes fisk og kjøtt.") == _said(None)
+    shown = mark.replace("\\", "")
+    assert _answer(tmp_path, body, f"regnes {shown} fisk og {shown} kjøtt.") == _said(None)
+
+
+@pytest.mark.parametrize(
+    ("item", "quote"),
+    [
+        ("nr. 5 om natten", "regnes 5 om natten"),
+        ("nr. 5 om natten", "regnes om natten"),
+        ("ca. 5 kg fisk", "regnes 5 kg fisk"),
+        ("Ca. 5 kg fisk", "regnes 5 kg fisk"),
+        ("5 kg fisk", "regnes kg fisk"),
+        ("250.000 kroner", "regnes kroner"),
+        ("2,5 prosent", "regnes prosent"),
+        ("1\\. januar 2020", "regnes januar 2020"),
+        ("31\\. desember", "regnes desember"),
+        ("1\\. mars", "regnes mars"),
+        ("kl. 15 om dagen", "regnes 15 om dagen"),
+        ("1.1 Fisk", "regnes Fisk"),
+    ],
+)
+def test_the_first_word_of_an_item_is_not_its_mark(tmp_path: Path, item: str, quote: str) -> None:
+    body = f"Som annet regnes\n\n- {item}\n- resten"
+
+    assert _answer(tmp_path, body, quote) == _said(NOT_FOUND)
+
+
+@pytest.mark.parametrize(("quote", "reason"), [("c) {}", None), ("b) {}", NOT_FOUND)])
+def test_other_brackets_in_an_item_are_no_marks(
+    tmp_path: Path, quote: str, reason: str | None
+) -> None:
+    text = "Flyging skal følge reglene (BSL F 1-1) i sone N) så langt de passer (kolonne 7)."
+
+    assert _answer(tmp_path, f"- c. {text}", quote.format(text)) == _said(reason)
+
+
+@pytest.mark.parametrize(
+    ("body", "quote", "reason"),
+    [
+        ("- a. Baccalaureate (IB)\n- b. Oppnådd sertifikat", "b) Oppnådd sertifikat", None),
+        ("- a. Unntak, jf. bokstav b)\n- b. Gevinsten føres", "b) Gevinsten føres", None),
+        ("- 11\\. Fisk\n- 13\\. Kjøtt", "13) Kjøtt", None),
+        # Only as a mark: "(2)" is not "2.", nor "b)," in the text "b.,".
+        ("- (2) Fisk\n- a. Kjøtt", "2. Fisk a) Kjøtt", NOT_FOUND),
+        ("- a. Etter b., c. og d.", "a) Etter b), c) og d.", NOT_FOUND),
+        ("- a. Unntak står i bokstav c.\n- b. Gevinsten føres", "c) Gevinsten føres", NOT_FOUND),
+        ("- 1\\. januar 2020 gjelder satsen", "1) januar 2020 gjelder", NOT_FOUND),
+        ("- 1\\. des. 2020 gjelder satsen", "1) des. 2020 gjelder", NOT_FOUND),
+        ("- 5\\. Dessuten gjelder satsen", "5) Dessuten gjelder", None),
+        ("- 2.1. Gevinsten føres", "2.1) Gevinsten føres", None),
+        ("- 5.2 Krav til fisk", "5)2 Krav til fisk", NOT_FOUND),
+        ("- a. Fisk\n- b. Kjøtt", "- b) Kjøtt", None),
+        ("- a. Fisk\n- b.\n\n  Gevinsten føres", "b)\nGevinsten føres", None),
+        ("- «6. Alle henvisninger»", "«6) Alle henvisninger»", None),
+        # With no such item, the first reason stays.
+        ("- a. Baccalaureate (IB)\n- c. Oppnådd sertifikat", "b) Oppnådd sertifikat", CUT),
+        ("- a. Unntak, jf. bokstav b)\n- c. Gevinsten føres", "b) Gevinsten føres", ONE_LINE),
+    ],
+)
+def test_a_bracket_is_read_as_a_dot_whatever_ends_the_line_above(
+    tmp_path: Path, body: str, quote: str, reason: str | None
+) -> None:
+    assert _answer(tmp_path, body, quote) == _said(reason)
+
+
+PARAGRAPHS_WITH_LETTERS = (
+    "1. Unntatt er:\n\n   - a. fisk (jf. nr. 2)\n   - b. kjøtt:\n     - i. rått\n     - ii. kokt\n"
+    "2. Resten."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "reason"),
+    [
+        # As the acts of the EU are printed: the number with a dot, the letter with a bracket.
+        ("1. Unntatt er: a) fisk", None),
+        ("1. Unntatt er:\na) fisk (jf. nr. 2)\nb) kjøtt: i. rått ii. kokt\n2. Resten.", None),
+        ("a) fisk (jf. nr. 2) b) kjøtt: i) rått ii) kokt 2. Resten.", None),
+        ("1) Unntatt er: a. fisk", None),
+        ("a) fisk (jf. nr. 2) b. kjøtt", None),
+        ("1. Unntatt er: b) fisk", NOT_FOUND),
+        ("2. Unntatt er: a) fisk", NOT_FOUND),
+        ("1) Unntatt er: 1) fisk", NOT_FOUND),
+        ("1. Unntatt er: a) fisk (jf. nr. 2) kjøtt", NOT_FOUND),
+        ("1. Unntatt er: a) fisk (jf. nr. 2.", NOT_FOUND),
+    ],
+)
+def test_each_mark_may_be_written_with_a_dot_or_with_a_bracket(
+    tmp_path: Path, quote: str, reason: str | None
+) -> None:
+    assert _answer(tmp_path, PARAGRAPHS_WITH_LETTERS, quote) == _said(reason)
+
+
+@pytest.mark.parametrize(
+    ("body", "quote", "reason"),
+    [
+        ("- 4a. Fisk\n- 4b. Kjøtt", "4a) Fisk", None),
+        ("- 4a. Fisk\n- 4b. Kjøtt", "4b) Fisk", NOT_FOUND),
+        ("- a. lam\n- b. svin\n\nNr. 2 gjelder ikke rein.", "b) svin\n\nNr. 2 gjelder", None),
+        ("1. - a. fisk\n   - b. kjøtt", "1. a. fisk", None),
+        # The same number begins both lines, and each keeps its own sign.
+        ("1. Unntatt er:\n\n   - 1\\. fisk\n   - 2\\. kjøtt", "1. Unntatt er: 1) fisk", None),
+        # The words stand twice, and only the second time behind the mark.
+        ("Etter bokstav a. fisk.\n\n- a. fisk og kjøtt", "a) fisk", None),
+        ("Etter bokstav a. fisk.\n\n- b. fisk og kjøtt", "a) fisk", NOT_FOUND),
+    ],
+)
+def test_a_bracket_counts_for_the_dot_of_a_mark_only(
+    tmp_path: Path, body: str, quote: str, reason: str | None
+) -> None:
+    assert _answer(tmp_path, body, quote) == _said(reason)
+
+
+def test_a_counted_list_with_lettered_items_is_quoted_with_both(tmp_path: Path) -> None:
+    body = "1. Unntatt er:\n\n   - a. fisk\n   - b. kjøtt\n2. Resten."
+
+    assert _answer(tmp_path, body, "1. Unntatt er: a. fisk b. kjøtt 2. Resten.") == _said(None)
+    assert _answer(tmp_path, body, "Unntatt er: fisk kjøtt Resten.") == _said(None)
+    # A browser copies the letters, which are text, and not the numbers it counts itself.
+    assert _answer(tmp_path, body, "Unntatt er:\na. fisk\nb. kjøtt\nResten.") == _said(None)
 
 
 @pytest.mark.parametrize(
@@ -641,6 +817,23 @@ def test_words_that_do_not_stand_there_are_refused_as_before(
         ("| 180 | 101 |\n| 200 | 105 |", "180 101 200 105"),
         ("Merking, jf. § 20\n\na. Varedeklarasjon", "Merking, jf. § 20 a"),
         ("Merking, jf. § 20\n\na. Varedeklarasjon", "Merking, jf. § 20 a. Varedeklarasjon"),
+        ("Merking, jf. § 20\n\n- a. Varedeklarasjon", "Merking, jf. § 20 a. Varedeklarasjon"),
+        ("Merking, jf. § 20\n\n- a. Varedeklarasjon", "Merking, jf. § 20 a) Varedeklarasjon"),
+        # The end of the line above is not the mark of the item.
+        ("1. Etter § 44 nr. 3.\n2. Gevinsten føres", "3. Gevinsten føres"),
+        ("1. Etter § 44 nr. 3.\n2. Gevinsten føres", "nr. 3. Gevinsten føres"),
+        ("- a. Unntak står i bokstav c.\n- b. Gevinsten føres", "c. Gevinsten føres"),
+        ("- a. Unntak står i bokstav ba.\n- b. Gevinsten føres", "ba. Gevinsten føres"),
+        ("- a. Unntak står i bokstav å.\n- b. Gevinsten føres", "å. Gevinsten føres"),
+        ("Etter første ledd bokstav ba.\n\nGevinsten føres", "første ledd bokstav ba. Gevinsten"),
+        ("- a. Etter bokstav a eller å.\n- b. Gevinsten", "bokstav a eller å. Gevinsten"),
+        ("- a. Unntak (jf. nr. 5)\n- b. Gevinsten føres", "Unntak (jf. nr. 5) b)"),
+        ("- 2.1. Se punkt 2.3.\n- 2.2. Gevinsten føres", "2.3. Gevinsten føres"),
+        ("- b. Krav etter § 77.\n- c. Sjekker for krav", "77. Sjekker for krav"),
+        ("- a. Unntak etter nr. 3)\n- b. Gevinsten føres", "3) Gevinsten føres"),
+        ("- a. Unntak, jf. § 3 (5)\n- b. Gevinsten føres", "5) Gevinsten føres"),
+        ("- e. Boplasser, gravplasser o.l.\n- f. Tingsteder, varp", "l. Tingsteder, varp"),
+        ("- a. Varmes til 80 °C.\n- b. Avkjøles raskt", "c. Avkjøles raskt"),
         ("Etter §§ 7 og 8\n\nB. Fordeler", "§§ 7 og 8 b"),
         ("Etter kapittel II\n\nc) Fordeler", "kapittel II c"),
         ("Merking, jf. § 2 A-1\n\nb. Varedeklarasjon", "jf. § 2 A-1 b. Varedeklarasjon"),
@@ -670,6 +863,10 @@ def test_two_lines_or_cells_do_not_make_one_number(tmp_path: Path, body: str, qu
         ("Merking, jf. § 20\n\na. Varedeklarasjon", "Merking, jf. § 20"),
         ("Merking, jf. § 20\n\na. Varedeklarasjon", "Merking, jf. § 20\na."),
         ("Merking, jf. § 20\n\na. Varedeklarasjon", "Merking, jf. § 20\n\na. Varedeklarasjon"),
+        ("Merking, jf. § 20\n\n- a. Varedeklarasjon", "Merking, jf. § 20\na)\nVaredeklarasjon"),
+        ("Merking, jf. § 20\n\n- a. Varedeklarasjon", "Merking, jf. § 20 Varedeklarasjon"),
+        ("- a. Fisk\n- c.\n\n  1. Gevinsten føres.", "c. Gevinsten føres."),
+        ("- a. Fisk\n- c.\n\n  1. Gevinsten føres.", "Fisk Gevinsten føres."),
         ("Etter §§ 7 og 8\n\nB. Fordeler", "§§ 7 og 8"),
         ("Etter § 5\n\ni loven", "Etter § 5 i loven"),
         ("Bank, jf. § 2-9\n\ne-pengeforetak", "Bank, jf. § 2-9 e-pengeforetak"),
@@ -882,6 +1079,8 @@ def test_the_mark_of_one_line_does_not_go_with_the_words_of_another(
         ("Dette er en del.\n\nStyret avgjør saken", "en del. Styret avgjør"),
         ("Dette er en del.\n\nStyret avgjør saken", "del. Styret avgjør"),
         ("Skip, fly eller annet.\n\nStyret avgjør saken", "eller annet. Styret avgjør"),
+        ("Fristen er ca.\n\n5 uker fra vedtaket", "ca. 5 uker fra vedtaket"),
+        ("Gebyret kan ingen ta\n\nStyret avgjør saken", "ta Styret avgjør"),
     ],
 )
 def test_a_mark_with_words_or_a_line_of_its_own_is_no_such_mark(
@@ -939,6 +1138,12 @@ def test_a_mark_with_words_or_a_line_of_its_own_is_no_such_mark(
         ("Etter **§ 5** gjelder", "**§ 5**"),
         ("Etter [§ 5](lov/x/§5) gjelder", "[§ 5](lov/x/§5)"),
         ("Etter § 5, «6» og 7", '"6"'),
+        (MARKS, "ba."),
+        (MARKS, "ba)"),
+        (MARKS, "- iii."),
+        (MARKS, "(3)"),
+        ("- aa. Fisk\n- ab. Kjøtt\n- bb. Brød", "ab."),
+        ("- aa. Fisk\n- ab. Kjøtt\n- bb. Brød", "bb)"),
     ],
 )
 def test_a_number_or_a_letter_alone_is_no_quotation(tmp_path: Path, body: str, quote: str) -> None:
@@ -950,6 +1155,13 @@ def test_the_number_in_a_heading_is_no_quotation(tmp_path: Path, heading: str) -
     section = {"heading": heading, "body": "Satsen er 2,5.", "slug": SLUG, "section_id": "1"}
 
     assert quote_refusal("6", section, _normalize_for_quote_match) == ONLY_A_MARK
+
+
+def test_a_bracket_is_read_as_a_dot_in_a_heading() -> None:
+    section = {"heading": "1. Innledning", "body": "Satsen er 2,5.", "slug": SLUG}
+    section["section_id"] = "#innledning"
+
+    assert quote_refusal("1) Innledning", section, _normalize_for_quote_match) is None
 
 
 @pytest.mark.parametrize(
