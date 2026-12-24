@@ -2,33 +2,44 @@
 
 ``validate_citation`` looks up one act and one ``§``. This module says which
 two those are. A citation that names more than that (a second provision, a
-range, a chapter) is refused, and words beside the ``§`` that nothing looks up
+range, a chapter, an act on each side of the ``§``) or gives the act the date
+of another one is refused, and words beside the ``§`` that nothing looks up
 (``første ledd``) are handed back, so that a confirmed citation never covers
 more than was checked.
 """
 
 import re
 from collections.abc import Callable
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
+from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
 from lovspor.slug_index import slugs_named
 
 ActsIn = Callable[[str], tuple[list[str], str | None]]
 """The acts a lowercased text names in one corpus state, or why that is unclear."""
 
+Lookup = Callable[..., tuple[str, dict[str, Any] | None, str | None]]
+"""The first of the numbers that an act has, with its section, or why there is none."""
+
 MAX_CITATION_CHARS = 1_000
 """Every act is looked for in the citation, so its length is bounded. The
 longest title of a current act had 538 characters on 2026-12-23, the longest
 slug 198."""
 
-# Stand where the act and the § were read. Control characters, which
-# _PLAIN removes from the citation itself.
+# Stand where the act and the § were read, and before an "i" that is no letter of the
+# number. Control characters, which _PLAIN removes from the citation itself.
 _ACT = "\x00"
 _SECTION = "\x01"
+_IN = "\x02"
 
-_PLAIN = {0: " ", 1: " ", 0x2010: "-", 0x2011: "-", 0xAD: None}
+_PLAIN = {0: " ", 1: " ", 2: " ", 0x2010: "-", 0x2011: "-", 0xAD: None}
 """Hyphens a word processor writes: ``5\u201112`` is ``5-12``, not § 5."""
+
+_DASHED_NUMBER = re.compile(
+    r"(?:§|\bparagraf(?:en)?\b)\s*\d+(?:\s?[a-z])?(?:[\u2013\u2212-]\d+[a-z]?)+", re.IGNORECASE
+)
+"""``§ 14\u20139``: § 14-9 with a dash for its hyphen, or §§ 14 to 9. The act decides."""
 
 _SLUG_CHARACTER = r"[a-z0-9æøåäöü-]"
 _NAME = re.compile(rf"{_SLUG_CHARACTER}+\.?", re.IGNORECASE)
@@ -38,24 +49,58 @@ _CITED_SECTION = re.compile(
     rf"(?:§|\bparagraf(?:en)?\b)\s*({RUNNING_SECTION_ID.pattern})", re.IGNORECASE
 )
 
-_PREPOSITION = re.compile(rf"\s+i(?=\s+{_ACT})", re.IGNORECASE)
-"""The ``i`` right before the act, which may look like a letter of the number: ``§ 28 i ACT``."""
-
 _BESIDE = re.compile(rf"{_ACT}[\W_]*{_SECTION}|{_SECTION}[\W_]*(?:i\s+)?{_ACT}", re.IGNORECASE)
 """``ACT § 1``, ``§ 1 ACT`` and ``§ 1 i ACT``."""
 
-_ACT_NUMBER = re.compile(
-    r"""(?:\d{1,2}\.?\s+[a-z]{3,9}\.?\s+\d{4}     # 26. mars 1999
-        |\d{1,2}\.\d{1,2}\.\d{4}                  # 26.03.1999
-        |\d{4}-\d{2}-\d{2}(?:-\d+)?               # 1999-03-26-14
-        |\b(?:1[6-9]|20)\d\d\b(?!-))              # 1999
-        (?:,?\s+nr\.?\s*\d+)?""",
-    re.IGNORECASE | re.VERBOSE,
+_NO_WORD = rf"(?:[^\w{_ACT}{_SECTION}]|_)*"
+_WORD_BESIDE = re.compile(
+    rf"(?<!{_SLUG_CHARACTER})({_NAME.pattern})(?={_NO_WORD}{_SECTION})"
+    rf"|{_SECTION}{_NO_WORD}(?:i\s+)?(?:{_SLUG_CHARACTER}+-\s+(?:og|eller)\s+)?({_NAME.pattern})",
+    re.IGNORECASE,
 )
-"""The date and number of an act. They name the act, never a provision of it."""
+"""The word directly before the ``§``, and the one directly behind it. Of ``plan- og
+bygningsloven`` it is the second, which has the ending of both."""
 
-_JOINT = r"(?:[,;/&+\u2013\u2014-]|\b(?:og|eller|samt|and|or|to|til(?:\s+og\s+med)?|jfr?)\b\.?)"
-_LEDD_NUMBERS = rf"\d+\.?(?:\s*{_JOINT}\s*\d+\.?)*\s*(?:ledd|punktum|setning|strekpunkt|avsnitt)\b"
+_ACT_WORD = re.compile(
+    r"(?P<name>.*[^\W_]-?(?:lov|forskrift|reglement|instruks))(?:en|et|a)?s?\.?", re.IGNORECASE
+)
+"""``ekteskapslovens``: the name of an act by its ending, unlike ``lovens`` alone."""
+
+_BEHIND_THE_ACT = re.compile(rf"{_ACT}[^\w{_SECTION}]*$")
+_IN_FRONT = re.compile(
+    rf"(?:^{_NO_WORD}(?:(?:i|jfr?|etter|iht|ifølge|se|see|under)\b{_NO_WORD})?"
+    rf"|{_SECTION}{_NO_WORD}(?:i\s+)?)$",
+    re.IGNORECASE,
+)
+"""Where ``lov 20. mai 2005 nr. 28`` names the act of the citation: before a title or a name."""
+_NUMBER_OF_THE_ACT = re.compile(
+    rf"(?<={_ACT} )(?P<said>{ACT_NUMBER})(?= ?{_SECTION})", re.IGNORECASE
+)
+
+_PART = r"(?:ledd|punktum|punkt|setning|strekpunkt|avsnitt)\b"
+_JOINT = (
+    r"(?:[,;/&+\u2013\u2014\u2212-]"
+    r"|\b(?:og|eller|samt|and|or|to|til(?:\s+og\s+med)?|jfr?)\b\.?)"
+)
+_LEDD_NUMBERS = rf"\d+\.?(?:\s*{_JOINT}\s*\d+\.?)*\s*{_PART}"
+
+_OPENING = r"[«\"“”„\u2018\u2019*_]*"
+_PREPOSITION = (
+    rf"i(?:\.[^\W\d_]\b|\s+{_OPENING}(?:{_ACT}"
+    rf"|(?!i\b|(?:\S+\s+)?{_PART}|(?:nr|bokstav\w*|litra|flg|ff)\b|{_JOINT})[^\W\d_]))"
+)
+"""An ``i`` before the act or another word, or in ``i.f.``. Before anything else it is a
+letter of the number: ``§ 28 i``, ``§ 28 i første ledd``, ``§ 28 i (ACT)``."""
+_BEFORE_PREPOSITION = re.compile(rf"(?<=\d)(\s+)(?={_PREPOSITION})", re.IGNORECASE)
+_NUMBER_THEN_IN = re.compile(rf"{_SECTION}\s+{_IN}i\s+{_OPENING}({_ACT})?", re.IGNORECASE)
+
+_LAST_I = re.compile(rf"(?<!\S){_IN}?i[\W_]*$", re.IGNORECASE)
+_LETTER_I = re.compile(
+    r"(?:\b(?:bokstav\w*|litra)|(?<![^\W_])[a-zæøå]\)?(?:,|\s*[/\u2013-]|\s+(?:og|eller|til|samt)))"
+    r"\s+i[\W_]*$",
+    re.IGNORECASE,
+)
+"""``bokstav i``, ``bokstav h og i``: a letter too, though the act follows."""
 
 _CHAPTER = r"(?:kapit(?:t?el|l)|kap\b|artikk?(?:el|l)|art\b\.?\s*\d|vedlegg)"
 _NUMBER = r"(?<![^\W_])(?<!-)\d"
@@ -66,7 +111,7 @@ _SECOND_PROVISION = re.compile(
             # § 5-12 og 5-13, but not § 5-12, 1. og 2. ledd
             |{_JOINT}\s*(?!{_LEDD_NUMBERS})\d
             # § 43 a og b, but not § 43 a - i ACT
-            |(?:[\u2013-]|\b(?:og|eller|samt|til)\b)\s*(?!i\b)[a-z](?![\w-])
+            |(?:[\u2013-]|\b(?:og|eller|samt|til)\b)\s*(?!{_PREPOSITION})[a-z](?![\w-])
          )
          # § 5-12 første ledd og 5-13
          |\b(?:og|eller|samt|and|or|jfr?)\b\.?\s*(?:{_CHAPTER}|\d{{1,3}}[a-z]?-\d)""",
@@ -75,7 +120,7 @@ _SECOND_PROVISION = re.compile(
 
 _PROVISION_WITHOUT_SIGN = re.compile(
     rf"""{_ACT}.*{_NUMBER}                    # ACT nr. 5
-         |{_NUMBER}+[\s.,:)]*(?:i\s+)?{_ACT}  # 5 i ACT
+         |{_NUMBER}+[\s.,:)]*(?:{_IN}i\s+)?{_ACT}  # 5 i ACT
          |{_NUMBER}{{1,3}}\s?[a-z]?-\d         # 5-12
          |\b(?:{_CHAPTER}|paragraf|(?:ledd|punktum)(?:et)?\b|bokstav(?:en)?\b
               |(?:section|sec|chapter|article)s?\b)""",
@@ -84,12 +129,14 @@ _PROVISION_WITHOUT_SIGN = re.compile(
 """A number that stands in the title before the act's name is no provision."""
 
 _JOINING_WORD = re.compile(
-    r"(?:i|av|og|jfr?|etter|iht|ifølge|per|se|in|of|the|under|see|and)?", re.IGNORECASE
+    r"(?:av|og|jfr?|etter|iht|ifølge|per|se|in|of|the|under|see|and)?", re.IGNORECASE
 )
-"""What only joins an act and a ``§``, an empty word included: nothing to report."""
+"""What only joins an act and a ``§``, an empty word included: nothing to report. The
+``i`` does so only right before the act (:data:`_LAST_I`)."""
 
 _EDGES = " ,;:?!«»\"'“”\u2018\u2019\u2013\u2014-"
 _ONE_AT_A_TIME = "check one act and one § at a time"
+_SEVERAL_PROVISIONS = f"the citation names more than one provision; {_ONE_AT_A_TIME}"
 
 
 class CitationRead(NamedTuple):
@@ -100,9 +147,15 @@ class CitationRead(NamedTuple):
     """The number of the ``§``, and where it can be read in two ways the likeliest first."""
     refusal: str | None = None
     not_checked: str = ""
+    otherwise: str | None = None
+    """The refusal if the act has none of the numbers; ``None`` leaves it to the act."""
+    rival: str | None = None
+    """A number the text may mean just as well. If the act has it too, nothing is confirmed."""
 
 
-def read_citation(citation: str, acts_in: ActsIn) -> CitationRead:
+def read_citation(
+    citation: str, acts_in: ActsIn, doc_id_of: Callable[[str], str | None]
+) -> CitationRead:
     """What ``citation`` names, by the act lookup of one corpus state.
 
     ``slug`` is ``None`` when no single act can be told; ``refusal`` is then
@@ -112,20 +165,48 @@ def read_citation(citation: str, acts_in: ActsIn) -> CitationRead:
     refusal = _unreadable(citation)
     if refusal is not None:
         return CitationRead(refusal=refusal)
-    text = citation.translate(_PLAIN)
+    written = " ".join(citation.translate(_PLAIN).split())
+    text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), written)
     slug, refusal = _cited_act(text, acts_in)
-    marked = _mark_act(text, slug)
+    marked = _BEFORE_PREPOSITION.sub(rf"\1{_IN}", _mark_act(text, slug))
     sections: list[str] = _CITED_SECTION.findall(marked)
-    likeliest: list[str] = _CITED_SECTION.findall(_PREPOSITION.sub("", marked))
-    section_ids = tuple(dict.fromkeys((*likeliest[:1], *sections[:1])))
-    if slug is None:
-        return CitationRead(section_ids=section_ids, refusal=refusal)
     rest = _mark_sections(marked)
-    not_checked = _words_left(rest)
-    refusal = _provision_refusal(sections, rest, not_checked)
-    if refusal is not None:
-        return CitationRead(slug=slug, refusal=refusal)
-    return CitationRead(slug=slug, section_ids=section_ids, not_checked=not_checked)
+    if slug is not None:
+        rest, refusal = _without_own_date(rest, slug, act_date(doc_id_of(slug) or ""))
+    if slug is None or refusal is not None:
+        return CitationRead(section_ids=tuple(sections[:1]), refusal=refusal)
+    read = _read_provision(slug, sections, rest)
+    return read if text == written else read._replace(otherwise=_SEVERAL_PROVISIONS)
+
+
+def look_up(read: CitationRead, resolve: Lookup) -> tuple[str | None, str | None, str | None]:
+    """The number and the heading of the cited ``§``, or a reason why it is not confirmed.
+
+    An act alone has none of the three.
+    """
+    if not read.section_ids:
+        return None, None, None
+    section_id, section, reason = resolve(read.slug, *read.section_ids)
+    if section is None:
+        return (None, None, read.otherwise) if read.otherwise else (section_id, None, reason or "")
+    if read.rival is not None and resolve(read.slug, read.rival)[1] is not None:
+        unclear = (
+            f"ambiguous citation: {read.slug!r} has both § {section_id} and § {read.rival}, "
+            f"and the text does not say which is meant; {_ONE_AT_A_TIME}"
+        )
+        return section_id, None, unclear
+    return section_id, section["heading"], None
+
+
+def no_act_reason(citation: str, section_id: str | None) -> str:
+    """Why a citation that names no act is invalid: nothing to read, or a § without its act."""
+    dated = any(date["kind"] or date["full"] for date in DATED.finditer(citation))
+    by_name = "an act is looked up by its slug or short name, not by its date and number"
+    if section_id is None:
+        no_act = f", and {by_name}" if dated else ""
+        return f"could not parse citation {citation!r}: no § id and no known slug found{no_act}"
+    no_act = f", but {by_name}" if dated else " but no act identifier"
+    return f"ambiguous citation: § {section_id} found{no_act}; many acts have a section by that id"
 
 
 def _unreadable(citation: str) -> str | None:
@@ -142,19 +223,45 @@ def _unreadable(citation: str) -> str | None:
 def _cited_act(text: str, acts_in: ActsIn) -> tuple[str | None, str | None]:
     """The act the citation is about; ``None`` and the refusal when it names several.
 
-    Of several acts the one beside the ``§`` counts. Without one, the act is
-    asked for again: the first lookup stops at exact slugs and does not say
-    that another act was named by its short name.
+    Of several acts the one beside the ``§`` counts, unless another name stands on its
+    other side: ``ekteskapsloven § 5, arveloven``. The acts are asked for again, because
+    the first lookup stops at exact slugs and does not say that another act was named by
+    its short name.
     """
     acts, refusal = acts_in(text.lower())
-    beside = [slug for slug in acts if _BESIDE.search(_mark_sections(_mark_act(text, slug)))]
-    if len(beside) == 1 or not acts:
-        return (beside[0] if beside else None), refusal
-    others, unclear = acts_in(_mark_act(text, acts[0]).lower())
-    if not others:
-        return (None if unclear else acts[0]), unclear
-    named = ", ".join(sorted([acts[0], *others]))
-    return None, f"ambiguous citation: it names more than one act ({named}); {_ONE_AT_A_TIME}"
+    if not acts:
+        return None, refusal
+    beside = [slug for slug in acts if _BESIDE.search(_undated(text, slug))]
+    slug = beside[0] if len(beside) == 1 else acts[0]
+    words = [before or behind for before, behind in _WORD_BESIDE.findall(_undated(text, slug))]
+    others, unclear = _other_acts(words if len(beside) == 1 else [_mark_act(text, slug)], acts_in)
+    if others:
+        named = ", ".join(sorted([slug, *others]))
+        unclear = f"ambiguous citation: it names more than one act ({named}); {_ONE_AT_A_TIME}"
+    if unclear is None:
+        unclear = _unknown_act_beside(words, slug)
+    return (slug if unclear is None else None), unclear
+
+
+def _undated(text: str, slug: str) -> str:
+    """``text`` with the act and the ``§`` marked, and no date between the two."""
+    return DATED.sub(" ", _mark_sections(_mark_act(text, slug)))
+
+
+def _other_acts(words: list[str], acts_in: ActsIn) -> tuple[list[str], str | None]:
+    return acts_in(" ".join(words).lower()) if words else ([], None)
+
+
+def _unknown_act_beside(words: list[str], slug: str) -> str | None:
+    """Why a word beside the ``§`` that looks like the name of an act unsettles ``slug``."""
+    for word in words:
+        act = _ACT_WORD.fullmatch(word)
+        if act is not None and act["name"].lower() not in slug:
+            return (
+                f"ambiguous citation: {word!r} stands beside the §, and the slug {slug!r} does "
+                f"not carry that name; {_ONE_AT_A_TIME}"
+            )
+    return None
 
 
 def _mark_act(text: str, slug: str | None) -> str:
@@ -174,12 +281,50 @@ def _mark_sections(text: str) -> str:
     return _CITED_SECTION.sub(_SECTION, text)
 
 
+def _without_own_date(rest: str, slug: str, own: ActDate | None) -> tuple[str, str | None]:
+    """``rest`` without the date and number the act has, or why they are those of another."""
+    if own is None:
+        return rest, None
+    dates = [date for date in DATED.finditer(rest) if _is_of_the_act(rest, date)]
+    for date in reversed([*dates, *_NUMBER_OF_THE_ACT.finditer(rest)]):
+        said = date["said"]
+        # tolltariffen-2026 is the tariff of 2026, though it was adopted in 2025.
+        if not date_said(said).agrees_with(own) and said not in slug.split("-"):
+            other = f"the citation says {said!r}, but {slug!r} is the act of {own}"
+            return rest, f"{other}; check which act is meant"
+        rest = rest[: date.start()] + rest[date.end() :]
+    return rest, None
+
+
+def _is_of_the_act(rest: str, date: re.Match[str]) -> bool:
+    before = rest[: date.start()]
+    behind = _BEHIND_THE_ACT.search(before)
+    if behind is not None:
+        # "skatteloven, 1999" is not the way to write the year of an act.
+        return bool(date["kind"] or date["full"]) or "," not in behind[0]
+    return date["kind"] is not None and _IN_FRONT.search(before) is not None
+
+
+def _read_provision(slug: str, sections: list[str], rest: str) -> CitationRead:
+    not_checked = _words_left(rest)
+    refusal = _provision_refusal(sections, rest, not_checked)
+    if refusal is not None:
+        return CitationRead(slug=slug, refusal=refusal)
+    numbers, then_in = tuple(sections[:1]), _NUMBER_THEN_IN.search(rest)
+    if then_in is None:
+        return CitationRead(slug=slug, section_ids=numbers, not_checked=not_checked)
+    lettered = f"{numbers[0]} i"
+    if then_in[1]:
+        return CitationRead(slug, (*numbers, lettered), not_checked=not_checked)
+    return CitationRead(slug, numbers, not_checked=not_checked, rival=lettered)
+
+
 def _provision_refusal(sections: list[str], rest: str, unread: str) -> str | None:
     """Why the provision cannot be checked, or ``None``."""
-    named = _ACT_NUMBER.sub(" ", rest)
+    named = DATED.sub(" ", rest)
     distinct = {canonical_section_id(section) for section in sections}
     if len(distinct) > 1 or _SECOND_PROVISION.search(named):
-        return f"the citation names more than one provision; {_ONE_AT_A_TIME}"
+        return _SEVERAL_PROVISIONS
     if "§" in rest or (not sections and _PROVISION_WITHOUT_SIGN.search(named)):
         return (
             f"only an act and one § can be checked, and {unread!r} was not read; "
@@ -190,12 +335,16 @@ def _provision_refusal(sections: list[str], rest: str, unread: str) -> str | Non
 
 def _words_left(rest: str) -> str:
     """The words nothing looked up, as written, each run between the act and the § by itself."""
-    runs = [_trimmed(run) for run in re.split(rf"[{_ACT}{_SECTION}]", rest)]
+    pieces = re.split(rf"([{_ACT}{_SECTION}])", rest)
+    marks = [*pieces[1::2], ""]
+    runs = [_trimmed(run, mark == _ACT) for run, mark in zip(pieces[::2], marks, strict=True)]
     return "; ".join(run for run in runs if run)
 
 
-def _trimmed(run: str) -> str:
-    words = run.split()
+def _trimmed(run: str, before_the_act: bool) -> str:
+    if before_the_act and not _LETTER_I.search(run):
+        run = _LAST_I.sub("", run)
+    words = run.replace(_IN, "").split()
     while words and _joins(words[0]):
         words.pop(0)
     while words and _joins(words[-1]):

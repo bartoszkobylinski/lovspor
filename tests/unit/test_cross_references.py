@@ -157,7 +157,19 @@ def test_a_section_the_linked_act_does_not_have_is_denied(tmp_path: Path) -> Non
     ]
 
 
-def test_a_linked_act_with_a_heading_nobody_can_read_is_not_denied(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "§ y-z. Uleselig overskrift",
+        # The number of § 6-13 in the regulation that satsforskriften § 2 refers to.
+        "[§ 5-9](forskrift/1999-11-22-1160/§6-13). Opphold utenfor hjemmet",
+        # As § 14 c stands in the sanctions regulation on Ukraine: without its sign.
+        "5-9a. Opphold utenfor hjemmet",
+    ],
+)
+def test_a_linked_act_with_a_heading_nobody_can_read_is_not_denied(
+    tmp_path: Path, heading: str
+) -> None:
     _seed_corpus(
         tmp_path,
         {
@@ -166,7 +178,7 @@ def test_a_linked_act_with_a_heading_nobody_can_read_is_not_denied(tmp_path: Pat
         },
         body_for={
             OWN: "### § 1. Formål\n\n[§ 5-9](lov/1969-06-13-26/§5-9)\n",
-            SKL: "### § y-z. Uleselig overskrift\n\nTekst.\n",
+            SKL: f"### {heading}\n\nTekst.\n",
         },
     )
 
@@ -221,6 +233,8 @@ def test_a_link_to_one_of_two_documents_that_share_an_address_is_left_open(tmp_p
         "[kapittel 5](lov/1969-06-13-26/kap5)",
         # Which act this § belongs to is said in words; the link is to the regulation.
         "[forskrift om nydyrking etter jordlova § 3](forskrift/1997-05-02-423)",
+        "[forskrift 2. juni 1960 nr. 1 etter jordlovas § 3 om inngrep](forskrift/1960-06-02-1)",
+        "[forskrift om delegering av myndighet etter § 3 i jordlova](forskrift/1987-10-02-776)",
         "[tidligere versjon av § 3](HIST/lov/1984-06-08-59-20240408/§3)",
         "[rundskrivet til § 3](https://example.org/rundskriv)",
         "[forskriften](forskrift/2001-12-14-1412/§)",
@@ -228,6 +242,88 @@ def test_a_link_to_one_of_two_documents_that_share_an_address_is_left_open(tmp_p
 )
 def test_a_link_that_names_no_section_of_an_act_is_no_reference(tmp_path: Path, text: str) -> None:
     assert _references(tmp_path, f"Se {text}.") == []
+
+
+# --- a § in the text of a link whose target names no section ---
+
+
+@pytest.mark.parametrize(
+    ("link", "written", "slug", "section_id"),
+    [
+        ("[skadeserstatningslova § 5-2](lov/1969-06-13-26)", "§ 5-2", SKL, "5-2"),
+        ("[§ 5-2 første ledd](lov/1969-06-13-26/a5)", "§ 5-2", SKL, "5-2"),
+        ("[§§ 5A-2](lov/1969-06-13-26/5A-2)", "§ 5A-2", SKL, "5a-2"),
+        ("[§ 3](lov/2018-06-15-40)", "§ 3", OWN, "3"),
+        (
+            "[forskrift 1. juni 2004 nr. 930 § 18-3](forskrift/2004-06-01-930/KAPITTEL_18)",
+            "§ 18-3",
+            WASTE,
+            "18-3",
+        ),
+        ("[Forskrift om avfall § 18-3](forskrift/2004-06-01-930)", "§ 18-3", WASTE, "18-3"),
+    ],
+)
+def test_a_section_in_the_text_of_a_link_to_its_act_is_looked_up_there(
+    tmp_path: Path, link: str, written: str, slug: str, section_id: str
+) -> None:
+    assert _references(tmp_path, f"Se {link}.") == [_found(written, slug, section_id)]
+
+
+@pytest.mark.parametrize(
+    ("text", "written", "section_id", "reason"),
+    [
+        ("(tidligere [§ 3](lov/2018-06-15-40))", "§ 3", "3", EARLIER),
+        (
+            "Se [§ 9](lov/1969-06-13-26) a-2.",
+            "§ 9",
+            "9",
+            f"the link names '{SKL}', and § 9 is not in that act",
+        ),
+        (
+            "Se [§ 9](lov/2018-06-15-40).",
+            "§ 9",
+            "9",
+            f"the link names '{OWN}', and § 9 is not in that act",
+        ),
+        (
+            "Se [forskrift om verksteder § 3](forskrift/2009-05-13-589).",
+            "§ 3",
+            "3",
+            _another("forskrift/2009-05-13-589"),
+        ),
+        # The date in the target is written without its hyphens.
+        (
+            "Se [§ 3](forskrift/20261218-2981/§3).",
+            "§ 3",
+            "3",
+            "the link names no act that can be read",
+        ),
+    ],
+)
+def test_a_section_in_the_text_of_a_link_that_cannot_be_shown_is_left_open(
+    tmp_path: Path, text: str, written: str, section_id: str, reason: str
+) -> None:
+    assert _references(tmp_path, text) == [_open(written, section_id, reason)]
+
+
+def test_a_list_goes_on_in_the_act_whose_link_begins_it(tmp_path: Path) -> None:
+    text = "Se [skadeserstatningslova § 5-2](lov/1969-06-13-26) og § 5A-2."
+
+    assert _references(tmp_path, text) == [
+        _found("§ 5-2", SKL, "5-2"),
+        _found("§ 5A-2", SKL, "5a-2"),
+    ]
+
+
+def test_a_list_after_a_section_of_another_act_than_the_linked_one_is_not_looked_up(
+    tmp_path: Path,
+) -> None:
+    """Both are sections of the law; the link is to the regulation made under it."""
+    text = "Se [forskrift etter jordlova § 3](forskrift/2004-06-01-930) og § 18-3."
+
+    assert _references(tmp_path, text) == [
+        _open("§ 18-3", "18-3", _another("forskrift/2004-06-01-930"))
+    ]
 
 
 # --- a § outside links ---
@@ -247,7 +343,6 @@ def test_a_link_that_names_no_section_of_an_act_is_no_reference(tmp_path: Path, 
         ("Som skadeserstatningsloven-skl og grunnloven § 100.", "§ 100", "grunnloven", "100"),
         ("Se § 14.3.", "§ 14", OWN, "14"),
         ("Se § 18-3-17 i avfallsforskriften.", "§ 18-3-17", WASTE, "18-3-17"),
-        # The act named by a link right before the § is seen as before, by its address.
         ("Se [straffeloven-strl](lov/2005-05-20-28) § 251.", "§ 251", STRL, "251"),
     ],
 )
@@ -337,6 +432,8 @@ def test_a_missing_section_is_left_open_without_a_link_and_denied_with_one(tmp_p
         ("(tidl. § 3)", ["3"]),
         ("\u2013 tidl § 3 (se noten)", ["3"]),
         ("den dagjeldende § 3", ["3"]),
+        ("(i kraft 1 juli 2025, tidligere til § 3)", ["3"]),
+        ("(i kraft 1 des 2003, tidligere del av § 3)", ["3"]),
         ("(tidligere § 3 og § 7)", ["3", "7"]),
         ("(tidligere § 3, § 7 og § 14)", ["3", "7", "14"]),
         ("(tidligere § 3 første ledd nr. 2 bokstav a, jf. § 7)", ["3", "7"]),
@@ -412,9 +509,21 @@ def test_the_word_tidligere_alone_makes_no_earlier_number(tmp_path: Path, text: 
         ("lov 17. desember 1976 nr. 100 om renter m.m.", None),
         ("lov om merking av fartøyer,", "lov om merking av fartøyer"),
         ("lov av 3 mai 1871 angående ildsfarlige Gjenstande", None),
+        ("reglement for Arbeidsdirektoratet", None),
+        ("forskrift om tjeneste (turnustjeneste) for leger", None),
         ("lov om aksjeselskaper mv. (aksjeloven)", "aksjeloven"),
         ("forskrift til utfylling av kapittel 3", None),
         ("studietilsynsforskriften kapittel 3", None),
+        ("regnskapslovens andre kapittel", None),
+        (
+            "regnskapslovens andre kapittel, «Om føring»,",
+            "regnskapslovens andre kapittel, «Om føring»",
+        ),
+        ("regnskapsloven kapittel 2 «Om føring» (", "regnskapsloven kapittel 2 «Om føring»"),
+        ("regnskapsloven (", "regnskapsloven"),
+        ("lov om årsregnskap (regnskapsloven) (", "regnskapsloven"),
+        # What the Storting decides is an act of its own.
+        ("Stortingets vedtak om særavgifter mv.", "vedtak om særavgifter mv."),
         ("kjøre- og hviletidsforskriften", None),
         ("samme lovs", None),
         ("den nevnte forskriften", None),
@@ -428,6 +537,7 @@ def test_the_word_tidligere_alone_makes_no_earlier_number(tmp_path: Path, text: 
         # An address that no act has today.
         ("regnskapsloven-rskl", None),
         ("traktatens artikkel 14", "artikkel 14"),
+        ("traktatens art. 14", "art. 14"),
         # The link names the whole act, the § after it is its own.
         ("[lov om jakt](lov/1925-07-17-11) av 17. juli 1925", "lov om jakt av 17. juli 1925"),
         ("regnskapsloven[^1]", "regnskapsloven"),
@@ -472,6 +582,123 @@ def test_a_section_of_an_act_named_after_it_is_not_looked_up_here(
     references = _references(tmp_path, f"Etter § 3{part} i {after}.")
 
     assert references == [_open("§ 3", "3", _another(words))]
+
+
+# --- each word of the word lists, so that one that is lost is noticed ---
+
+BEFORE_A_NAME = (
+    "den det samme nevnte ny nye gamle tidligere tidlegare midlertidig mellombels Stortingets "
+    "lov forskrift"
+)
+MONTHS = "jan feb mars apr mai juni juli aug sep okt nov des"
+ORDINALS = (
+    "første fyrste andre annet anna tredje fjerde femte sjette sjuende sjuande syvende åttende "
+    "åttande niende tiende siste"
+)
+ENDS_NO_TITLE = (
+    "i etter av og eller til fra frå med for jf jfr se under som at gjelder gjeld skal er "
+    "unntatt enn"
+)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "regnskapsloven",
+        "regnskapslova",
+        "byggeforskriften",
+        "bevilgningsreglementet",
+        "reiseregulativet",
+        "påtaleinstruksen",
+        "vedtektene",
+        "skattevedtaket",
+        "hovedavtalen",
+    ],
+)
+def test_an_act_is_known_by_the_ending_of_its_name(tmp_path: Path, name: str) -> None:
+    expected = [_open("§ 3", "3", _another(name))]
+
+    assert _references(tmp_path, f"Etter {name} § 3.") == expected
+    assert _references(tmp_path, f"Etter {name} (§ 3).") == expected
+
+
+@pytest.mark.parametrize("name", ["asl.", "ftrl", "mval.", "husll.", "pbl.85", "forskr."])
+def test_an_act_is_known_by_its_abbreviation(tmp_path: Path, name: str) -> None:
+    assert _references(tmp_path, f"Etter {name} § 3.") == [_open("§ 3", "3", _another(name))]
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        *(f"3 {month} 2004" for month in MONTHS.split()),
+        *(
+            "3. juli 1953",
+            "av 1918",
+            "av 2005",
+            "fra 1953",
+            "frå 3. juli 1953",
+            "av 4.9.1987",
+            "nr. 4",
+        ),
+    ],
+)
+def test_a_date_may_stand_between_an_act_and_the_section(tmp_path: Path, date: str) -> None:
+    expected = [_open("§ 3", "3", _another(f"regnskapsloven {date}"))]
+
+    assert _references(tmp_path, f"Etter regnskapsloven {date} § 3.") == expected
+
+
+@pytest.mark.parametrize("word", ["inkl.", "ekskl.", "evtl.", "sml."])
+def test_an_abbreviation_that_only_ends_like_one_is_no_act(tmp_path: Path, word: str) -> None:
+    assert _references(tmp_path, f"Etter søknad, {word} § 7.") == [_found("§ 7", OWN, "7")]
+
+
+@pytest.mark.parametrize("word", BEFORE_A_NAME.split())
+def test_a_word_may_stand_before_the_name_of_an_act(tmp_path: Path, word: str) -> None:
+    expected = [_open("§ 3", "3", _another(f"{word} regnskapslov"))]
+
+    assert _references(tmp_path, f"Etter § 3 i {word} regnskapslov.") == expected
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        *(f"{number} ledd" for number in ORDINALS.split()),
+        *(f"{word} 5" for word in ("og", "eller", "og/eller", "samt", "til", "til og med")),
+        *(
+            f"{word} 5"
+            for word in ("punkt", "pkt.", "nr.", "jf.", "jfr.", "og kapittel", "og kap.")
+        ),
+        *(f"første {word}" for word in ("leddet", "punktum", "setning", "strekpunkt", "avsnitt")),
+        *("andre alternativ", "flg.", "ff.", "(2)", "2-5"),
+        *("bokstav b", "bokstaver b", "bokstavene b", "litra b"),
+    ],
+)
+def test_a_part_may_stand_between_a_section_and_its_act(tmp_path: Path, part: str) -> None:
+    expected = [_open("§ 3", "3", _another("regnskapsloven"))]
+
+    assert _references(tmp_path, f"Etter § 3 {part} i regnskapsloven.") == expected
+
+
+@pytest.mark.parametrize("word", ENDS_NO_TITLE.split())
+def test_a_word_that_ends_no_title_leaves_the_section_here(tmp_path: Path, word: str) -> None:
+    text = f"Departementet gir forskrift om gebyr {word} § 7."
+
+    assert _references(tmp_path, text) == [_found("§ 7", OWN, "7")]
+
+
+@pytest.mark.parametrize("word", ["om", "for", "til", "etter"])
+def test_a_link_in_the_title_of_a_regulation_is_not_the_regulation(
+    tmp_path: Path, word: str
+) -> None:
+    text = f"Etter § 5-2 i forskrift {word} [erstatningsloven](lov/1969-06-13-26)."
+
+    assert _references(tmp_path, text) == [
+        _open("§ 5-2", "5-2", _another(f"forskrift {word} erstatningsloven"))
+    ]
+
+
+# --- one act for a list, and an act that is only mentioned ---
 
 
 @pytest.mark.parametrize(
@@ -519,6 +746,77 @@ def test_a_list_ends_with_its_line_and_at_any_other_word(tmp_path: Path, text: s
     assert _open("§ 3", "3", _another("regnskapsloven")) in references
 
 
+# --- an act named by a link beside the § ---
+
+SKL_LINK = "](lov/1969-06-13-26)"
+STRL_LINK = "](lov/2005-05-20-28)"
+
+
+@pytest.mark.parametrize(
+    ("text", "slug", "section_ids"),
+    [
+        # The words are no address, or that of another act: only the target names the act.
+        (f"Etter § 5-2 i [skadeserstatningsloven{SKL_LINK}.", SKL, ["5-2"]),
+        (f"Etter § 5-2 første ledd i [grunnloven{SKL_LINK}.", SKL, ["5-2"]),
+        (f"Etter [straffeloven-strl{SKL_LINK} § 5-2.", SKL, ["5-2"]),
+        (f"Etter [lov om skadeserstatning{SKL_LINK} av 13. juni 1969 nr. 26 § 5-2.", SKL, ["5-2"]),
+        (f"Etter lov av [13. juni 1969{SKL_LINK} om skadeserstatning § 5-2.", SKL, ["5-2"]),
+        (f"Etter [erstatningslovens{SKL_LINK} andre kapittel, «Om ansvar», § 5-2.", SKL, ["5-2"]),
+        (f"Etter [erstatningsloven{SKL_LINK} «Om ansvar» (§ 5-2).", SKL, ["5-2"]),
+        (f"Etter § 5-2 i den nevnte [loven{SKL_LINK}.", SKL, ["5-2"]),
+        (f"Etter § 5-2 i lov av [13. juni 1969{SKL_LINK} om skadeserstatning.", SKL, ["5-2"]),
+        (f"Etter § 251 og § 254 i [straffeloven{STRL_LINK}.", STRL, ["251", "254"]),
+        (f"Etter [straffeloven{STRL_LINK} § 251, jf. § 254.", STRL, ["251", "254"]),
+        # A link to a section of the act names the act too.
+        ("Etter § 254 i [straffeloven](lov/2005-05-20-28/§251).", STRL, ["254", "251"]),
+        ("Etter [§ 251](lov/2005-05-20-28/§251) og § 254.", STRL, ["251", "254"]),
+        ("Etter § 251 og [§ 254](lov/2005-05-20-28/§254).", STRL, ["251", "254"]),
+        ("Etter straffeloven (§ 251 og [§ 254](lov/2005-05-20-28/§254)).", STRL, ["251", "254"]),
+    ],
+)
+def test_a_link_beside_a_section_names_the_act_it_belongs_to(
+    tmp_path: Path, text: str, slug: str, section_ids: list[str]
+) -> None:
+    found = [(ref["target_slug"], ref["target_section_id"]) for ref in _references(tmp_path, text)]
+    assert found == [(slug, section_id) for section_id in section_ids]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"Etter § 3 i [skadeserstatningsloven{SKL_LINK}.", f"Etter [erstatningsloven{SKL_LINK} § 3."],
+)
+def test_a_section_the_act_in_the_link_beside_it_does_not_have_is_left_open(
+    tmp_path: Path, text: str
+) -> None:
+    """The link names the act and not the section, so the text may mean something else."""
+    reason = f"the link names '{SKL}', and § 3 is not in that act"
+    assert _references(tmp_path, text) == [_open("§ 3", "3", reason)]
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        # The § is a section of the regulation, and the link is to the law it was made under.
+        (
+            f"Etter § 5-2 i forskrift om krav etter [erstatningsloven{SKL_LINK}.",
+            "forskrift om krav",
+        ),
+        # The link stands beside another act.
+        (f"Etter [erstatningsloven{SKL_LINK} og regnskapsloven § 5-2.", "regnskapsloven"),
+    ],
+)
+def test_a_link_to_another_act_than_the_one_named_beside_the_section_does_not_count(
+    tmp_path: Path, text: str, words: str
+) -> None:
+    assert _references(tmp_path, text) == [_open("§ 5-2", "5-2", _another(words))]
+
+
+def test_an_earlier_number_beside_a_link_stays_an_earlier_number(tmp_path: Path) -> None:
+    text = f"Krav i medhold av tidligere § 5-2 i [skadeserstatningsloven{SKL_LINK}."
+
+    assert _references(tmp_path, text) == [_open("§ 5-2", "5-2", EARLIER)]
+
+
 def test_the_same_number_of_two_named_acts_is_two_references(tmp_path: Path) -> None:
     text = "Etter regnskapsloven § 3 og aksjeloven § 3. Se § 3."
 
@@ -545,11 +843,17 @@ def test_the_same_number_of_two_named_acts_is_two_references(tmp_path: Path) -> 
         "Departementet gir forskrift til gjennomføring av § 7.",
         "Forskrift om gebyr er gitt. Etter avtale brukes § 7.",
         "Se lov om gebyr (gebyrloven). Etter avtale brukes § 7.",
+        "Se lov om gebyr; etter avtale brukes § 7.",
+        "Dette sier lov om gebyr: etter avtale brukes § 7.",
         "Vedtak gitt for å håndheve § 7 kan påklages.",
         "Etter forutgående varsel. § 7 gjelder likevel.",
         "Ved import, evtl. § 7 om eksport.",
         "Etter § 7 i alle saker om lov og rett.",
         "Etter § 7 gjelder regnskapsloven § 99.",
+        # The bracket says where this act writes of them.
+        "Dokumentet skal inneholde selskapets vedtekter (§ 7) og navn.",
+        "Departementet gir nærmere regler i forskrift (§ 7).",
+        "> Endret ved forskrifter 5 nov 1999 nr. 1145 (§ 7 i kraft straks).",
     ],
 )
 def test_an_act_mentioned_elsewhere_does_not_take_the_section(tmp_path: Path, text: str) -> None:
@@ -579,6 +883,8 @@ def test_an_act_mentioned_elsewhere_does_not_take_the_section(tmp_path: Path, te
         (REGULATION, "Etter § 3 i denne forskrift."),
         (REGULATION, "Etter § 3 i forskrifta her."),
         (REGULATION, "Etter § 3 i instruksen her."),
+        (REGULATION, "Etter § 3 i dette reglementet."),
+        (REGULATION, "Etter § 3 i desse forskriftene."),
         (REGULATION, "Etter forskriften § 3."),
         (REGULATION, "Etter forskriftens § 3."),
         (REGULATION, "Etter § 3 første ledd i forskrifta."),
@@ -734,6 +1040,7 @@ LONG_TEXTS = {
     "long-title": "lov om " * 14_000 + "§ 1",
     "open-round-brackets": "lov (" * 20_000 + "§ 1",
     "one-letters": "§ 1 a b c " * 10_000,
+    "blanks-before-the-number": "§" + " " * 40_000 + "1",
 }
 
 

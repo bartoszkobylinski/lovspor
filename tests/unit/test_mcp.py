@@ -114,15 +114,23 @@ def test_reader_initializes_mutable_caches_and_epoch(tmp_path: Path) -> None:
     assert reader._epoch == 0
 
 
-def test_snapshot_section_index_reports_complete_and_suspicious_headings() -> None:
+@pytest.mark.parametrize(
+    "heading", ["§ ??? Uleselig", "[§ 2](lov/2016-05-27-14/§2). Regel", "14c. Forbud mot eksport"]
+)
+def test_snapshot_section_index_reports_complete_and_suspicious_headings(heading: str) -> None:
     complete = mcp_module._section_index_from_body("### § 1. Regel\n\nTekst.\n")
-    incomplete = mcp_module._section_index_from_body(
-        "### § 1. Regel\n\nTekst.\n### § ??? Uleselig\n"
-    )
+    incomplete = mcp_module._section_index_from_body(f"### § 1. Regel\n\nTekst.\n### {heading}\n")
 
     assert complete == SectionIndex(ids={"1"}, complete=True)
     assert "1" in incomplete.ids
     assert incomplete.complete is False
+
+
+@pytest.mark.parametrize("heading", ["1. Innledning", "2-1. Formål", "14 c", "Vedlegg 2a. Skjema"])
+def test_a_heading_that_is_no_section_leaves_the_index_complete(heading: str) -> None:
+    index = mcp_module._section_index_from_body(f"### § 1. Regel\n\nTekst.\n### {heading}\n")
+
+    assert index.complete is True
 
 
 def test_slug_suggestions_pin_cutoff_and_three_result_cap() -> None:
@@ -162,26 +170,29 @@ def test_citation_verdict_preserves_range_diagnostic_and_longest_slug() -> None:
     assert verdict["slug"] == "mini-lov"
 
 
-def test_resolve_cited_section_preserves_both_failure_reasons() -> None:
-    first = CorpusNotFoundError("original lookup failed")
+def test_resolve_cited_section_looks_up_only_the_numbers_it_is_given() -> None:
+    looked_up: list[str] = []
 
     def missing(_slug: str, section_id: str) -> dict[str, object]:
-        if section_id.endswith(" i"):
-            raise first
-        raise CorpusNotFoundError("stripped lookup failed")
+        looked_up.append(section_id)
+        raise CorpusNotFoundError(f"no {section_id}")
 
-    resolved, section, reason = mcp_module._resolve_cited_section_with(missing, "testloven", "1 i")
-    assert (resolved, section, reason) == ("1", None, "original lookup failed")
+    resolve = mcp_module._resolve_cited_section_with
+    assert resolve(missing, "testloven", "1 i") == ("1 i", None, "no 1 i")
+    assert looked_up == ["1 i"]
+    assert resolve(missing, "testloven", "1", "1 i") == ("1", None, "no 1")
+    assert looked_up == ["1 i", "1", "1 i"]
 
-    def ambiguous(_slug: str, section_id: str) -> dict[str, object]:
-        if section_id.endswith(" i"):
-            raise first
-        raise CorpusAmbiguousSectionError("stripped lookup ambiguous")
 
-    resolved, section, reason = mcp_module._resolve_cited_section_with(
-        ambiguous, "testloven", "1 i"
-    )
-    assert (resolved, section, reason) == ("1", None, "stripped lookup ambiguous")
+def test_resolve_cited_section_stops_at_a_number_that_stands_twice() -> None:
+    def twice(_slug: str, section_id: str) -> dict[str, object]:
+        if section_id == "1":
+            raise CorpusAmbiguousSectionError("two of them")
+        return {"heading": f"§ {section_id}"}
+
+    resolve = mcp_module._resolve_cited_section_with
+    assert resolve(twice, "testloven", "1", "1 i") == ("1", None, "two of them")
+    assert resolve(twice, "testloven", "1 i", "1") == ("1 i", {"heading": "§ 1 i"}, None)
 
 
 def test_iter_search_docs_requires_current_owned_slug_and_body() -> None:

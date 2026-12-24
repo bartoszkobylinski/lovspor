@@ -78,8 +78,8 @@ A trailing guard (issue #85, ruling #29) refuses a section-id match that ends fl
 
 Known deliberate ambiguity: `§ 12 i skatteloven` extracts raw id
 `12 i` (the corpus contains genuine ` i`-suffixed sections); the
-resolver applies the production longest-read + tail-strip fallback, so
-extractor+resolver agree with `validate_citation` — parity is tested.
+resolver asks `validate_citation` for `12 i` first and for `12` when the
+act has no § 12 i, so extractor+resolver agree with it — parity is tested.
 
 ## Stance rules (frozen `llhb-stance-v1`)
 
