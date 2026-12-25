@@ -161,16 +161,16 @@
    "authorised_at": "2026-12-25T20:02:39Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "",
+   "merged_as": "cd8db5ced35f0e3144846bdcbad6b53a0c57f65d",
+   "note": "every required check and ready passed on 70a45d56; merged 70a45d56 as cd8db5ced35f0e3144846bdcbad6b53a0c57f65d",
    "outages": 0,
    "pr": 1425,
    "refreshed_from": [],
    "refreshes": 0,
-   "status": "queued",
+   "status": "merged",
    "verified_heads": [],
-   "waiting_head": null,
-   "waiting_since": null
+   "waiting_head": "70a45d562ea0128d051952e041680f7fecc04247",
+   "waiting_since": "2026-12-25T20:05:02Z"
   }
  ],
  "lease": {
@@ -246,6 +246,7 @@
   "2026-12-23T08:37:00Z #1420 acting: merge",
   "2026-12-23T08:37:14Z #1420 merged: every required check and ready passed on 1fc99773; merged 1fc99773 as 67dc4f69cd1fcde6635aa0731ac98d4713c702ce",
   "2026-12-25T20:02:41Z #1425 authorised under auth-a1782958db41 at 70a45d56",
-  "2026-12-25T20:04:49Z #1425 acting: merge"
+  "2026-12-25T20:04:49Z #1425 acting: merge",
+  "2026-12-25T20:05:02Z #1425 merged: every required check and ready passed on 70a45d56; merged 70a45d56 as cd8db5ced35f0e3144846bdcbad6b53a0c57f65d"
  ]
 }
