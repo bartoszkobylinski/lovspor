@@ -92,13 +92,14 @@ from lovspor.embeddings import (
     read_embeddings,
     space_id_of,
 )
+from lovspor.embeddings.coverage import coverage_notice
 from lovspor.embeddings.query import QueryEmbedder
 
 # Explicit re-exports: ``CorpusNotFoundError`` moved to ``lovspor.errors`` so
 # ``lovspor.snapshot`` and ``lovspor.slug_index`` can raise its subclass
 # (#243) without importing this module; its importers keep this name.
 from lovspor.errors import AmbiguousSlugError as AmbiguousSlugError  # noqa: PLC0414
-from lovspor.errors import ConfigError, CorpusStateError, LovsporError
+from lovspor.errors import ConfigError, CorpusStateError, EmbeddingUnavailableError, LovsporError
 from lovspor.errors import CorpusNotFoundError as CorpusNotFoundError  # noqa: PLC0414
 from lovspor.headings import (
     ANY_HEADING,
@@ -1294,7 +1295,7 @@ class CorpusReader:
             self._raise_for_empty_embedding_index()
 
         allowed_slugs = self._dataset_slugs(dataset)
-        coverage = self._coverage_notice()
+        coverage = coverage_notice(self._excluded_bins, self.manifest, index.unique_slugs)
         # Skip the (network) query-embedding call entirely when the
         # dataset filter cannot match any indexed row.
         if allowed_slugs is not None and allowed_slugs.isdisjoint(index.unique_slugs):
@@ -1618,57 +1619,6 @@ class CorpusReader:
             self._stale_bin_count = stale
             self._excluded_bins = excluded
             return self._embedding_index
-
-    def _coverage_notice(self) -> str | None:
-        """Describe documents left out of the index, or ``None`` if none were.
-
-        Exclusions are reported in-band rather than only to stderr. A search
-        that quietly covers less of the corpus than the caller believes is the
-        failure this whole identity mechanism exists to prevent, and a stderr
-        line inside a stdio subprocess is not a signal any MCP client sees.
-        """
-        excluded = getattr(self, "_excluded_bins", None)
-        if not excluded:
-            return None
-        # Each reason carries its own remedy. A blanket "run sync" would be
-        # wrong for the unknown-space case, which sync deliberately leaves
-        # alone, and pointing an operator at an action that cannot fix the
-        # state is worse than saying nothing.
-        reasons = {
-            "missing": (
-                "have no embedding sidecar yet — 'lovspor sync' with the configured "
-                "provider embeds them"
-            ),
-            "unknown_dataset": (
-                "belong to a dataset this build does not recognise — the corpus may have "
-                "been written by a newer lovspor; upgrade it"
-            ),
-            "unsafe_path": "resolve to a path outside the corpus and were not read",
-            "unknown_space": (
-                "have no recorded embedding space — written keyless or by an embedder "
-                "that declared no identity; a keyed 'lovspor sync' stamps the ones "
-                "whose content is stale, and deliberately leaves up-to-date records "
-                "excluded (absent identity alone is never staleness)"
-            ),
-            "different_space": (
-                "were built by a different embedding model — 'lovspor sync' with the "
-                "configured provider re-embeds them"
-            ),
-            "corrupt": "could not be read — 'lovspor sync' regenerates them",
-            "wrong_dimension": (
-                "have a different vector dimension — 'lovspor sync' regenerates them"
-            ),
-        }
-        parts = [
-            f"{count} document(s) {reasons[reason]}"
-            for reason, count in sorted(excluded.items())
-            if reason in reasons
-        ]
-        return (
-            "coverage is incomplete — these results do not cover the whole corpus: "
-            + "; ".join(parts)
-            + "."
-        )
 
     def _resolve_current(self, slug: str) -> tuple[ManifestRecord, int]:
         """Resolve a slug to a current record, paired with its own generation.
@@ -3175,7 +3125,7 @@ def _build_embedder() -> EmbeddingModel | None:
             timeout_seconds=_MCP_EMBED_TIMEOUT_SECONDS,
             max_retries=_MCP_EMBED_MAX_RETRIES,
         )
-    except ConfigError as exc:
+    except (ConfigError, EmbeddingUnavailableError) as exc:
         print(
             f"lovspor mcp: embedding provider not configured: {exc} "
             "semantic_search will be disabled; the other twenty tools work normally.",

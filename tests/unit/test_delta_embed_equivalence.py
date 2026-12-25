@@ -29,11 +29,11 @@ from lovspor.embeddings.cache import CACHE_DIR_VARIABLE, sync_embedder
 from lovspor.embeddings.inputs import build_embedding_inputs
 from lovspor.embeddings.model import count_input_tokens
 from lovspor.embeddings.store import EmbeddingFile, read_embeddings
-from lovspor.errors import CorpusStateError, MassReembedError
+from lovspor.errors import CorpusStateError
 from lovspor.settings import Settings
 from lovspor.storage.manifest import read_manifest
 from lovspor.sync.document_io import embeddings_path
-from lovspor.sync.orchestrator import _UpstreamDoc, run_sync
+from lovspor.sync.orchestrator import SyncReport, _UpstreamDoc, run_sync
 from tests.unit.test_embedding_space_identity import _FakeEmbedder
 from tests.unit.test_sync_change_reembed_guard import _state
 from tests.unit.test_sync_orchestrator import _disable_migrations, _settings
@@ -144,13 +144,13 @@ def _sync(
     monkeypatch: pytest.MonkeyPatch,
     upstream: dict[str, _UpstreamDoc],
     embedder: _PinnedEmbedder,
-) -> None:
+) -> SyncReport:
     """Run the real sync with ``embedder`` behind the real meter and, when configured, cache."""
     _disable_migrations(monkeypatch)
     monkeypatch.setattr(orchestrator_module, "datetime", _FrozenDatetime)
     monkeypatch.setattr(orchestrator_module, "_load_embedder", lambda s: sync_embedder(embedder, s))
     monkeypatch.setattr(orchestrator_module, "_collect_upstream", lambda *_a: (upstream, ()))
-    run_sync(settings)
+    return run_sync(settings)
 
 
 def _sidecars(repo: Path) -> dict[str, bytes]:
@@ -443,14 +443,17 @@ def test_the_guard_counts_the_whole_document_it_knows_must_be_re_paid(
     work = _workload(tmp_path / "probe", monkeypatch)
     limit = work.before_spend
     tight = _ceiling(tmp_path / "ceiling", monkeypatch, limit - 1)
-    before = _state(tight.lovverk_repo_path)
+    published = _sidecars(tight.lovverk_repo_path)
     embedder = _PinnedEmbedder()
 
-    with pytest.raises(MassReembedError, match=f"token workload {limit:,} > {limit - 1:,}"):
-        _sync(tight, monkeypatch, _s1(), embedder)
+    report = _sync(tight, monkeypatch, _s1(), embedder)
 
+    assert f"token workload {limit:,} > {limit - 1:,}" in str(report.waiting_vectors.reason)
     assert embedder.paid == []
-    assert _state(tight.lovverk_repo_path) == before
+    after = _sidecars(tight.lovverk_repo_path)
+    # The law that only moved took its vectors along; no other file was written.
+    held = {**published, "lov-moved": published["lov-move"]}
+    assert after == {name: held[name] for name in ("lov-grow", "lov-mod", "lov-moved", "lov-same")}
     assert Settings.model_fields["reembed_guard_max_tokens"].default == 1_000_000
 
 
@@ -460,15 +463,14 @@ def test_a_re_pay_beyond_the_ceiling_is_refused_before_it_is_sent(
     work = _workload(tmp_path / "probe", monkeypatch)
     tight = _ceiling(tmp_path / "ceiling", monkeypatch, work.before_spend + work.re_paid - 1)
     repo = tight.lovverk_repo_path
-    head, published = _state(repo)[0], _sidecars(repo)
+    published = _sidecars(repo)
     embedder = _PinnedEmbedder()
 
-    with pytest.raises(MassReembedError, match="re-pa"):
-        _sync(tight, monkeypatch, _s1(), embedder)
+    report = _sync(tight, monkeypatch, _s1(), embedder)
 
+    assert "re-pa" in str(report.waiting_vectors.reason)
     assert not any(_body("lov-grow", 1) in text for text in embedder.paid)
     assert _tokens(embedder.paid) <= work.before_spend
-    assert _state(repo)[0] == head
     assert _committed(repo, "lov-grow") == published["lov-grow"]
 
 

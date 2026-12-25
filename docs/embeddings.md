@@ -204,13 +204,21 @@ sidecars, and twenty of the twenty-one MCP tools work untouched — only
 `semantic_search` is unavailable. Credentials are always operator-supplied;
 nothing is bundled.
 
-A keyless sync is silent by design, so `lovspor audit` is what notices one
-against a corpus that already carries embeddings: once any current act owns its
-sidecar, a current act without one is a `missing_embedding` INTEGRITY finding
-and fails the post-sync audit step (#344). A corpus with no sidecars at all is
-treated as built keyless on purpose and stays clean. The finding covers acts a
-keyless run *added*; an act it *changed* keeps its old sidecar, which is
-content-stale rather than missing and is not an audit finding.
+**The law does not wait for its vectors.** A sync that cannot buy them, because it
+has no key, the service or its tokenizer cannot be reached, or the mass-re-embed
+guard refuses the purchase, publishes the text, leaves `embedding_hash` empty on
+each document it could not embed, and reports how many wait and why; the nightly
+workflow files an issue (#344). A later keyed sync makes the vectors up and pays for
+the changed sections only, so a document that kept the words of every section costs
+nothing; a repair above the guard's limits waits for the owner
+([operations.md](operations.md#a-refused-embedding-purchase)). An act that *changed*
+keeps its older sidecar and the stamps it was written with, so `semantic_search` still
+finds it and says in `notice` that it ranks an earlier text. An act that was *added* has no
+sidecar: `lovspor audit` names it as `waiting_embedding`, which does not fail the
+audit step, since the manifest itself declares the gap. A record that claims
+vectors the disk does not hold is `missing_embedding`, an INTEGRITY finding. A
+corpus with no sidecars at all is treated as built keyless on purpose and stays
+clean.
 
 The application asks one factory for an adapter —
 `EmbeddingConfig.from_env() -> create_embedder() -> EmbeddingModel` — and no
@@ -359,10 +367,11 @@ repair population is selected and sized first — document count/fraction AND
 token workload, both computed deterministically — and an unexpectedly large
 scope fails closed *before any provider call*. Ordinary small repairs proceed
 automatically; a corpus-wide selection (an unannotated corpus, a broad
-pipeline drift, mass field-stripping) stops for an explicit
+pipeline drift, mass field-stripping) waits for an explicit
 `lovspor sync --allow-mass-reembed`. The scheduled workflow never passes the
 override. The change path is sized and guarded the same way before its
-first provider call (#790), so a corpus-wide hash change stops there too.
+first provider call (#790). A refusal withholds the vectors and not the text. What
+stops a run is a change of the source format, whatever the vectors cost (`operations.md`).
 Provider output has no influence on the input hash, so provider
 nondeterminism cannot create churn.
 
@@ -411,11 +420,13 @@ budget.
   estimated_tokens_completed=… budget=…` to stderr. Counts only.
 - `LOVSPOR_EMBEDDING_TOKEN_BUDGET` (unset: none) caps the estimated tokens of
   the calls one sync run completes. The call that would cross it is refused
-  **before it is sent**, with `EmbeddingBudgetError`, and the sync exits 1
-  without committing the refused phase.
+  **before it is sent**, with `EmbeddingBudgetError`. That document and the
+  rest of the run are published without vectors, except those that cost
+  nothing; those already paid for keep theirs.
 - With the durable cache on, cache hits never reach the meter: they cost
-  nothing against the budget, and a rerun resumes from what the stopped run
-  paid for. With it off, the stopped run keeps nothing.
+  nothing against the budget, and a rerun resumes from what the refused run
+  paid for. With it off, the requests already made for the refused document
+  are paid again.
 
 **What the budget is not.** It is a ceiling on *estimated tokens of completed
 calls*, not a monetary cap. A call is one `encode` on the metered adapter:

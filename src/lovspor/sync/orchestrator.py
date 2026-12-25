@@ -63,11 +63,11 @@ from lovspor.embeddings.model import (
     count_input_tokens,
 )
 from lovspor.embeddings.provider import UNKNOWN_SPACE_ID, create_embedder, space_id_of
-from lovspor.embeddings.sections import strip_frontmatter
 from lovspor.embeddings.store import read_embeddings, sidecar_sha256, write_embeddings
 from lovspor.errors import (
     ConfigError,
     CorpusStateError,
+    MassReembedError,
     MassRemovalError,
     ParseError,
     RenderError,
@@ -98,6 +98,7 @@ from lovspor.sync.change_detector import (
 )
 from lovspor.sync.delta_embed import (
     PriorVectors,
+    carrying_older_rows,
     document_vectors,
     embedding_target,
     grant_headroom,
@@ -110,6 +111,7 @@ from lovspor.sync.document_io import (
     delete_document,
     doc_type_for_dataset,
     document_path,
+    frontmatter_context,
     render_full_document,
     write_derived_views,
     write_document,
@@ -129,6 +131,12 @@ from lovspor.sync.reembed_guard import (
     enforce_reembed_guard,
     guard_mass_reembed,
     rendered_or_refused,
+)
+from lovspor.sync.source_change import stop_on_format_change
+from lovspor.sync.vector_supply import (
+    VectorSupply,
+    WaitingVectors,
+    keep_older_sidecar,
 )
 from lovspor.temporal import TEMPORAL_PARSER_VERSION
 from lovspor.temporal_attestation import (
@@ -176,6 +184,7 @@ class SyncReport(BaseModel):
     # model (additive upstream drift, tolerated). Non-empty means the workflow
     # should notify so LovdataArchive can be updated.
     unknown_archive_fields: tuple[str, ...] = ()
+    waiting_vectors: WaitingVectors = WaitingVectors()
 
 
 @dataclass(frozen=True)
@@ -189,6 +198,7 @@ class _UpstreamDoc:
     eu_basis: tuple[str, ...]
     retrieved_at: datetime | None = None
     prior_vectors: PriorVectors | None = field(default=None, compare=False, repr=False)
+    prior_record: ManifestRecord | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -299,12 +309,8 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # single bulk ``migration: backfill embeddings for N documents``
     # commit BEFORE the regular sync flow runs. Skipped entirely
     # when no OpenAI key is configured.
-    embedder = _load_embedder(settings)  # one adapter, meter and budget per run (#790)
-    # The target space is the identity the configured adapter would produce.
-    # Passing it makes an embedding-space change select exactly the affected
-    # documents for backfill, so switching model no longer needs an operator
-    # to delete sidecars by hand.
-    sprint9_target = space_id_of(embedder) if embedder is not None else None
+    # One adapter, meter and budget per run (#790), until it is refused.
+    vectors = VectorSupply.opened(partial(_load_embedder, settings), hurry=not allow_mass_reembed)
     upstream_hashes = {doc_id: u.xml_hash for doc_id, u in upstream.items()}
     changes = detect_changes(upstream_hashes, prior)
 
@@ -332,24 +338,12 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # Vetoes before ANY paid call, the Sprint 9 backfill below included (#790);
     # the backfill stamps only embedding fields, so this classification holds.
     now = datetime.now(UTC)
-    if embedder is not None:
+    stop_on_format_change(settings, prior, upstream.values(), allow=allow_mass_reembed)
+    if vectors.embedder is not None:
         plan = _ChangePlan(changes.new, changes.changed, renamed, upstream, prior, now)
-        upstream = _guard_change_reembed(settings, plan, embedder, allow=allow_mass_reembed)
+        upstream = _guard_change_reembed(settings, plan, vectors, allow=allow_mass_reembed)
     _guard_mass_removal(changes.removed, prior, settings.max_removal_ratio)
-
-    if embedder is not None and _needs_sprint9_embeddings_migration(
-        prior,
-        settings.lovverk_repo_path,
-        sprint9_target,
-    ):
-        prior = _run_sprint9_embeddings_migration(
-            settings,
-            prior,
-            embedder,
-            datetime.now(UTC),
-            sprint9_target,
-            allow_mass_reembed=allow_mass_reembed,
-        )
+    prior = _make_up_vectors(settings, prior, vectors, allow=allow_mass_reembed)
 
     if not (changes.new or changes.changed or changes.removed or renamed):
         # A no-op run still ensures the CURRENT head is attested under the
@@ -369,6 +363,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
             removed_count=0,
             unchanged_count=len(changes.unchanged),
             unknown_archive_fields=drift_fields,
+            waiting_vectors=vectors.waiting(prior.documents),
         )
 
     new_records = _carry_unchanged(prior, changes.unchanged)
@@ -392,7 +387,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
 
     for doc_id in changes.new:
         upstream_doc = upstream[doc_id]
-        written = _try_write_one(settings, upstream_doc, now, embedder)
+        written = _try_write_one(settings, upstream_doc, now, vectors)
         if written is None:
             continue  # unrenderable new doc: skip; re-detected as new next sync
         record, paths_written = written
@@ -434,7 +429,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
             rerender_noop_ids.append(doc_id)
             continue
         old_path = settings.lovverk_repo_path / prior_record.markdown_path
-        written = _try_write_one(settings, upstream_doc, now, embedder)
+        written = _try_write_one(settings, upstream_doc, now, vectors)
         if written is None:
             # Render failed: defer the carry-forward until all writes are done,
             # so we can keep the prior record (old xml_hash → retried next sync)
@@ -459,7 +454,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
             _preserved_observation(settings, prior_record),
         )
         old_path = settings.lovverk_repo_path / prior_record.markdown_path
-        written = _try_write_one(settings, upstream_doc, now, embedder)
+        written = _try_write_one(settings, upstream_doc, now, vectors)
         if written is None:
             # Same deferral as the changed loop: keep the prior path/slug only
             # if no successful action claims it (reconciled below).
@@ -651,6 +646,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
         unchanged_count=len(changes.unchanged) + len(rerender_noop_ids),
         rerendered_count=rerendered,
         unknown_archive_fields=drift_fields,
+        waiting_vectors=vectors.waiting(new_records),
     )
 
 
@@ -816,14 +812,7 @@ def _with_retrieved_at(doc: _UpstreamDoc, retrieved_at: datetime) -> _UpstreamDo
 
 
 def _frontmatter_context(upstream: _UpstreamDoc, now: datetime) -> FrontmatterContext:
-    return FrontmatterContext(
-        doc_id=upstream.doc_id,
-        slug=upstream.slug,
-        doc_type=doc_type_for_dataset(upstream.source_dataset),
-        xml_hash=upstream.xml_hash,
-        source_dataset=upstream.source_dataset,
-        retrieved_at=upstream.retrieved_at or now,
-    )
+    return frontmatter_context(upstream, upstream.retrieved_at or now)
 
 
 _FRONTMATTER_RETRIEVED_AT = re.compile(r'^retrieved_at: "([^"]+)"$')
@@ -883,6 +872,7 @@ def _rerender_upstream(
 
     A genuinely changed doc (different hash) keeps ``now``, unchanged behaviour.
     """
+    doc = replace(doc, prior_record=prior)
     if doc.xml_hash != prior.xml_hash:
         return doc
     return _with_retrieved_at(doc, _preserved_observation(settings, prior))
@@ -1061,7 +1051,7 @@ def _try_write_one(
     settings: Settings,
     upstream: _UpstreamDoc,
     now: datetime,
-    embedder: EmbeddingModel | None,
+    vectors: VectorSupply,
 ) -> tuple[ManifestRecord, list[Path]] | None:
     """Render+write a doc, or log and return ``None`` if it cannot render.
 
@@ -1072,7 +1062,8 @@ def _try_write_one(
     its manifest record untouched so the change detector retries it next run.
     """
     try:
-        return _write_one(settings, upstream, now, embedder)
+        write = partial(_write_one, settings, upstream, now)
+        record, paths = vectors.or_text_only(upstream.doc_id, write)
     except (RenderError, ParseError) as exc:
         logger.warning(
             "skipping %s (%s): could not render — %s",
@@ -1081,6 +1072,7 @@ def _try_write_one(
             exc,
         )
         return None
+    return keep_older_sidecar(settings.lovverk_repo_path, record, upstream.prior_record), paths
 
 
 def _load_embedder(settings: Settings) -> EmbeddingModel | None:
@@ -1088,10 +1080,9 @@ def _load_embedder(settings: Settings) -> EmbeddingModel | None:
 
     ``None`` means embeddings are skipped for this sync — the engine
     still produces Markdown and runs the rest of the pipeline normally.
-    Documents added or changed in this run get their manifest
-    ``embedding_hash`` set to ``None`` (added) or left at the old hash
-    (changed), so it no longer matches their ``xml_hash``; the next sync
-    with a key set re-embeds exactly those via the backfill migration.
+    Documents added or changed in this run get an empty manifest
+    ``embedding_hash``; the next sync with a key set embeds exactly
+    those via the backfill migration.
 
     A misconfigured provider is not the same thing as an absent one: the
     :class:`ConfigError` from :func:`create_embedder` propagates, so a typo in
@@ -1901,7 +1892,7 @@ def _docs_to_embed(settings: Settings, plan: _ChangePlan) -> Iterator[_UpstreamD
 
 
 def _guard_change_reembed(
-    settings: Settings, plan: _ChangePlan, embedder: EmbeddingModel | None = None, *, allow: bool
+    settings: Settings, plan: _ChangePlan, vectors: VectorSupply, *, allow: bool
 ) -> dict[str, _UpstreamDoc]:
     """ADR-0006 §7 on the change path: the whole run's paid workload, before any spend (#790).
 
@@ -1912,8 +1903,11 @@ def _guard_change_reembed(
     keep the full re-embed's scale: then the whole document counts, and a louder
     paid row re-pays only within what the ceiling leaves (#936). The map returned
     feeds the write loops; a document that cannot render is skipped there too.
+
+    A refusal closes the run's supply of vectors: the text goes out, and only the
+    documents that cost nothing get theirs.
     """
-    upstream, target, documents, tokens = dict(plan.upstream), embedding_target(embedder), 0, 0
+    repo, upstream, sized, tokens = settings.lovverk_repo_path, dict(plan.upstream), [], 0
     for doc in _docs_to_embed(settings, plan):
         render = partial(render_full_document, doc.xml_bytes, _frontmatter_context(doc, plan.now))
         prior = plan.prior.documents.get(doc.doc_id)
@@ -1921,18 +1915,50 @@ def _guard_change_reembed(
         if rendered is None:
             continue
         inputs = build_embedding_inputs(rendered)
-        vectors = prior_for(settings.lovverk_repo_path, prior, target, inputs)
-        upstream[doc.doc_id] = replace(upstream[doc.doc_id], prior_vectors=vectors)
-        documents, tokens = documents + 1, tokens + paid_tokens(inputs, vectors)
-    enforce_reembed_guard(change_scope(documents, tokens), plan.prior, settings, allow)
-    grant_headroom(target, None if allow else settings.reembed_guard_max_tokens - tokens)
+        carried = prior_for(repo, prior, vectors.target, inputs)
+        upstream[doc.doc_id] = replace(upstream[doc.doc_id], prior_vectors=carried)
+        sized.append(doc.doc_id)
+        tokens += paid_tokens(inputs, carried)
+    vectors.tonight = frozenset(sized) | (plan.prior.documents.keys() - plan.upstream.keys())
+    try:
+        enforce_reembed_guard(change_scope(len(sized), tokens), plan.prior, settings, allow)
+    except MassReembedError as refusal:
+        vectors.refuse(refusal)
+    grant_headroom(vectors.target, None if allow else settings.reembed_guard_max_tokens - tokens)
     return upstream
+
+
+def _make_up_vectors(
+    settings: Settings, prior: Manifest, vectors: VectorSupply, *, allow: bool
+) -> Manifest:
+    """Embed what earlier runs left without vectors, as far as this run may buy them.
+
+    A repair that is too large is left for the owner, and one that a failing
+    service ends is not gone on with. Tonight's documents are tried on their own.
+    """
+    # The target space is the identity the configured adapter would produce. Passing
+    # it makes an embedding-space change select exactly the affected documents, so
+    # switching model needs no operator to delete sidecars by hand.
+    repo, target = settings.lovverk_repo_path, space_id_of(vectors.embedder)
+    if target is None or vectors.closed:
+        return prior
+    if not _needs_sprint9_embeddings_migration(prior, repo, target):
+        return prior
+    try:
+        return _run_sprint9_embeddings_migration(
+            settings, prior, vectors, datetime.now(UTC), target, allow_mass_reembed=allow
+        )
+    except MassReembedError as refusal:
+        vectors.note(refusal)
+        return prior
+    finally:
+        vectors.reopen()
 
 
 def _run_sprint9_embeddings_migration(
     settings: Settings,
     prior: Manifest,
-    embedder: EmbeddingModel,
+    vectors: VectorSupply,
     now: datetime,
     target_space_id: str | None = None,
     *,
@@ -1944,127 +1970,75 @@ def _run_sprint9_embeddings_migration(
 
     Reads existing Markdown from disk and computes embeddings without
     re-rendering (embeddings derive from the rendered output, not the raw
-    XML). One bulk commit records the newly-written sidecars plus the
+    XML). Rows the document's older sidecar still proves are carried, not
+    paid for. One bulk commit records the newly-written sidecars plus the
     manifest update; returns the rewritten manifest so the caller uses the
     stamped records for the rest of the sync (else the final manifest
     write would clobber the ``embedding_hash`` fields).
+
+    Documents this run writes or removes anyway are left to it
+    (``vectors.tonight``), and one the service turns down does not hold
+    back the others.
     """
-    repo = settings.lovverk_repo_path
-    selection = _select_embedding_backfill(prior, repo, target_space_id)
-    if not selection:
-        return prior
+    repo, reuse = settings.lovverk_repo_path, embedding_target(vectors.embedder)
+    selection = [
+        carrying_older_rows(repo, item, reuse)
+        for item in _select_embedding_backfill(prior, repo, target_space_id)
+        if item.doc_id not in vectors.tonight
+    ]
+    tokens = sum(item.input_tokens for item in selection)
     # ADR-0006 §7: the guard runs on the COMPLETE selection, strictly before
     # the first provider call, so a tripped guard means zero spend, zero new
     # sidecars and zero stamps.
+    vectors.left.update(item.doc_id for item in selection)
     guard_mass_reembed(selection, prior, settings, allow=allow_mass_reembed)
-    written: list[Path] = []
-    new_records = dict(prior.documents)
-    descriptor, space_id = _embedder_identity(embedder)
+    headroom = None if allow_mass_reembed else settings.reembed_guard_max_tokens - tokens
+    grant_headroom(reuse, headroom)
+    done: dict[str, tuple[Path, ManifestRecord]] = {}
     for item in selection:
-        new_path, input_hash = _write_embeddings_for_doc(
-            repo,
-            item.record.source_dataset,
-            _require_slug(item.record),
-            item.rendered,
-            embedder,
-            lspe_version=settings.lspe_writer_version,
-        )
-        written.append(new_path)
-        new_records[item.doc_id] = item.record.model_copy(
-            update={
-                "embedding_hash": item.record.xml_hash,
-                "embedding_space": descriptor,
-                "embedding_space_id": space_id,
-                "embedding_input_hash": input_hash,
-                "embedding_sidecar_sha256": space_id and sidecar_sha256(new_path),
-            },
-        )
-    new_manifest = Manifest(generated_at=now, documents=new_records)
-    replace_manifest(new_manifest, repo / _MANIFEST_FILENAME)
-    git_add(repo, [repo / _MANIFEST_FILENAME, *written])
+        written = vectors.attempt(item.doc_id, partial(_backfill_one, settings, item))
+        if written is not None:
+            done[item.doc_id] = written
+    vectors.left.difference_update(done)
+    return _commit_backfill(repo, prior, done, now)
+
+
+def _backfill_one(
+    settings: Settings, item: BackfillItem, embedder: EmbeddingModel
+) -> tuple[Path, ManifestRecord]:
+    """Write one document's sidecar from its published text and stamp its record."""
+    path, input_hash = _write_embeddings_for_doc(
+        settings.lovverk_repo_path,
+        item.record.source_dataset,
+        _require_slug(item.record),
+        item.rendered,
+        reusing(embedder, item.older_rows),
+        lspe_version=settings.lspe_writer_version,
+    )
+    descriptor, space_id = _embedder_identity(embedder)
+    stamps = {
+        "embedding_hash": item.record.xml_hash,
+        "embedding_space": descriptor,
+        "embedding_space_id": space_id,
+        "embedding_input_hash": input_hash,
+        "embedding_sidecar_sha256": space_id and sidecar_sha256(path),
+    }
+    return path, item.record.model_copy(update=stamps)
+
+
+def _commit_backfill(
+    repo: Path, prior: Manifest, done: dict[str, tuple[Path, ManifestRecord]], now: datetime
+) -> Manifest:
+    """One commit for the sidecars that were written; none when there are none."""
+    if not done:
+        return prior
+    records = {doc_id: record for doc_id, (_, record) in done.items()}
+    manifest = Manifest(generated_at=now, documents={**prior.documents, **records})
+    replace_manifest(manifest, repo / _MANIFEST_FILENAME)
+    git_add(repo, [repo / _MANIFEST_FILENAME, *(path for path, _ in done.values())])
     if has_staged_changes(repo):
-        git_commit_msg(
-            repo,
-            f"migration: backfill embeddings for {len(written)} documents",
-        )
-    return new_manifest
-
-
-def _expected_section_id_counts(body: str) -> Counter[str]:
-    """Section-id multiset the embedder writes for ``body`` — one entry per
-    chunk, derived through the ONE canonical input path (ADR-0006 §2) so this
-    heuristic can never disagree with what the writer actually embeds.
-
-    A section longer than the model's input window is embedded as several
-    vectors under one id, and an act may legitimately repeat an id. So a plain
-    section count cannot tell an over-chunked doc (more vectors than sections)
-    from one genuinely missing a section; a per-id count can.
-    """
-    return Counter(item.section_id for item in build_embedding_inputs(body))
-
-
-def _stored_section_id_counts(embed_path: Path) -> Counter[str]:
-    """Section-id multiset stored in a ``.bin`` (empty if absent or corrupt).
-
-    A sidecar the reader rejects counts as empty so the caller rebuilds it
-    rather than trusting a file it cannot parse.
-    """
-    if not embed_path.exists():
-        return Counter()
-    try:
-        stored = read_embeddings(embed_path).sections
-    except ValueError:
-        return Counter()
-    return Counter(section_id for section_id, _vector in stored)
-
-
-def _find_undersized_embeddings(repo: Path, prior: Manifest) -> set[str]:
-    """``doc_id``s of current docs missing a vector for some section the
-    current parser finds.
-
-    The staleness signal ``embedding_hash`` cannot give: a flat ``## §`` act
-    embedded before the parser fix has ``embedding_hash == xml_hash`` and a
-    present-but-empty ``.bin``, so ``_embedding_is_stale`` reports it fresh.
-    Comparing the per-section-id vector multiset catches exactly those, while
-    a section legitimately split into several chunks (more vectors than
-    sections) is left alone — a plain count comparison flagged it forever.
-    """
-    undersized: set[str] = set()
-    for doc_id, record in prior.documents.items():
-        if record.status != "current" or record.slug is None:
-            continue
-        markdown_path = repo / record.markdown_path
-        if not markdown_path.exists():
-            continue
-        body = strip_frontmatter(markdown_path.read_text(encoding="utf-8"))
-        embed_path = _embeddings_path(repo, record.source_dataset, record.slug)
-        if _expected_section_id_counts(body) - _stored_section_id_counts(embed_path):
-            undersized.add(doc_id)
-    return undersized
-
-
-def mark_undersized_embeddings_stale(settings: Settings) -> int:
-    """Flag current docs whose embeddings under-count their sections so the next
-    ``sync``'s Sprint 9 backfill re-embeds them; return how many were flagged.
-
-    One-time repair for corpora embedded before a section-parser fix (flat
-    ``## §`` acts produced zero vectors). Clears each flagged record's
-    ``embedding_hash`` and commits the manifest — committing keeps the tree
-    clean so the follow-up ``sync``, which aborts on a dirty tree, can run.
-    """
-    repo = settings.lovverk_repo_path
-    manifest_path = repo / _MANIFEST_FILENAME
-    prior = _load_or_empty_manifest(manifest_path)
-    flagged = _find_undersized_embeddings(repo, prior)
-    if not flagged:
-        return 0
-    new_records = dict(prior.documents)
-    for doc_id in flagged:
-        new_records[doc_id] = new_records[doc_id].model_copy(update={"embedding_hash": None})
-    replace_manifest(Manifest(generated_at=datetime.now(UTC), documents=new_records), manifest_path)
-    git_add(repo, [manifest_path])
-    git_commit_msg(repo, f"migration: flag {len(flagged)} under-embedded documents for re-embed")
-    return len(flagged)
+        git_commit_msg(repo, f"migration: backfill embeddings for {len(done)} documents")
+    return manifest
 
 
 def _migration_message(actions: list[_DocAction]) -> str:

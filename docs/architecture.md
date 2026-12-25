@@ -115,6 +115,12 @@ facade.
 | `sync/orchestrator.py` | **The pipeline.** `run_sync()` composes download→extract→hash→diff→render→embed→commit; handles renames, tombstones, the mass-removal guard, and one-time migrations. | `run_sync()`, `SyncReport` |
 | `sync/change_detector.py` | Pure classifier: upstream hashes vs prior manifest → new/changed/removed/unchanged. | `detect_changes()`, `ChangeSet` |
 | `sync/document_io.py` | Compose renderer + front matter + filesystem IO; dataset↔subdir mapping; write/delete docs; generate `INDEX.md` and, with it, the README status block. | `render_full_document()`, `write_document()`, `generate_index()`, `write_derived_views()` |
+| `sync/reembed_guard.py` | Sizes a run's embedding purchase before the first paid call and refuses a large one. | `enforce_reembed_guard()` |
+| `sync/source_change.py` | Tells a change of the source format from new law, by the words of the published text, and stops the run on one. | `stop_on_format_change()` |
+| `sync/vector_supply.py` | The run's embedder until the service or the guard refuses it; from then on text is written without vectors, except those that cost nothing, and each such record says so. | `VectorSupply`, `WaitingVectors` |
+| `sync/earlier_text.py` | The text an older sidecar was made from, read from git, so that a repair pays for the changed sections only. | `earlier_text()` |
+| `sync/undersized.py` | Finds documents with fewer vectors than sections and flags them for the next sync (`repair-embeddings`). | `mark_undersized_embeddings_stale()` |
+| `sync/notices.py` | What a finished sync tells the operator and the workflow: unknown upstream fields, documents waiting for vectors. | `give_notices()` |
 | `sync/git_commit.py` | Thin `git` CLI wrappers (list args, never `shell=True`). | `add()`, `commit()`, `has_staged_changes()` |
 
 ### `embeddings/` — semantic-search vectors
@@ -126,6 +132,7 @@ facade.
 | `embeddings/quantize.py` | float32 ↔ int8 linear quantization with per-batch scale. | `quantize_int8()`, `dequantize_int8()` |
 | `embeddings/store.py` | Binary `<slug>.bin` (LSPE) format read/write; atomic temp-rename. | `write_embeddings()`, `read_embeddings()`, `EmbeddingFile` |
 | `embeddings/search.py` | In-memory int8 top-K cosine index; chunked matmul; deterministic tie-break; dedup by `(slug, section_id)`. | `EmbeddingIndex`, `SearchHit` |
+| `embeddings/coverage.py` | The `notice` of a semantic search: documents it could not reach, and documents ranked by vectors of an earlier text. | `coverage_notice()` |
 
 The binary embedding format is documented in [`embeddings.md`](embeddings.md); the
 data models these modules exchange are in [`data-model.md`](data-model.md).
@@ -225,8 +232,8 @@ In order:
    `last_seen` so the manifest stays byte-identical); tombstones (`status="removed"`)
    are carried so removals stay permanent.
 8. **Render + embed** — for each new/changed/renamed doc, write the `.md`
-   (front matter + body) and, when an embedder is available, the
-   `<dataset>/embeddings/<slug>.bin` sidecar. A two-phase write-all-then-delete
+   (front matter + body) and, when an embedder is available and its purchase was not
+   refused, the `<dataset>/embeddings/<slug>.bin` sidecar. A two-phase write-all-then-delete
    sequence prevents path-cascade corruption when slugs shuffle between docs.
 9. **Commit** — mode-aware (`git_commit_mode`, default `per-document`): one commit
    per add/update/rename/remove, then history is extracted (`git log --follow` needs
@@ -245,6 +252,8 @@ In order:
 | **Safe XML parser** (no XXE, billion-laughs, network, or unbounded tree) | `parsing/xml_normalizer.py:safe_parser` | `resolve_entities=False, no_network=True, huge_tree=False, remove_comments=True`. Unresolved custom entities raise `ParseError`. |
 | **Tar safety / CVE-2007-4559** | `extraction/tarball.py` | Never `extractall`/`extract`; reads members into memory via `extractfile()`; rejects null bytes, absolute names, and `..` components. |
 | **Mass-removal guard** | `sync/orchestrator.py:_guard_mass_removal` | Per-dataset abort if removed/total exceeds `max_removal_ratio`; guards against a truncated/empty upstream tarball wiping the corpus. |
+| **The law does not wait for its vectors** | `sync/vector_supply.py`, `sync/orchestrator.py:_guard_change_reembed` | A refused or failed embedding purchase leaves `embedding_hash` empty and the text is published. |
+| **A change of the source format is not published as law** | `sync/source_change.py:stop_on_format_change` | Too many documents that changed and kept the words of their text (2 %), or got other words at once (a third of the laws, a tenth of the regulations), or another ministry (a third of either), stop the run before anything is written (#679). |
 | **Tombstones** (removals are permanent) | `sync/orchestrator.py` (`_tombstone`, `_carry_tombstones`) | Removed docs keep their record with `status="removed"`, carried forward every sync. |
 | **No shell injection** | `sync/git_commit.py`, `history.py`, `timetravel.py` | Every `subprocess.run` uses list args, never `shell=True`. |
 

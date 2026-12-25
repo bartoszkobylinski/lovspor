@@ -25,7 +25,6 @@ import pytest
 from pytest_httpx import HTTPXMock
 
 from lovspor.embeddings.provider import EmbeddingConfig
-from lovspor.errors import MassReembedError
 from lovspor.settings import Settings
 from lovspor.sources.lovdata import DEFAULT_BASE_URL
 from lovspor.storage.manifest import read_manifest
@@ -169,18 +168,19 @@ def test_a_first_keyed_sync_does_not_mass_reembed_without_the_override(
     tmp_path: Path, httpx_mock: HTTPXMock
 ) -> None:
     """A corpus published keylessly has no sidecars; the first keyed sync
-    selects all of it for backfill. Over the token budget the guard must stop
+    selects all of it for backfill. Over the token budget the guard must refuse
     that before any provider call — unless the operator passed the override,
-    which ``run_sync`` must never assume."""
+    which ``run_sync`` must never assume. The run says what waits."""
     settings = _settings(tmp_path)
     _serve(httpx_mock, {_REGULATION_ID: _REGULATION})
     run_sync(settings)
     _serve(httpx_mock, {_REGULATION_ID: _REGULATION})
 
-    with pytest.raises(MassReembedError, match="No provider call was made"):
-        run_sync(_keyed(settings, reembed_guard_max_tokens=1))
+    report = run_sync(_keyed(settings, reembed_guard_max_tokens=1))
 
     assert httpx_mock.get_requests(url=_OPENAI_EMBEDDINGS_URL) == []
+    assert report.waiting_vectors.documents == 1
+    assert "No provider call was made" in (report.waiting_vectors.reason or "")
 
 
 def test_a_new_document_lands_with_its_sidecar_in_its_own_commit(

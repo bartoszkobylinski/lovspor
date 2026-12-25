@@ -21,7 +21,7 @@
 [[entry]]
 rule = "file-lines"
 path = "src/lovspor/cli.py"
-value = 899
+value = 876
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -383,7 +383,7 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 [[entry]]
 rule = "file-lines"
 path = "src/lovspor/mcp.py"
-value = 4758
+value = 4708
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -391,13 +391,6 @@ rule = "function-lines"
 path = "src/lovspor/mcp.py"
 name = "CorpusReader.__init__"
 value = 26
-reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
-
-[[entry]]
-rule = "function-lines"
-path = "src/lovspor/mcp.py"
-name = "CorpusReader._coverage_notice"
-value = 38
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -813,7 +806,7 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 [[entry]]
 rule = "file-lines"
 path = "src/lovspor/sync/orchestrator.py"
-value = 2153
+value = 2127
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -873,13 +866,6 @@ value = 5
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
-rule = "function-lines"
-path = "src/lovspor/sync/orchestrator.py"
-name = "_run_sprint9_embeddings_migration"
-value = 36
-reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
-
-[[entry]]
 rule = "function-params"
 path = "src/lovspor/sync/orchestrator.py"
 name = "_run_sprint9_embeddings_migration"
@@ -918,14 +904,14 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 rule = "function-complexity"
 path = "src/lovspor/sync/orchestrator.py"
 name = "run_sync"
-value = 28
+value = 27
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
 rule = "function-lines"
 path = "src/lovspor/sync/orchestrator.py"
 name = "run_sync"
-value = 266
+value = 256
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
