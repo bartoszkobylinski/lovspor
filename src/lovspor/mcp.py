@@ -106,6 +106,7 @@ from lovspor.hosted_calls import offload_to_thread as _offload_to_thread
 from lovspor.hosted_calls import record_usage
 from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
+from lovspor.note_scope import section_label
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
 from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
@@ -3503,10 +3504,9 @@ def _parse_valid_at(value: str) -> date:
 def _require_section_id(slug: str, body: str, section_id: str) -> str:
     """Require ``section_id`` to exist in the act (ADR-0012 point 6 outcome 2).
 
-    Presence only — no occurrence disambiguation: temporal narrowing is
-    label matching, and duplicate ``§`` ids share one label. The recovery
-    message is ``get_section``'s own, so both tools name the act's
-    inventory the same way.
+    Presence only — no occurrence disambiguation: temporal narrowing
+    answers for every heading with the id. The recovery message is
+    ``get_section``'s own, so both tools name the inventory the same way.
     """
     canonical = _normalize_section_id(section_id)
     by_id = _sections_by_id(_parse_sections(body))
@@ -3957,7 +3957,7 @@ def _with_section_notice(result: dict[str, Any], evaluation_date: date) -> dict[
     notice = build_notice(
         result["body"],
         evaluation_date,
-        default_provision=f"§ {result['section_id']}",
+        default_provision=section_label(result),
     )
     result["temporal_notice"] = None if notice is None else notice.model_dump(mode="json")
     return result

@@ -304,6 +304,10 @@ The source marks the following as announced amendments or provisions not in forc
 - § 42: never brought into force — «1 Andre ledd andre punktum er ikke satt i kraft (i kraft fra den tid Kongen bestemmer).»
 ```
 
+Each line names the heading its note stands under: the nearest heading above it, of any
+kind. The note under `### Kapittel 6a. Terminskatt` is listed as `Kapittel 6a. Terminskatt`,
+not under the last `§` before that chapter.
+
 The block is absent when nothing in the act is marked not in force. Text listed in it is
 **not part of the law in force** — do not present it as such (ADR-0009 §3b).
 `get_section` carries the same information as a structured `temporal_notice` field; see
@@ -408,7 +412,8 @@ against `lovverk 24ce112aa`, evaluated 2026-08-18:
 
 `never_in_force` carries provisions the source says were never brought into force at all —
 `advokatloven` § 41 and § 42 each have one, visible when the whole act is served rather than
-this single section.
+this single section. In a block without a `§` (an id starting with `#`) `provision` is the
+heading of the block.
 
 Text listed under `events` or `never_in_force` is **not part of the law in force** — do not
 present it as such (ADR-0009 §3b). The evaluation is made at serving time against the
@@ -512,13 +517,17 @@ Return the source-derived temporal events of one act — amendments, insertions 
 **One pinned state.** Every answer is derived from ONE resolved corpus commit — the committed HEAD for a live call, never the working tree — and names it: `corpus_commit` and `xml_hash` are always present, so the facts, the horizon and the reconciliation verdict all speak for the same immutable state. Derivation reads that commit's **raw** Markdown (frontmatter and heading included), so every event's `source_line` is a line of the corpus file itself.
 
 - **`slug`** — the act's slug, same as `get_law`.
-- **`section_id`** (optional) — narrow to events the parser attributed to that provision label: "events attributed to § X", *not* "all temporal events affecting § X". Events at enclosing scopes (chapters, parts) are never expanded into their provisions, and `problems` are never narrowed. An unknown section fails with the act's available ids.
+- **`section_id`** (optional) — narrow to the events under one heading, by the id `list_sections` gives it: a `§` number (`"15-13"`), or the `#…` id of a `###` or deeper heading that is not a `§`, such as a chapter inside a part, an annex or a treaty article (`"#kapittel-16-opphevet"`). A few acts use one id twice (two different §§ 6-2 in `betalingssystemloven`): the answer then holds the events of both. The answer is "events attributed to § X", *not* "all temporal events affecting § X": events at enclosing scopes (chapters, parts) are never expanded into their provisions, and `problems` are never narrowed. An unknown section fails with the act's available ids.
 - **`recorded_at`** (optional, ISO `YYYY-MM-DD`) — derive from the corpus state at UTC end-of-day on that date: the events the corpus *knew* then. The response then also echoes `recorded_at`. This is the one tool where a historical state *is* evaluated — because `valid_at` is a separate, explicit parameter, `recorded_at` never has to double as an evaluation date.
 - **`valid_at`** (optional, ISO `YYYY-MM-DD`) — evaluate every served event and marker at that date. Each then carries `commencement_status: in_effect | not_in_effect | indeterminate` and a nullable `status_reason` — *did this event take effect by `valid_at`?* For a repeal, `in_effect` means the repeal operates, which entails the provision does not. `indeterminate` is a verdict: the source supports no answer. Future dates are legal (see the horizon below). Both dates may be supplied together; each drives exactly one axis.
 
+**Which heading an event belongs to.** `provision` names the nearest heading above the note, of any kind: a `§` by its number, any other heading by its words, `(document)` for a note above the first heading. `scope` stays `provision` for every one of them. `provision_rule: "nearest_heading"` in the answer says so. An answer without that field comes from an engine that left a section only at the next `§`, or at a `##` heading that begins with `Kapittel`, `Kap.` or `Del`: there the repeal of a chapter could stand as an event of the last `§` before it, and `duplicate_event` problems were counted by those labels. The rule is applied when the answer is made. The parser, its version and the events it finds are the same with it and without it.
+
+**What a narrowed answer leaves out.** With `section_id` the response also carries `under_no_section: {"events": n, "never_in_force": n}`: how many events and markers of the whole act stand under no single `§` but under a chapter, a part, an annex, a treaty article, a range such as `§§ 14 til 91`, or the title. No `§` number finds these. A `###` or deeper heading is asked for by its `#…` id; a `##` heading and the title have no id, and what stands under them is only in the answer without `section_id`.
+
 **Knowledge horizon (ADR-0012).** Evaluation is bounded by the serving state's knowledge horizon — the author date of its corpus commit (HEAD's for a live call), echoed as `knowledge_horizon` whenever `valid_at` is present. A source-dated event answers for any `valid_at`; an open-ended fact (pending delegated commencement, relative or absent markers, never-in-force statements) evaluated *past* the horizon is `indeterminate` with `status_reason: beyond_knowledge_horizon` — an old state never certifies what was decided after it. Without `valid_at` no evaluation is performed and no clock is consulted.
 
-**Reconciliation.** Every successful response carries `reconciliation: attested | unattested`. `attested` means the build-time gate proved the parser-visible note count against the source XML for exactly this corpus state and parser version. `unattested` means **no recorded proof exists for this state** — typically one predating the gate; the events are still the exact deterministic parse of that state's body. The registry travels as git notes (`refs/notes/temporal-attestations`), which a plain `git clone`/`pull` never fetches — so a checkout whose registry was never synchronised gets a **typed error**, never a false `unattested`. `lovspor fetch-corpus` configures and fetches the ref on every supported clone and update (see `operations.md`).
+**Reconciliation.** Every successful response carries `reconciliation: attested | unattested`. `attested` means the build-time gate proved the parser-visible note count against the source XML for exactly this corpus state and parser version. It proves counts; it says nothing about which heading a note belongs to. `unattested` means **no recorded proof exists for this state** — typically one predating the gate; the events are still the exact deterministic parse of that state's body. The registry travels as git notes (`refs/notes/temporal-attestations`), which a plain `git clone`/`pull` never fetches — so a checkout whose registry was never synchronised gets a **typed error**, never a false `unattested`. `lovspor fetch-corpus` configures and fetches the ref on every supported clone and update (see `operations.md`).
 
 **The gate epoch (ADR-0012 Amendment 1).** `unattested` is only ever served for a state that *predates the gate*. Each temporal parser version has one immutable **gate-epoch record** in `refs/notes/temporal-attestations-epoch` — the start of the first production sync run that ran the reconciliation gate under that version — which the same glob refspec transports. The verdict for a served state is decided in this order, by the author date of its corpus commit (HEAD's for a live call):
 
@@ -532,15 +541,18 @@ Return the source-derived temporal events of one act — amendments, insertions 
 
 The tool's own description (its docstring, served to clients) names this outcome since `tool-surface-v6` (`benchmarks/llhb/runner/tool-surface-v6.json`, issue #440); under v5 it was documented here only, because descriptions are part of the frozen LLHB apparatus whose hash covers them. No input or output schema changes — the new outcome is an error, never a response shape.
 
+For the same reason `#…` ids, `provision_rule` and `under_no_section` are documented here only: the served description stays as it is until the next `tool-surface` version.
+
 **Sample call:** `get_temporal_events("advokatloven", section_id="73", valid_at="2026-08-15")`
 
-**Sample output** (real output against `lovverk` commit `ada6d5fa`, HEAD of a local clone from 2026-08-19; note the mixed note serving two events — an insertion with no commencement marker, evaluated `indeterminate`, and an announced pending amendment, `not_in_effect` within the horizon — while `problems` stay corpus-wide despite the narrowing, and `source_line` 710 is the actual line of `lover/advokatloven.md`):
+**Sample output** (real output against `lovverk` commit `357d7677`, HEAD of a local clone from 2026-12-23; note the mixed note serving two events — an insertion with no commencement marker, evaluated `indeterminate`, and an amendment in force from 1 October 2026, `not_in_effect` at `valid_at` — while `problems` stay act-wide despite the narrowing, `under_no_section` counts the one event of the act that stands under a chapter heading, and `source_line` 710 is the actual line of `lover/advokatloven.md`):
 
 ```json
 {
   "slug": "advokatloven",
   "section_id": "73",
-  "temporal_parser_version": 1,
+  "temporal_parser_version": 2,
+  "provision_rule": "nearest_heading",
   "events": [
     {
       "provision": "§ 73",
@@ -555,7 +567,7 @@ The tool's own description (its docstring, served to clients) names this outcome
       "provenance": "deterministically_derived",
       "valid_from": null,
       "raw_marker": null,
-      "source_note": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46). **Endres** ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft fra den tid Kongen bestemmer).",
+      "source_note": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46), endret ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft 1 okt 2026 iflg. [res. 11 sep 2026 nr. 1775](forskrift/2026-09-11-1775)).",
       "source_line": 710,
       "commencement_status": "indeterminate",
       "status_reason": null
@@ -564,16 +576,16 @@ The tool's own description (its docstring, served to clients) names this outcome
       "provision": "§ 73",
       "scope": "provision",
       "kind": "amended",
-      "announced": true,
+      "announced": false,
       "amending_act": "20 juni 2025 nr. 82",
       "amending_act_ref": "lov/2025-06-20-82",
-      "marker_class": "pending_indeterminate",
-      "commencement_kind": "pending_indeterminate",
-      "commencement_instrument": null,
+      "marker_class": "explicit_date",
+      "commencement_kind": "dated",
+      "commencement_instrument": "forskrift/2026-09-11-1775",
       "provenance": "source_explicit",
-      "valid_from": null,
-      "raw_marker": "(i kraft fra den tid Kongen bestemmer)",
-      "source_note": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46). **Endres** ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft fra den tid Kongen bestemmer).",
+      "valid_from": "2026-10-01",
+      "raw_marker": "(i kraft 1 okt 2026 iflg. [res. 11 sep 2026 nr. 1775](forskrift/2026-09-11-1775))",
+      "source_note": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46), endret ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft 1 okt 2026 iflg. [res. 11 sep 2026 nr. 1775](forskrift/2026-09-11-1775)).",
       "source_line": 710,
       "commencement_status": "not_in_effect",
       "status_reason": null
@@ -585,7 +597,7 @@ The tool's own description (its docstring, served to clients) names this outcome
       "kind": "mixed_kind_note",
       "provision": "§ 73",
       "source_line": 710,
-      "raw_value": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46). **Endres** ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft fra den tid Kongen bestemmer)."
+      "raw_value": "Tilføyd ved lov [21 juni 2024 nr. 46](lov/2024-06-21-46), endret ved lov [20 juni 2025 nr. 82](lov/2025-06-20-82) (i kraft 1 okt 2026 iflg. [res. 11 sep 2026 nr. 1775](forskrift/2026-09-11-1775))."
     },
     {
       "kind": "non_commencement_marker",
@@ -594,11 +606,15 @@ The tool's own description (its docstring, served to clients) names this outcome
       "raw_value": "(tidligere § 73)"
     }
   ],
+  "under_no_section": {
+    "events": 1,
+    "never_in_force": 0
+  },
   "valid_at": "2026-08-15",
-  "knowledge_horizon": "2026-08-19",
-  "reconciliation": "unattested",
-  "corpus_commit": "ada6d5fa1d78fb84fe35d5a76b999af01ed5fc05",
-  "xml_hash": "82fb01e512dfb370a2a15be4fc7a6be0eb1f3ae164929dd10d85d4ca40334a91"
+  "knowledge_horizon": "2026-12-23",
+  "reconciliation": "attested",
+  "corpus_commit": "357d7677e711f10d8d69e6c3959b9238a416c27d",
+  "xml_hash": "7d975f9ed41c26b6fcc74439983e7d94992862a3fd4794d8fc961ee653669f07"
 }
 ```
 
