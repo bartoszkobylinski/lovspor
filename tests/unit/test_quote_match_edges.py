@@ -1,12 +1,11 @@
 """A documented edge of ``quote_refusal`` the author's own suite never exercises.
 
-docs/mcp.md, added by this same change: "Nor is every cut recognised: § 216 passes
-for § 216 i, because that letter reads like the preposition, nr. 3 for nr. 3 e, and
-5 % for 5 % - 10 %." ``_is_cut`` treats a number followed by a single letter as cut
-short only when the number ends a recognised provision keyword (``§``, ``kapittel``,
-``kap.``, ``artikkel``, ``art.``); test_quote_match.py pins that for ``§`` but never
-for a plain number outside any such keyword, which is the case the sentence about
-``nr. 3`` and ``Klasse 5 a`` actually promises.
+docs/mcp.md, added by this same change: "Nor is every cut recognised: nr. 3 passes
+for nr. 3 e, and 5 % for 5 % - 10 %." ``_is_cut`` treats a number followed by a
+single letter as cut short only when the number ends a recognised provision keyword
+(``§``, ``kapittel``, ``kap.``, ``artikkel``, ``art.``); test_quote_match.py pins
+that for ``§`` but never for a plain number outside any such keyword, which is the
+case the sentence about ``nr. 3`` and ``Klasse 5 a`` actually promises.
 """
 
 from pathlib import Path
