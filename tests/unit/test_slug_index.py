@@ -1,12 +1,23 @@
 """Regression tests for the exact short-name citation contract (#585)."""
 
 import json
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
 
 from lovspor.mcp import CorpusReader, _slug_token_in_citation
-from lovspor.slug_index import cited_acts, slugs_named
+from lovspor.slug_index import names_in, slugs_named
+
+
+def cited_acts(
+    slugs: Collection[str],
+    citation_lower: str,
+    token_in: Callable[[str, str], bool],
+    claimed: Collection[str] = (),
+) -> tuple[list[str], str | None]:
+    """The acts that a whole citation names in one corpus state."""
+    return names_in(slugs, citation_lower, token_in, claimed).acts_in(citation_lower)
 
 
 @pytest.mark.parametrize("name", ["SKATTELOVEN", "SKTL."])
@@ -29,6 +40,96 @@ def test_short_name_citations_do_not_resolve_partial_tokens(citation: str) -> No
     assert cited_acts(["skatteloven-sktl"], citation, _slug_token_in_citation) == ([], None)
 
 
+@pytest.mark.parametrize(
+    ("word", "slug"),
+    [
+        ("straffelovens", "straffelovens-ikraftsettingslov"),
+        ("psykisk", "psykisk-helsevernforskriften"),
+        ("REACH", "reach-forskriften"),
+        ("brexit", "brexit-loven"),
+        ("veglister", "veglister-normaltransport"),
+    ],
+)
+def test_one_word_that_does_not_end_like_the_name_of_an_act_names_none(
+    word: str, slug: str
+) -> None:
+    assert slugs_named([slug], word) == []
+    assert slugs_named([slug], slug) == [slug]
+
+
+@pytest.mark.parametrize(
+    ("name", "slug"),
+    [
+        ("vegtrafikklov", "vegtrafikklov-vtrl"),
+        ("skatteloven", "skatteloven-sktl"),
+        ("barnelova", "barnelova-bl"),
+        ("satsforskrift", "satsforskrift-fin"),
+        ("byggesaksforskriften", "byggesaksforskriften-sak10"),
+        ("merkeforskrifta", "merkeforskrifta-mat"),
+        ("tjenestereglement", "tjenestereglement-forsvaret"),
+        ("hovedreglementet", "hovedreglementet-hær"),
+        ("delegeringsinstruks", "delegeringsinstruks-mlfm"),
+        ("regnskapsinstruksen", "regnskapsinstruksen-folketrygdfondet"),
+        ("psykisk-helsevernlov", "psykisk-helsevernlov-phvl"),
+        ("nasjonal-transportplan", "nasjonal-transportplan-ntp"),
+        ("tolltariffen", "tolltariffen-2026"),
+        ("nytek23", "nytek23"),
+    ],
+)
+def test_the_name_of_an_act_an_exact_slug_and_a_name_without_its_year_count(
+    name: str, slug: str
+) -> None:
+    assert slugs_named([slug], name) == [slug]
+
+
+@pytest.mark.parametrize(
+    "word", ["ledd.", "mat.", "gass.", "avfall.", "17a.", "101.", "jordbruksvarer."]
+)
+def test_the_last_word_of_a_sentence_is_no_abbreviation(word: str) -> None:
+    slugs = [
+        "forskrift-til-sameigeloven-15-fjerde-ledd",
+        "forskrift-om-ny-mat",
+        "del-av-mynd-oppbevaring-av-gass",
+        "forskrift-om-radioaktiv-forurensning-og-avfall",
+        "overføring-av-myndighet-etter-bilansvarslova-17a",
+        "delegering-etter-arbeidsmiljøloven-101",
+        "markedsreguleringsforskriften-jordbruksvarer",
+    ]
+    assert slugs_named(slugs, word) == []
+    assert cited_acts(
+        ["skatteloven-sktl", *slugs], f"skatteloven § 5-12 {word}", _slug_token_in_citation
+    ) == (["skatteloven-sktl"], None)
+
+
+@pytest.mark.parametrize(
+    ("abbreviation", "slug"),
+    [
+        ("feriel.", "ferieloven-feriel"),
+        ("emgll.", "eiendomsmeglingsloven-emgll"),
+        ("TEK17.", "byggteknisk-forskrift-tek17"),
+        ("fsvl.", "lov-om-forsvunne-personar-fsvl"),
+        ("tvangsloven.", "tvangsfullbyrdelsesloven-tvangsloven"),
+        # Lovdata's own, which nothing in the slug shows to be abbreviations.
+        ("fel.", "forskrift-om-elektriske-lavspenningsanlegg-fel"),
+        ("fosa.", "forskrift-om-forsvars-og-sikkerhetsanskaffelser-fosa"),
+        ("pkk.", "forskrift-om-periodisk-kjøretøykontroll-pkk"),
+        ("spn.", "mandat-for-statens-pensjonsfond-norge-spn"),
+        ("spu.", "mandat-for-statens-pensjonsfond-utland-spu"),
+        ("fiskekspal.", "lov-om-eksportavgift-på-fiskevarer-fiskekspal"),
+    ],
+)
+def test_an_abbreviation_stands_behind_the_name_of_an_act_or_ends_like_one(
+    abbreviation: str, slug: str
+) -> None:
+    assert slugs_named([slug], abbreviation) == [slug]
+
+
+def test_a_word_that_is_an_abbreviation_in_one_slug_names_every_slug_that_ends_in_it() -> None:
+    # Naming only the first would confirm "§ 3 gjelder ferdsel i fjell." in that act.
+    slugs = ["fjellova-fjell", "forskrift-om-ferdsel-i-fjell"]
+    assert slugs_named(slugs, "fjell.") == slugs
+
+
 def test_repeated_short_name_and_abbreviation_identify_one_act() -> None:
     assert cited_acts(
         ["skatteloven-sktl"],
@@ -45,6 +146,23 @@ def test_shared_abbreviation_refuses_both_acts() -> None:
         [],
         "ambiguous citation: 'abc.' names 2 acts: testloven-abc, annenloven-abc; "
         "cite the canonical slug",
+    )
+
+
+@pytest.mark.parametrize("other", ["skatteloven-2", "delegering-etter-sktl"])
+def test_a_name_of_one_act_says_which_a_shared_name_means(other: str) -> None:
+    """Either name can be the shared one."""
+    citation = "skatteloven (sktl.) § 5-12"
+    found = cited_acts(["skatteloven-sktl", other], citation, _slug_token_in_citation)
+    assert found == (["skatteloven-sktl"], None)
+
+
+def test_a_name_of_another_act_settles_nothing() -> None:
+    slugs = ["testloven-abc", "annenloven-abc", "tredjeloven-xyz"]
+    assert cited_acts(slugs, "tredjeloven (abc.) § 1", _slug_token_in_citation) == (
+        [],
+        "ambiguous citation: 'tredjeloven' names tredjeloven-xyz; "
+        "'abc.' names testloven-abc, annenloven-abc; cite the canonical slug",
     )
 
 

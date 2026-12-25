@@ -3,15 +3,17 @@
 The resolver validates what the extractor found against a corpus using
 the SAME canonical logic as the production MCP tools — the existence
 verdict for an (act, §) pair is produced by ``CorpusReader.
-validate_citation`` itself (longest-read section id, `` i`` tail-strip
-fallback, fail-closed on unknown ids, refusal to guess a duplicate
-occurrence). The benchmark's oracle must never drift from production
-behaviour; parity is locked by tests.
+validate_citation`` itself (longest-read section id, fail-closed on
+unknown ids, refusal to guess a duplicate occurrence). The benchmark's
+oracle must never drift from production behaviour; parity is locked by
+tests.
 
 What the resolver adds on top of ``validate_citation`` is
 classification the scorer needs and the production tool collapses into
 reason strings:
 
+* the ``i`` of ``§ 12 i skatteloven``, which the extractor leaves on
+  the id: ``12`` is asked for when the act has no ``12 i``;
 * act-name resolution (prose name → slug) via the act-name index,
   with unknown / ambiguous / repealed-only names distinguished;
 * a typed occurrence-ambiguity verdict (via a ``get_section`` probe
@@ -21,6 +23,7 @@ reason strings:
   rules, so residue is counted rather than guessed.
 """
 
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel
@@ -28,6 +31,8 @@ from pydantic import BaseModel
 from lovspor.llhb.citations import ExtractedCitation, ExtractionResult
 from lovspor.llhb.names import ActNameEntry, ActNameIndex
 from lovspor.mcp import CorpusAmbiguousSectionError, CorpusNotFoundError, CorpusReader
+
+_PREPOSITION_TAIL = re.compile(r"\s+i$")
 
 
 class ResolutionStatus(StrEnum):
@@ -110,8 +115,18 @@ class CitationResolver:
         )
 
     def _resolve_section(self, citation: ExtractedCitation, slug: str) -> ResolvedCitation:
+        resolved = self._section_verdict(citation, slug, citation.section_id_raw)
+        without_i = _PREPOSITION_TAIL.sub("", citation.section_id_raw)
+        missing = resolved.status is ResolutionStatus.NONEXISTENT_SECTION
+        if missing and without_i != citation.section_id_raw:
+            return self._section_verdict(citation, slug, without_i)
+        return resolved
+
+    def _section_verdict(
+        self, citation: ExtractedCitation, slug: str, section_id: str
+    ) -> ResolvedCitation:
         """Existence verdict via production validate_citation, typed on failure."""
-        verdict = self._reader.validate_citation(f"{slug} § {citation.section_id_raw}")
+        verdict = self._reader.validate_citation(f"{slug} § {section_id}")
         if verdict["valid"] and verdict["slug"] == slug:
             return ResolvedCitation(
                 citation=citation,

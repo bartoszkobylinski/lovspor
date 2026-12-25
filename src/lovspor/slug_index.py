@@ -20,20 +20,45 @@ abbreviation, or the abbreviation written with its dot. It is never a
 prefix, a near miss (``folketrygd`` names nothing) or a number, and a name that
 several slugs carry (``skatteloven-sktl`` beside ``skatteloven-2``) is
 ambiguous: the callers refuse it with the candidates instead of guessing.
+A word is no name because a slug begins or ends with it: the ``REACH`` of
+``reach-forskriften`` and the ``ledd.`` of ``…-fjerde-ledd`` name nothing.
 """
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from itertools import pairwise
+from typing import NamedTuple
 
 from lovspor.errors import AmbiguousSlugError, CorpusNotFoundError
 from lovspor.storage.manifest import ManifestRecord
 
 SlugEntry = tuple[str, ManifestRecord]
 
+TokenIn = Callable[[str, str], bool]
+"""The slug-token test: whether a slug stands in a lowercased citation as a word."""
+
 _MIN_SHORT_NAME_CHARS = 4
 _MIN_ABBREVIATION_CHARS = 3
+_SLUG_CHARACTER = r"[a-z0-9æøåäöü-]"
 # A slug-shaped token with the dot an abbreviation is written with (``ftrl.``).
-_NAME_TOKEN = re.compile(r"[a-z0-9æøåäöü-]+\.?")
+_NAME_TOKEN = re.compile(rf"{_SLUG_CHARACTER}+\.?")
+_ACT = r"(?:lov(?:en|a)?|forskrift(?:en|a)?|reglement(?:et)?|instruks(?:en)?)"
+ENDS_LIKE_AN_ACT = re.compile(rf"{_ACT}$")
+# Lovdata's abbreviations stand behind the act's name and are short, a name themselves,
+# or end in the l of "lov" or in a year (``…loven-aml``, ``…forskriften-sak10``, but not
+# ``…forskriften-jordbruksvarer``); or they end in that l behind a consonant
+# (``lov-om-forsvunne-personar-fsvl``). The rest have to be known.
+_ENDS_IN_AN_ABBREVIATION = re.compile(
+    rf"{_ACT}-(?:[^\W\d_][^-]{{0,2}}|[^-]*(?:l|{_ACT}|\d\d))$|[^\W\d_aeiouyæøål]l$"
+    r"|-(?:fel|fiskekspal|fosa|pkk|spn|spu)$"
+)
+_SIDE_BY_SIDE = re.compile(r"(?:[^\w;§]|_)*")
+_SEVERAL_CLAIM_IT = (
+    "a slug several current documents claim; search_laws lists them with their doc_id"
+)
+_NOT_THERE_YET = (
+    "an act the corpus did not hold at that date; get_law_history shows when it first appeared"
+)
 
 
 class SlugIndex(dict[str, SlugEntry]):
@@ -54,6 +79,10 @@ class SlugIndex(dict[str, SlugEntry]):
         if entry is None and slug in self.ambiguous:
             raise AmbiguousSlugError(_ambiguity_message(slug, self.ambiguous[slug]))
         return entry
+
+    def claims(self, slug: str) -> list[SlugEntry]:
+        """The current records that claim ``slug``: none, one or several."""
+        return self.ambiguous.get(slug) or ([self[slug]] if slug in self else [])
 
 
 def build_slug_index(documents: Mapping[str, ManifestRecord]) -> SlugIndex:
@@ -88,18 +117,36 @@ def slugs_named(slugs: Iterable[str], name: str) -> list[str]:
 
     ``name`` is the slug itself, the kortform without Lovdata's abbreviation
     (``folketrygdloven`` names ``folketrygdloven-ftrl``), or the abbreviation
-    written with its dot (``ftrl.``). Short tokens are words, not names, and
-    the year that ends a sentence is no abbreviation, although slugs end in years.
+    written with its dot (``ftrl.``). Short tokens are words, not names, and so
+    is what does not look like a name or an abbreviation; the slug itself always
+    counts. ``17a.`` is a number at the end of a sentence, though a slug may end in it.
     """
     key = name.lower().rstrip(".")
-    abbreviated = name.endswith(".")
-    shortest = _MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS
-    if len(key) < shortest or key.isdecimal():
+    abbreviated = name.endswith(".") and not key[:1].isdigit()
+    if len(key) < (_MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS):
         return []
-    named = [slug for slug in slugs if slug == key or slug.rpartition("-")[0] == key]
+    named = [slug for slug in slugs if slug.startswith(key) and _is_name(key, slug)]
     if named or not abbreviated:
         return named
-    return [slug for slug in slugs if "-" in slug and slug.rpartition("-")[2] == key]
+    ending = [
+        slug for slug in slugs if slug.endswith(key) and slug.rpartition("-")[1:] == ("-", key)
+    ]
+    # One slug that shows it is an abbreviation keeps every other: fewer would be a guess.
+    return ending if any(_ENDS_IN_AN_ABBREVIATION.search(slug) for slug in ending) else []
+
+
+def _is_name(key: str, slug: str) -> bool:
+    """Whether ``key`` is ``slug`` itself, or a name that leaves off its last part.
+
+    A name of one word must end like that of an act, unless only a number is left
+    off (``tolltariffen-2026``).
+    """
+    if key == slug:
+        return True
+    kortform, _, left_off = slug.rpartition("-")
+    if kortform != key:
+        return False
+    return "-" in key or left_off.isdigit() or ENDS_LIKE_AN_ACT.search(key) is not None
 
 
 def short_name_entry(index: SlugIndex, name: str) -> SlugEntry | None:
@@ -118,96 +165,179 @@ def short_name_entry(index: SlugIndex, name: str) -> SlugEntry | None:
     return index.resolve(named[0]) if named else None
 
 
-def cited_acts(
-    slugs: Collection[str],
-    citation_lower: str,
-    token_in: Callable[[str, str], bool],
-    claimed: Collection[str] = (),
-) -> tuple[list[str], str | None]:
-    """The acts a citation names: its exact slug tokens, else its exact short names.
+class CitedNames(NamedTuple):
+    """The names of acts in one citation. Each means the same throughout the citation.
 
-    ``token_in(slug, citation_lower)`` is the caller's slug-token test;
-    ``claimed`` are the slugs several records claim, which a short name may
-    name but never resolve to. The second element is the refusal when short
-    names name more than one act or a claimed one; the first is then empty.
+    A slug means its act and counts before any short name (#585), which can mean several.
     """
-    candidates = [slug for slug in slugs if token_in(slug, citation_lower)]
-    if candidates:
-        return candidates, None
-    named = _short_names_in([*slugs, *claimed], citation_lower)
-    acts = list(dict.fromkeys(slug for found in named.values() for slug in found))
-    if len(acts) > 1:
-        return [], _short_name_ambiguity(named)
-    if acts and acts[0] in claimed:
-        return [], _claimed_slug_ambiguity(acts[0], list(named))
-    return acts, None
+
+    acts: Mapping[str, list[str]]
+    """The acts that each name can mean, by their slugs."""
+    slugs: Mapping[str, str]
+    """The names that are a slug, each with its act."""
+    closed: Mapping[str, str]
+    """The acts that no ``§`` can be looked up in, each with the reason."""
+    then: Mapping[str, str]
+    """The slug an act had in the earlier state, for every act that only today's names tell."""
+
+    def acts_in(self, text: str) -> tuple[list[str], str | None]:
+        """The acts named in ``text``, a lowercased part of the citation, or why none is told.
+
+        The slugs there count, else the short names. The second element is the refusal when
+        those mean more than one act, or one of ``closed``; the first is then empty.
+        """
+        places = {name: re.search(as_a_word(name), text) for name in self.acts}
+        there = sorted((place.start(), name) for name, place in places.items() if place)
+        named = {name: self.acts[name] for _place, name in there}
+        by_slug = dict.fromkeys(self.slugs[name] for name in named if name in self.slugs)
+        if by_slug:
+            return list(by_slug), None
+        named = _by_the_sure_name(named)
+        acts = list(dict.fromkeys(act for found in named.values() for act in found))
+        if len(acts) > 1:
+            return [], _short_name_ambiguity(named)
+        if acts and acts[0] in self.closed:
+            return [], _closed_act(acts[0], list(named), self.closed[acts[0]])
+        return acts, None
+
+    def name_of(self, act: str) -> str:
+        """The first name of ``act``: one of the state before one of today, a slug before others."""
+        name = next(name for name, acts in self.acts.items() if act in acts)
+        return name.rstrip(".") if name in self.slugs else name
+
+
+def as_a_word(name: str) -> str:
+    """The pattern of ``name`` where it is no part of a longer word."""
+    behind = "" if name.endswith(".") else f"(?!{_SLUG_CHARACTER})"
+    return f"(?<!{_SLUG_CHARACTER}){re.escape(name)}{behind}"
 
 
 def names_in(
-    index: SlugIndex, citation_lower: str, token_in: Callable[[str, str], bool]
-) -> dict[str, list[str]]:
-    """``name -> slugs`` for every name in a citation: the acts of ``index`` it can mean.
+    slugs: Collection[str],
+    citation_lower: str,
+    token_in: TokenIn,
+    claimed: Collection[str] = (),
+) -> CitedNames:
+    """The names in a citation that one corpus state knows.
 
-    :func:`cited_acts` judges the whole citation and refuses two short names. Here each
-    is read on its own, so a second act in the text hides none.
+    ``claimed`` are the slugs several records claim, which a name may mean but never
+    resolve to.
     """
-    exact = {slug: [slug] for slug in index if token_in(slug, citation_lower)}
-    return _short_names_in([*index, *index.ambiguous], citation_lower) | exact
+    acts, own = _read_names([*slugs, *claimed], slugs, citation_lower, token_in)
+    closed = dict.fromkeys(claimed, _SEVERAL_CLAIM_IT)
+    return _settled(CitedNames(acts, own, closed, {}), citation_lower)
 
 
-def aliases_in(
-    state: SlugIndex, today: SlugIndex, citation_lower: str, token_in: Callable[[str, str], bool]
-) -> tuple[dict[str, str], list[str]]:
-    """What the names of today in a citation mean in an earlier state that does not know them.
+def names_then(
+    state: SlugIndex, today: SlugIndex, citation_lower: str, token_in: TokenIn
+) -> CitedNames:
+    """The names in a citation of an earlier state: those of that day, then those of today.
 
-    First the acts by the slug they have today, each with the one it had then. Then the
-    acts no § can be looked up in, because the name means several or the state does not
-    hold the act: beside another act such a name is a second act, alone it is a
-    historical negative. A name the state reads itself comes first and is in neither.
+    A name the state knows is never read by the names of today. An act that only today's
+    names tell goes by its slug of today, as the citation has it. One the state does not hold
+    is a second act beside another one; alone it is a historical negative, and names nothing.
     """
-    own = names_in(state, citation_lower, token_in)
-    read = {slug for slugs in own.values() for slug in slugs}
-    then = {doc_id: slug for slug, (doc_id, _record) in state.items()}
-    aliases: dict[str, str] = {}
-    unread: dict[str, None] = {}
-    for name, slugs in names_in(today, citation_lower, token_in).items():
-        if name in own:
-            continue
-        entry = today.get(slugs[0]) if len(slugs) == 1 else None
-        slug = then.get(entry[0]) if entry else None
-        if slug is None:
-            unread |= dict.fromkeys(slugs)
-        elif slug not in read:
-            aliases[slugs[0]] = slug
-    rest = [slug for slug in unread if slug not in aliases]
-    return aliases, rest if len(read) + len(aliases) + len(rest) > 1 else []
+    every = [[*index, *index.ambiguous] for index in (state, today)]
+    acts, slugs = _read_names(every[0], state, citation_lower, token_in)
+    later, later_slugs = _read_names(every[1], today, citation_lower, token_in)
+    found = _ActsThen(state, today, {act for named in acts.values() for act in named})
+    later = {name: found.of(named) for name, named in later.items() if name not in acts}
+    slugs |= {name: later[name][0] for name in later_slugs if name in later}
+    closed = dict.fromkeys(state.ambiguous, _SEVERAL_CLAIM_IT)
+    closed |= dict.fromkeys(found.absent, _NOT_THERE_YET)
+    names = _settled(CitedNames(acts | later, slugs, closed, found.then), citation_lower)
+    left = {act for named in names.acts.values() for act in named}
+    return names._replace(acts={}) if len(left) == 1 and left <= found.absent else names
 
 
-def name_in(citation_lower: str, slug: str, token_in: Callable[[str, str], bool]) -> str:
-    """The word of a citation that names ``slug``: the slug itself, else a short name."""
-    if token_in(slug, citation_lower):
-        return slug
-    words = _NAME_TOKEN.findall(citation_lower)
-    return next((word for word in words if slugs_named([slug], word)), slug)
+class _ActsThen:
+    """The acts that have a slug today, found by their ids in an earlier state."""
+
+    def __init__(self, state: SlugIndex, today: SlugIndex, named: Collection[str]) -> None:
+        """``named`` are the acts that the citation names as that day."""
+        self._state, self._today, self._named = state, today, named
+        every = [*state, *state.ambiguous]
+        self._held = {doc_id: slug for slug in every for doc_id, _record in state.claims(slug)}
+        self.then: dict[str, str] = {}
+        self.absent: set[str] = set()
+
+    def of(self, slugs: Iterable[str]) -> list[str]:
+        """The acts of some slugs of today, each once."""
+        return list(dict.fromkeys(act for slug in slugs for act in self._acts_of(slug)))
+
+    def _acts_of(self, slug: str) -> list[str]:
+        held = [self._held.get(doc_id) for doc_id, _record in self._today.claims(slug)]
+        if None in held:
+            self.absent.add(slug)
+        only = held[0] if len(held) == 1 else None
+        if only is not None and only in self._state and only not in self._named:
+            self.then[slug] = only
+            return [slug]
+        return [had or slug for had in held]
 
 
-def _claimed_slug_ambiguity(slug: str, names: list[str]) -> str:
-    """Every name in the citation resolved to ``slug``, which several records claim."""
+def _read_names(
+    every: Collection[str], unique: Collection[str], citation_lower: str, token_in: TokenIn
+) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The names in a citation with every act that each can mean, and those that are a slug.
+
+    Those come first, and first of its acts the one whose slug a name is.
+    """
+    words = dict.fromkeys(_NAME_TOKEN.findall(citation_lower))
+    there = [slug for slug in unique if token_in(slug, citation_lower)]
+    slugs = {word: slug for word in words if (slug := word.rstrip(".")) in there}
+    # A manifest can hold a slug with a character that none of the words has.
+    slugs |= {slug: slug for slug in there if slug not in slugs.values()}
+    acts = {word: [slug] for word, slug in slugs.items()}
+    for word in words:
+        named = dict.fromkeys([*acts.get(word, ()), *slugs_named(every, word)])
+        if named:
+            acts[word] = list(named)
+    return acts, slugs
+
+
+def _settled(names: CitedNames, citation_lower: str) -> CitedNames:
+    """``names`` with one act for each slug: its own, or the one the name right beside it means.
+
+    ``forvaltningsloven`` is the slug of one act and a short name of another. In
+    ``forvaltningsloven-fvl (forvaltningsloven)`` it means the other: the only act that both
+    names can mean.
+    """
+    acts = {**names.acts, **{name: [act] for name, act in names.slugs.items()}}
+    for name, beside in _side_by_side(citation_lower):
+        both = [act for act in names.acts.get(name, ()) if act in names.acts.get(beside, ())]
+        if name in names.slugs and len(both) == 1:
+            acts[name] = both
+    slugs = {
+        name: act
+        for name, act in names.slugs.items()
+        if acts[name] == [act] and act not in names.closed
+    }
+    return names._replace(acts=acts, slugs=slugs)
+
+
+def _side_by_side(citation_lower: str) -> Iterator[tuple[str, str]]:
+    """Every two words with no other word, no ``§`` and no ``;`` between them, both ways."""
+    words = [word for word in _NAME_TOKEN.finditer(citation_lower) if word[0].strip("-.")]
+    for first, second in pairwise(words):
+        if _SIDE_BY_SIDE.fullmatch(citation_lower, first.end(), second.start()):
+            yield first[0], second[0]
+            yield second[0], first[0]
+
+
+def _closed_act(slug: str, names: list[str], why: str) -> str:
+    """Every name in the citation means ``slug``, an act no ``§`` can be looked up in."""
     who = " and ".join(repr(name) for name in names)
     verb = "names" if len(names) == 1 else "name"
-    return (
-        f"ambiguous citation: {who} {verb} {slug!r}, a slug several current "
-        f"documents claim; search_laws lists them with their doc_id"
-    )
+    return f"ambiguous citation: {who} {verb} {slug!r}, {why}"
 
 
-def _short_names_in(slugs: Collection[str], citation_lower: str) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {}
-    for token in _NAME_TOKEN.findall(citation_lower):
-        named = slugs_named(slugs, token)
-        if named and token not in found:
-            found[token] = named
-    return found
+def _by_the_sure_name(named: dict[str, list[str]]) -> dict[str, list[str]]:
+    """``arbeidsmiljøloven (aml.)``: the name of one act says which of six ``aml.`` means."""
+    sure = {found[0] for found in named.values() if len(found) == 1}
+    return {
+        name: [slug for slug in found if slug in sure] or found for name, found in named.items()
+    }
 
 
 def _short_name_ambiguity(named: dict[str, list[str]]) -> str:
