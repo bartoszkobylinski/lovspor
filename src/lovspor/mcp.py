@@ -2772,14 +2772,11 @@ def _verdict_on(
 ) -> dict[str, Any]:
     """The verdict on a citation, by what its names mean.
 
-    A namespace that is a slug index also says which date and number an act has.
+    A namespace that is a slug index also says which date, number and title an act has.
     ``not_checked`` is there only when words were left that nothing looked up.
     """
-    read = read_citation(
-        cited,
-        names,
-        lambda slug: slugs[slug][0] if isinstance(slugs, Mapping) and slug in slugs else None,
-    )
+    entry_of = slugs.get if isinstance(slugs, Mapping) else lambda _slug: None
+    read = read_citation(cited, names, entry_of, resolve)
     if read.slug is None:
         said = cited.citation
         why = read.refusal or (

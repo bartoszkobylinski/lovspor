@@ -30,6 +30,7 @@ ACTS = {
     "førerkortforskriften": ["1", "10-1", "1"],
     "straffeloven-strl": ["257"],
     "arveloven": ["5"],
+    "personopplysningsloven": ["1"],
     "ekteskapsloven-el": ["5"],
     "satsforskriften-2025": ["5"],
     "satsforskriften-2026": ["5"],
@@ -45,7 +46,18 @@ ACTS = {
     "aksjeloven-asl": ["5-1"],
     "allmennaksjeloven-asal": ["5-1"],
     "forskrift-om-skifte-asal": ["1"],
+    "skifteopphevingsloven": ["5"],
+    "nav-loven": ["14 a"],
+    "forskrift-om-planter-gmo": ["1"],
 }
+TITLES = {
+    "arveloven": "Lov om arv, dødsboskifte og pliktdel m.m. (arveloven)",
+    "skifteopphevingsloven": "Lov om oppheving av lov om skifte og andre lover",
+    "forskrift-om-skifte-asal": "Overgangsregler til lov 14. juni 2019 nr. 21 om arv. Oslo m.v.",
+    "nav-loven": "Lov om velferdsforvaltningen (arbeids- og velferdsforvaltningsloven) [Nav-loven]",
+    "forskrift-om-planter-gmo": "Forskrift etter lov om gener (genloven) (planteforskriften)",
+}
+"""The acts whose title a test compares. The others have their slug for a title."""
 DOC_IDS = {
     "skatteloven-sktl": "nl-19990326-014",
     "straffeprosessloven-strpl": "nl-19810522-025",
@@ -54,6 +66,7 @@ DOC_IDS = {
     "tolltariffen-2026": "sf-20251210-2500",
     "grunnloven-bokmål-grl": "nl-18140517-000",
     "forskrift-om-skifte-asal": "sf-20201211-2720",
+    "forskrift-om-planter-gmo": "sf-20011221-1603",
 }
 """The acts whose date and number a test compares. The others have none to compare."""
 
@@ -85,7 +98,7 @@ def _record(slug: str) -> ManifestRecord:
         last_seen=datetime(2026, 4, 27, tzinfo=UTC),
         status="current",
         slug=slug,
-        title=slug,
+        title=TITLES.get(slug, slug),
     )
 
 
@@ -285,6 +298,9 @@ def test_a_section_with_the_letter_i_does_not_stand_in_for_the_one_without(
         "«§ 5-12 i skatteloven»",
         "skatteloven-sktl § 5-12?",
         "skatteloven-sktl § 5-12 og § 5-12",
+        "§ 5-12 \u2013 skatteloven",
+        "## Skatteloven § 5-12",
+        "| skatteloven | § 5-12 |",
     ],
 )
 def test_the_same_section_written_another_way(reader: CorpusReader, citation: str) -> None:
@@ -861,24 +877,716 @@ def test_a_name_several_acts_carry_counts_on_the_other_side_too(reader: CorpusRe
         ("arveloven § 5, plan- eller bygningsloven", "bygningsloven"),
         # Its letters stand inside "bygningsloven", but its name does not begin there.
         ("ningsloven § 5, jf. arveloven", "ningsloven"),
+        # A slug the corpus does not have.
+        ("arveloven, jf. ekteskapsloven-ekt § 5", "ekteskapsloven-ekt"),
+        ("arveloven, jf. forskrift-om-skifte-av-dødsbo § 5", "forskrift-om-skifte-av-dødsbo"),
+        ("§ 5 i lov-om-skifte, jf. arveloven", "lov-om-skifte"),
+        ("§ 5 (forskr-om-skifte), jf. arveloven", "forskr-om-skifte"),
+        ("§ 5 i vedtak-om-skifte, jf. arveloven", "vedtak-om-skifte"),
+        ("arveloven, jf. bergverksordning-for-svalbard § 5", "bergverksordning-for-svalbard"),
+        ("arveloven, jf. forskrift-om-skifte-2026 § 5", "forskrift-om-skifte-2026"),
+        ("arveloven, jf. tariff-av-2026-12-21 § 5", "tariff-av-2026-12-21"),
+        ("arveloven § 5, endringslov-til-skifteloven-2026", "endringslov-til-skifteloven-2026"),
+        # A document id that is not the one of the act.
+        ("nl-19670210-000 § 5, jf. arveloven", "nl-19670210-000"),
+        ("arveloven § 5, sf-20120323-0248", "sf-20120323-0248"),
+        # Neither is beside the §, or the act stands behind a pause.
+        ("§ 5 første ledd i gravferdsloven, jf. arveloven", "gravferdsloven"),
+        ("§ 5 bokstav a i vedtak-om-skifte, jf. arveloven", "vedtak-om-skifte"),
+        ("gravferdsloven kapittel 2 § 5, jf. arveloven", "gravferdsloven"),
+        ("vedtak-om-skifte kapittel 2 § 5, jf. arveloven", "vedtak-om-skifte"),
+        ("vedtak-om-skifte (2025) § 5, jf. arveloven", "vedtak-om-skifte"),
+        ("arveloven; vedtak-om-skifte, § 5", "vedtak-om-skifte"),
+        ("arveloven (jf. vedtak-om-skifte) § 5", "vedtak-om-skifte"),
+        ("§ 5 vedtak-om-skifte, jf. arveloven", "vedtak-om-skifte"),
+        ("I vedtak-om-skifte heter det i § 5: «jf. arveloven»", "vedtak-om-skifte"),
+        ("gravferdsloven, særlig § 5, arveloven", "gravferdsloven"),
+        ("gravferdsloven, særlig § 5 \u2013 arveloven", "gravferdsloven"),
+        ("gravferdsloven, særlig § 5 / arveloven", "gravferdsloven"),
+        ("gravferdsloven, reglene om pliktdel § 5, arveloven", "gravferdsloven"),
+        ("I gravferdsloven heter det i § 5: «jf. arveloven»", "gravferdsloven"),
+        ("Etter arveloven kan § 5 fravikes i en særlov.", "særlov"),
     ],
 )
-def test_an_unknown_name_of_an_act_beside_the_section_is_refused(
+def test_an_unknown_name_of_an_act_that_can_have_the_section_is_refused(
     reader: CorpusReader, citation: str, name: str
 ) -> None:
     assert reader.validate_citation(citation) == _refused(
         None,
-        f"ambiguous citation: {name!r} stands beside the §, and the slug 'arveloven' does not "
+        f"ambiguous citation: the § can be one of {name!r}, and the slug 'arveloven' does not "
         f"carry that name; {ONE_AT_A_TIME}",
         "5",
     )
+
+
+@pytest.mark.parametrize(
+    ("citation", "section_id", "not_checked"),
+    [
+        ("gravferdsloven og arveloven § 5", "5", "gravferdsloven"),
+        ("§ 5 i arveloven, jf. gravferdsloven", "5", "gravferdsloven"),
+        ("§ 5 første ledd i arveloven, etter covid-19", "5", "første ledd; covid-19"),
+        ("§ 5 første ledd i arveloven, jf. forskriften", "5", "første ledd; forskriften"),
+        ("arveloven, jf. gravferdsloven", None, "gravferdsloven"),
+    ],
+)
+def test_an_unknown_name_that_cannot_have_the_section_is_handed_back(
+    reader: CorpusReader, citation: str, section_id: str | None, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed("arveloven", section_id, not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "slug", "section_id", "not_checked"),
+    [
+        # "§ 5 i ACT" says whose § it is, whatever stands before it or behind the act.
+        ("føre-var-prinsippet, § 5 i arveloven", "arveloven", "5", "føre-var-prinsippet"),
+        ("føre-var-prinsippet § 5 i arveloven", "arveloven", "5", "føre-var-prinsippet"),
+        ("HR-2018-580-A, § 5-12 i skatteloven", "skatteloven-sktl", "5-12", "HR-2018-580-A"),
+        (
+            "HR-2018-580-A om § 5-12 første ledd i skatteloven",
+            "skatteloven-sktl",
+            "5-12",
+            "HR-2018-580-A om; første ledd",
+        ),
+        ("Haagkonvensjonen § 5 i arveloven", "arveloven", "5", "Haagkonvensjonen"),
+        ("§ 5 nr. 2 bokstav a og b i arveloven", "arveloven", "5", "nr. 2 bokstav a og b"),
+        (
+            "§ 5 «Pliktdel» i arveloven, jf. skifteloven",
+            "arveloven",
+            "5",
+            "Pliktdel; skifteloven",
+        ),
+        (
+            "§ 5 første ledd (sørge-for-ansvaret) i arveloven om arbeidsreglement",
+            "arveloven",
+            "5",
+            "første ledd (sørge-for-ansvaret); om arbeidsreglement",
+        ),
+        # The act stands beside the §, and what stands before it can be a word of its title, its
+        # short form, or a judgment, which has no §.
+        ("Pliktdel § 5 (arveloven)", "arveloven", "5", "Pliktdel"),
+        ("arvel. § 5 (arveloven)", "arveloven", "5", "arvel."),
+        ("arvel. § 5, arveloven", "arveloven", "5", "arvel."),
+        ("popplyl. § 1 personopplysningsloven", "personopplysningsloven", "1", "popplyl."),
+        ("§ 5-12 i sktl, skatteloven", "skatteloven-sktl", "5-12", "i sktl"),
+        ("HR-2018-580-A § 5 (arveloven)", "arveloven", "5", "HR-2018-580-A"),
+        (
+            "Etter lov om skifte er § 5 (arveloven) sentral",
+            "arveloven",
+            "5",
+            "lov om skifte er; sentral",
+        ),
+    ],
+)
+def test_the_act_that_the_section_is_said_to_be_in_counts(
+    reader: CorpusReader, citation: str, slug: str, section_id: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed(slug, section_id, not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "title"),
+    [
+        ("Lov om ekteskap § 5, jf. arveloven", "Lov om ekteskap"),
+        ("Lov om ekteskap § 5, arveloven", "Lov om ekteskap"),
+        ("Lov om arveavgift § 5, arveloven", "Lov om arveavgift"),
+        ("§ 5 i lov om ekteskap, jf. lov om arv (arveloven)", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap og lov om arv (arveloven)", "lov om ekteskap og"),
+        ("Lov om ekteskap § 5, jf. lov om arv (arveloven)", "Lov om ekteskap"),
+        ("Mellombels forskrift om skifte § 5, jf. arveloven", "Mellombels forskrift om skifte"),
+        ("Lov um ektefolk § 5, jf. arveloven", "Lov um ektefolk"),
+        ("Loven om ekteskap, særlig § 5, jf. arveloven", "Loven om ekteskap"),
+        ("§ 5 i ny lov om ekteskap, jf. arveloven", "lov om ekteskap"),
+        ("arveloven, jf. lov om ekteskap § 5", "lov om ekteskap"),
+        ("arveloven og forskrift om skifte av dødsbo § 5", "forskrift om skifte av dødsbo"),
+        ("§ 5 i lov om ekteskap, jf. arveloven", "lov om ekteskap"),
+        ("§ 5 første ledd i lov om ekteskap og arveloven", "lov om ekteskap og"),
+        ("§ 5 lov om ekteskap, jf. arveloven", "lov om ekteskap"),
+        ("§ 5 (lov om ekteskap), jf. arveloven", "lov om ekteskap"),
+        ("§ 5 forskrift om skifte, jf. arveloven", "forskrift om skifte"),
+        ("§ 5 første ledd forskrift om skifte, jf. arveloven", "forskrift om skifte"),
+        ("§ 5 i den nye loven om ekteskap, jf. arveloven", "loven om ekteskap"),
+        ("arveloven, jf. § 5 i lov om ekteskap", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap. Skifte (arveloven)", "lov om ekteskap"),
+        ("Midlertidig forskrift om skifte § 5, jf. arveloven", "Midlertidig forskrift om skifte"),
+        ("Stortingsvedtak om avgift for 2026 § 5, jf. arveloven", "Stortingsvedtak om avgift for"),
+        ("Forskrifter for tilfluktsrom. § 5, jf. arveloven", "Forskrifter for tilfluktsrom"),
+        ("Instruks for lensmenn mv. § 5, jf. arveloven", "Instruks for lensmenn mv"),
+        ("Lov om ekteskap (tidligere arveloven) § 5", "Lov om ekteskap"),
+        ("Lov om ekteskap (jf. arveloven) § 5", "Lov om ekteskap"),
+        ("Lov 4. juli 1991 nr. 47 om ekteskap § 5, jf. arveloven", "Lov om ekteskap"),
+        ("lov nr. 47 om ekteskap § 5, jf. arveloven", "lov nr. 47 om ekteskap"),
+        # The act is right behind the §, and the title right before it.
+        ("Lov om ekteskap § 5 (arveloven)", "Lov om ekteskap"),
+        ("Lov om ekteskap, skifte og pliktdel § 5 (arveloven)", "Lov om ekteskap"),
+        ("Se loven om ekteskap § 5 arveloven", "loven om ekteskap"),
+        # The first title ends where the second is announced.
+        ("§ 5 i lov om ekteskap, jf. også lov om arv (arveloven)", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap, se også lov om arv (arveloven)", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap, jf. bestemmelsene i lov om arv (arveloven)", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap sammenholdt med lov om arv (arveloven)", "lov om ekteskap"),
+        ("§ 5 i lov om ekteskap, jf. arv (arveloven)", "lov om ekteskap"),
+        ("arveloven, jf. LOV-1991-07-04-47 om ekteskap § 5", "LOV om ekteskap"),
+        (
+            "§ 5 i forskrift om sammenlignende reklame, jf. arveloven",
+            "forskrift om sammenlignende reklame",
+        ),
+    ],
+)
+def test_the_section_beside_a_title_is_not_one_of_the_act_named_elsewhere(
+    reader: CorpusReader, citation: str, title: str
+) -> None:
+    assert reader.validate_citation(citation) == _refused(
+        None,
+        f"ambiguous citation: the § can be one of {title!r}, and the slug 'arveloven' does not "
+        f"carry that name; {ONE_AT_A_TIME}",
+        "5",
+    )
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("Lov om arv og dødsboskifte (arveloven) § 5", "Lov om arv og dødsboskifte"),
+        ("§ 5 i lov om arv og dødsboskifte (arveloven)", "i lov om arv og dødsboskifte"),
+        ("§ 5 i lov om arv (heretter kalt «arveloven»)", "i lov om arv (heretter kalt"),
+        ("arveloven (lov om arv (og skifte)) § 5", "(lov om arv (og skifte))"),
+        ("Lov om endring av skifte (arveloven) § 5", "Lov om endring av skifte"),
+        ("§ 5 i lov om ikraftsetting av skifte (arveloven)", "i lov om ikraftsetting av skifte"),
+        ("arveloven (lov om endringer i lov om arv) § 5", "(lov om endringer i lov om arv)"),
+        ("Lov om tillegg til lov om skifte [arveloven] § 5", "Lov om tillegg til lov om skifte"),
+        ("Arveloven er en lov om arv. Etter § 5 gjelder", "er en lov om arv.; gjelder"),
+        ("arveloven § 5, jf. lov om ekteskap", "lov om ekteskap"),
+        (
+            "arveloven, særlig § 5 om skifte etter lov om ekteskap",
+            "særlig; om skifte etter lov om ekteskap",
+        ),
+    ],
+)
+def test_the_title_of_the_act_itself_leaves_the_section_to_it(
+    reader: CorpusReader, citation: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed("arveloven", "5", not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        (
+            "Lov 26. mars 1999 nr. 14 om skatt (skatteloven) § 5-12, jf. X-loven",
+            "om skatt; X-loven",
+        ),
+        (
+            "§ 5-12 i lov av 26. mars 1999 nr. 14 om skatt (skatteloven), jf. X-loven",
+            "i om skatt; X-loven",
+        ),
+        (
+            "skatteloven (lov 26. mars 1999 nr. 14 om skatt) § 5-12, jf. X-loven",
+            "om skatt); X-loven",
+        ),
+        ("skatteloven (LOV-1999-03-26-14 om skatt) § 5-12, jf. X-loven", "om skatt); X-loven"),
+    ],
+)
+def test_the_date_in_the_title_of_the_act_leaves_the_section_to_it(
+    reader: CorpusReader, citation: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed("skatteloven-sktl", "5-12", not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "slug", "not_checked"),
+    [
+        # The title the corpus has, or how it begins, away from the name.
+        ("Lov om arv § 5, arveloven", "arveloven", "Lov om arv"),
+        ("§ 5 i loven om arv m.m., jf. arveloven", "arveloven", "i loven om arv m.m."),
+        (
+            "Arveloven \u2013 lov om arv, dødsboskifte og pliktdel § 5",
+            "arveloven",
+            "lov om arv, dødsboskifte og pliktdel",
+        ),
+        ("Lov 14. juni 2019 om arv § 5 (arveloven)", "arveloven", "Lov 14. juni 2019 om arv"),
+        # A law about another law, by its own name.
+        (
+            "Lov om oppheving av lov om skifte (skifteopphevingsloven) § 5",
+            "skifteopphevingsloven",
+            "Lov om oppheving av lov om skifte",
+        ),
+        (
+            "§ 5 i lov om oppheving av lov om skifte og andre lover (skifteopphevingsloven)",
+            "skifteopphevingsloven",
+            "i lov om oppheving av lov om skifte og andre lover",
+        ),
+        # Of two acts with title and name, the one that the § is said to be in.
+        (
+            "§ 5 i lov om ekteskap (ekteskapsloven-el), jf. lov om arv (arveloven)",
+            "ekteskapsloven-el",
+            "i lov om ekteskap; lov om arv (arveloven)",
+        ),
+        (
+            "§ 5 i lov om ekteskap (ekteskapsloven-el), jf. også lov om arv (arveloven)",
+            "ekteskapsloven-el",
+            "i lov om ekteskap; også lov om arv (arveloven)",
+        ),
+        (
+            "Lov om arv (arveloven), jf. lov om ekteskap (ekteskapsloven-el) § 5",
+            "ekteskapsloven-el",
+            "Lov om arv (arveloven), jf. lov om ekteskap",
+        ),
+    ],
+)
+def test_the_title_that_the_corpus_has_tells_the_act(
+    reader: CorpusReader, citation: str, slug: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed(slug, "5", not_checked)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Overgangsregler til lov 14. juni 2019 nr. 21 om arv. Oslo m.v.",
+        "overgangsregler til lov om arv m.v.",
+        "Overgangsregler til lov av 14. juni 2019 om arv",
+    ],
+)
+def test_a_title_is_compared_without_the_dates_in_it(reader: CorpusReader, title: str) -> None:
+    result = reader.validate_citation(f"§ 1 i {title} (forskrift-om-skifte-asal)")
+    assert (result["valid"], result["slug"]) == (True, "forskrift-om-skifte-asal")
+
+
+@pytest.mark.parametrize(
+    ("citation", "word"),
+    [
+        ("Haagkonvensjonen § 5, jf. arveloven", "Haagkonvensjonen"),
+        ("«Haagkonvensjonen» § 5, jf. arveloven", "Haagkonvensjonen"),
+        ("arveloven og Haagkonvensjonen § 5", "Haagkonvensjonen"),
+        ("arveloven; Haagkonvensjonen § 5", "Haagkonvensjonen"),
+        ("Haagkonvensjonen (jf. arveloven) § 5", "Haagkonvensjonen"),
+        ("§ 5 i Haagkonvensjonen, jf. arveloven", "Haagkonvensjonen"),
+        ("§ 5 første ledd i «Haagkonvensjonen» og arveloven", "Haagkonvensjonen"),
+        ("§ 5 i den nye avtalen, jf. arveloven", "avtalen"),
+        ("§ 5 i vedtektene etter arveloven", "vedtektene"),
+        ("§ 5 pkt. 2 i kontrakten, jf. arveloven", "kontrakten"),
+        ("§ 5 i kapittel 2 i avtalen, jf. arveloven", "avtalen"),
+        ("Haagkonvensjonen (HK) § 5, jf. arveloven", "Haagkonvensjonen"),
+        ("arveloven, vedtektene § 5", "vedtektene"),
+        ("Vedtektenes § 5, jf. arveloven", "Vedtektenes"),
+        ("arveloven, jf. § 5 i vedtektene", "vedtektene"),
+        # Another sentence, or another member of a list, is about another thing.
+        ("Se arveloven. Haagkonvensjonen § 5 gjelder", "Haagkonvensjonen"),
+        ("Se arveloven. § 5 i Haagkonvensjonen gjelder", "Haagkonvensjonen"),
+        ("§ 5 i Haagkonvensjonen. Arveloven gjelder ikke", "Haagkonvensjonen"),
+        ("arveloven, Haagkonvensjonen om barn § 5", "Haagkonvensjonen om barn"),
+        ("arveloven/Haagkonvensjonen § 5", "Haagkonvensjonen"),
+        ("ikke arveloven, men vedtektene § 5", "vedtektene"),
+        # The act is right behind the §, or the name stands inside a sentence.
+        ("Haagkonvensjonen § 5 (arveloven)", "Haagkonvensjonen"),
+        ("TEK17 § 5 arveloven", "TEK17"),
+        ("gravfl. § 5 (arveloven)", "gravfl"),
+        ("Det følger av avtalen § 5, arveloven", "avtalen"),
+        ("Rettsgrunnlaget er Hovedavtalen § 5, jf. arveloven", "Hovedavtalen"),
+        ("I vedtektene heter det i § 5: «jf. arveloven»", "vedtektene"),
+        ("Haagkonvensjonen sin § 5, jf. arveloven", "Haagkonvensjonen"),
+        ("Haagkonvensjonen kapittel 2, § 5, jf. arveloven", "Haagkonvensjonen"),
+        ("Hovedavtalen \u2013 særlig § 5, jf. arveloven", "Hovedavtalen"),
+        ("§ 5 i selskapets vedtekter, jf. arveloven", "selskapets vedtekter"),
+        ("§ 5 i avtalen (arveloven)", "avtalen"),
+        ("§ 5 av vedtektene, jf. arveloven", "vedtektene"),
+        ("våre vedtekter § 5, jf. arveloven", "våre vedtekter"),
+        # Abbreviations that the corpus does not have.
+        ("gravfl. § 5, jf. arveloven", "gravfl"),
+        ("el. § 5, jf. arveloven", "el"),
+        ("arveloven, jf. ekl § 5", "ekl"),
+        ("§ 5 ekl., jf. arveloven", "ekl"),
+        ("§ 5 i ekl, jf. arveloven", "ekl"),
+        ("bl. § 5, jf. arveloven", "bl"),
+        ("aksjel. § 5, jf. arveloven", "aksjel"),
+        ("Aksjel. § 5, arveloven", "Aksjel"),
+        ("åndsv.l. § 5, arveloven", "åndsv.l"),
+        ("ekl § 5, arveloven", "ekl"),
+        ("TEK17 § 5, jf. arveloven", "TEK17"),
+        ("TEK 17, § 5, jf. arveloven", "TEK 17"),
+        ("TEK17 kapittel 1, særlig § 5, jf. arveloven", "TEK17"),
+        ("NS 8405:2008 § 5, arveloven", "NS 8405:2008"),
+        ("NS-EN ISO 9001:2015 § 5 (arveloven)", "NS-EN ISO 9001:2015"),
+        ("gravfl., særlig § 5, arveloven", "gravfl"),
+        ("i henhold til TEK17 § 5, arveloven", "TEK17"),
+        ("arveloven, jf. FSFIN § 5", "FSFIN"),
+        ("FSFIN § 5, arveloven", "FSFIN"),
+        ("§ 5 i TEK17, jf. arveloven", "TEK17"),
+        ("§ 5 TEK17, jf. arveloven", "TEK17"),
+    ],
+)
+def test_the_section_right_beside_another_name_is_not_one_of_the_act(
+    reader: CorpusReader, citation: str, word: str
+) -> None:
+    _the_section_can_be_one_of(word, citation, reader)
+
+
+@pytest.mark.parametrize(
+    ("citation", "word"),
+    [
+        ("personalhåndboken § 5, jf. arveloven", "personalhåndboken"),
+        ("personalhåndboken § 5 er i strid med arveloven", "personalhåndboken"),
+        ("Konkurransegrunnlaget § 5, jf. arveloven", "Konkurransegrunnlaget"),
+        ("den opphevede loven § 5, jf. arveloven", "opphevede loven"),
+        ("§ 5 i forslag til lov om arv, jf. arveloven", "forslag"),
+        ("personalhåndboken § 5, som viser til arveloven", "personalhåndboken"),
+        ("personalhåndboken § 5 første ledd, gitt i medhold av arveloven", "personalhåndboken"),
+        ("Det følger av personalhåndboken § 5, jf. arveloven", "personalhåndboken"),
+        ("reguleringsbestemmelsene § 5, jf. arveloven", "reguleringsbestemmelsene"),
+        ("personalhåndboken § 5, se også arveloven", "personalhåndboken"),
+        ("personalhåndboken § 5 og arveloven", "personalhåndboken"),
+        ("personalhåndboken § 5 eller arveloven", "personalhåndboken"),
+        ("arveloven eller personalhåndboken § 5", "personalhåndboken"),
+        ("personalhåndboken § 5 & arveloven", "personalhåndboken"),
+        ("arveloven + personalhåndboken § 5", "personalhåndboken"),
+        ("§ 5 i personalhåndboken / arveloven", "personalhåndboken"),
+        ("arveloven & § 5 i personalhåndboken", "personalhåndboken"),
+        ("personalhåndboken (jf. arveloven) § 5", "personalhåndboken"),
+        ("arveloven, jf. personalhåndboken kapittel 2 § 5", "personalhåndboken"),
+        ("arveloven, jf. personalhåndboken kap. 2 § 5", "personalhåndboken"),
+        ("arveloven og personalhåndboken § 5", "personalhåndboken"),
+        ("arveloven i tillegg til personalhåndboken § 5", "personalhåndboken"),
+        ("§ 5 i personalhåndboken, jf. arveloven", "personalhåndboken"),
+        ("§ 5 i personalhåndboken og arveloven", "personalhåndboken"),
+        ("§ 5 i en ny avtale med banken, jf. arveloven", "avtale"),
+        ("§ 5 i tidligere reguleringsplan, jf. arveloven", "reguleringsplan"),
+        # The kind of act that arveloven is not.
+        ("Ny forskrift § 5, jf. arveloven", "forskrift"),
+        ("§ 5 i ny forskrift, jf. arveloven", "forskrift"),
+        ("arveloven og utkast til forskrift § 5", "forskrift"),
+        ("§ 5 in the Marriage Act, jf. arveloven", "Marriage Act"),
+        ("§ 5 of the Marriage Act, cf. arveloven", "Marriage Act"),
+        ("Marriage Act § 5, cf. arveloven", "Marriage Act"),
+        # A number with a year in it is a part of the name, and the target of a link is none.
+        ("Rundskriv nr. 5/2020 § 5, jf. arveloven", "Rundskriv nr. 5/2020"),
+        ("NS-EN 1990:2002 § 5, jf. arveloven", "NS-EN 1990:2002"),
+        ("[personalhåndboken](https://example.org/a) § 5, jf. arveloven", "personalhåndboken"),
+        ("<i>personalhåndboken</i> § 5, jf. arveloven", "personalhåndboken"),
+        # A name that is misspelled, and what a decision is about.
+        ("ekteskapslvoen § 5, jf. arveloven", "ekteskapslvoen"),
+        ("Delegering av myndighet § 5, jf. arveloven", "myndighet"),
+    ],
+)
+def test_two_sources_are_told_apart_whatever_the_first_is_called(
+    reader: CorpusReader, citation: str, word: str
+) -> None:
+    """What stands right before the § has it when words part it from the act."""
+    _the_section_can_be_one_of(word, citation, reader)
+
+
+@pytest.mark.parametrize(
+    ("heading", "citation", "not_checked"),
+    [
+        ("Oppsigelse", "Oppsigelse § 5, jf. arveloven", "Oppsigelse"),
+        ("Oppsigelse", "Oppsigelse § 5 (se arveloven)", "Oppsigelse"),
+        ("Vern mot usaklig oppsigelse", "Oppsigelsen § 5, jf. arveloven", "Oppsigelsen"),
+        ("Arveavtaler", "Arveavtale § 5, jf. arveloven", "Arveavtale"),
+        ("Avl", "Avl § 5, jf. arveloven", "Avl"),
+        ("Avl", "Avl. § 5, jf. arveloven", "Avl."),
+        ("HMS", "HMS § 5, jf. arveloven", "HMS"),
+        ("Føre-var-prinsippet", "Føre-var-prinsippet § 5, jf. arveloven", "Føre-var-prinsippet"),
+        ("Gave av hus", "Arveloven, jf. gave av hus § 5", "gave av hus"),
+        ("Utbetaling til NAV", "Utbetaling til NAV § 5, jf. arveloven", "Utbetaling til NAV"),
+        ("Tiltak (EU) 2019/796", "Tiltak (EU) 2019/796 § 5, jf. arveloven", "Tiltak (EU) 2019/796"),
+        ("Forskrift", "Forskrift § 5, jf. arveloven", "Forskrift"),
+        # A name that has the form of one can be the heading when it is not the whole of it.
+        ("Krav til avtalen", "Krav til avtalen § 5, jf. arveloven", "Krav til avtalen"),
+        ("Avtalens innhold", "Avtalens innhold § 5, jf. arveloven", "Avtalens innhold"),
+        ("Vedtektenes form", "Arveloven. Vedtektenes form § 5", "Vedtektenes form"),
+    ],
+)
+def test_the_heading_of_the_section_beside_it_is_handed_back(
+    tmp_path: Path, heading: str, citation: str, not_checked: str
+) -> None:
+    result = _with_headings(tmp_path, heading).validate_citation(citation)
+
+    assert (result["slug"], result.get("not_checked")) == ("arveloven", not_checked)
+
+
+@pytest.mark.parametrize(
+    ("heading", "word"),
+    [
+        ("Forholdet til pliktdel", "Avskjed"),
+        ("Forholdet til pliktdel", "aksjel."),
+        # A name that has the form of one is no less another source for standing in the heading.
+        ("Krav til avtalen", "Avtalen"),
+        ("Endringer i gravferdsloven", "gravferdsloven"),
+    ],
+)
+def test_what_is_not_the_heading_of_the_section_is_another_source(
+    tmp_path: Path, heading: str, word: str
+) -> None:
+    result = _with_headings(tmp_path, heading).validate_citation(f"{word} § 5, jf. arveloven")
+
+    assert result["slug"] is None
+    assert f"the § can be one of {word.rstrip('.')!r}" in result["reason"]
+
+
+def test_the_heading_of_the_chapter_beside_the_section_is_handed_back(tmp_path: Path) -> None:
+    reader = _with_headings(tmp_path, "Voldtekt", "Kapittel 2. Seksuallovbrudd")
+
+    result = reader.validate_citation("Arveloven, jf. seksuallovbrudd § 5")
+
+    assert (result["slug"], result["not_checked"]) == ("arveloven", "seksuallovbrudd")
+
+
+def test_a_section_that_the_act_does_not_have_is_said_not_to_be_there(
+    reader: CorpusReader,
+) -> None:
+    """Which heading it would have cannot be known, and nothing is confirmed either way."""
+    result = reader.validate_citation("Oppsigelse § 99, jf. arveloven")
+
+    assert result["valid"] is False
+    assert "section '99' not found in 'arveloven'" in result["reason"]
+
+
+def _with_headings(root: Path, heading: str, chapter: str | None = None) -> CorpusReader:
+    reader = _write_corpus(root, {"arveloven": ["5"]})
+    path = root / "lover" / "arveloven.md"
+    text = path.read_text("utf-8").replace("Regel", heading)
+    if chapter is not None:
+        text = text.replace("### §", f"## {chapter}\n\n### §")
+    path.write_text(text, encoding="utf-8")
+    return reader
+
+
+def _the_section_can_be_one_of(word: str, citation: str, reader: CorpusReader) -> None:
+    assert reader.validate_citation(citation) == _refused(
+        None,
+        f"ambiguous citation: the § can be one of {word!r}, and the slug 'arveloven' does not "
+        f"carry that name; {ONE_AT_A_TIME}",
+        "5",
+    )
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("Etter § 5, jf. arveloven", None),
+        ("Vilkårene følger av § 5, jf. arveloven", "Vilkårene følger"),
+        ("Dette er rett. § 5, jf. arveloven", "Dette er rett."),
+        ("Se arveloven. § 5 gjelder", "gjelder"),
+        ("Se arveloven. Deretter følger § 5", "Deretter følger"),
+        ("Jeg finner ingen § 5, jf. arveloven", "Jeg finner ingen"),
+        ("Virkeområdeparagrafen § 5, jf. arveloven", "Virkeområdeparagrafen"),
+        ("Se lov om ekteskap. Arveloven kapittel 2, § 5", "lov om ekteskap.; kapittel 2"),
+        ("arveloven, Kapittel 2 § 5", "Kapittel 2"),
+        ("arveloven om pliktdel § 5", "om pliktdel"),
+        ("arveloven, nærmere bestemt § 5", "nærmere bestemt"),
+        ("arveloven, pliktdel § 5", "pliktdel"),
+        ("arveloven, jf. del III § 5", "del III"),
+        ("arveloven og andre ledd § 5", "andre ledd"),
+        ("arveloven, og lovens § 5", "lovens"),
+        ("arveloven, eller mer presist § 5", "eller mer presist"),
+        ("Arveloven / § 5", None),
+        ("arveloven, jf. mer konkret § 5", "mer konkret"),
+        ("arveloven, og eventuelt § 5", "eventuelt"),
+        ("arveloven og den aktuelle § 5", "den aktuelle"),
+        ("Hjemmel § 5, arveloven", "Hjemmel"),
+        ("Rettsgrunnlag § 5, jf. arveloven", "Rettsgrunnlag"),
+        ("En egen paragraf § 5 i strid med arveloven", "En egen paragraf; i strid med"),
+        ("arveloven og hovedregelen § 5", "hovedregelen"),
+        ("Lovbestemmelsen § 5, jf. arveloven", "Lovbestemmelsen"),
+        # It can be what the § is about, in every order of the words.
+        ("Oppsigelsesvern § 5, arveloven", "Oppsigelsesvern"),
+        ("Oppsigelsesvern § 5 (arveloven)", "Oppsigelsesvern"),
+        ("Oppsigelsesvern § 5 i den nye arveloven", "Oppsigelsesvern; i den nye"),
+        ("HMS § 5, arveloven", "HMS"),
+        ("Forurenser-betaler-prinsippet § 5, arveloven", "Forurenser-betaler-prinsippet"),
+        ("Arveloven, Midlertidig ansettelse § 5", "Midlertidig ansettelse"),
+        ("Arveloven krever saklig grunn § 5", "krever saklig grunn"),
+        ("personalhåndboken § 5, arveloven", "personalhåndboken"),
+        ("arveloven, personalhåndboken § 5", "personalhåndboken"),
+        ("Arveloven. Pliktdel § 5", "Pliktdel"),
+        ("Arv, dødsboskifte og pliktdel § 5, arveloven", "Arv, dødsboskifte og pliktdel"),
+        ("arveloven om vold og trusler § 5", "om vold og trusler"),
+        ("arveloven om føre-var-prinsippet § 5", "om føre-var-prinsippet"),
+        ("arveloven for inntektsåret § 5", "for inntektsåret"),
+        ("arveloven om avtalen § 5", "om avtalen"),
+        ("The Inheritance Act (Norwegian: arveloven) § 5", "Inheritance Act (Norwegian"),
+        ("§ 5 in the Inheritance Act (arveloven)", "Inheritance Act"),
+        ("§ 5 of the Inheritance Act, arveloven", "Inheritance Act"),
+        ("Inheritance Act § 5 (arveloven)", "Inheritance Act"),
+        ("Inheritance Act § 5, arveloven", "Inheritance Act"),
+        ("§ 5 of the Act, cf. arveloven", "Act, cf."),
+        ("§ 5 i vedtaket (arveloven)", "i vedtaket"),
+        ("arveloven, del II § 5", "del II"),
+        # The sentence is about the agreement, and the § is not said to be in it.
+        ("Avtalen kan settes til side etter § 5, arveloven", "Avtalen kan settes til side"),
+        ("Avtalen kan settes til side etter § 5, jf. arveloven", "Avtalen kan settes til side"),
+        ("Avtalen kan settes til side, § 5, arveloven", "Avtalen kan settes til side"),
+        ("Avtalen er ugyldig § 5, jf. arveloven", "Avtalen er ugyldig"),
+        ("Etter arveloven kan avtalen settes til side, § 5", "kan avtalen settes til side"),
+        ("Avtalen skal være skriftlig (§ 5, arveloven)", "Avtalen skal være skriftlig"),
+        ("arveloven om oppsigelse av avtalen § 5", "om oppsigelse av avtalen"),
+        ("ETTER § 5, JF. ARVELOVEN", None),
+        # Abbreviations that are no law's.
+        ("arveloven mfl. § 5", "mfl."),
+        ("jf. arveloven, ifl. § 5", "ifl."),
+        ("Pliktdel: § 5, jf. arveloven", "Pliktdel"),
+        ("paragrafnummeret § 5 er hentet fra arveloven", "paragrafnummeret; er hentet fra"),
+        ("§ 5 i dag, jf. arveloven", "i dag"),
+        ("§ 5 i sin helhet, jf. arveloven", "i sin helhet"),
+        ("§ 5 i samme lov, jf. arveloven", "i samme lov"),
+        ("Loven § 5, jf. arveloven", "Loven"),
+        ("Personalhåndboken, særlig § 5, jf. arveloven", "Personalhåndboken, særlig"),
+        ("§ 5 i kapittel 2 i arveloven", "i kapittel 2"),
+        ("§ 5 i avsnittet om pliktdel, arveloven", "i avsnittet om pliktdel"),
+        ("§ 5 i innledningen til arveloven", "i innledningen til"),
+        # Right behind the § it can be the heading.
+        ("§ 5 Pliktdel, jf. arveloven", "Pliktdel"),
+        ("§ 5 (forskrift om pliktdel), jf. arveloven", "(forskrift om pliktdel)"),
+        ("§ 5 bl.a. om pliktdel, jf. arveloven", "bl.a. om pliktdel"),
+        ("§ 5 kl. 12, jf. arveloven", "kl. 12"),
+        ("arveloven § 5 i Haagkonvensjonen", "i Haagkonvensjonen"),
+    ],
+)
+def test_any_other_word_beside_the_section_is_handed_back(
+    reader: CorpusReader, citation: str, not_checked: str | None
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed("arveloven", "5", not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "slug", "section_id", "not_checked"),
+    [
+        (
+            "§ 14 a i arbeids- og velferdsforvaltningsloven (NAV-loven)",
+            "nav-loven",
+            "14 a",
+            "i arbeids- og velferdsforvaltningsloven",
+        ),
+        (
+            "NAV-loven (arbeids- og velferdsforvaltningsloven) § 14 a",
+            "nav-loven",
+            "14 a",
+            "(arbeids- og velferdsforvaltningsloven)",
+        ),
+        (
+            "§ 1 i planteforskriften (forskrift-om-planter-gmo)",
+            "forskrift-om-planter-gmo",
+            "1",
+            "i planteforskriften",
+        ),
+    ],
+)
+def test_the_name_that_a_title_gives_in_brackets_is_one_of_the_act(
+    reader: CorpusReader, citation: str, slug: str, section_id: str, not_checked: str
+) -> None:
+    assert reader.validate_citation(citation) == _confirmed(slug, section_id, not_checked)
+
+
+def test_the_law_that_the_title_of_a_regulation_gives_in_brackets_is_another_act(
+    reader: CorpusReader,
+) -> None:
+    assert reader.validate_citation("§ 1 i genloven (forskrift-om-planter-gmo)") == _refused(
+        None,
+        "ambiguous citation: the § can be one of 'genloven', and the slug "
+        f"'forskrift-om-planter-gmo' does not carry that name; {ONE_AT_A_TIME}",
+        "1",
+    )
+
+
+@pytest.mark.parametrize(
+    ("citation", "word"),
+    [
+        ("den gamle straffeloven § 257", "gamle"),
+        ("§ 257 første ledd i den tidligere straffeloven", "tidligere"),
+        ("tidl. strl. § 257", "tidl."),
+        ("den da gjeldende straffeloven § 257", "da gjeldende"),
+        ("den tidligere gjeldende straffeloven § 257", "tidligere gjeldende"),
+        ("den gang gjeldende straffelov § 257, jf. straffeloven", "den gang gjeldende"),
+        ("§ 257, jf. gammel straffeloven", "gammel"),
+        ("eldre straffelov § 257, jf. straffeloven", "eldre"),
+        ("tidligere lov § 257, jf. straffeloven", "tidligere"),
+        ("§ 257 i eldre straffelov og straffeloven", "eldre"),
+        ("Utkastet til ny straffelov § 257, jf. straffeloven", "Utkastet til ny"),
+        ("den svenske straffeloven § 257", "svenske"),
+        ("§ 257 i dansk straffelov, jf. straffeloven", "dansk"),
+        ("den gamle straffeloven", "gamle"),
+    ],
+)
+def test_a_former_a_drafted_and_a_foreign_act_are_not_the_act_of_that_name(
+    reader: CorpusReader, citation: str, word: str
+) -> None:
+    """Its slug is given with the refusal, as it is for the date of another act."""
+    assert reader.validate_citation(citation) == _refused(
+        "straffeloven-strl",
+        f"the citation says {word!r}, but 'straffeloven-strl' is the law of 2005-05-20 nr. 28; "
+        "check which act is meant",
+    )
+
+
+def test_a_former_act_given_by_its_title_is_not_the_act_of_that_title(
+    reader: CorpusReader,
+) -> None:
+    assert reader.validate_citation("eldre lov om arv § 5, jf. arveloven") == _refused(
+        "arveloven",
+        "the citation says 'eldre', but 'arveloven' is another act; check which act is meant",
+    )
+
+
+def _two_acts_of_one_name(root: Path) -> CorpusReader:
+    """The act of 2025 has the bare name for its slug from the day it is passed."""
+    ids = {"forvaltningsloven": "nl-20250620-081", "forvaltningsloven-fvl": "nl-19670210-000"}
+    return _write_corpus(root, {slug: ["13"] for slug in ids}, ids)
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("den gamle forvaltningsloven-fvl § 13", "den gamle"),
+        ("Den gamle forvaltningsloven (forvaltningsloven-fvl) § 13", "Den gamle"),
+        (
+            "§ 13 i tidligere forvaltningslov, jf. forvaltningsloven-fvl",
+            "i tidligere forvaltningslov",
+        ),
+    ],
+)
+def test_the_act_that_lost_its_name_to_a_later_one_is_the_former_act_of_that_name(
+    tmp_path: Path, citation: str, not_checked: str
+) -> None:
+    result = _two_acts_of_one_name(tmp_path).validate_citation(citation)
+    assert result == _confirmed("forvaltningsloven-fvl", "13", not_checked)
+
+
+@pytest.mark.parametrize(
+    ("citation", "slug", "word", "act"),
+    [
+        (
+            "den gamle forvaltningsloven § 13",
+            "forvaltningsloven",
+            "gamle",
+            "the law of 2025-06-20 nr. 81",
+        ),
+        (
+            "den svenske forvaltningsloven-fvl § 13",
+            "forvaltningsloven-fvl",
+            "svenske",
+            "the law of 1967-02-10",
+        ),
+        (
+            "gammel forskrift § 13, forvaltningsloven-fvl",
+            "forvaltningsloven-fvl",
+            "gammel",
+            "the law of 1967-02-10",
+        ),
+    ],
+)
+def test_the_former_act_of_a_name_is_no_other_act_than_the_one_that_lost_it(
+    tmp_path: Path, citation: str, slug: str, word: str, act: str
+) -> None:
+    result = _two_acts_of_one_name(tmp_path).validate_citation(citation)
+    reason = f"the citation says {word!r}, but {slug!r} is {act}; check which act is meant"
+    assert result == _refused(slug, reason)
 
 
 def test_a_name_inside_another_name_is_not_that_act(reader: CorpusReader) -> None:
     """``aksjelov`` ends ``allmennaksjelov``, and they are two acts."""
     assert reader.validate_citation("aksjelov § 5-1 (allmennaksjeloven)") == _refused(
         None,
-        "ambiguous citation: 'aksjelov' stands beside the §, and the slug "
+        "ambiguous citation: the § can be one of 'aksjelov', and the slug "
         f"'allmennaksjeloven-asal' does not carry that name; {ONE_AT_A_TIME}",
         "5-1",
     )
@@ -918,9 +1626,32 @@ def test_half_a_name_before_the_act_is_another_act(
         # The name of the act itself with another ending, and no name at all.
         ("skattelovens § 5-12 (skatteloven-sktl)", "skatteloven-sktl", "5-12", "skattelovens"),
         ("skattelova § 5-12 (skatteloven)", "skatteloven-sktl", "5-12", "skattelova"),
+        ("Skattelovens § 5-12, jf. skatteloven", "skatteloven-sktl", "5-12", "Skattelovens"),
+        ("sktl § 5-12, skatteloven-sktl", "skatteloven-sktl", "5-12", "sktl"),
+        ("aml § 2, arbeidsmiljøloven", "arbeidsmiljøloven-aml", "2", "aml"),
+        (
+            "§ 2 i gjeldende arbeidsmiljølov, arbeidsmiljøloven",
+            "arbeidsmiljøloven-aml",
+            "2",
+            "i gjeldende arbeidsmiljølov",
+        ),
+        ("den norske arveloven § 5", "arveloven", "5", "den norske"),
+        ("den nye arveloven § 5", "arveloven", "5", "den nye"),
+        ("en dansk arving etter arveloven § 5", "arveloven", "5", "en dansk arving"),
+        ("den tidligere omtalte arveloven § 5", "arveloven", "5", "den tidligere omtalte"),
+        ("arveloven, tidligere § 5", "arveloven", "5", "tidligere"),
+        ("forslag til endring av arveloven § 5", "arveloven", "5", "forslag til endring"),
+        # Of another act than the one beside the §.
+        ("arveloven § 5, jf. dansk arvelov", "arveloven", "5", "dansk arvelov"),
+        ("arveloven § 5, jf. den gamle arveloven", "arveloven", "5", "den gamle"),
         ("Grunnlova § 100 (grunnloven-bokmål-grl)", "grunnloven-bokmål-grl", "100", "Grunnlova"),
         ("lovens § 5, arveloven", "arveloven", "5", "lovens"),
+        ("nl-19990326-014 § 5-12 (skatteloven)", "skatteloven-sktl", "5-12", "nl-19990326-014"),
         ("arveloven § 5 i arve- og skiftesaker", "arveloven", "5", "i arve- og skiftesaker"),
+        ("arveloven § 5 (sørge-for-ansvaret)", "arveloven", "5", "(sørge-for-ansvaret)"),
+        ("§ 5 (sørge-for-ansvaret), arveloven", "arveloven", "5", "(sørge-for-ansvaret)"),
+        ("§ 5 (forskrift om skifte), jf. arveloven", "arveloven", "5", "(forskrift om skifte)"),
+        ("arveloven § 5, jf. vedtak-om-skifte", "arveloven", "5", "vedtak-om-skifte"),
     ],
 )
 def test_another_word_beside_the_section_does_not_unsettle_the_act(
@@ -952,6 +1683,27 @@ def test_the_other_kind_of_act_beside_the_section_is_refused(
         f"{ONE_AT_A_TIME}",
         citation.partition("§ ")[2].split()[0],
     )
+
+
+@pytest.mark.parametrize(
+    ("citation", "word"),
+    [
+        ("Forskriften § 10-1, jf. førerkortforskriften", None),
+        ("Ny forskrift § 10-1, jf. førerkortforskriften", None),
+        ("Ny lov § 10-1, jf. førerkortforskriften", "lov"),
+        ("§ 10-1 i ny lov, jf. førerkortforskriften", "lov"),
+    ],
+)
+def test_the_kind_of_act_alone_is_the_act_only_if_it_is_of_that_kind(
+    citation: str, word: str | None, tmp_path: Path
+) -> None:
+    name = "førerkortforskriften"
+    reader = _write_corpus(tmp_path, {name: ACTS[name]}, {name: "sf-20040119-298"})
+
+    result = reader.validate_citation(citation)
+
+    assert (result["valid"], result["slug"]) == (word is None, None if word else name)
+    assert word is None or f"the § can be one of {word!r}" in result["reason"]
 
 
 @pytest.mark.parametrize(
@@ -1077,9 +1829,13 @@ def test_the_slug_of_one_act_is_a_short_name_of_another(
         "Etter arveloven gjelder § 5; ekteskapsloven-el",
         "arveloven første ledd § 5. Ekteskapsloven-el",
         "ekteskapsloven, særlig § 5, arveloven",
+        # The brackets hold a remark on the act before them.
+        "arveloven (jf. ekteskapsloven-el) § 5",
+        "ekteskapsloven-el [tidligere arveloven] § 5",
+        "Etter arveloven (se ekteskapsloven-el for øvrig) § 5",
     ],
 )
-def test_a_section_between_two_acts_is_not_taken_for_one_of_the_second(
+def test_a_section_that_can_be_of_either_act_is_not_taken_for_one_of_the_second(
     reader: CorpusReader, citation: str
 ) -> None:
     """It was, when the second was named by its slug; two short names were refused."""
@@ -1094,9 +1850,10 @@ def test_a_section_between_two_acts_is_not_taken_for_one_of_the_second(
         ("Etter arveloven gjelder § 5 (ekteskapsloven-el)", "arveloven gjelder"),
         ("Se særlig § 5, ekteskapsloven-el", "særlig"),
         ("Etter § 5, ekteskapsloven-el, jf. arveloven", "arveloven"),
+        ("arveloven, jf. (ekteskapsloven-el) § 5", "arveloven"),
     ],
 )
-def test_the_act_right_behind_the_section_is_the_one_it_is_of(
+def test_the_act_right_beside_the_section_is_the_one_it_is_of(
     reader: CorpusReader, citation: str, not_checked: str
 ) -> None:
     assert reader.validate_citation(citation) == _confirmed("ekteskapsloven-el", "5", not_checked)
@@ -1155,6 +1912,50 @@ def test_the_act_right_behind_the_section_is_the_one_it_is_of(
             "Forskrift om skifte etter",
             "arveloven",
         ),
+        # A law about another law.
+        (
+            "Lov om ikraftsetting av straffeloven 2005 § 257",
+            "Lov om ikraftsetting av",
+            "straffeloven-strl",
+        ),
+        ("lov om endringer i arveloven § 5", "lov om endringer i", "arveloven"),
+        (
+            "Lov om endringer i lov om arv (arveloven) § 5",
+            "Lov om endringer i lov om arv",
+            "arveloven",
+        ),
+        (
+            "Lov om endringer i lov 26. mars 1999 nr. 14 om skatt (skatteloven) § 5-12",
+            "Lov om endringer i lov 26. mars 1999 nr. 14 om skatt",
+            "skatteloven-sktl",
+        ),
+        ("§ 5 i lov om ikrafttredelse av arveloven", "lov om ikrafttredelse av", "arveloven"),
+        ("Lov om oppheving av arveloven § 5", "Lov om oppheving av", "arveloven"),
+        ("Lov om unntak fra arveloven § 5", "Lov om unntak fra", "arveloven"),
+        ("Lov om visse endringer i arveloven § 5", "Lov om visse endringer i", "arveloven"),
+        (
+            "Lov om midlertidige unntak fra arveloven § 5",
+            "Lov om midlertidige unntak fra",
+            "arveloven",
+        ),
+        (
+            "Lov om endringer i ekteskapsloven-el, og endringer i arveloven § 5",
+            "Lov om endringer i ekteskapsloven-el, og endringer i",
+            "arveloven",
+        ),
+        ("Lov om tillegg til arveloven § 5", "Lov om tillegg til", "arveloven"),
+        (
+            "§ 5 i lov om oppheving av lov om skifte (arveloven)",
+            "lov om oppheving av lov om skifte",
+            "arveloven",
+        ),
+        (
+            "Lov om endringer i ekteskapsloven-el og arveloven § 5",
+            "Lov om endringer i ekteskapsloven-el og",
+            "arveloven",
+        ),
+        # The law that a regulation is made under is not its name.
+        ("§ 5 i forskrift om skifte (arveloven)", "forskrift om skifte", "arveloven"),
         # The law with its abbreviation is still the law in the title.
         ("Forskrift til skatteloven (sktl.) § 5-12", "Forskrift til", "skatteloven-sktl"),
         ("Forskrift til skatteloven (sktl.)", "Forskrift til", "skatteloven-sktl"),
@@ -1182,15 +1983,15 @@ def test_the_act_right_behind_the_section_is_the_one_it_is_of(
         ),
     ],
 )
-def test_the_title_of_a_regulation_is_not_the_law_it_names(
+def test_the_title_of_another_act_is_not_the_law_it_names(
     reader: CorpusReader, citation: str, title: str, slug: str
 ) -> None:
     """The § behind such a title is as a rule the regulation's, and no act here has that name."""
     section = citation.partition("§ ")[2].split(" ")[0] or None
     assert reader.validate_citation(citation) == _refused(
         None,
-        f"ambiguous citation: {title!r} before {slug!r} can begin the title of a regulation; "
-        "cite the regulation by its slug or short name, or the law alone",
+        f"ambiguous citation: {title!r} before {slug!r} can begin the title of another act; "
+        "cite that act by its slug or short name, or the law alone",
         section,
     )
 
@@ -1247,9 +2048,22 @@ def test_a_regulation_named_beside_the_law_leaves_the_section_to_the_law(
     assert reader.validate_citation(citation) == _confirmed("arveloven", "5", not_checked)
 
 
-def test_the_title_of_a_regulation_before_its_own_name_is_part_of_it(reader: CorpusReader) -> None:
-    result = reader.validate_citation("Forskrift til arveloven (forskrift-om-skifte-asal) § 1")
-    assert result == _confirmed("forskrift-om-skifte-asal", "1", "Forskrift til arveloven")
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("Forskrift til arveloven (forskrift-om-skifte-asal) § 1", "Forskrift til arveloven"),
+        # The transition is a part of the title, and "lov om" begins no other one.
+        (
+            "§ 1 i forskrift om gebyr og overgangsregler til lov om arv (forskrift-om-skifte-asal)",
+            "i forskrift om gebyr og overgangsregler til lov om arv",
+        ),
+    ],
+)
+def test_the_title_of_a_regulation_before_its_own_name_is_part_of_it(
+    reader: CorpusReader, citation: str, not_checked: str
+) -> None:
+    result = reader.validate_citation(citation)
+    assert result == _confirmed("forskrift-om-skifte-asal", "1", not_checked)
 
 
 def test_one_section_spelled_two_ways_is_one_provision(reader: CorpusReader) -> None:
@@ -1301,6 +2115,72 @@ def test_a_very_long_citation_is_refused_at_once(large_reader: CorpusReader, fil
         None,
         "the citation is 100000 characters long and at most 1000 can be checked; " + ONE_AT_A_TIME,
     )
+
+
+@pytest.mark.parametrize(
+    "filler",
+    [
+        "lov om ",
+        "lov om (",
+        "lov om a. b ",
+        "arveloven (lov om (",
+        "og ordet ",
+        "(",
+        "ordet (",
+        "§ 5 ",
+        "§ 5 i ",
+        "§ 5 (a) i ",
+        "§ 5 og a, ",
+        "§ 5 i den nye avtalen ",
+        "av avtalen ",
+        "er avtalen ",
+        "avtalens ord ",
+        "i strid med ",
+        "kapittel 2, ",
+        "a.b.",
+        "gravfl. ",
+        "AB ",
+        "a-",
+        "nl-1 ",
+    ],
+)
+def test_the_longest_citation_is_read_at_once(large_reader: CorpusReader, filler: str) -> None:
+    citation = (filler * 1_000)[:965] + " forskrift-om-prøving-av-tiltak-1-ptl"
+    started = time.process_time()
+    large_reader.validate_citation(citation[:1_000])
+    assert time.process_time() - started < 3
+
+
+@pytest.mark.parametrize(
+    "word", ["paragraf", "hjemmel", "bestemmelsen", "avtale", "lov", "forskrift"]
+)
+@pytest.mark.parametrize("end", ["_ § 5, jf.", "_ § 5", "x § 5, jf."])
+def test_a_word_repeated_without_a_gap_is_read_at_once(
+    large_reader: CorpusReader, word: str, end: str
+) -> None:
+    """Nothing says where one of them ends, so a pattern may not try every way to part them."""
+    started = time.process_time()
+    large_reader.validate_citation(f"{word * 70}{end} forskrift-om-prøving-av-tiltak-1-ptl")
+    assert time.process_time() - started < 3
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "§ 5" + " a." * 22 + " ordet, {}",
+        "§ 5" + ", nr. 1" * 18 + ", jf. {}",
+        "{} § 5" + ", 1." * 22 + " ordet",
+        "Avtalen" + " nr. i:" * 22 + " ordet § 5, jf. {}",
+        "Avtalen" + " nr. 12:" * 22 + " ordet § 5, jf. {}",
+        "Lov om" + " m" * 36 + " ordet § 5, jf. {}",
+    ],
+    ids=["letters", "numbers", "behind the act", "Roman numerals", "two figures", "m.m."],
+)
+def test_no_part_of_a_citation_doubles_the_time(large_reader: CorpusReader, citation: str) -> None:
+    """A part that can be read in two ways does: with these the answer took 5 to 20 seconds."""
+    started = time.process_time()
+    large_reader.validate_citation(citation.format("forskrift-om-prøving-av-tiltak-1-ptl"))
+    assert time.process_time() - started < 0.5
 
 
 @pytest.mark.parametrize(("length", "valid"), [(1_000, True), (1_001, False)])

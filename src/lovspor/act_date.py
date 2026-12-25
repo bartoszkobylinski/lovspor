@@ -21,7 +21,8 @@ ACT_NUMBER = r"\bn[ro]\.?\s*(\d+)"
 """``nr. 14``, the number an act has in its year."""
 
 DATED = re.compile(
-    rf"""(?P<kind>(?<![\w-])(?:(?:lov|forskrift)[\s/-]+|for-))?
+    rf"""(?<![^\W\d_]-)  # part of a slug: endringslov-til-skatteloven-2026
+         (?P<kind>(?<![\w-])(?:(?:lov|forskrift)[\s/-]+|for-))?
          (?:\b(?:av|fr[aå]|of)\s+)?
          (?P<said>(?:{ACT_NUMBER}\s+(?:av|of)\s+)?
                   (?:(?P<full>(?<!\d)(?:{_IN_WORDS}|{_IN_FIGURES}|{_ISO})(?!\d))|{_YEAR})
