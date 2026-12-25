@@ -16,6 +16,7 @@ from lovspor.errors import ParseError, RenderError
 from lovspor.storage.manifest import read_manifest
 from lovspor.sync.orchestrator import _ChangePlan, _guard_change_reembed, run_sync
 from lovspor.sync.reembed_guard import rendered_or_refused
+from lovspor.sync.vector_supply import VectorSupply
 from lovspor.temporal_attestation import AttestationError
 from tests.unit.test_sync_change_guard_before_backfill import (
     _live_migrations,
@@ -114,7 +115,7 @@ def test_renamed_unrenderable_document_with_unchanged_hash_is_skipped(tmp_path: 
     doc = replace(_doc(0), xml_bytes=b"<html", xml_hash=record.xml_hash, slug="renamed-law")
     plan = _ChangePlan([], [], [doc.doc_id], {doc.doc_id: doc}, prior, _OBSERVED)
 
-    _guard_change_reembed(settings, plan, allow=False)
+    _guard_change_reembed(settings, plan, VectorSupply(), allow=False)
 
     assert _state(settings.lovverk_repo_path) == before
 
