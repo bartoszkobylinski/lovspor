@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from lovspor.errors import MassReembedError
 from lovspor.sync.orchestrator import _ChangePlan, _guard_change_reembed
+from lovspor.sync.vector_supply import VectorSupply
 from tests.unit.test_embedding_input_staleness import _prior, _settings
 from tests.unit.test_sync_change_reembed_guard import _OBSERVED, _doc
 
@@ -40,13 +40,16 @@ def test_change_fraction_floor_and_denominator_use_only_current_documents(
     )
     settings = _settings(tmp_path)
 
+    vectors = VectorSupply()
+
+    _guard_change_reembed(settings, plan, vectors, allow=False)
+
     if current_count == 100:
-        with pytest.raises(MassReembedError) as refused:
-            _guard_change_reembed(settings, plan, allow=False)
-        assert "3 changed document(s)" in str(refused.value)
-        assert "3.0% of 100 current documents" in str(refused.value)
-        assert "document fraction 3.0% > 2.0%" in str(refused.value)
+        [refusal] = vectors.refusals
+        assert "3 changed document(s)" in refusal
+        assert "3.0% of 100 current documents" in refusal
+        assert "document fraction 3.0% > 2.0%" in refusal
     else:
-        _guard_change_reembed(settings, plan, allow=False)
+        assert vectors.refusals == []
 
     assert not settings.lovverk_repo_path.exists()

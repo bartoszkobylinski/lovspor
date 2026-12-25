@@ -230,10 +230,10 @@ def test_a_keyed_sync_backfills_a_missing_sidecar_with_the_adapters_identity(
     assert needs_args[1] == repo
     assert needs_args[2] == embedder.space_id
     [(args, kwargs)] = migrate.calls
-    passed_settings, passed_prior, passed_embedder, passed_now, passed_target = args
+    passed_settings, passed_prior, passed_vectors, passed_now, passed_target = args
     assert passed_settings is settings
     assert passed_prior.documents == on_disk
-    assert passed_embedder is embedder
+    assert passed_vectors.embedder is embedder
     assert passed_now.tzinfo is UTC
     assert passed_target == embedder.space_id
     assert kwargs == {"allow_mass_reembed": True}

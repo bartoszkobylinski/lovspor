@@ -101,7 +101,10 @@ defaults) — the XML cannot supply provenance, so the caller provides it.
 
 The optional fields default to `None` for backward compatibility with older-sprint
 manifests. `embedding_hash` records the `xml_hash` the doc's `.bin` was built from;
-`None` or a mismatch means the embeddings are stale and get rebuilt. `renderer_version`
+`None` or a mismatch means the embeddings are stale and get rebuilt. It is `None` beside
+filled `embedding_space_id` and `embedding_sidecar_sha256` when the text was published
+without new vectors: the sidecar on disk is the older one those stamps describe.
+`renderer_version`
 records the `RENDERER_VERSION` that produced the Markdown; `None` or a mismatch means the
 renderer has moved on and the doc is re-rendered on the next sync (see
 `docs/operations.md`).

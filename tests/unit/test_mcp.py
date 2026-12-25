@@ -51,6 +51,7 @@ from lovspor.errors import (
     AmbiguousSlugError,
     ConfigError,
     CorpusStateError,
+    EmbeddingUnavailableError,
     UnsupportedSidecarVersionError,
 )
 from lovspor.mcp import (
@@ -270,6 +271,8 @@ def _record(
         last_changed=last_changed,
         total_changes=total_changes,
         eu_basis=eu_basis,
+        # As the sync stamps it: vectors of the text the record describes.
+        embedding_hash="a" * 64 if embedding_space_id else None,
         embedding_space=LEGACY_SPACE_DESCRIPTOR if embedding_space_id else None,
         embedding_space_id=embedding_space_id,
     )
@@ -507,14 +510,18 @@ def test_build_embedder_flushes_the_missing_key_warning(
     assert stderr.flush_calls == 1
 
 
+@pytest.mark.parametrize("error", [ConfigError, EmbeddingUnavailableError])
 def test_build_embedder_reports_and_flushes_invalid_configuration(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
-    """Configuration errors use the same immediate operator warning contract."""
+    """Configuration errors use the same immediate operator warning contract.
+
+    So does an adapter whose tokenizer cannot be downloaded: twenty tools need none.
+    """
     stderr = _FlushSpy()
 
     def invalid_config():  # type: ignore[no-untyped-def]
-        raise ConfigError("bad provider")
+        raise error("bad provider")
 
     monkeypatch.setattr(mcp_module.EmbeddingConfig, "from_env", invalid_config)
     monkeypatch.setattr(mcp_module.sys, "stderr", stderr)

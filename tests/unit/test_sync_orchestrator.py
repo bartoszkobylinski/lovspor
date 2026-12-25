@@ -27,17 +27,19 @@ from lovspor.sync.orchestrator import (
     _embedding_is_stale,
     _embeddings_path,
     _ensure_corpus_git_repo,
-    _expected_section_id_counts,
-    _find_undersized_embeddings,
     _guard_mass_removal,
     _index_tarball,
     _load_or_empty_manifest,
-    _stored_section_id_counts,
     _UpstreamDoc,
     _with_slug,
     _write_one,
-    mark_undersized_embeddings_stale,
     run_sync,
+)
+from lovspor.sync.undersized import (
+    _expected_section_id_counts,
+    _find_undersized_embeddings,
+    _stored_section_id_counts,
+    mark_undersized_embeddings_stale,
 )
 
 
