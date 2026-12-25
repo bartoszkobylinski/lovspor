@@ -57,6 +57,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1425": "70a45d562ea0128d051952e041680f7fecc04247"
+   },
+   "at": "2026-12-25T20:02:39Z",
+   "id": "auth-a1782958db41",
+   "prs": [
+    1425
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -139,6 +153,24 @@
    "verified_heads": [],
    "waiting_head": "1fc99773a1885c93a4b0535bac5794341cac7fa7",
    "waiting_since": "2026-12-23T08:37:14Z"
+  },
+  {
+   "after": null,
+   "approved_head": "70a45d562ea0128d051952e041680f7fecc04247",
+   "authorisation": "auth-a1782958db41",
+   "authorised_at": "2026-12-25T20:02:39Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1425,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
@@ -209,6 +241,7 @@
   "2026-12-22T22:37:58Z #1417 merged: every required check and ready passed on 1b323afb; merged 1b323afb as dae4bf0c17d050bc849a3a36bfce544f6c6d6426",
   "2026-12-23T08:33:04Z #1420 authorised under auth-96f3b4b6407d at 1fc99773",
   "2026-12-23T08:37:00Z #1420 acting: merge",
-  "2026-12-23T08:37:14Z #1420 merged: every required check and ready passed on 1fc99773; merged 1fc99773 as 67dc4f69cd1fcde6635aa0731ac98d4713c702ce"
+  "2026-12-23T08:37:14Z #1420 merged: every required check and ready passed on 1fc99773; merged 1fc99773 as 67dc4f69cd1fcde6635aa0731ac98d4713c702ce",
+  "2026-12-25T20:02:41Z #1425 authorised under auth-a1782958db41 at 70a45d56"
  ]
 }
