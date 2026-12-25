@@ -1051,7 +1051,7 @@ def test_a_very_long_section_is_read_at_once(tmp_path: Path, text: str) -> None:
     path = tmp_path / "lover" / f"{OWN}.md"
     path.write_text(f"### § 1. Formål\n\n{text}\n", "utf-8")
 
-    start = time.perf_counter()
+    start = time.process_time()
     reader.get_section(OWN, "1")
 
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 3

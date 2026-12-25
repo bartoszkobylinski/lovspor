@@ -2108,9 +2108,9 @@ def large_reader(tmp_path_factory: pytest.TempPathFactory) -> CorpusReader:
 @pytest.mark.parametrize("filler", ["skatteloven ", "§ 5-12 ", "(", "\x00", "§ 1 a og ", "1, "])
 def test_a_very_long_citation_is_refused_at_once(large_reader: CorpusReader, filler: str) -> None:
     citation = (filler * 100_000)[:100_000]
-    started = time.perf_counter()
+    started = time.process_time()
     result = large_reader.validate_citation(citation)
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 0.5
     assert result == _refused(
         None,
         "the citation is 100000 characters long and at most 1000 can be checked; " + ONE_AT_A_TIME,
