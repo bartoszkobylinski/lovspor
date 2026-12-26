@@ -226,15 +226,17 @@
    "errors": 0,
    "fallback_label": false,
    "merged_as": null,
-   "note": "",
+   "note": "behind main at 14d132fe: refresh; refreshed from 14d132fe",
    "outages": 0,
    "pr": 1422,
-   "refreshed_from": [],
+   "refreshed_from": [
+    "14d132fe75e99a8e3272c2d681e1039f597fb778"
+   ],
    "refreshes": 1,
-   "status": "queued",
+   "status": "validating",
    "verified_heads": [],
-   "waiting_head": null,
-   "waiting_since": null
+   "waiting_head": "14d132fe75e99a8e3272c2d681e1039f597fb778",
+   "waiting_since": "2026-12-26T20:50:43Z"
   }
  ],
  "lease": {
@@ -316,6 +318,7 @@
   "2026-12-26T12:39:06Z #1429 acting: merge",
   "2026-12-26T12:39:18Z #1429 merged: every required check and ready passed on 0306dc86; merged 0306dc86 as 75126c3cabe8d3a3f7b3467b663ec3203927084f",
   "2026-12-26T20:48:52Z #1422 authorised under auth-0db60ae9efac at 14d132fe",
-  "2026-12-26T20:50:36Z #1422 acting: refresh"
+  "2026-12-26T20:50:36Z #1422 acting: refresh",
+  "2026-12-26T20:50:43Z #1422 validating: behind main at 14d132fe: refresh; refreshed from 14d132fe"
  ]
 }
