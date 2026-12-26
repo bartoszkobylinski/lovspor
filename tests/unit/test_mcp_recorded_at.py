@@ -13,7 +13,6 @@ import json
 import os
 import subprocess
 from datetime import UTC, date, datetime
-from datetime import time as dt_time
 from pathlib import Path
 
 import pytest
@@ -30,7 +29,6 @@ from lovspor.mcp import (
 )
 from lovspor.snapshot import HistoryBoundaryError, StateIntegrityError
 from lovspor.state_cache import STATE_OVERHEAD_BYTES, text_bytes
-from lovspor.timetravel import _RevisionEntry
 
 # ---------- fixture: a two-state corpus ----------
 
@@ -775,17 +773,6 @@ def test_searching_a_state_evicts_others_to_keep_its_bodies(
     assert reader._snapshot_states.get(sha1) is None
     assert reader._snapshot_states.get(sha2) is newer._data
     assert older.search_body("tekst")["corpus_commit"] == sha1
-
-
-def test_lineage_cutoff_is_end_of_day_inclusive(
-    reader: CorpusReader,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cutoff = datetime.combine(date(2026, 5, 5), dt_time.max).replace(tzinfo=UTC)
-    entry = _RevisionEntry("sha", cutoff, "lover/x.md")
-    monkeypatch.setattr(mcp_module, "_iter_follow_log", lambda *_: [entry])
-
-    assert reader._lineage_path_at("grunnloven-grl", date(2026, 5, 5)) == "lover/x.md"
 
 
 def test_parse_recorded_at_evaluates_today_in_utc(

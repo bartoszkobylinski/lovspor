@@ -24,7 +24,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path, PurePosixPath
@@ -32,7 +32,7 @@ from typing import IO
 
 from lovspor.errors import LovsporError, ParseError
 from lovspor.slug_index import SlugIndex, build_slug_index
-from lovspor.storage.manifest import Manifest
+from lovspor.storage.manifest import Manifest, ManifestRecord
 from lovspor.timetravel import ShallowHistoryError, _is_shallow_repository
 
 _STATE_LOG_SEP = "__COMMIT__"
@@ -63,6 +63,14 @@ class StateIntegrityError(LovsporError):
     This is a corpus/storage failure (ADR-0011 point 6 outcome 2), not a
     historical fact — serving it as "the text was absent at that date"
     would turn repository damage into a statement about legal history.
+    """
+
+
+class MissingManifestError(ParseError):
+    """A corpus state from before the manifest: a commit that holds no documents yet.
+
+    A type of its own because it is a fact about the corpus, where every other
+    manifest that cannot be read is damage.
     """
 
 
@@ -204,18 +212,41 @@ class CorpusSnapshot:
         )
         return result.stdout
 
+    def text_of(self, record: ManifestRecord) -> str:
+        """The committed file of ``record``, one of this state's current records.
+
+        Raises :class:`StateIntegrityError` when the commit's tree lacks it.
+        """
+        text = self.read_text(record.markdown_path)
+        if text is None:
+            raise StateIntegrityError(
+                f"corpus state {self.sha} is inconsistent: its manifest lists "
+                f"{record.slug!r} as current but {record.markdown_path!r} is not in "
+                f"the commit's tree — repository damage, not historical absence",
+            )
+        return text
+
     @property
     def manifest(self) -> Manifest:
         """The manifest as committed in this state, parsed and validated."""
         if self._manifest is None:
             text = self.read_text("manifest.json")
             if text is None:
-                raise ParseError(
-                    f"corpus state {self.sha} carries no manifest.json; "
-                    f"this state predates the manifest and cannot be served",
-                )
+                raise self._no_manifest()
             self._manifest = Manifest.model_validate(json.loads(text))
         return self._manifest
+
+    def _no_manifest(self) -> LovsporError:
+        """Why there is no manifest to read: a state older than it, or an object git lost."""
+        if "manifest.json" in self._tree_paths():
+            return StateIntegrityError(
+                f"corpus state {self.sha} is damaged: its manifest.json is in the commit's "
+                f"tree but git cannot read it — not historical absence",
+            )
+        return MissingManifestError(
+            f"corpus state {self.sha} carries no manifest.json; "
+            f"this state predates the manifest and cannot be served",
+        )
 
     @property
     def slug_index(self) -> SlugIndex:
@@ -227,7 +258,7 @@ class CorpusSnapshot:
         slug is ambiguous, issue #243) for reasons other than the state.
         """
         if self._slug_index is None:
-            self._slug_index = build_slug_index(self.manifest.documents)
+            self._slug_index = build_slug_index(_named(self.manifest.documents))
         return self._slug_index
 
     def iter_texts(self, paths: Collection[str]) -> Iterator[tuple[str, str]]:
@@ -277,6 +308,17 @@ class CorpusSnapshot:
             check=True,
         )
         return frozenset(os.fsdecode(listing.stdout).split("\0"))
+
+
+def _named(documents: Mapping[str, ManifestRecord]) -> dict[str, ManifestRecord]:
+    """The records, each with the name its act goes by: the slug, or else the id.
+
+    The first corpus state (2026-04-26) had no slugs; it named every file by its id.
+    """
+    return {
+        doc_id: record if record.slug else record.model_copy(update={"slug": doc_id})
+        for doc_id, record in documents.items()
+    }
 
 
 def _archive_pathspecs(present: frozenset[str]) -> list[str]:

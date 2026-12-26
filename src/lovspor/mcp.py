@@ -52,8 +52,8 @@ import sys
 import threading
 import unicodedata
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Self, TypedDict, final
 
@@ -73,6 +73,15 @@ from lovspor.access import (
 )
 from lovspor.attestation import compute_attestation, corpus_present
 from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
+from lovspor.dated_identity import (
+    DatedAct,
+    act_named,
+    is_text_of,
+    renderer_on,
+    version_in_state,
+    walked,
+    with_identity_notice,
+)
 from lovspor.embeddings import (
     EmbeddingConfig,
     EmbeddingFile,
@@ -110,7 +119,15 @@ from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
 from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
-from lovspor.slug_index import SlugEntry, SlugIndex, build_slug_index, cited_acts, short_name_entry
+from lovspor.slug_index import (
+    SlugEntry,
+    SlugIndex,
+    aliases_in,
+    build_slug_index,
+    cited_acts,
+    name_in,
+    short_name_entry,
+)
 from lovspor.snapshot import (
     CorpusSnapshot,
     CorpusStateRef,
@@ -129,14 +146,9 @@ from lovspor.temporal_events import (
     derive_served_layer,
 )
 from lovspor.temporal_gate import served_reconciliation
-from lovspor.timetravel import (
-    RevisionNotFoundError,
-    RevisionResult,
-    _iter_follow_log,
-    get_law_at_revision,
-    resolve_law_at_revision,
-)
+from lovspor.timetravel import RevisionResult, get_law_at_revision, resolve_law_at_revision
 from lovspor.usage_metrics import UsageRecorder
+from lovspor.version_comparison import Version, diff_lines, with_comparison
 from lovspor.workos_auth import (
     CompositeVerifier,
     WorkOSTokenVerifier,
@@ -812,12 +824,7 @@ class CorpusReader:
         per-commit state cache makes the repeat visits cheap.
         """
         ref = self._head_ref()
-        return _SnapshotState(
-            self._state_data(ref),
-            None,
-            lambda slug: None,
-            lambda: list(self._load_slug_index()),
-        )
+        return _SnapshotState(self._state_data(ref), None, self._load_slug_index)
 
     def get_temporal_events(
         self,
@@ -842,12 +849,7 @@ class CorpusReader:
         """
         target = _parse_recorded_at(recorded_at)
         ref = resolve_corpus_state(self.corpus_path, target)
-        return _SnapshotState(
-            self._state_data(ref),
-            target,
-            lambda slug: self._lineage_path_at(slug, target),
-            lambda: list(self._load_slug_index()),
-        )
+        return _SnapshotState(self._state_data(ref), target, self._load_slug_index)
 
     def _state_data(self, ref: CorpusStateRef) -> "_SnapshotData":
         """Per-commit caches, shared by every view resolving to ``ref``."""
@@ -859,25 +861,9 @@ class CorpusReader:
                 self._snapshot_states.put(ref.sha, data, STATE_OVERHEAD_BYTES)
         return data
 
-    def _lineage_path_at(self, slug: str, target: date) -> str | None:
-        """Path the CURRENT ``slug``'s document had at UTC end-of-day
-        ``target``, walking its rename lineage (``git log --follow``).
-
-        Feeds the ADR-0011 point 5 rename mapping: a caller holding
-        today's slug can reach the document's state-``target`` record
-        when the lineage is unambiguous. ``None`` when no current doc
-        carries the slug or its lineage does not reach the date — the
-        state view turns that into a historical negative, never a guess.
-        """
-        entry = self._load_slug_index().resolve(slug)
-        if entry is None:
-            return None
-        rel = self._safe_relative(entry[1].markdown_path)
-        cutoff = datetime.combine(target, time.max).replace(tzinfo=UTC)
-        for rev in _iter_follow_log(self.corpus_path, rel):
-            if rev.commit_date <= cutoff:
-                return rev.path
-        return None
+    def _snapshot_on(self, day: date) -> CorpusSnapshot:
+        """The corpus state of ``day``, from the cache the ``recorded_at`` views share."""
+        return self._state_data(resolve_corpus_state(self.corpus_path, day)).snapshot
 
     def get_law_at(self, slug: str, target_date: str) -> str:
         """Return the rendered Markdown of ``slug`` as the corpus held it
@@ -899,10 +885,11 @@ class CorpusReader:
         — never the "did not exist in the corpus" claim (ADR-0003).
 
         Walks ``git log --follow`` on the manifest's current
-        ``markdown_path`` to find the latest commit ≤ end-of-day on
-        ``target_date`` that touched the file (or its predecessor
-        through the Sprint-4 slug-rename migration), then ``git show``s
-        the blob at that revision. The Markdown returned starts with
+        ``markdown_path`` to the latest commit ≤ end-of-day on
+        ``target_date`` and reads the file there. That text is served
+        only as the act asked for; when it is another act's, or there is
+        none, the act is looked up by its id in that day's manifest
+        (``lovspor.dated_identity``). The Markdown returned starts with
         the YAML frontmatter as it was at that revision (``retrieved_at``,
         ``xml_hash``, ``eu_basis``-or-absent, etc.), so consumers can
         distinguish "rendered from the same XML" vs "an actual content
@@ -916,18 +903,12 @@ class CorpusReader:
                 f"(today is {today.isoformat()}); "
                 f"use get_law for the current version",
             )
-        record = self._find_current_by_slug(slug)
-        try:
-            return get_law_at_revision(
-                self.corpus_path,
-                self._safe_relative(record.markdown_path),
-                target,
-            )
-        except RevisionNotFoundError as exc:
-            raise CorpusNotFoundError(
-                f"law {slug!r} did not exist in the corpus on {target.isoformat()}; "
-                f"call get_law_history({slug!r}) to see when it first appeared",
-            ) from exc
+        doc_id, record = self._find_current_entry(slug)
+        act = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), target)
+        text = walked(lambda: get_law_at_revision(self.corpus_path, act.path, act.day))
+        if text is not None and is_text_of(act.doc_id, text):
+            return text
+        return version_in_state(act, self._snapshot_on).content
 
     @staticmethod
     def _parse_diff_date(field: str, value: str) -> date:
@@ -941,16 +922,12 @@ class CorpusReader:
             )
         return parsed
 
-    def _resolve_diff_side(self, slug: str, rel: str, target: date) -> RevisionResult:
-        """Resolve one diff endpoint, translating a missing revision into the
-        same user-facing ``CorpusNotFoundError`` that ``get_law_at`` raises."""
-        try:
-            return resolve_law_at_revision(self.corpus_path, rel, target)
-        except RevisionNotFoundError as exc:
-            raise CorpusNotFoundError(
-                f"law {slug!r} did not exist in the corpus on {target.isoformat()}; "
-                f"call get_law_history({slug!r}) to see when it first appeared",
-            ) from exc
+    def _resolve_diff_side(self, act: DatedAct) -> RevisionResult:
+        """One diff endpoint: the version ``get_law_at`` serves, or its refusal."""
+        found = walked(lambda: resolve_law_at_revision(self.corpus_path, act.path, act.day))
+        if found is not None and is_text_of(act.doc_id, found.content):
+            return found
+        return version_in_state(act, self._snapshot_on)
 
     def diff_law_versions(
         self,
@@ -960,34 +937,37 @@ class CorpusReader:
     ) -> dict[str, Any]:
         """Diff a law between the versions current on ``date_a`` and ``date_b``.
 
-        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC,
-        rename-following resolution as ``get_law_at``. Each date is mapped to
+        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC
+        resolution, by the act's id, as ``get_law_at``. Each date is mapped to
         the latest commit on or before it; ``resolved_commit_a`` /
         ``resolved_commit_b`` report which two commits were actually compared
         (a date rarely coincides with the day the law changed). ``date_a`` is
         the "before" side — passing a later ``date_a`` yields a reverse diff.
 
-        Compares rendered Markdown section-by-section (frontmatter stripped, so
-        ``retrieved_at`` / hash churn never shows). Each changed / added /
+        Compares rendered Markdown section-by-section. Each changed / added /
         removed ``§`` section carries a stdlib unified diff of its heading and
-        body. Sections identical on both dates are omitted.
+        body. Sections identical on both dates are omitted. ``comparison``
+        (``lovspor.version_comparison``) says what kind of difference it is
+        and covers the header and the text no section holds; when only the
+        rendering differs, no section is listed.
 
         The response carries ADR-0002 temporal markers (``temporal_basis``,
         ``cutoff_timezone``, ``legal_validity_determined``) stating that both
         sides are corpus states, not legally-in-force reconstructions.
 
-        Raises ``CorpusNotFoundError`` for an unknown slug or a date before the
-        law first appeared; ``ValueError`` for a non-ISO or future date.
+        Raises ``CorpusNotFoundError`` for an unknown slug or a date on which the
+        corpus did not hold the act; ``ValueError`` for a non-ISO or future date.
         """
         parsed_a = self._parse_diff_date("date_a", date_a)
         parsed_b = self._parse_diff_date("date_b", date_b)
-        record = self._find_current_by_slug(slug)
-        rel = self._safe_relative(record.markdown_path)
-        rev_a = self._resolve_diff_side(slug, rel, parsed_a)
-        rev_b = self._resolve_diff_side(slug, rel, parsed_b)
+        doc_id, record = self._find_current_entry(slug)
+        act_a = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), parsed_a)
+        act_b = replace(act_a, day=parsed_b)
+        rev_a, rev_b = self._resolve_diff_side(act_a), self._resolve_diff_side(act_b)
         sections_a = _parse_sections(_strip_frontmatter_and_h1(rev_a.content))
         sections_b = _parse_sections(_strip_frontmatter_and_h1(rev_b.content))
-        diff = _diff_section_maps(sections_a, sections_b)
+        version_a = Version(rev_a.content, renderer_on(act_a, self._snapshot_on))
+        version_b = Version(rev_b.content, renderer_on(act_b, self._snapshot_on))
         return {
             "slug": record.slug,
             "date_a": parsed_a.isoformat(),
@@ -1001,8 +981,7 @@ class CorpusReader:
             "temporal_basis": "corpus_history",
             "cutoff_timezone": "UTC",
             "legal_validity_determined": False,
-            "summary": diff["summary"],
-            "sections": diff["sections"],
+            **with_comparison(_diff_section_maps(sections_a, sections_b), version_a, version_b),
         }
 
     @staticmethod
@@ -2305,15 +2284,7 @@ def _section_unified_diff(
     side (added / removed) diffs against the empty document."""
     before_text = _section_text(before) if before is not None else ""
     after_text = _section_text(after) if after is not None else ""
-    return "\n".join(
-        difflib.unified_diff(
-            before_text.splitlines(),
-            after_text.splitlines(),
-            fromfile="before",
-            tofile="after",
-            lineterm="",
-        ),
-    )
+    return "\n".join(diff_lines(before_text.splitlines(), after_text.splitlines()))
 
 
 def _strip_frontmatter_and_h1(text: str) -> str:
@@ -3560,15 +3531,7 @@ def _served_layer_for(data: "_SnapshotData", record: ManifestRecord) -> ServedTe
     with data.temporal_lock:
         cached = data.temporal_layers.get(record.markdown_path)
         if cached is None:
-            raw = data.snapshot.read_text(record.markdown_path)
-            if raw is None:
-                raise StateIntegrityError(
-                    f"corpus state {data.ref.sha} is inconsistent: its manifest "
-                    f"lists {record.slug!r} as current but {record.markdown_path!r} "
-                    f"is not in the commit's tree — repository damage, not "
-                    f"historical absence",
-                )
-            cached = derive_served_layer(raw, record.slug)
+            cached = derive_served_layer(data.snapshot.text_of(record), record.slug)
             data.temporal_layers[record.markdown_path] = cached
     return cached
 
@@ -3609,17 +3572,16 @@ class _SnapshotState:
         self,
         data: _SnapshotData,
         recorded_at: date | None,
-        lineage_path: Callable[[str], str | None],
-        current_slugs: Callable[[], list[str]],
+        today: Callable[[], SlugIndex],
     ) -> None:
         """``recorded_at`` is the caller's requested date, stamped into
         every answer; ``None`` marks the pinned-HEAD view ``at_head_state``
         builds for live ``get_temporal_events`` — same snapshot closure,
-        no transaction-time date to echo."""
+        no transaction-time date to echo. ``today`` reads the live slug
+        index: which act a caller's name means now."""
         self._data = data
         self._recorded_at = recorded_at
-        self._lineage_path = lineage_path
-        self._current_slugs = current_slugs
+        self._today = today
 
     @property
     def corpus_commit(self) -> str:
@@ -3651,12 +3613,11 @@ class _SnapshotState:
         """Resolve a caller-supplied slug within this state's namespace.
 
         The state's own namespace is authoritative (ADR-0011 point 5). A
-        current slug absent at this date MAY additionally map through
-        unambiguous document lineage to the slug it carried then; the
-        second element is then the caller's slug, so the response reports
-        the mapping it applied. An unmappable or ambiguous name is a
-        historical negative — never a silent fallback to today's
-        namespace.
+        current slug absent at this date MAY additionally map to the slug
+        its act carried then; the second element is then the caller's
+        slug, so the response reports the mapping it applied. An
+        unmappable or ambiguous name is a historical negative — never a
+        silent fallback to today's namespace.
         """
         index = self._slug_index()
         entry, mapped = index.resolve(slug), None
@@ -3664,28 +3625,32 @@ class _SnapshotState:
             entry, mapped = short_name_entry(index, slug), slug
         if entry is not None:
             return entry[1], mapped
-        record = self._record_via_lineage(slug)
+        record = self._record_of_todays_act(slug)
         if record is None:
             raise self._unknown_slug_error(slug)
         return record, slug
 
-    def _record_via_lineage(self, slug: str) -> ManifestRecord | None:
-        """The state's record for a CURRENT slug, via rename lineage.
+    def _record_of_todays_act(self, slug: str) -> ManifestRecord | None:
+        """This state's record of the act that holds ``slug`` today, found by its id.
 
-        The lineage gives the path the document had at the requested
-        date; that path is matched back against this state's own
-        manifest. Exactly one match is a mapping; zero or several is
-        ``None`` — ambiguity never resolves to a guess.
+        By id, never by following the file back: git joins a new file to an
+        older act's with similar text. The pinned-HEAD view maps nothing.
         """
-        path = self._lineage_path(slug)
-        if path is None:
+        if self._recorded_at is None:
             return None
-        matches = [
-            record
-            for _doc_id, record in self._slug_index().values()
-            if record.markdown_path == path
-        ]
-        return matches[0] if len(matches) == 1 else None
+        today = self._today()
+        holder = today.resolve(slug) or short_name_entry(today, slug)
+        if holder is None:
+            return None
+        entries = self._slug_index().values()
+        return next((record for doc_id, record in entries if doc_id == holder[0]), None)
+
+    def _identified(
+        self, result: dict[str, Any], record: ManifestRecord, name: str
+    ) -> dict[str, Any]:
+        """``result``, with a notice when ``name`` means another act today than ``record``."""
+        meant = None if self._recorded_at is None else act_named(self._today(), name)
+        return with_identity_notice(result, self._slug_index().get(record.slug or ""), meant)
 
     def _body_for_slug(self, slug: str) -> str | None:
         """Stripped body of one act at this state; ``None`` when the
@@ -3699,19 +3664,9 @@ class _SnapshotState:
         bodies = self._data.bodies
         if slug not in bodies:
             entry = self._slug_index().get(slug)
-            bodies[slug] = None if entry is None else self._read_record_body(entry[1])
+            text = None if entry is None else self._data.snapshot.text_of(entry[1])
+            bodies[slug] = None if text is None else _strip_frontmatter_and_h1(text)
         return bodies[slug]
-
-    def _read_record_body(self, record: ManifestRecord) -> str:
-        text = self._data.snapshot.read_text(record.markdown_path)
-        if text is None:
-            raise StateIntegrityError(
-                f"corpus state {self.corpus_commit} is inconsistent: its "
-                f"manifest lists {record.slug!r} as current but "
-                f"{record.markdown_path!r} is not in the commit's tree — "
-                f"repository damage, not historical absence",
-            )
-        return _strip_frontmatter_and_h1(text)
 
     def _section_index_for(self, slug: str) -> SectionIndex:
         indexes = self._data.section_indexes
@@ -3776,7 +3731,7 @@ class _SnapshotState:
         result.update(compose_temporal_events(_served_layer_for(self._data, record), request))
         repo = self._data.snapshot.repo_path
         result["reconciliation"] = served_reconciliation(repo, self._data.ref)
-        return self._stamp(result, record.xml_hash)
+        return self._identified(self._stamp(result, record.xml_hash), record, slug)
 
     def _stamp(self, result: dict[str, Any], xml_hash: str | None) -> dict[str, Any]:
         """Attach the ADR-0011 evidence fields: the requested date, the
@@ -3811,7 +3766,7 @@ class _SnapshotState:
         result = _section_result(record.slug, section_id, section, cross_references)
         if mapped_from is not None:
             result["mapped_from_slug"] = mapped_from
-        return self._stamp(result, record.xml_hash)
+        return self._identified(self._stamp(result, record.xml_hash), record, slug)
 
     def validate_citation(self, citation: str) -> dict[str, Any]:
         """``validate_citation`` against this state's slug namespace and
@@ -3819,46 +3774,30 @@ class _SnapshotState:
         requested date" — a corpus statement, not legal validity.
 
         A citation written with a document's CURRENT slug resolves
-        through the same unambiguous lineage mapping as ``get_section``
-        and ``verify_quote`` — the three guards must agree about one
-        document at one date. The verdict then reports the slug as it
-        stood at the date, plus ``mapped_from_slug``.
+        through the same mapping as ``get_section`` and ``verify_quote``
+        — the three guards must agree about one document at one date.
+        The verdict then reports the slug as it stood at the date, plus
+        ``mapped_from_slug``.
         """
-        aliases = self._lineage_aliases_in(citation.lower())
-        namespace = set(self._slug_index()) | set(aliases)
-        claimed = self._slug_index().ambiguous
-        verdict = _citation_verdict(citation, namespace, self._resolve_cited, claimed)
-        matched = verdict["slug"]
-        if matched in aliases:
-            verdict["mapped_from_slug"] = matched
-            verdict["slug"] = aliases[matched].slug
-        return self._stamp(verdict, None)
-
-    def _lineage_aliases_in(self, citation_lower: str) -> dict[str, ManifestRecord]:
-        """Current slugs cited in the text that lineage-map into this state.
-
-        Only slugs actually token-present in the citation are considered,
-        and the (costly) follow-log walk runs only for those absent from
-        the state's own namespace — zero or one slug for any real
-        citation. Ambiguous or unreachable lineage is simply not an
-        alias, so the citation stays a historical negative.
-        """
+        text = citation.lower()
         state = self._slug_index()
-        aliases: dict[str, ManifestRecord] = {}
-        for slug in self._current_slugs():
-            if slug in state or not _slug_token_in_citation(slug, citation_lower):
-                continue
-            record = self._record_via_lineage(slug)
-            if record is not None:
-                aliases[slug] = record
-        return aliases
-
-    def _resolve_cited(
-        self,
-        slug: str,
-        section_id: str,
-    ) -> tuple[str, dict[str, Any] | None, str | None]:
-        return _resolve_cited_section_with(self.get_section, slug, section_id)
+        aliases, unread = aliases_in(state, self._today(), text, _slug_token_in_citation)
+        verdict = _citation_verdict(
+            citation,
+            [*state, *aliases],
+            lambda slug, section_id: _resolve_cited_section_with(
+                self.get_section, aliases.get(slug, slug), section_id
+            ),
+            [*state.ambiguous, *unread],
+        )
+        matched = verdict["slug"]
+        if matched is None:
+            return self._stamp(verdict, None)
+        name = name_in(text, matched, _slug_token_in_citation)
+        if matched in aliases:
+            verdict["mapped_from_slug"] = name
+            verdict["slug"] = aliases[matched]
+        return self._identified(self._stamp(verdict, None), state[verdict["slug"]][1], name)
 
     def verify_quote(
         self,
@@ -3876,10 +3815,9 @@ class _SnapshotState:
         )
         try:
             record, _mapped = self._resolve_slug(slug)
-            xml_hash: str | None = record.xml_hash
         except CorpusNotFoundError:
-            xml_hash = None
-        return self._stamp(verdict, xml_hash)
+            return self._stamp(verdict, None)
+        return self._identified(self._stamp(verdict, record.xml_hash), record, slug)
 
     def search_body(
         self,
@@ -3891,11 +3829,8 @@ class _SnapshotState:
         envelope — so even an empty result set carries the evidence
         stamp a bare list cannot."""
         load = functools.cache(self._search_bodies)
-        docs = _iter_search_docs(
-            self._data.snapshot.manifest.documents,
-            self._slug_index(),
-            lambda slug: load().get(slug),
-        )
+        index = self._slug_index()
+        docs = _iter_search_docs(dict(index.values()), index, lambda slug: load().get(slug))
         hits = _search_body_hits(query, docs, dataset, limit)
         recorded_at = self._recorded_at
         assert recorded_at is not None  # noqa: S101 — only at_state views serve the primitives
