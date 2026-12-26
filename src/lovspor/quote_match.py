@@ -98,7 +98,8 @@ _DOTTED_MARK = re.compile(
     rf"""((?:\A|[{_SIGNS}])(?:(?:-|\d+\.) )*"?(?!{_DATE}){_NUMBERING})\.(?=[ {_SIGNS}])"""
 )
 """``c.`` at the start of a line, or behind the number there: many write ``c)`` for it."""
-_MARK_WITH_BRACKET = re.compile(rf"(?<![^\W_]){_NUMBERING}\)")
+_MARK_WITH_BRACKET = re.compile(rf"(?<![^\W_])(?<!\d\.){_NUMBERING}\)")
+"""Not from the middle of a number: ``1.1.1…`` would be read to its end from each of its figures."""
 _BORDER = re.compile(r"(?<!\\)\|")
 _REPEATED_CELL = re.compile(r"(^[ \t|]*)?(?<!\\)\| *\N{DITTO MARK}(?:\\.|[^|\n])*", re.MULTILINE)
 """A cell of a row above that also covers this row; the source has it there and not here."""
@@ -260,18 +261,18 @@ def _places(words: str, text: str, reading: str) -> Iterator[int]:
     ``1. Unntatt er: a) fisk``."""
     if len(words) > len(text):
         return
-    ends = [mark.end() for mark in _MARK_WITH_BRACKET.finditer(words)]
-    pieces = [*pairwise([0, *ends, len(words) + 1])]
-    first, last = max(pieces, key=lambda piece: piece[1] - piece[0])
+    brackets = [mark.end() - 1 for mark in _MARK_WITH_BRACKET.finditer(words)]
+    pieces = [(before + 1, end) for before, end in pairwise([-1, *brackets, len(words)])]
+    begin, end = max(pieces, key=lambda piece: piece[1] - piece[0])
     marked = reading
-    for _ in range(2 if ends else 0):  # 1. a. fisk
+    for _ in range(2 if brackets else 0):  # a line can begin with two marks: 1. a. fisk
         marked = _DOTTED_MARK.sub(r"\1)", marked)
-    for found in islice(_finds(words[first : last - 1], text), _MOST_LOOKS // len(pieces)):
-        at = found - first
+    for found in islice(_finds(words[begin:end], text), _MOST_LOOKS // len(pieces)):
+        at = found - begin
         if (
             at >= 0
-            and all(text.startswith(words[a : b - 1], at + a) for a, b in pieces)
-            and all(marked[at + end - 1] == ")" for end in ends)
+            and all(text.startswith(words[a:b], at + a) for a, b in pieces)
+            and all(marked[at + bracket] == ")" for bracket in brackets)
         ):
             yield at
 
