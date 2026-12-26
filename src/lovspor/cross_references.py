@@ -100,10 +100,13 @@ def window_of(
     return body_lower[start : min(next_start, mark.end() + CONTEXT_CHARS)]
 
 
-def linked_reference(link: re.Match[str], acts: KnownActs, judge: Judge) -> dict[str, Any]:
-    """A link to a section: its target says which act and which section."""
+def linked_reference(
+    link: re.Match[str], acts: KnownActs, this: ThisAct, judge: Judge
+) -> dict[str, Any]:
+    """A link in ``this`` act to a section: its target says which act and which section."""
     section_id = canonical_section_id(link["section"])
-    slug = acts.by_doc_id.get(doc_id_of(link["act"]))
+    itself = this.is_linked_by(link["act"])
+    slug = this.slug if itself else acts.by_doc_id.get(doc_id_of(link["act"]))
     if slug is not None:
         return _reference(link["text"], slug, section_id, judge(section_id, slug))
     reason = (

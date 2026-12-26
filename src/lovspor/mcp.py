@@ -2554,7 +2554,7 @@ def _extract_cross_references(
     signs = loose_signs(marks, known_slugs, known_slugs.act(current_slug), slug_in)
     for idx, mark in enumerate(marks):
         if mark["section"]:
-            reference = linked_reference(mark, known_slugs, judge)
+            reference = linked_reference(mark, known_slugs, known_slugs.act(current_slug), judge)
         elif idx in signs:
             window = window_of(body_lower, marks, idx, owner_starts)
             reference = loose_reference(signs[idx], signs[idx].slug or slug_in(window), judge)

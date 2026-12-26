@@ -144,6 +144,35 @@ def test_the_date_and_number_in_a_link_name_the_document(
     assert _references(tmp_path, f"[x]({act}/§{section_id})") == [_found("x", slug, section_id)]
 
 
+BOKMAAL, NYNORSK = "grunnloven-bokmål-grl", "grunnlova-nynorsk-grl"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[§ 6](lov/1814-05-17/§6)",
+        "[Grunnlova § 6](lov/1814-05-17)",
+        "[Grunnlova](lov/1814-05-17) § 6",
+        "§ 6 i [Grunnlova](lov/1814-05-17)",
+    ],
+)
+@pytest.mark.parametrize(("own", "slug"), [(BOKMAAL, BOKMAAL), (NYNORSK, NYNORSK), (STRL, BOKMAAL)])
+def test_each_text_of_the_constitution_links_to_itself(
+    tmp_path: Path, text: str, own: str, slug: str
+) -> None:
+    """The two texts share a date, so § 41 of the Nynorsk text was answered for the Bokmål one.
+    From another act the link stays with the document of its date and number."""
+    acts = {"nl-18140517-000": BOKMAAL, "nl-18140517-000-nn": NYNORSK, "nl-20050520-028": STRL}
+    records = {doc_id: _record(slug=act, title=act) for doc_id, act in acts.items()}
+    body = f"### § 1. Regel\n\n{text}\n\n### § 6. Regel\n\nTekst.\n"
+    _seed_corpus(tmp_path, records, body_for=dict.fromkeys(acts.values(), body))
+
+    (reference,) = CorpusReader(tmp_path).get_section(own, "1")["cross_references"]
+
+    assert (reference["target_slug"], reference["target_section_id"]) == (slug, "6")
+    assert reference["valid"] is True
+
+
 def test_a_section_the_linked_act_does_not_have_is_denied(tmp_path: Path) -> None:
     """The link leaves no doubt about the act, so here ``false`` is a fact."""
     assert _references(tmp_path, "[§ 5-9](lov/1969-06-13-26/§5-9)") == [

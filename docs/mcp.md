@@ -422,7 +422,7 @@ historical corpus state, and `recorded_at` is never used as an evaluation date
 
 The `cross_references` field (Sprint 9 PR-B3.5) lists the sections the body refers to, in the order of the text and once per target, each already looked up. There are two kinds:
 
-- **A link to a section**, `[§ 5-2](lov/1969-06-13-26/§5-2)`, is checked where it points. Its target names the act and the section, whatever the words around it say (#1034); `text` is the text of the link.
+- **A link to a section**, `[§ 5-2](lov/1969-06-13-26/§5-2)`, is checked where it points. Its target names the act and the section, whatever the words around it say (#1034); `text` is the text of the link. The two texts of the Constitution share a date: a link to `lov/1814-05-17` that stands in one of them means that text.
 - **Any other `§`** is left to the words around it. The words directly beside it can say that it is no section of the current act, and then it is not looked up there (see below). Otherwise it is looked up in the act whose slug stands within ~80 characters of it, else in the current act. That is a guess, so it can confirm a section but never deny one. The `§` in the text of a link to a whole act, `[våpenlova § 17](lov/2018-04-20-7)`, is looked up in that act in the same way.
 
 | `valid` | `target_slug` | What it says |

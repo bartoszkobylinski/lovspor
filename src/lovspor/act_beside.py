@@ -131,6 +131,11 @@ class ThisAct(NamedTuple):
     doc_id: str | None
     is_law: bool
 
+    def is_linked_by(self, act: str) -> bool:
+        """Whether a link to ``act`` in this act means itself. The two texts of the Constitution
+        share a date, and the Nynorsk one, ``nl-18140517-000-nn``, links to itself by it."""
+        return self.doc_id is not None and self.doc_id.removesuffix("-nn") == doc_id_of(act)
+
 
 class Beside(NamedTuple):
     """The words beside one ``§``, and what they say about it."""
@@ -259,7 +264,7 @@ def _named_behind(
 def _linked_act(link: re.Match[str], this: ThisAct) -> Beside | None:
     if link["act"] is None:
         return None
-    if doc_id_of(link["act"]) == this.doc_id:
+    if this.is_linked_by(link["act"]):
         return Beside("this act", link["act"])
     return Beside("another act", link["act"], act=link["act"])
 
