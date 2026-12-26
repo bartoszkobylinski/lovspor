@@ -4,7 +4,8 @@
 citation that names more than that (a second provision, a range, a chapter, an act on each side
 of the ``§``), whose ``§`` stands beside the name of something else, or that gives the act the
 date of another one is refused, and words beside the ``§`` that nothing looks up (``første ledd``)
-are handed back, so that a confirmed citation never covers more than was checked.
+are handed back, so that a confirmed citation never covers more than was checked. What else can
+have the ``§`` is asked in :mod:`lovspor.whose_section`.
 """
 
 import re
@@ -13,36 +14,28 @@ from itertools import chain
 from typing import Any, NamedTuple
 
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
+from lovspor.also_a_word import ALSO_A_WORD, with_words_marked
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
-from lovspor.own_title import joined_with_titles, plain
-from lovspor.rendering.slug import derive_slug
-from lovspor.slug_index import ENDS_LIKE_AN_ACT, CitedNames, SlugEntry, as_a_word, slugs_named
-from lovspor.whose_section import (
+from lovspor.marked_text import (
     ACT,
-    ANOTHER_SOURCE,
-    BETWEEN,
     EDGES,
     IN,
-    KIND_OF_ACT,
     NAME,
     NO_WORD,
     OPENING,
     PART,
-    PARTS,
-    SAME_SENTENCE,
     SECTION,
-    SIGNS,
     SLUG_CHARACTER,
-    THE,
     TITLE,
-    TITLE_GOES_ON,
-    WORD_BESIDE,
-    CitedAct,
-    another_name,
-    before_an_abbreviation,
-    listed_with,
-    where_else,
+    WORD,
+    without_dates,
+    without_markup,
 )
+from lovspor.own_title import joined_with_titles, plain
+from lovspor.rendering.slug import derive_slug
+from lovspor.slug_index import ENDS_LIKE_AN_ACT, CitedNames, SlugEntry, as_a_word, slugs_named
+from lovspor.title_beside import another_title_before, has_the_section, with_its_title_marked
+from lovspor.whose_section import CitedAct, is_at_the_section, why_another, words_beside
 
 EntryOf = Callable[[str], SlugEntry | None]
 
@@ -58,7 +51,7 @@ _DASHED_NUMBER = re.compile(
 )
 """``§ 14\u20139``: § 14-9 with a dash for its hyphen, or §§ 14 to 9. The act decides."""
 
-_WORD_OF_A_NAME = re.compile(r"[^\s,;:.()\[\]§«»\"“”'`*]+")
+_WORD_OF_A_NAME = re.compile(r"[^\s,;:.?!()\[\]§«»\"“”'`*]+")
 _NO_WORD_OF_A_NAME = r"[\W_]+|[^\W\d_]|av|etter|for|iht|innen|lar|om|se|som|til"
 """``forskrift til skatteloven`` describes an act and is the name of none, and ``se loven``
 is no ``se-loven``. A single letter is part of the number before it: ``§ 6 a``. The dash of
@@ -71,108 +64,40 @@ _CITED_SECTION = re.compile(
     rf"(?:§|\bparagraf(?:en)?\b)\s*({RUNNING_SECTION_ID.pattern})", re.IGNORECASE
 )
 
-_THEN_IN = rf"{SECTION}{PARTS}{BETWEEN}i\s+{OPENING}"
-
-_BESIDE = re.compile(
-    rf"{ACT}(?:(?![;/&+]|[.!?]\s)[\W_])*{SECTION}|{SECTION}[\W_]*(?:i\s+)?{ACT}|{_THEN_IN}{ACT}",
-    re.IGNORECASE,
-)
-"""``ACT § 1``, ``§ 1 ACT`` and ``§ 1 første ledd i ACT``, but not ``Se ACT. § 1 i avtalen``."""
-
 _HALF_A_NAME = re.compile(rf"(?<!\w)([^\W\d_]+-\s+(?:og|eller)){NO_WORD}{ACT}", re.IGNORECASE)
 """``aksje- og allmennaksjeloven``: two acts. A name that has the form is one word by now."""
+_AND_ITS_REGULATION = re.compile(
+    rf"{SECTION}{NO_WORD}(?:i\s+{OPENING})?{ACT}[ -]*(forskrift(?:en|a)?)(?![\w-])", re.IGNORECASE
+)
+"""``§ 1 i strl. forskriften``, which is the one that is made under the law."""
 
 _FORMER = (
     r"(?:gamle|gammel|gamal|gml\.|tidligere(?:\s+gjeldende)?|tidlegare(?:\s+gjeldande)?"
     r"|tidl\.|forrige|førre|opphevede|opphevet|oppheva|daværende|dåverande|eldre"
     r"|(?:da|den\s?gangs?)\s?gjeldende|(?:då|den\s?gongs?)\s?gjeldande)"
 )
-_OTHERWISE = (
-    rf"(?<![\w-])({_FORMER}"
-    r"|(?:(?:lov)?(?:forslag|utkast)|framlegg)(?:et)?\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?"
-    r"|(?:dansk|svensk|finsk|islandsk|færøysk|tysk|østerriksk|sveitsisk|fransk|belgisk"
+_DRAFT = r"(?:(?:(?:lov)?(?:forslag|utkast)|framlegg)(?:et)?)"
+_FOREIGN = (
+    r"(?:(?:dansk|svensk|finsk|islandsk|færøysk|tysk|østerriksk|sveitsisk|fransk|belgisk"
     r"|nederlandsk|britisk|engelsk|skotsk|irsk|amerikansk|spansk|italiensk|polsk|estisk|latvisk"
-    r"|litauisk|russisk)e?)\s+"
+    r"|litauisk|russisk)e?)"
 )
+_OTHERWISE = rf"(?<![\w-])({_FORMER}|{_DRAFT}\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?|{_FOREIGN})\s+"
 """What makes the name that follows the one of a former act, of a draft or of a foreign act."""
-_OF_ITS_KIND = rf"([^\W\d_]*{KIND_OF_ACT}(?:en|et|a)?)(?![\w-])"
-_ANOTHER_BY_ONE_WORD = re.compile(
-    rf"{_OTHERWISE}{_OF_ITS_KIND}(?:\s+om\s[^,;:()\[\]{ACT}{SECTION}]*)?{NO_WORD}{SECTION}"
-    rf"|{_THEN_IN}{THE}{_OTHERWISE}{_OF_ITS_KIND}",
+_IS_OTHERWISE = (
+    r"(?:(?:nå|no|er|ble|vart|blei|den|det)\s+)*"
+    rf"({_FORMER}|{_DRAFT}|{_FOREIGN})(?:\s+lov|\s+(?:i|fra|frå|ved)\b[^,;()\[\]{ACT}{SECTION}]*)?"
+)
+_ANOTHER_OF_THE_NAME = re.compile(
+    rf"{_OTHERWISE}{ACT}|{ACT}[^\w{SECTION}]*(?:som\s+{_IS_OTHERWISE}\s*(?:$|[^\w\s])"
+    rf"|[(\[,\u2013\u2014-]\s*{_IS_OTHERWISE}\s*(?:$|[)\],;\u2013\u2014-]))",
     re.IGNORECASE,
 )
-"""``eldre arvelov § 1, jf. ACT``, ``§ 1 i dansk arvelov, jf. ACT``."""
-_ANOTHER_OF_THE_NAME = re.compile(rf"{_OTHERWISE}{ACT}", re.IGNORECASE)
-"""``den gamle ACT § 1``."""
+"""``den gamle ACT § 1``, ``ACT (opphevet) § 1`` and ``ACT som nå er opphevet § 1``, but not
+``ACT (opphevet § 1)``."""
 
-_CHANGE = (
-    r"lov\s+om\s+(?:[^\W\d_]+\s+){0,3}"
-    r"(?:endring|ikrafts|ikrafttre|opphev|unntak|unnatak)[^\W\d_]*"
-)
-"""A law about another law, which its title names: ``lov om visse endringer i arveloven``."""
-_AND_ANOTHER = (
-    r"(?:[,/\u2013\u2014-]|\b(?:og|eller|samt)\b)[\W_]*"
-    rf"(?:(?:i|også|ny|den|det|[^\W\d_]+e)\s+){{0,2}}{TITLE}"
-    rf"|{ANOTHER_SOURCE}"
-)
-_NAMED_IN_BRACKETS = r"\([^()]*(?:lov|forskrift)(?:en|a)\b"
-_OWN_TITLE = re.compile(
-    rf"{TITLE}(?:{SAME_SENTENCE}(?!{_AND_ANOTHER}|{_NAMED_IN_BRACKETS})[^;{ACT}{SECTION}])*?"
-    rf"[(\[]{SIGNS}(?:(?:heretter|også|kalt|slug)\b{SIGNS})*{ACT}"
-    rf"|{ACT}{NO_WORD}[(\[]{NO_WORD}{TITLE}"
-    rf"(?:[^()\[\]{ACT}{SECTION}]|\([^()\[\]{ACT}{SECTION}]*\))*+[)\]]",
-    re.IGNORECASE,
-)
-"""``Lov om arv (arveloven)``, ``arveloven (lov om arv)``: both are names of the one act. The title
-ends where another begins, or another name follows it in brackets."""
-_IN_BRACKETS_BEHIND = re.compile(
-    rf"(?<!{SLUG_CHARACTER})({NAME.pattern})\s*[(\[]{NO_WORD}{ACT}(?={NO_WORD}[)\]])"
-    rf"{NO_WORD}{SECTION}",
-    re.IGNORECASE,
-)
-"""``arveloven (ACT) § 1``: brackets there give another name of the act before them."""
 _THE_LAW = re.compile(r"lov(?:en|a)s?", re.IGNORECASE)
 _THE_REGULATION = re.compile(r"(?:forskrift(?:en|a)|reglementet|instruksen)s?", re.IGNORECASE)
-_POWER_TO_REGULATE = re.compile(
-    r"\b(?:gis?|gje|fastset(?:tes?|je)|vedtas?"
-    r"|(?:kongen|kommunen|[^\W\d_]+(?:mentet|oratet))\s+(?:gir|gjev|fastset(?:ter)?))"
-    r"\s+(?:[^\W\d_]+e\s+)?[^\W\d_]*(?-i:forskrift)(?:er)?\b",
-    re.IGNORECASE,
-)
-"""``Kongen kan gi nærmere forskrifter om gebyr etter ACT § 1``: the ``§`` that gives the power.
-Not ``I tillegg gir forskrift til ACT § 1``, where the regulation gives something, nor one that
-``er fastsatt``."""
-
-_ABOUT_THE_ACT = (
-    rf"lov(?:en)?\s+om\b(?=(?:[^;:,.()\[\]{ACT}{SECTION}]|\bm\.\s?m\.|,\s+og\b)*"
-    rf"\b(?:i|av|fra|til)\s+{ACT})"
-)
-_TRANSITION = r"overgangs(?:regl|bestemmels|føresegn)[^\W\d_]*"
-_LAWS_IN_A_ROW = (
-    rf"(?=[^;{ACT}{SECTION}]*(?:lov(?:en|a)(?:-[\w-]+)?|[^\W\d_]l\.)"
-    rf",?\s+(?:og|(?:og/)?eller|samt)\s+{ACT})"
-)
-_TITLE_WITH_THE_ACT = re.compile(
-    rf"""(?<!\w)(?P<title>
-            (?:{_TRANSITION}(?=\s+etter\b)
-              |(?P<change>{_CHANGE}|{_ABOUT_THE_ACT})
-              |(?:[^\W\d_]*forskrift(?:ene(?=\s+til\b)|en|er|a)?|forskr\.?|{_TRANSITION})
-               (?:\s+(?:(?:av|nr\.?)\s+)?\d[^;,(){ACT}{SECTION}]{{0,40}}?  # its own date, number
-                 |\s+\([^(){ACT}{SECTION}]{{0,40}}\))?
-               \s+(?:om|til|for)\b)
-            (?P<laws>{_LAWS_IN_A_ROW})?
-            (?:(?!\b(?:jfr?|se|hjemmel|heimel|hjemlet|hjemla|heimla
-                      |gitt|gjeve|gjevne|fastsatt|fastsett)\b
-                 |[.!?]\s+(?-i:[A-ZÆØÅ])|[^\W\d_]{{4}}[.!?]\s+{ACT})
-               [^;{ACT}{SECTION}])*
-         )(?(change)|(?(laws)|(?<!\bog\ )(?<!\beller\ )(?<!\bsamt\ ))){ACT}(?:\s*\({ACT}\))*""",
-    re.IGNORECASE | re.VERBOSE,
-)
-"""``Forskrift til ACT``, ``Forskrift om gebyr etter ACT``: the regulation has a ``§`` 1 too,
-and the title does not say what the act is called. So has ``Lov om ikraftsetting av ACT``. Not
-``forskrift etter ACT § 1`` or ``gitt med hjemmel i ACT § 1``, where the ``§`` is the one of the
-law it is made under. ``Forskrift om gebyr og ACT § 1`` cites two things, unless a law stands
-before the ``og`` as well."""
 
 _BEHIND_THE_ACT = re.compile(rf"{ACT}[^\w{SECTION}]*$")
 _IN_FRONT = re.compile(
@@ -183,6 +108,8 @@ _IN_FRONT = re.compile(
 """Where ``lov 20. mai 2005 nr. 28`` names the act of the citation: before a title or a name."""
 _SECTION_BEHIND = re.compile(rf"(?:\s+om\s[^(),\d{ACT}{SECTION}]*)?\s*{SECTION}")
 """And right before the ``§``, which is then one of the act of that date."""
+_A_TEXT_BEFORE = re.compile(rf"(?!.*(?:{TITLE}|[{ACT}{SECTION}]))\W*[^\W\d_]", re.IGNORECASE)
+"""``Vedtak av 3. mars 2015 § 1, ACT``: so has a decision its date."""
 _NAME_BEHIND = re.compile(
     rf"(?:[^()\d{ACT}{SECTION}]*\({NO_WORD}(?:(?:heretter|også|kalt)\b{NO_WORD})*|{NO_WORD})"
     rf"{ACT}",
@@ -228,7 +155,7 @@ _NUMBER = r"(?<![^\W_])(?<!-)\d"
 
 _SECOND_PROVISION = re.compile(
     rf"""{SECTION}[\s{ACT}]*(?:
-            (?:flg|ff|mfl)\b
+            (?:flg|ff)\b|,?\s?{WORD}m\.?\s?fl{WORD}
             # § 5-12 og 5-13, but not § 5-12, 1. og 2. ledd
             |{_JOINT}\s*(?!{_LEDD_NUMBERS})\d
             # § 43 a og b, but not § 43 a - i ACT
@@ -308,7 +235,7 @@ def spelled(citation: str, *states: Collection[str]) -> CitedText:
             start, as_slug = name
             names[as_slug] = text[start : words[last].end()]
             text = text[:start] + as_slug + text[words[last].end() :]
-    return CitedText(citation, text, names)
+    return CitedText(citation, with_words_marked(text), names)
 
 
 def read_citation(
@@ -324,17 +251,18 @@ def read_citation(
     if refusal is not None:
         return CitationRead(refusal=refusal)
     text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), cited.text)
-    slug, refusal = _cited_act(text, names, entry_of, resolve)
-    marked = _mark_act(text, slug, names)
+    act, refusal = _cited_act(text, names, entry_of)
+    marked = _mark_act(text, act and act.slug, names)
     sections: list[str] = _CITED_SECTION.findall(marked)
-    rest = _mark_sections(marked)
-    if slug is None:
+    if act is None:
         return CitationRead(section_ids=tuple(sections[:1]), refusal=refusal)
-    if refusal is None:
-        rest, refusal = _without_own_date(rest, _act_of(slug, entry_of))
+    rest, refusal = _without_own_date(_mark_sections(marked), act)
+    refusal = refusal or _another_of_the_name(_undated(text, act, names), act, entry_of)
     if refusal is not None:
-        return CitationRead(slug=slug, refusal=refusal)
-    read = _read_provision(slug, sections, rest, cited.names)
+        return CitationRead(slug=act.slug, refusal=refusal)
+    read = _read_provision(act.slug, sections, rest, cited.names)
+    if read.section_ids and (unclear := _unclear(text, act, names, resolve)):
+        return CitationRead(section_ids=read.section_ids[:1], refusal=unclear)
     return read if text == cited.text else read._replace(otherwise=_SEVERAL_PROVISIONS)
 
 
@@ -405,71 +333,60 @@ def _as_written(rest: str, names: dict[str, str]) -> str:
 
 def _act_of(slug: str, entry_of: EntryOf) -> CitedAct:
     entry = entry_of(slug)
-    title = _without_dates(entry[1].title or "") if entry else ""
-    return CitedAct(slug, entry[0] if entry else "", title)
+    if entry is None:
+        return CitedAct(slug, "", "")
+    return CitedAct(slug, entry[0], without_dates(entry[1].title or "", act_date(entry[0])))
 
 
 def _cited_act(
-    text: str, names: CitedNames, entry_of: EntryOf, resolve: Lookup
-) -> tuple[str | None, str | None]:
-    """The act the citation is about; ``None`` and the refusal when it names several. With an
-    act the refusal says that another one of its name is meant.
+    text: str, names: CitedNames, entry_of: EntryOf
+) -> tuple[CitedAct | None, str | None]:
+    """The act the citation is about, or why none can be told.
 
-    Of several acts the one beside the ``§`` counts, by whatever name, unless another name
+    Of several acts the one right at the ``§`` counts, by whatever name, unless another one
     stands on its other side: ``ekteskapsloven § 5, arveloven``. The others are not looked up.
     """
-    told = names.each_told_in(text.lower())
-    texts = {slug: _undated(text, _act_of(slug, entry_of), names) for slug in told}
-    beside = [slug for slug, marked in texts.items() if _BESIDE.search(marked)]
-    counted = names.only(beside[0]) if len(beside) == 1 else names
-    acts, refusal = counted.acts_in(text.lower())
-    if not acts:
-        return None, refusal
-    act = _act_of(acts[0], entry_of)
+    told = {slug: _act_of(slug, entry_of) for slug in names.each_told_in(text.lower())}
+    texts = {slug: _undated(text, act, names) for slug, act in told.items()}
+    meant = [slug for slug, marked in texts.items() if is_at_the_section(marked)]
+    if not meant:
+        # "Forskrift til arveloven (arveforskriften), § 5": the title names another act.
+        meant = [slug for slug, rest in texts.items() if names.acts_in(rest.lower()) == ([], None)]
+    acts, refusal = (names.only(meant[0]) if len(meant) == 1 else names).acts_in(text.lower())
+    if len(acts) != 1:
+        return None, _SEVERAL_ACTS.format(", ".join(sorted(acts))) if acts else refusal
+    act = told[acts[0]]
     marked = texts[act.slug]
-    rest = where_else(marked, act) if len(beside) == 1 else marked
-    if not rest and names.only_abbreviate(act.slug):
-        rest = before_an_abbreviation(marked, names.name_of(act.slug))
-    dated = _marked(text, act.slug, names)
-    unclear = _another_named(rest, marked, act, names) or _another_act_before(dated, marked, act)
-    # The date of another act, which is read next, says more than its title.
-    if unclear is None and _without_own_date(dated, act)[1] is None:
-        other = another_name(rest, marked, act, lambda: _headings(act.slug, text, names, resolve))
-        unclear = _can_be_one_of(other, marked, act)
-        if unclear is None:
-            return act.slug, _another_of_the_name(marked, act, entry_of)
-    return (act.slug if unclear is None else None), unclear
+    unclear = _another_beside(marked, act, names) or _another_act_before(marked, act)
+    return (None, unclear) if unclear else (act, None)
 
 
-def _another_named(rest: str, marked: str, act: CitedAct, names: CitedNames) -> str | None:
-    """Why the ``§`` can be one of another act that is named in ``rest`` or beside the ``§``."""
-    words = WORD_BESIDE.findall(marked)
-    # Of a title that is cut short the law can be the last word: "Endringer i matloven (ACT) § 1".
-    named = _IN_BRACKETS_BEHIND.findall(marked)
-    two_names = [name for name in named if not act.has_in_its_title(name)]
-    near = [rest, *map("".join, words), *two_names]
-    others, unclear = names.acts_in(" ".join(near).lower())
-    if others:
-        return _SEVERAL_ACTS.format(", ".join(sorted([act.slug, *others])))
+def _another_beside(marked: str, act: CitedAct, names: CitedNames) -> str | None:
+    """Why the ``§`` can be one of an act that is named right beside it too."""
+    words = words_beside(marked)
+    others, unclear = names.acts_in(" ".join(words).lower())
+    if others and {*others} != {act.slug}:
+        return _SEVERAL_ACTS.format(", ".join(sorted({act.slug, *others})))
     return unclear or _other_kind(words, act)
 
 
-def _headings(slug: str, text: str, names: CitedNames, resolve: Lookup) -> list[str] | None:
-    """The heading of the cited ``§`` and the one of its chapter; ``None`` without such a ``§``."""
-    numbers = _CITED_SECTION.findall(_mark_act(text, slug, names))
-    section = resolve(slug, numbers[0])[1] if numbers else None
-    return [section[of] or "" for of in ("heading", "parent_chapter")] if section else None
+def _unclear(text: str, act: CitedAct, names: CitedNames, resolve: Lookup) -> str | None:
+    """Why the ``§`` can be one of something else that the citation names."""
+    marked = _mark_act(text, act.slug, names)
+    number = _CITED_SECTION.findall(marked)[0]
 
+    def heading() -> str | None:
+        section = resolve(act.slug, number)[1]
+        if section is None:
+            return None
+        return without_markup(_CITED_SECTION.sub("", section["heading"] or "", count=1))
 
-def _can_be_one_of(other: str | None, marked: str, act: CitedAct) -> str | None:
-    """Why the ``§`` can be one of ``other``, or of a text that the act is only listed with."""
-    if other is not None:
-        why = f"the § can be one of {other!r}, and the slug {act.slug!r} does not carry that name"
-    elif (word := listed_with(marked)) and not _LETTER_I.search(marked.partition(ACT)[0]):
-        why = f"{word!r} stands between the § and {act.slug!r}, so the § can be one of another text"
-    else:
+    is_sure = not {name for name, acts in names.acts.items() if act.slug in acts} <= ALSO_A_WORD
+    why = why_another(_undated(text, act, names), act, heading, is_sure)
+    if why is None:
         return None
-    return f"ambiguous citation: {why}; {_ONE_AT_A_TIME}"
+    meant = f'if § {number} of {act.slug!r} is meant, cite "{act.slug} § {number}"'
+    return f"ambiguous citation: {why}; {meant}"
 
 
 def _marked(text: str, slug: str, names: CitedNames) -> str:
@@ -477,42 +394,21 @@ def _marked(text: str, slug: str, names: CitedNames) -> str:
 
 
 def _undated(text: str, act: CitedAct, names: CitedNames) -> str:
-    """``text`` with the act, given by name or by name and title, and the ``§`` marked, and no
-    date between the two."""
-    return _OWN_TITLE.sub(
-        lambda title: ACT if _is_its_own(title[0], act) else title[0],
-        _without_dates(_marked(text, act.slug, names)),
-    )
+    """``text`` with one sign for each name of the act, its title and its date included, and
+    for the ``§``."""
+    marked = without_markup(_marked(text, act.slug, names))
+    undated, _refusal = _without_own_date(without_dates(marked, act_date(act.doc_id)), act)
+    # "forvaltningslovens" is the act that has "forvaltningsloven" for its slug, if there is one.
+    if act.slug.rpartition("-")[0] not in names.state:
+        undated = NAME.sub(
+            lambda word: ACT if act.is_called(word[0], names.acts) else word[0], undated
+        )
+    return with_its_title_marked(undated, act)
 
 
-def _without_dates(marked: str) -> str:
-    """``lov 14. juni 2019 nr. 21 om arv`` is the title ``lov om arv`` without its date. The year
-    in ``NS-EN 1990:2002`` and ``rundskriv nr. 5/2020`` is a part of the number."""
-
-    def kind(date: re.Match[str]) -> str:
-        beside = f"{marked[: date.start()][-2:]} {marked[date.end() :][:2]}"
-        if date["kind"] is None and re.search(r"\w[/:] | [/:]\d", beside):
-            return date[0]
-        titled = date["kind"] and TITLE_GOES_ON.match(marked, date.end())
-        return f" {date['kind'].rstrip(' /-')}" if titled else " "
-
-    return DATED.sub(kind, marked)
-
-
-def _is_its_own(title: str, act: CitedAct) -> bool:
-    """Not ``forskrift om gebyr (arveloven)``, which gives the law that the regulation is made
-    under, nor ``lov om endringer i lov om arv (arveloven)``, which gives the law it changes,
-    unless the act has that title."""
-    kinds: list[str] = re.findall(TITLE, title.lower())
-    if not act.is_law:
-        return kinds[0] != "lov"
-    changes_a_law = re.match(_CHANGE, title, re.IGNORECASE) and len(kinds) > 1
-    return act.has_title(title) or not (kinds[0].startswith("forskr") or changes_a_law)
-
-
-def _other_kind(beside: list[tuple[str, ...]], act: CitedAct) -> str | None:
+def _other_kind(beside: list[str], act: CitedAct) -> str | None:
     """Why ``forskriften`` beside the ``§`` is not the law ``act``, or ``loven`` the regulation."""
-    for word in map("".join, beside):
+    for word in beside:
         if act.is_law and _THE_REGULATION.fullmatch(word):
             kind = "law"
         elif act.doc_id.startswith("sf-") and _THE_LAW.fullmatch(word):
@@ -524,37 +420,30 @@ def _other_kind(beside: list[tuple[str, ...]], act: CitedAct) -> str | None:
     return None
 
 
-def _another_act_before(marked: str, undated: str, act: CitedAct) -> str | None:
-    """Why the words before the name of ``act`` mean another one than it alone."""
-    half = _HALF_A_NAME.search(marked)
-    if half is not None:
-        return (
-            f"ambiguous citation: {half[1]!r} before {act.slug!r} names another act too; "
-            f"{_ONE_AT_A_TIME}"
-        )
-    title = _TITLE_WITH_THE_ACT.search(_POWER_TO_REGULATE.sub(" ", marked))
-    if title is None or not act.is_law:
+def _another_act_before(marked: str, act: CitedAct) -> str | None:
+    """Why the words beside the name of ``act`` mean another one than it alone."""
+    for pattern, where in ((_HALF_A_NAME, "before"), (_AND_ITS_REGULATION, "behind")):
+        if found := pattern.search(marked):
+            why = f"{found[1]!r} {where} {act.slug!r} names another act too"
+            return f"ambiguous citation: {why}; {_ONE_AT_A_TIME}"
+    title = another_title_before(marked, act)
+    if title is None:
         return None
-    # "skatteloven § 5-12, jf. forskrift til skatteloven" names the law beside the § as well.
-    if _has_the_section(_TITLE_WITH_THE_ACT.sub(" ", _POWER_TO_REGULATE.sub(" ", undated))):
-        return None
-    said = title["title"].strip(EDGES + "([")
+    kind = "law" if act.is_law else "regulation"
     return (
-        f"ambiguous citation: {said!r} before {act.slug!r} can begin the title of another act; "
-        "cite that act by its slug or short name, or the law alone"
+        f"ambiguous citation: {title!r} before {act.slug!r} can begin the title of another act; "
+        f"cite that act by its slug or short name, or the {kind} alone"
     )
 
 
 def _another_of_the_name(marked: str, act: CitedAct, entry_of: EntryOf) -> str | None:
     """Why ``den gamle arveloven § 5`` is no ``§`` of the act that has the name."""
-    found = _ANOTHER_BY_ONE_WORD.search(marked)
-    if found is None:
-        found = _ANOTHER_OF_THE_NAME.search(marked)
-        if found is None or _has_the_section(_ANOTHER_OF_THE_NAME.sub(";", marked)):
-            return None
-    said, *noun = filter(None, found.groups())
+    found = _ANOTHER_OF_THE_NAME.search(marked)
+    if found is None or has_the_section(_ANOTHER_OF_THE_NAME.sub(";", marked)):
+        return None
+    said = next(filter(None, found.groups()))
     is_the_former = re.fullmatch(_FORMER, said, re.IGNORECASE) and _lost_its_name(act, entry_of)
-    return None if is_the_former and all(map(act.is_a, noun)) else _is_not(act, said)
+    return None if is_the_former else _is_not(act, said)
 
 
 def _lost_its_name(act: CitedAct, entry_of: EntryOf) -> bool:
@@ -563,11 +452,6 @@ def _lost_its_name(act: CitedAct, entry_of: EntryOf) -> bool:
     named = entry_of(act.slug.rpartition("-")[0])
     own, later = act_date(act.doc_id), act_date(named[0]) if named else None
     return own is not None and later is not None and own < later
-
-
-def _has_the_section(rest: str) -> bool:
-    """Whether the act stands beside the ``§``, or alone, in what is ``rest`` of a citation."""
-    return _BESIDE.search(rest) is not None or (SECTION not in rest and ACT in rest)
 
 
 def _is_not(act: CitedAct, said: str) -> str:
@@ -589,6 +473,7 @@ def _mark_act(text: str, slug: str | None, names: CitedNames) -> str:
         for name in of_the_act
         if (stem := name.rstrip("."))
     ]
+    words += [doc_id for doc_id, _record in names.state.claims(slug or "")]
     either = "|".join(as_a_word(word) for word in sorted(words, key=len, reverse=True))
     marked = re.sub(either, ACT, text, flags=re.IGNORECASE) if words else text
     return _BEFORE_PREPOSITION.sub(rf"\1{IN}", marked)
@@ -625,9 +510,10 @@ def _is_of_the_act(rest: str, date: re.Match[str], own: ActDate) -> bool:
     if behind is not None:
         # "skatteloven, 1999" is not the way to write the year of an act.
         return bool(kind or date["full"]) or "," not in behind[0]
+    has_the_section = _SECTION_BEHIND.match(rest, date.end()) is not None
     if kind is None:
-        return False
-    if _IN_FRONT.search(rest, 0, start) or _SECTION_BEHIND.match(rest, date.end()):
+        return bool(has_the_section and date["full"] and _A_TEXT_BEFORE.match(rest[:start]))
+    if has_the_section or _IN_FRONT.search(rest, 0, start):
         return True
     same_kind = date_said(date["said"], kind).is_law == own.is_law
     return same_kind and _NAME_BEHIND.match(rest, date.end()) is not None
@@ -677,7 +563,7 @@ def _words_left(rest: str) -> str:
 def _trimmed(run: str, before_the_act: bool) -> str:
     if before_the_act and not _LETTER_I.search(run):
         run = _LAST_I.sub("", run)
-    words = run.replace(IN, "").split()
+    words = re.sub(rf"[{IN}{WORD}]", "", run).split()
     while words and _joins(words[0]):
         words.pop(0)
     while words and _joins(words[-1]):

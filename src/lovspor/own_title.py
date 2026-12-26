@@ -11,10 +11,10 @@ from collections.abc import Collection, Iterator, Sequence
 from typing import NamedTuple
 
 from lovspor.headings import RUNNING_SECTION_ID
+from lovspor.marked_text import SLUG_CHARACTER
 from lovspor.slug_index import SlugIndex
-from lovspor.whose_section import SLUG_CHARACTER
 
-_PLAIN = {0: " ", 1: " ", 2: " ", 0x2010: "-", 0x2011: "-", 0xAD: None}
+_PLAIN = {0: " ", 1: " ", 2: " ", 3: " ", 0x2010: "-", 0x2011: "-", 0xAD: None}
 """Hyphens a word processor writes: ``5\u201112`` is ``5-12``, not § 5."""
 
 _SLUG = re.compile(rf"{SLUG_CHARACTER}+", re.IGNORECASE)
@@ -67,10 +67,12 @@ def _name_at(text: str, word: re.Match[str], states: Sequence[Collection[str]]) 
     """The title that ``word`` stands beside or in, if it is the one of the act of that slug."""
     slug = word[0].lower()
     known = next((slugs for slugs in states if slug in slugs), None)
-    title = plain(known[slug][1].title or "") if isinstance(known, SlugIndex) else ""
+    if not isinstance(known, SlugIndex):
+        return None
+    title = plain(known[slug][1].title or "")
     for read, at, section in _readings(text, word, title) if title else ():
         place = _place(read, at, slug, title)
-        if place is not None:
+        if place is not None and not known.shares_its_title(slug):
             start, end = place
             return _Name(start, end + len(text) - len(read), slug, read[start:end], section)
     return None
@@ -106,7 +108,8 @@ def _place(text: str, at: int, slug: str, title: str) -> tuple[int, int] | None:
     around = at - title.lower().find(slug)
     for start in (before - len(title), behind, around):
         end = start + len(title)
-        is_whole = not re.search(r"[^\W_]", text[:start][-1:] + text[end : end + 1])
+        # A hyphen goes on with the word: forvaltningsloven does not end in forvaltningsloven-fvl.
+        is_whole = not (text[:start][-1:].isalnum() or re.match(r"[^\W_]|-", text[end:]))
         if start >= 0 and is_whole and text[start:end].lower() == title.lower():
             first, last = min(start, at), max(end, end_of_slug)
             return first, _closed(text, last, text[end:at] + text[end_of_slug:start])

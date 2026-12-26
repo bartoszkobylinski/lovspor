@@ -25,11 +25,14 @@ A word is no name because a slug begins or ends with it: the ``REACH`` of
 """
 
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from functools import cached_property
 from itertools import chain, pairwise
 from typing import NamedTuple
 
 from lovspor.errors import AmbiguousSlugError, CorpusNotFoundError
+from lovspor.marked_text import NAME, SLUG_CHARACTER
 from lovspor.rendering.frontmatter import read_frontmatter
 from lovspor.storage.manifest import ManifestRecord
 
@@ -37,7 +40,6 @@ SlugEntry = tuple[str, ManifestRecord]
 
 TextOf = Callable[[ManifestRecord], str | None]
 """The Markdown file of a record, or ``None`` when it cannot be read."""
-
 TextsOf = Callable[[list[ManifestRecord]], Iterable[str | None]]
 """The same for some records at once, in their order."""
 
@@ -46,9 +48,6 @@ TokenIn = Callable[[str, str], bool]
 
 _MIN_SHORT_NAME_CHARS = 4
 _MIN_ABBREVIATION_CHARS = 3
-_SLUG_CHARACTER = r"[a-z0-9æøåäöü-]"
-# A slug-shaped token with the dot an abbreviation is written with (``ftrl.``).
-_NAME_TOKEN = re.compile(rf"{_SLUG_CHARACTER}+\.?")
 _ACT = r"(?:lov(?:en|a)?|forskrift(?:en|a)?|reglement(?:et)?|instruks(?:en)?)"
 ENDS_LIKE_AN_ACT = re.compile(rf"{_ACT}$")
 # Lovdata's abbreviations stand behind the act's name and are short, a name themselves,
@@ -67,11 +66,9 @@ the act. ``Deleg. til Arbeidstilsynet etter aml.`` mentions the one of another a
 _HYPHENATED = re.compile(r"(.+)-((?!m)[^\W\d_]-[^\W\d_]l)")
 """``ehandelsloven-e-hl``. The ``m-fl`` of other slugs is "med flere"."""
 _SIDE_BY_SIDE = re.compile(r"(?:[^\w;§]|_)*")
-_TWO_CUT_SHORT = re.compile(r"(?<![\w.-])([^\W\d_]{2,})\. (?=([^\W\d_]+\.))")
-"""``mil. strl.``, which can be ``milstrl.`` or ``strl.``. In ``§ 5 f. kjl.`` the ``f.`` is "and
-the following"."""
-_AND_OTHERS = re.compile(r"(\d[a-z]?|\b(?:[a-hj-z]|ledd|punktum))\)? mfl\.")
-"""``§ 5 mfl.`` is "§ 5 and others", and names no act. ``§ 5 i mfl.`` does."""
+_TWO_CUT_SHORT = re.compile(r"(?<![\w.-])([^\W\d_]{2,}\.|(?!for\b)[^\W\d_]{3,}) (?=([^\W\d_]+\.))")
+"""``mil. strl.`` and ``mil strl.``, which can be ``milstrl.`` or ``strl.``. In ``§ 5 f. kjl.``
+the ``f.`` is "and the following", and ``for skl.`` is not ``forskl.``."""
 _BEHIND_A_DOT = r"(?:(?<![^\W\d_]\.)|(?<=\bjf\.)|(?<=\bjfr\.)|(?<=\bcf\.)|(?<=\biht\.))"
 """``mil.strl.`` is another abbreviation than ``strl.``, and ``jf.strl.`` is not."""
 _SEVERAL_CLAIM_IT = (
@@ -106,6 +103,15 @@ class SlugIndex(dict[str, SlugEntry]):
     def claims(self, slug: str) -> list[SlugEntry]:
         """The current records that claim ``slug``: none, one or several."""
         return self.ambiguous.get(slug) or ([self[slug]] if slug in self else [])
+
+    def shares_its_title(self, slug: str) -> bool:
+        """Whether another act has the title of ``slug`` too, which then tells neither."""
+        return self._titles[self[slug][1].title] > 1
+
+    @cached_property
+    def _titles(self) -> Counter[str | None]:
+        every = [*self.values(), *chain.from_iterable(self.ambiguous.values())]
+        return Counter(record.title for _doc_id, record in every)
 
     def owners_of(self, abbreviation: str, slugs: list[str]) -> list[str]:
         """Those of ``slugs``, which end in ``abbreviation``, whose act has it as its own.
@@ -232,6 +238,13 @@ def _parted(slug: str) -> tuple[str, str]:
     return (hyphenated[1], hyphenated[2]) if hyphenated else (kortform, last)
 
 
+def abbreviation_in(slug: str) -> str | None:
+    """``aml`` of ``arbeidsmiljøloven-aml``: the one that stands behind the name of the act."""
+    kortform, last = _parted(slug)
+    is_one = ENDS_LIKE_AN_ACT.search(kortform) and _ENDS_IN_AN_ABBREVIATION.search(slug)
+    return last if is_one else None
+
+
 def short_name_entry(index: SlugIndex, name: str) -> SlugEntry | None:
     """The one entry an exact short name identifies; ``None`` when none does.
 
@@ -262,6 +275,8 @@ class CitedNames(NamedTuple):
     """The acts that no ``§`` can be looked up in, each with the reason."""
     then: Mapping[str, str]
     """The slug an act had in the earlier state, for every act that only today's names tell."""
+    state: SlugIndex = SlugIndex()
+    """The corpus state itself, which knows the titles of its acts."""
 
     def acts_in(self, text: str) -> tuple[list[str], str | None]:
         """The acts named in ``text``, a lowercased part of the citation, or why none is told.
@@ -293,14 +308,6 @@ class CitedNames(NamedTuple):
             acts={name: [act] for name, acts in self.acts.items() if act in acts}, slugs=slugs
         )
 
-    def only_abbreviate(self, act: str) -> bool:
-        """Whether every name of ``act`` is an abbreviation with its dot."""
-        names = [name for name, acts in self.acts.items() if act in acts]
-        return all(
-            name.endswith(".") and name not in self.slugs and not ENDS_LIKE_AN_ACT.search(name[:-1])
-            for name in names
-        )
-
     def _named_in(self, text: str) -> dict[str, list[str]]:
         """The names in ``text``, in their order, with the acts each can mean."""
         places = {name: re.search(as_a_word(name), text) for name in self.acts}
@@ -315,8 +322,11 @@ class CitedNames(NamedTuple):
 
 def as_a_word(name: str) -> str:
     """The pattern of ``name`` where it is no part of a longer word."""
-    before, behind = (_BEHIND_A_DOT, "") if name.endswith(".") else ("", f"(?!{_SLUG_CHARACTER})")
-    return f"(?<!{_SLUG_CHARACTER}){before}{re.escape(name)}{behind}"
+    # "strl.-forskriften" is a name of its own.
+    before, behind = (
+        (_BEHIND_A_DOT, r"(?!-\w)") if name.endswith(".") else ("", f"(?!{SLUG_CHARACTER})")
+    )
+    return f"(?<!{SLUG_CHARACTER}){before}{re.escape(name)}{behind}"
 
 
 def names_in(
@@ -331,8 +341,9 @@ def names_in(
     resolve to.
     """
     acts, own = _read_names([*slugs, *claimed], slugs, citation_lower, token_in)
-    closed = dict.fromkeys(claimed, _SEVERAL_CLAIM_IT)
-    return _settled(CitedNames(acts, own, closed, {}), citation_lower)
+    state = slugs if isinstance(slugs, SlugIndex) else SlugIndex()
+    names = CitedNames(acts, own, dict.fromkeys(claimed, _SEVERAL_CLAIM_IT), {}, state)
+    return _settled(names, citation_lower)
 
 
 def names_then(
@@ -352,7 +363,8 @@ def names_then(
     slugs |= {name: later[name][0] for name in later_slugs if name in later}
     closed = dict.fromkeys(state.ambiguous, _SEVERAL_CLAIM_IT)
     closed |= dict.fromkeys(found.absent, _NOT_THERE_YET)
-    names = _settled(CitedNames(acts | later, slugs, closed, found.then), citation_lower)
+    names = CitedNames(acts | later, slugs, closed, found.then, state)
+    names = _settled(names, citation_lower)
     left = {act for named in names.acts.values() for act in named}
     return names._replace(acts={}) if len(left) == 1 and left <= found.absent else names
 
@@ -390,14 +402,15 @@ def _read_names(
 
     Those come first, and first of its acts the one whose slug a name is.
     """
-    words = dict.fromkeys(_NAME_TOKEN.findall(_AND_OTHERS.sub(r"\1 ", citation_lower)))
+    words = dict.fromkeys(NAME.findall(citation_lower))
     there = [slug for slug in unique if token_in(slug, citation_lower)]
     slugs = {word: slug for word in words if (slug := word.rstrip(".")) in there}
     # A manifest can hold a slug with a character that none of the words has.
     slugs |= {slug: slug for slug in there if slug not in slugs.values()}
     acts = {word: [slug] for word, slug in slugs.items()}
     joined = {
-        f"{first}. {last}": first + last for first, last in _TWO_CUT_SHORT.findall(citation_lower)
+        f"{first} {last}": first.rstrip(".") + last
+        for first, last in _TWO_CUT_SHORT.findall(citation_lower)
     }
     index = unique if isinstance(unique, SlugIndex) else None
     named = _named_by({**{word: word for word in words}, **joined}, every, index)
@@ -444,7 +457,7 @@ def _settled(names: CitedNames, citation_lower: str) -> CitedNames:
 
 def _side_by_side(citation_lower: str) -> Iterator[tuple[str, str]]:
     """Every two words with no other word, no ``§`` and no ``;`` between them, both ways."""
-    words = [word for word in _NAME_TOKEN.finditer(citation_lower) if word[0].strip("-.")]
+    words = [word for word in NAME.finditer(citation_lower) if word[0].strip("-.")]
     for first, second in pairwise(words):
         if _SIDE_BY_SIDE.fullmatch(citation_lower, first.end(), second.start()):
             yield first[0], second[0]

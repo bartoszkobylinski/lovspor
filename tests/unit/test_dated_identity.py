@@ -1001,27 +1001,17 @@ def test_a_file_that_a_state_lacks_leaves_the_abbreviation_open(repo: Path) -> N
     assert "'aml.' names 2 acts: deleg-etter-aml, arbeidsmiljøloven-aml" in answer["reason"]
 
 
-NOT_THERE_YET = (
-    "'stortingets-forretningsorden' names 'stortingets-forretningsorden', an act the corpus did "
-    "not hold at that date; get_law_history shows when it first appeared"
-)
-
-
 @pytest.mark.parametrize("slug", ["annenloven-al", OLD])
 @pytest.mark.parametrize(
-    ("citation", "reason"),
+    "citation",
     [
-        ("annenloven, jf. Stortingets forretningsorden § 1", NOT_THERE_YET),
-        ("Stortingets forretningsorden § 1, jf. annenloven", NOT_THERE_YET),
-        (
-            "Stortingets forretningsorden § 1, annenloven",
-            "'stortingets-forretningsorden' names stortingets-forretningsorden; 'annenloven' "
-            "names annenloven-al; cite the canonical slug",
-        ),
+        "annenloven, jf. Stortingets forretningsorden § 1",
+        "Stortingets forretningsorden § 1, jf. annenloven",
+        "Stortingets forretningsorden § 1, annenloven",
     ],
 )
 def test_an_act_of_several_words_that_was_not_there_yet_is_never_left_out(
-    repo: Path, slug: str, citation: str, reason: str
+    repo: Path, slug: str, citation: str
 ) -> None:
     """``straffeloven, jf. Stortingets forretningsorden § 5`` was confirmed for § 5 of
     straffeloven on 2026-05-15, before lovverk held the act of the second name."""
@@ -1036,7 +1026,10 @@ def test_an_act_of_several_words_that_was_not_there_yet_is_never_left_out(
     answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
 
     assert (answer["valid"], answer["slug"]) == (False, None)
-    assert answer["reason"] == f"ambiguous citation: {reason}"
+    assert answer["reason"] == (
+        "ambiguous citation: 'stortingets-forretningsorden' names 'stortingets-forretningsorden', "
+        "an act the corpus did not hold at that date; get_law_history shows when it first appeared"
+    )
 
 
 def test_a_longer_name_of_today_is_not_read_as_the_shorter_one_of_that_day(repo: Path) -> None:

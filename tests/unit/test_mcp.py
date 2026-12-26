@@ -3776,8 +3776,8 @@ def test_validate_citation_of_two_acts_checks_the_one_beside_the_section(
     result = CorpusReader(tmp_path / "two").validate_citation("skatteloven § 5-12, husll.")
     assert result["valid"] is False
     assert result["reason"] == (
-        "ambiguous citation: 'skatteloven' names skatteloven-sktl; 'husll.' names "
-        "husleieloven-husll; cite the canonical slug"
+        "ambiguous citation: it names more than one act (husleieloven-husll, skatteloven-sktl); "
+        "check one act and one § at a time"
     )
 
 
