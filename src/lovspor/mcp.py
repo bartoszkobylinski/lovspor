@@ -116,6 +116,7 @@ from lovspor.hosted_calls import record_usage
 from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
+from lovspor.rendering.superscript import canonical_superscripts
 from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
@@ -3040,11 +3041,10 @@ def _marker_tolerant_query(needle: str) -> re.Pattern[str]:
 def _normalize_for_quote_match(text: str) -> str:
     """Normalize text for ``verify_quote`` substring matching.
 
-    Applies Unicode NFKC, folds typographic quotes/dashes to ASCII
-    (``_QUOTE_FOLD_TABLE``), lowercases, and collapses every
-    whitespace run (spaces, tabs, newlines, NBSP) to a single space.
-    This rejects the false-negative classes that would otherwise
-    plague legitimate quotes:
+    Writes superscripts as the corpus does, so that ``10⁹`` meets ``10^9`` and
+    never ``109``, then applies Unicode NFKC, folds typographic quotes/dashes
+    to ASCII (``_QUOTE_FOLD_TABLE``), lowercases, and collapses every whitespace
+    run to a single space. This avoids the false negatives of honest quotes:
 
     - Case differences between AI-generated text and source text
       (Norwegian legal text uses sentence case; AIs sometimes
@@ -3059,8 +3059,8 @@ def _normalize_for_quote_match(text: str) -> str:
     are semantically significant in Norwegian legal text (``§`` is
     not the same as ``$``, ``§ 5-12`` is not the same as ``§ 512``).
     """
-    folded = unicodedata.normalize("NFKC", text).translate(_QUOTE_FOLD_TABLE)
-    folded = _FOOTNOTE_REFERENCE_RE.sub("", folded)
+    folded = unicodedata.normalize("NFKC", canonical_superscripts(text))
+    folded = _FOOTNOTE_REFERENCE_RE.sub("", folded.translate(_QUOTE_FOLD_TABLE))
     return " ".join(folded.lower().split())
 
 

@@ -971,6 +971,10 @@ Anti-hallucination guard for verbatim citations. Before answering with text like
 
 Match is **case-insensitive, whitespace-tolerant, and typography-tolerant**: curly vs straight quotes, en/em dash vs hyphen, and soft hyphens are folded before matching (Norwegian legal text is sentence case but AIs sometimes capitalize for emphasis; chat clients rewrite quotes and dashes in transit — an honest quote must not fail over typography). Beyond that, punctuation and accents are NOT normalized — `§` is not the same as `$`, and `§ 5-12` is not the same as `§ 512`.
 
+**Superscripts.** The corpus writes a raised character with a caret (`1 x 10^9`, `m^-2`), in braces where its end would not show (`10^{2/3}`); the square and cube of a unit stay joined (`km2`). A raised figure that ends the line after a number is the mark of a note, `20[^2]`, and is not compared, unless the number is ten or a factor (`10^6`, `2 x 7^2`): then it is an exponent. After a unit or a word it keeps the caret, so in a table `5 g/kg^2` can be the limit 5 g/kg with note 2. A quote may use that notation or real superscripts (`10⁹`, `km²`): both are read the same way. After a digit the raise counts: `109` for 10⁹, or `20²` for the limit 20 with note 2, is another number and is not verified. After a letter it does not: `CO2-utslipp` verifies against `CO^2-utslipp`.
+
+Two texts hold a power without its caret, and there only what they hold is verified. A version read with `recorded_at` from before the corpus was rendered again with renderer 10 says `10-2` for 10⁻². And in a few regulations the source itself has lost the raise in some places, joined (`1 × 109 KDE`) or with a space (`1 × 10 6`), or marks an exponent as a note (`1 av 10[^6]`): the corpus repeats what the source says.
+
 **Sample call:** `verify_quote(slug="skatteloven-sktl", section_id="5-12", quote="Skattefradraget gis for sparing til bolig")`
 
 **Sample output (verified):**
