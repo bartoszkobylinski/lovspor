@@ -100,6 +100,22 @@ NEVER_IN_FORCE_DOC = (
 )
 
 
+# lover/skatteloven-sktl.md, § 6-83: the note quotes the section it repeals, a list whose
+# items the law marks (1) and (2).
+REPEALED_LIST_NOTE = (
+    "> Opphevet ved [lov 9 des 2011 nr. 52](lov/2011-12-09-52) (f o m inntektsåret 2012). "
+    "Paragrafen lød før oppheving:\n"
+    ">\n> - (1) Skattyter gis særfradrag.\n> - (2) Kostnader gir bare rett til særfradrag.\n"
+)
+
+# Same shape, but the law marks the items with a letter rather than a digit.
+REPEALED_LETTERED_LIST_NOTE = (
+    "> Opphevet ved [lov 9 des 2011 nr. 52](lov/2011-12-09-52) (f o m inntektsåret 2012). "
+    "Paragrafen lød før oppheving:\n"
+    ">\n> - (a) Skattyter gis særfradrag.\n> - (b) Kostnader gir bare rett til særfradrag.\n"
+)
+
+
 def _doc(note: str, heading: str = "### § 1. Formål") -> str:
     return f"{heading}\n\nLovtekst.\n\n{note}"
 
@@ -221,6 +237,27 @@ class TestExtractEvents:
         assert len(events) == 1
         assert events[0].marker_class is MarkerClass.NOT_A_COMMENCEMENT_MARKER
         assert events[0].valid_from is None
+
+    def test_the_mark_of_a_list_item_is_no_marker(self) -> None:
+        layer = derive_temporal_layer(_doc(REPEALED_LIST_NOTE))
+
+        assert [event.raw_marker for event in layer.events] == ["(f o m inntektsåret 2012)"]
+        assert not [
+            problem.raw_value for problem in layer.problems if problem.raw_value in ("(1)", "(2)")
+        ]
+
+    def test_the_mark_of_a_lettered_list_item_is_no_marker(self) -> None:
+        layer = derive_temporal_layer(_doc(REPEALED_LETTERED_LIST_NOTE))
+
+        assert [event.raw_marker for event in layer.events] == ["(f o m inntektsåret 2012)"]
+        assert not [
+            problem.raw_value for problem in layer.problems if problem.raw_value in ("(a)", "(b)")
+        ]
+
+    def test_a_marker_behind_a_dash_is_read(self) -> None:
+        note = "> Endret ved lov [1 jan 2026 nr. 1](lov/2026-01-01-1) - (ikr. 1 feb 2026).\n"
+
+        assert extract_events(_doc(note))[0].valid_from == date(2026, 2, 1)
 
     def test_supporting_link_is_not_an_amending_act(self) -> None:
         note = (

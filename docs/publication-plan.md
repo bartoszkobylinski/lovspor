@@ -119,6 +119,16 @@ forskrift 19. desember 2024 nr. 3395 the text of no. 10 also covers the first ro
 and that of no. 12 the first row of no. 13. The text of no. 11 and no. 13 stands in the row
 below.
 
+**Also corrected 2026-12-24:** a numbered list was counted 1., 2., 3. whatever the law calls
+its items, and the marks of a bulleted one were not shown. So bokstav c of a provision was
+published as `3.`, and an inserted `ba.` moved every letter after it. The source holds the
+mark of each item in an attribute (`data-name`), which the renderer did not read and the
+audit, which compares text, did not miss. 113,883 of 152,397 marked items in 2,608
+documents, 460 of them laws, stood under another mark than the law gives them, or under none.
+Renderer 12 begins such an item with its mark (`- c. arbeidsmengde og tidspress …`,
+`src/lovspor/rendering/list_marks.py`); a list that runs 1., 2., 3. in the source is still a
+numbered list. The audit now compares the mark of every item with the one the Markdown shows.
+
 Cost of class 3, measured against the class-1–2 tree: **217 documents change
 bytes**, 0 documents lose token coverage, 22 gain it. Classes 1–2 rewrote far
 more (222 751 articles in 3 514 documents, 184 344 list items in 3 478).
