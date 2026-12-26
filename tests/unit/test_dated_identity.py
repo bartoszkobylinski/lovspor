@@ -24,7 +24,7 @@ import pytest
 
 from lovspor.errors import CorpusNotFoundError
 from lovspor.mcp import CorpusReader, build_server
-from lovspor.snapshot import StateIntegrityError
+from lovspor.snapshot import CorpusSnapshot, StateIntegrityError
 from lovspor.temporal import TEMPORAL_PARSER_VERSION
 from lovspor.temporal_attestation import TemporalGateEpoch, write_gate_epoch
 from lovspor.timetravel import ShallowHistoryError
@@ -947,6 +947,47 @@ def test_the_title_beside_a_slug_is_the_one_of_that_day(
     answer = state.validate_citation(f"§ 1 i prøveloven, Lov {doc_id}")
 
     assert (answer["valid"], answer.get("not_checked")) == (True, not_checked)
+
+
+def test_the_longest_dated_citation_reads_its_files_at_once(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each of 150 abbreviations started two processes for every act that ends in it."""
+    short = [f"{first}{second}fl" for first in "abcdegjkmprstvz" for second in "adeghjklmn"]
+    acts = [
+        Act(
+            f"nl-2020{n:04}-{n:03}", f"prøve{n}loven-{name}", "Tekst.", short=f"Prøve \u2013 {name}"
+        )
+        for n, name in enumerate(short, start=101)
+    ]
+    _state(repo, "2026-05-01", *acts)
+    _state(repo, "2026-05-10", Act(NEW, "annenloven", _wording("ny")))
+    citation = f"{'. '.join(short)}. § 1"
+    state = CorpusReader(repo).at_state("2026-05-03")
+    state.validate_citation("annenloven § 1")
+    commands: list[object] = []
+    paths: list[str] = []
+    start, read = subprocess.Popen.__init__, CorpusSnapshot.read_texts
+
+    def counted(self: object, command: object, *args: object, **kwargs: object) -> None:
+        commands.append(command)
+        start(self, command, *args, **kwargs)  # type: ignore[arg-type, call-overload]
+
+    def noted(self: CorpusSnapshot, wanted: list[str]) -> list[str | None]:
+        paths.extend(wanted)
+        return read(self, wanted)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
+    monkeypatch.setattr(CorpusSnapshot, "read_texts", noted)
+
+    assert len(short) == 150
+    assert len(citation) < 1_000
+    assert state.validate_citation(citation)["slug"] == f"prøve250loven-{short[-1]}"
+    assert sorted(paths) == sorted(act.path for act in acts)
+    assert len(commands) <= 3
+    commands.clear()
+    state.validate_citation(citation)
+    assert commands == []
 
 
 def test_a_file_that_a_state_lacks_leaves_the_abbreviation_open(repo: Path) -> None:

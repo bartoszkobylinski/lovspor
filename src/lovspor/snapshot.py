@@ -24,7 +24,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path, PurePosixPath
@@ -196,12 +196,7 @@ class CorpusSnapshot:
             check=False,
         )
         if probe.returncode != 0:
-            subprocess.run(  # noqa: S603
-                ["git", "cat-file", "-e", f"{self.sha}^{{commit}}"],  # noqa: S607
-                cwd=self.repo_path,
-                capture_output=True,
-                check=True,
-            )
+            self._prove_commit()
             return None
         result = subprocess.run(  # noqa: S603
             ["git", "-c", "core.quotePath=false", "show", spec],  # noqa: S607
@@ -211,6 +206,35 @@ class CorpusSnapshot:
             check=True,
         )
         return result.stdout
+
+    def read_texts(self, rel_paths: Sequence[str]) -> list[str | None]:
+        """What :meth:`read_text` returns for each of ``rel_paths``, from one git process.
+
+        ``git cat-file --batch`` reads only the files it is asked for, where
+        :meth:`iter_texts` streams every file of their kind: the way for some of them.
+        """
+        if not rel_paths:
+            return []
+        done = subprocess.run(
+            ["git", "cat-file", "--batch"],  # noqa: S607
+            cwd=self.repo_path,
+            input="".join(f"{self.sha}:{path}\n" for path in rel_paths).encode("utf-8"),
+            capture_output=True,
+            check=True,
+        )
+        texts = list(_batch_texts(done.stdout))
+        if None in texts:
+            self._prove_commit()
+        return texts
+
+    def _prove_commit(self) -> None:
+        """Raise unless git can resolve the commit, so that a missing path is a fact about it."""
+        subprocess.run(  # noqa: S603
+            ["git", "cat-file", "-e", f"{self.sha}^{{commit}}"],  # noqa: S607
+            cwd=self.repo_path,
+            capture_output=True,
+            check=True,
+        )
 
     def text_of(self, record: ManifestRecord) -> str:
         """The committed file of ``record``, one of this state's current records.
@@ -260,7 +284,7 @@ class CorpusSnapshot:
         if self._slug_index is None:
             self._slug_index = build_slug_index(
                 _named(self.manifest.documents),
-                lambda record: self.read_text(record.markdown_path),
+                texts_of=lambda records: self.read_texts([one.markdown_path for one in records]),
             )
         return self._slug_index
 
@@ -311,6 +335,20 @@ class CorpusSnapshot:
             check=True,
         )
         return frozenset(os.fsdecode(listing.stdout).split("\0"))
+
+
+def _batch_texts(output: bytes) -> Iterator[str | None]:
+    """The files in what ``git cat-file --batch`` wrote, ``None`` for one that is not there."""
+    at = 0
+    while at < len(output):
+        end = output.index(b"\n", at)
+        header, at = output[at:end], end + 1
+        if header.endswith(b" missing"):
+            yield None
+            continue
+        size = int(header.rpartition(b" ")[2])
+        yield output[at : at + size].decode("utf-8")
+        at += size + 1
 
 
 def _named(documents: Mapping[str, ManifestRecord]) -> dict[str, ManifestRecord]:

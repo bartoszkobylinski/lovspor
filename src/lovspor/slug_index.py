@@ -26,7 +26,7 @@ A word is no name because a slug begins or ends with it: the ``REACH`` of
 
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from itertools import pairwise
+from itertools import chain, pairwise
 from typing import NamedTuple
 
 from lovspor.errors import AmbiguousSlugError, CorpusNotFoundError
@@ -37,6 +37,9 @@ SlugEntry = tuple[str, ManifestRecord]
 
 TextOf = Callable[[ManifestRecord], str | None]
 """The Markdown file of a record, or ``None`` when it cannot be read."""
+
+TextsOf = Callable[[list[ManifestRecord]], Iterable[str | None]]
+"""The same for some records at once, in their order."""
 
 TokenIn = Callable[[str, str], bool]
 """The slug-token test: whether a slug stands in a lowercased citation as a word."""
@@ -86,10 +89,10 @@ class SlugIndex(dict[str, SlugEntry]):
     collisions live beside it in ``ambiguous``, in manifest order.
     """
 
-    def __init__(self, text_of: TextOf = lambda _record: None) -> None:
+    def __init__(self, texts_of: TextsOf = lambda records: [None] * len(records)) -> None:
         super().__init__()
         self.ambiguous: dict[str, list[SlugEntry]] = {}
-        self._text_of = text_of
+        self._texts_of = texts_of
         self._short_titles: dict[str, list[str | None]] = {}
 
     def resolve(self, slug: str) -> SlugEntry | None:
@@ -111,19 +114,24 @@ class SlugIndex(dict[str, SlugEntry]):
         title of another act has the word itself (``fangst av sel`` beside ``Selskapsloven \u2013
         sel``), so that it may be no abbreviation where it stands.
         """
-        if any(None in self._short_titles_of(slug) for slug in slugs):
+        self.read_short_titles(slugs)
+        if any(None in self._short_titles[slug] for slug in slugs):
             return slugs
-        own = [slug for slug in slugs if abbreviation in map(_own, self._short_titles_of(slug))]
+        own = [slug for slug in slugs if abbreviation in map(_own, self._short_titles[slug])]
         others = [record for slug in slugs if slug not in own for _, record in self.claims(slug)]
         written_out = any(abbreviation in _words(record.title or "") for record in others)
         return slugs if own and written_out else own
 
-    def _short_titles_of(self, slug: str) -> list[str | None]:
-        """What the file of each record of ``slug`` has for a short title."""
-        if slug not in self._short_titles:
-            texts = [self._text_of(record) for _doc_id, record in self.claims(slug)]
-            self._short_titles[slug] = [_short_title(text or "") for text in texts]
-        return self._short_titles[slug]
+    def read_short_titles(self, slugs: Iterable[str]) -> None:
+        """Read what the files of ``slugs`` have for a short title: each file once, and all that
+        are new at once, since a past state starts a process to read any."""
+        new = [slug for slug in dict.fromkeys(slugs) if slug not in self._short_titles]
+        entries = [(slug, record) for slug in new for _doc_id, record in self.claims(slug)]
+        texts = self._texts_of([record for _slug, record in entries]) if entries else []
+        titles: dict[str, list[str | None]] = {slug: [] for slug in new}
+        for (slug, _record), text in zip(entries, texts, strict=True):
+            titles[slug].append(_short_title(text or ""))
+        self._short_titles |= titles
 
 
 def _short_title(text: str) -> str | None:
@@ -142,11 +150,13 @@ def _words(title: str) -> list[str]:
 
 
 def build_slug_index(
-    documents: Mapping[str, ManifestRecord], text_of: TextOf = lambda _record: None
+    documents: Mapping[str, ManifestRecord],
+    text_of: TextOf = lambda _record: None,
+    texts_of: TextsOf | None = None,
 ) -> SlugIndex:
     """Index the current, slugged records of one manifest. Their files say which act has an
-    abbreviation as its own."""
-    index = SlugIndex(text_of)
+    abbreviation as its own; ``texts_of`` reads many of them faster than ``text_of``."""
+    index = SlugIndex(texts_of or (lambda records: map(text_of, records)))
     claims: dict[str, list[SlugEntry]] = {}
     for doc_id, record in documents.items():
         if record.status != "current" or record.slug is None:
@@ -171,7 +181,7 @@ def _ambiguity_message(slug: str, entries: list[SlugEntry]) -> str:
     )
 
 
-def slugs_named(slugs: Iterable[str], name: str, index: SlugIndex | None = None) -> list[str]:
+def slugs_named(slugs: Collection[str], name: str, index: SlugIndex | None = None) -> list[str]:
     """The slugs an exact short name identifies (#585), in namespace order.
 
     ``name`` is the slug itself, the kortform without Lovdata's abbreviation
@@ -182,18 +192,23 @@ def slugs_named(slugs: Iterable[str], name: str, index: SlugIndex | None = None)
 
     ``index`` knows whose abbreviation it is; without one it names every act that ends in it.
     """
+    key, named, ending = _slugs_called(slugs, name)
+    return named or (ending if index is None else index.owners_of(key, ending))
+
+
+def _slugs_called(slugs: Collection[str], name: str) -> tuple[str, list[str], list[str]]:
+    """``name`` as a slug has it, the slugs that it names, and if there are none, those that end
+    in it as an abbreviation, whosever that is."""
     key = name.lower().rstrip(".")
     abbreviated = name.endswith(".") and not key[:1].isdigit()
     if len(key) < (_MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS):
-        return []
+        return key, [], []
     named = [slug for slug in slugs if slug.startswith(key) and _is_name(key, slug)]
     if named or not abbreviated:
-        return named
+        return key, named, []
     ending = [slug for slug in slugs if slug.endswith(f"-{key}") and _parted(slug)[1] == key]
     # One slug that shows it is an abbreviation keeps every other: fewer would be a guess.
-    if not any(_ENDS_IN_AN_ABBREVIATION.search(slug) for slug in ending):
-        return []
-    return ending if index is None else index.owners_of(key, ending)
+    return key, [], ending if any(map(_ENDS_IN_AN_ABBREVIATION.search, ending)) else []
 
 
 def _is_name(key: str, slug: str) -> bool:
@@ -381,15 +396,30 @@ def _read_names(
     # A manifest can hold a slug with a character that none of the words has.
     slugs |= {slug: slug for slug in there if slug not in slugs.values()}
     acts = {word: [slug] for word, slug in slugs.items()}
+    joined = {
+        f"{first}. {last}": first + last for first, last in _TWO_CUT_SHORT.findall(citation_lower)
+    }
     index = unique if isinstance(unique, SlugIndex) else None
-    for word in words:
-        named = dict.fromkeys([*acts.get(word, ()), *slugs_named(every, word, index)])
-        if named:
-            acts[word] = list(named)
-    for first, last in dict.fromkeys(_TWO_CUT_SHORT.findall(citation_lower)):
-        if last in acts and (together := slugs_named(every, first + last, index)):
-            acts[f"{first}. {last}"] = together
+    named = _named_by({**{word: word for word in words}, **joined}, every, index)
+    for name, called in named.items():
+        # "mil. strl." is one name only beside "strl.", which is another.
+        if called and (name in words or name.rpartition(" ")[2] in acts):
+            acts[name] = list(dict.fromkeys([*acts.get(name, ()), *called]))
     return acts, slugs
+
+
+def _named_by(
+    names: Mapping[str, str], slugs: Collection[str], index: SlugIndex | None
+) -> dict[str, list[str]]:
+    """What :func:`slugs_named` says of each of ``names``, by how the citation writes it."""
+    called = {written: _slugs_called(slugs, name) for written, name in names.items()}
+    if index is None:
+        return {written: named or ending for written, (_key, named, ending) in called.items()}
+    index.read_short_titles(chain.from_iterable(ending for _key, _named, ending in called.values()))
+    return {
+        written: named or index.owners_of(key, ending)
+        for written, (key, named, ending) in called.items()
+    }
 
 
 def _settled(names: CitedNames, citation_lower: str) -> CitedNames:

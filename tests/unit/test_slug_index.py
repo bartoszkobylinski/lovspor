@@ -382,6 +382,37 @@ def test_a_file_is_read_once_and_only_for_an_abbreviation() -> None:
     assert asked == ["arbeidsmiljøloven-aml.md"]
 
 
+def test_the_files_of_every_abbreviation_in_a_citation_are_read_at_once() -> None:
+    asked: list[list[str]] = []
+
+    def texts_of(records: list[ManifestRecord]) -> list[str | None]:
+        asked.append([record.markdown_path for record in records])
+        return [f'---\nshort_title: "Loven \u2013 {path[-6:-3]}"\n---\n' for path in asked[-1]]
+
+    slugs = ["prøveloven-aal", "deleg-etter-aal", "prøveloven-bbl", "militærloven-milaal", "x-cll"]
+    records = {f"nl-{number}": _record(slug, "Lov") for number, slug in enumerate(slugs)}
+    index = build_slug_index(records, texts_of=texts_of)
+
+    for _ in range(2):
+        names_in(index, "prøveloven-aal, aal., mil. aal. og bbl. § 1", _slug_token_in_citation)
+
+    assert asked == [[f"{slug}.md" for slug in slugs[:4]]]
+    assert short_name_entry(index, "bbl.") == ("nl-2", records["nl-2"])
+    assert len(asked) == 1
+
+
+def test_a_file_that_cannot_be_read_leaves_the_abbreviation_open() -> None:
+    records = {
+        f"nl-{n}": _record(slug, "Lov") for n, slug in enumerate(["aloven-aal", "bloven-aal"])
+    }
+    said = '---\nshort_title: "Aloven \u2013 aal"\n---\n'
+    both = build_slug_index(records, texts_of=lambda _records: [said, said.replace("aal", "bbl")])
+    one = build_slug_index(records, texts_of=lambda _records: [said, None])
+
+    assert slugs_named(both, "aal.", both) == ["aloven-aal"]
+    assert slugs_named(one, "aal.", one) == ["aloven-aal", "bloven-aal"]
+
+
 @pytest.mark.parametrize("name", ["ehandelsloven", "Ehandelsloven", "e-hl.", "ehandelsloven-e-hl"])
 def test_an_abbreviation_can_have_a_hyphen(name: str) -> None:
     """``ehandelsloven § 8`` named no act: only ``hl`` was left off."""

@@ -749,13 +749,6 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
 rule = "function-lines"
-path = "src/lovspor/snapshot.py"
-name = "CorpusSnapshot.read_text"
-value = 23
-reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
-
-[[entry]]
-rule = "function-lines"
 path = "src/lovspor/sources/lovdata.py"
 name = "LovdataClient._download_once"
 value = 24
