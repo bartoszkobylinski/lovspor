@@ -306,6 +306,8 @@ def test_each_mark_may_be_written_with_a_dot_or_with_a_bracket(
         ("1. - a. fisk\n   - b. kjøtt", "1) a) fisk", None),
         ("1. - a. fisk\n   - b. kjøtt", "1) a. fisk", None),
         ("1. - a. fisk\n   - b. kjøtt", "a) fisk", None),
+        ("1. - a. fisk\n   - b. kjøtt", "1. - a) fisk", None),
+        ("10. - a. fisk\n    - b. kjøtt", "10. a) fisk", None),
         ("1. - a. fisk\n   - b. kjøtt", "1. b) fisk", NOT_FOUND),
         ("1. Etter a. fisk\n2. kjøtt", "1. Etter a) fisk", NOT_FOUND),
         # The same number begins both lines, and each keeps its own sign.
@@ -321,10 +323,15 @@ def test_a_bracket_counts_for_the_dot_of_a_mark_only(
     assert _answer(tmp_path, body, quote) == _said(reason)
 
 
-def test_a_quotation_does_not_begin_in_front_of_the_text() -> None:
-    section = {"heading": ") fisk", "body": "og kjøtt a", "slug": SLUG, "section_id": "1"}
+@pytest.mark.parametrize(
+    ("heading", "body", "quote"),
+    [(") fisk", "og kjøtt a", "a) fisk"), ("§ 1. Unntak", "- a. fisk b", "a) fisk b) kjøtt")],
+    ids=["begins in front of it", "ends behind it"],
+)
+def test_a_quotation_stands_within_the_text(heading: str, body: str, quote: str) -> None:
+    section = {"heading": heading, "body": body, "slug": SLUG, "section_id": "1"}
 
-    assert quote_refusal("a) fisk", section, _normalize_for_quote_match) == NOT_FOUND
+    assert quote_refusal(quote, section, _normalize_for_quote_match) == NOT_FOUND
 
 
 def test_a_counted_list_with_lettered_items_is_quoted_with_both(tmp_path: Path) -> None:
@@ -1275,6 +1282,7 @@ LONG_QUOTES = {
     "words": "ord " * 25_000,
     "words-behind-a-mark": "a) " + "ord " * 25_000,
     "marks-with-brackets": "a) b) " * 16_000,
+    "one-long-number": "1." * 50_000 + "1",
 }
 
 
@@ -1288,6 +1296,19 @@ def test_a_very_long_quotation_is_answered_at_once(tmp_path: Path, quote: str) -
 
     assert time.process_time() - start < 3
     assert answer["verified"] is False
+
+
+@pytest.mark.parametrize("quote", LONG_QUOTES.values(), ids=LONG_QUOTES)
+def test_so_is_one_that_is_shorter_than_the_section(quote: str) -> None:
+    """A longer one is not looked for, so the test above does not get that far."""
+    body = f"Fradrag gis etter {LINK}. " * 4_500
+    section = {"heading": "§ 1. Formål", "body": body, "slug": SLUG, "section_id": "1"}
+
+    start = time.process_time()
+    reason = quote_refusal(quote, section, _normalize_for_quote_match)
+
+    assert time.process_time() - start < 3
+    assert reason is not None
 
 
 @pytest.mark.parametrize(
