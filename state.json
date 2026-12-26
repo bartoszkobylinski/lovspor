@@ -225,15 +225,15 @@
    "authorised_at": "2026-12-26T20:48:50Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "test (3.12) not completed on 3a2be82c",
+   "merged_as": "beb0c77059497abb341c513f7aa51f14b5ff741c",
+   "note": "every required check and ready passed on 3a2be82c; merged 3a2be82c as beb0c77059497abb341c513f7aa51f14b5ff741c",
    "outages": 0,
    "pr": 1422,
    "refreshed_from": [
     "14d132fe75e99a8e3272c2d681e1039f597fb778"
    ],
    "refreshes": 1,
-   "status": "validating",
+   "status": "merged",
    "verified_heads": [
     "3a2be82ca1bb7c267ec86946e7ab5bcd7010d2c4"
    ],
@@ -338,6 +338,7 @@
   "2026-12-26T21:20:29Z #1422 validating: test (3.12) not completed on 3a2be82c",
   "2026-12-26T21:21:42Z #1422 validating: test (3.12) not completed on 3a2be82c",
   "2026-12-26T21:22:54Z #1422 validating: test (3.12) not completed on 3a2be82c",
-  "2026-12-26T21:24:07Z #1422 acting: merge"
+  "2026-12-26T21:24:07Z #1422 acting: merge",
+  "2026-12-26T21:24:18Z #1422 merged: every required check and ready passed on 3a2be82c; merged 3a2be82c as beb0c77059497abb341c513f7aa51f14b5ff741c"
  ]
 }
