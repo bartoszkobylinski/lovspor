@@ -3757,15 +3757,15 @@ def test_validate_citation_short_name_naming_several_acts_stays_refused(
     }
 
 
-def test_validate_citation_short_names_of_two_acts_in_one_citation_are_ambiguous(
+def test_validate_citation_of_two_acts_checks_the_one_beside_the_section(
     tmp_path: Path,
 ) -> None:
     result = _seed_for_citation(tmp_path).validate_citation(
         "skatteloven § 5-12, jf. opplaeringslova"
     )
     # opplaeringslova is itself a slug, but the § stands beside the other act.
-    assert (result["valid"], result["slug"]) == (False, None)
-    assert "more than one act (opplaeringslova, skatteloven-sktl)" in result["reason"]
+    assert (result["valid"], result["slug"]) == (True, "skatteloven-sktl")
+    assert result["not_checked"] == "opplaeringslova"
     _seed_corpus(
         tmp_path / "two",
         {
@@ -3773,7 +3773,7 @@ def test_validate_citation_short_names_of_two_acts_in_one_citation_are_ambiguous
             "nl-2": _record(slug="husleieloven-husll", title="Husleieloven"),
         },
     )
-    result = CorpusReader(tmp_path / "two").validate_citation("skatteloven § 5-12 og husll.")
+    result = CorpusReader(tmp_path / "two").validate_citation("skatteloven § 5-12, husll.")
     assert result["valid"] is False
     assert result["reason"] == (
         "ambiguous citation: 'skatteloven' names skatteloven-sktl; 'husll.' names "

@@ -2707,7 +2707,7 @@ def _citation_verdict(
     claimed: Collection[str] = (),
 ) -> dict[str, Any]:
     """``validate_citation`` against one state; ``claimed`` are the slugs several records claim."""
-    cited = spelled(citation, [*slugs, *claimed])
+    cited = spelled(citation, slugs, claimed)
     names = names_in(slugs, cited.text.lower(), _slug_token_in_citation, claimed)
     return _verdict_on(cited, names, slugs, resolve)
 
@@ -3680,7 +3680,7 @@ class _SnapshotState:
         verdict reports the slug as it stood at the date, plus ``mapped_from_slug``.
         """
         state, today = self._slug_index(), self._today()
-        cited = spelled(citation, [*state, *state.ambiguous, *today, *today.ambiguous])
+        cited = spelled(citation, state, state.ambiguous, today, today.ambiguous)
         names = names_then(state, today, cited.text.lower(), _slug_token_in_citation)
         verdict = _verdict_on(
             cited,

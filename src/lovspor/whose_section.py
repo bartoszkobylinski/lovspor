@@ -6,7 +6,8 @@ where the act is named and :data:`SECTION` where its ``§`` is. Something else h
 * in ``§ 1 i avtalen, ACT``, which says what the ``§`` is in;
 * in ``manualen § 1, jf. ACT`` and ``manualen § 1 er i strid med ACT``, where something else
   stands right before it and words part it from the act;
-* in ``gravferdsloven, særlig § 1, ACT``, where what stands before it has the form of a name.
+* in ``gravferdsloven, særlig § 1, ACT``, where what stands before it has the form of a name;
+* in ``§ 1 og ACT``, which lists two sources and does not name the first.
 
 ``Oppsigelse § 1, ACT`` names what the ``§`` is about, and so can words that the heading of the
 ``§``, the one of its chapter, or the title of the act holds.
@@ -79,7 +80,6 @@ WORD_BESIDE = re.compile(
 )
 """The word directly before the ``§``, the one after ``§ 1 i``, and the one directly behind the
 ``§``. Of ``plan- og bygningsloven`` it is the second, which has the ending of both."""
-
 _ALSO_A_WORD = {"fjell.", "inkl.", "sjøl."}
 """Abbreviations that are words too: ``arveloven, inkl. § 1`` is "§ 1 included"."""
 _AS_A_SOURCE = re.compile(
@@ -136,16 +136,24 @@ _RIGHT_AFTER_IT = re.compile(
 )
 """``Lov om arv og skifte § 1 (ACT)``: here only of what stands right before it."""
 
-_KIND_OF_TEXT = (
-    r"[\w-]*(?:avtale|konvensjon|overenskomst|traktat|protokoll|direktiv|forordning|kontrakt"
-    r"|vedtekt|statutt|regulativ|rundskriv|retningslinj?|forretningsorden)"
-)
-_TEXT = (
-    rf"(?:{_KIND_OF_TEXT}(?:e?ne?|et|a|ane)(?:s(?=\W*$))?"
-    rf"|[^\W\d_]+s\s+{_KIND_OF_TEXT}(?:er|ar|e)?)(?![\w-])"
+
+def _one_text(kind: str) -> str:
+    """``vedtektene`` and ``selskapets vedtekter``. ``Vedtekter`` alone is what a ``§`` is about."""
+    kind = rf"[\w-]*(?:{kind})"
+    return (
+        rf"(?:{kind}(?:e?ne?|et|a|ane)(?:s(?=\W*$))?"
+        rf"|[^\W\d_]+s\s+{kind}(?:er|ar|e)?)(?![\w-])"
+    )
+
+
+_TEXT = _one_text(
+    r"avtale|konvensjon|overenskomst|traktat|protokoll|direktiv|forordning|kontrakt"
+    r"|vedtekt|statutt|regulativ|rundskriv|retningslinj?|forretningsorden"
 )
 """``Hovedavtalen LO/NHO``, ``selskapets vedtekter``: a text with a ``§`` 1 of its own that is no
 act of the corpus. ``Avtalens innhold`` can be the heading, and ``Krav til avtalen``."""
+_RULE_BOOK = _one_text(r"h[åa]ndbok|manual")
+"""``personalhåndboken``: another text as well, but not in an act that has a ``§`` about it."""
 _SAID_TO_BE_IN = re.compile(
     rf"{SECTION}{PARTS}{BETWEEN}(?:i|in|of(?=\s+the\s)|(?:av|of)(?=\s+{THE}{OPENING}{_TEXT}))\s+"
     rf"(?!det\s+hele\s+tatt\b|the\s[^,(]*\b(?:Act|Code|Regulations?)\b[\s,(\[]*{ACT}){THE}{OPENING}"
@@ -225,6 +233,11 @@ _GOES_ON_TO_ANOTHER = re.compile(
 """``ACT, jf. manualen § 1``, but not ``ACT om oppsigelse § 1``."""
 _JOINED = re.compile(rf"{PARTS}(?:(?![/&+])\W)*(?:i\s+{THE})?", re.IGNORECASE)
 """``§ 1 første ledd, ACT``, ``§ 1 i den nye ACT``: no words between the two."""
+_ONLY_LISTED = re.compile(
+    rf"[^{ACT}]*{SECTION}{PARTS}{NO_WORD}\b(og|eller|samt)\b{NO_WORD}(?:i\b{NO_WORD})?{ACT}"
+    rf"(?!.*{SECTION})",
+    re.IGNORECASE,
+)
 _PAUSE = re.compile(
     rf"[;,!?()\[\]\u2013\u2014{ACT}]|:(?!\w)|\.\s+(?=[^\s\d])|{ANOTHER_SOURCE}\.?",
     re.IGNORECASE,
@@ -295,6 +308,10 @@ class CitedAct(NamedTuple):
         """Whether its title is ``title`` or begins so: ``Lov om arbeidsmiljø``."""
         return f"{_title_words(self.title)} ".startswith(f"{_title_words(title)} ")
 
+    def has_in_its_title(self, name: str) -> bool:
+        """Whether its title mentions the act ``name``: ``Overgangsregler til matloven``."""
+        return f" {_words(name)} " in f" {_words(self.title)} "
+
 
 def before_an_abbreviation(marked: str, name: str) -> str:
     """What can have the ``§`` behind the abbreviation ``name`` as well: the act or the document
@@ -303,7 +320,7 @@ def before_an_abbreviation(marked: str, name: str) -> str:
     if name in _ALSO_A_WORD and not _AS_A_SOURCE.search(marked):
         return marked.partition(SECTION)[0]
     found = _RUN_TOGETHER.search(marked)
-    has_a_section = rf"{_ACT_WORD.pattern}|{_TEXT}"
+    has_a_section = rf"{_ACT_WORD.pattern}|{_TEXT}|{_RULE_BOOK}"
     return found[1] if found and re.fullmatch(has_a_section, found[1], re.IGNORECASE) else ""
 
 
@@ -337,6 +354,12 @@ def another_name(
         if not (act.is_cut_to(name) or _is_a_subject(name, act, headings())):
             return name.strip(_AROUND + ".")
     return None
+
+
+def listed_with(marked: str) -> str | None:
+    """``og`` in ``§ 1 og ACT``, when the act stands beside the ``§`` nowhere else."""
+    found = _ONLY_LISTED.match(marked)
+    return found[1] if found else None
 
 
 def _is_a_subject(name: str, act: CitedAct, headings: list[str] | None) -> bool:
@@ -375,7 +398,8 @@ def _names_or_subjects(rest: str, act: CitedAct) -> Iterator[str]:
     is_said_of_it = not noun or noun.endswith(".") or before.behind_a_verb
     if is_said_of_it or _ACT_WORD.fullmatch(noun) or act.is_meant_by(noun):
         return
-    if before.at_it and _is_parted(rest):
+    is_another = re.fullmatch(_RULE_BOOK, noun, re.IGNORECASE) or _is_parted(rest)
+    if before.at_it and is_another:
         yield noun
 
 
@@ -389,7 +413,7 @@ def _said_to_be_in(rest: str, act: CitedAct) -> str | None:
     if not name or is_the_act or _ACT_WORD.fullmatch(name):  # the last was looked at before
         return None
     # "§ 1 i vedtaket (ACT)" has two names for one act, "§ 1 i avtalen (ACT)" has not.
-    form = f"{_TEXT}|{_CUT_SHORT}|{_NUMBERED_CAPITALS}|{_CAPITALS}"
+    form = f"{_TEXT}|{_RULE_BOOK}|{_CUT_SHORT}|{_NUMBERED_CAPITALS}|{_CAPITALS}"
     is_another = re.fullmatch(form, name, re.IGNORECASE) and not act.can_be_cut_to(name)
     return name if is_another or not found["that_is"] else None
 

@@ -935,6 +935,20 @@ def test_the_files_of_that_day_say_whose_abbreviation_it_was(repo: Path) -> None
     assert (answer["valid"], answer["slug"]) == (True, "arbeidsmiljøloven-aml")
 
 
+@pytest.mark.parametrize(("doc_id", "not_checked"), [(OLD, None), (NEW, f"Lov {NEW}")])
+def test_the_title_beside_a_slug_is_the_one_of_that_day(
+    repo: Path, doc_id: str, not_checked: str | None
+) -> None:
+    """The slug went to another act, whose title is no name of the one that had it."""
+    _state(repo, "2026-05-01", Act(OLD, "prøveloven", _wording("gammel")))
+    _state(repo, "2026-05-10", Act(NEW, "prøveloven", _wording("ny")))
+
+    state = CorpusReader(repo).at_state("2026-05-03")
+    answer = state.validate_citation(f"§ 1 i prøveloven, Lov {doc_id}")
+
+    assert (answer["valid"], answer.get("not_checked")) == (True, not_checked)
+
+
 def test_a_file_that_a_state_lacks_leaves_the_abbreviation_open(repo: Path) -> None:
     deleg = Act(NEW, "deleg-etter-aml", "", filed=False)
     act = Act(OLD, "arbeidsmiljøloven-aml", _wording("vern"), short="Arbeidsmiljøloven \u2013 aml")
@@ -946,17 +960,27 @@ def test_a_file_that_a_state_lacks_leaves_the_abbreviation_open(repo: Path) -> N
     assert "'aml.' names 2 acts: deleg-etter-aml, arbeidsmiljøloven-aml" in answer["reason"]
 
 
+NOT_THERE_YET = (
+    "'stortingets-forretningsorden' names 'stortingets-forretningsorden', an act the corpus did "
+    "not hold at that date; get_law_history shows when it first appeared"
+)
+
+
 @pytest.mark.parametrize("slug", ["annenloven-al", OLD])
 @pytest.mark.parametrize(
-    "citation",
+    ("citation", "reason"),
     [
-        "annenloven, jf. Stortingets forretningsorden § 1",
-        "Stortingets forretningsorden § 1, annenloven",
-        "Stortingets forretningsorden § 1, jf. annenloven",
+        ("annenloven, jf. Stortingets forretningsorden § 1", NOT_THERE_YET),
+        ("Stortingets forretningsorden § 1, jf. annenloven", NOT_THERE_YET),
+        (
+            "Stortingets forretningsorden § 1, annenloven",
+            "'stortingets-forretningsorden' names stortingets-forretningsorden; 'annenloven' "
+            "names annenloven-al; cite the canonical slug",
+        ),
     ],
 )
 def test_an_act_of_several_words_that_was_not_there_yet_is_never_left_out(
-    repo: Path, slug: str, citation: str
+    repo: Path, slug: str, citation: str, reason: str
 ) -> None:
     """``straffeloven, jf. Stortingets forretningsorden § 5`` was confirmed for § 5 of
     straffeloven on 2026-05-15, before lovverk held the act of the second name."""
@@ -971,8 +995,7 @@ def test_an_act_of_several_words_that_was_not_there_yet_is_never_left_out(
     answer = CorpusReader(repo).at_state("2026-05-03").validate_citation(citation)
 
     assert (answer["valid"], answer["slug"]) == (False, None)
-    assert "'stortingets-forretningsorden' names stortingets-forretningsorden" in answer["reason"]
-    assert "'annenloven' names annenloven-al" in answer["reason"]
+    assert answer["reason"] == f"ambiguous citation: {reason}"
 
 
 def test_a_longer_name_of_today_is_not_read_as_the_shorter_one_of_that_day(repo: Path) -> None:
@@ -1095,8 +1118,8 @@ def test_a_name_that_day_knows_is_never_read_by_the_names_of_today(repo: Path) -
         .validate_citation("prøveloven § 1, jf. prøveloven-2")
     )
 
-    assert (answer["valid"], answer["slug"]) == (False, None)
-    assert "it names more than one act (prøveloven-2, prøveloven-prl)" in answer["reason"]
+    assert (answer["valid"], answer["slug"]) == (True, "prøveloven-prl")
+    assert answer["not_checked"] == "prøveloven-2"
 
 
 def test_a_shared_name_of_that_day_and_one_of_today_settle_nothing(repo: Path) -> None:

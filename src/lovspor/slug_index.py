@@ -266,6 +266,18 @@ class CitedNames(NamedTuple):
             return [], _closed_act(acts[0], list(named), self.closed[acts[0]])
         return acts, None
 
+    def each_told_in(self, text: str) -> list[str]:
+        """Every act that some name in ``text`` means alone, whatever kind of name that is."""
+        named = _by_the_sure_name(self._named_in(text))
+        return list(dict.fromkeys(acts[0] for acts in named.values() if len(acts) == 1))
+
+    def only(self, act: str) -> "CitedNames":
+        """The names of ``act``, none of which means another one."""
+        slugs = {name: slug for name, slug in self.slugs.items() if slug == act}
+        return self._replace(
+            acts={name: [act] for name, acts in self.acts.items() if act in acts}, slugs=slugs
+        )
+
     def only_abbreviate(self, act: str) -> bool:
         """Whether every name of ``act`` is an abbreviation with its dot."""
         names = [name for name, acts in self.acts.items() if act in acts]
