@@ -15,7 +15,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
-from itertools import tee
+from itertools import groupby, islice, pairwise
 from typing import Any
 
 NOTE_MARK = re.compile(r"\[\^[^\]\s]{1,16}\]")
@@ -95,9 +95,9 @@ _LEFT_OUT = ((_DASH, r"\1"), (_COUNTED, ""), (_ITEM_MARK, ""))
 """The marks of a list that a quotation may be without."""
 _NUMBERING = r"(?:[^\W\d_]{1,2}|[ivxl]{3,}|\d{1,2}(?:\.\d{1,2})*[a-z]?)"
 _DOTTED_MARK = re.compile(
-    rf"""(?:\A|[{_SIGNS}])(?:- )*"?(?!{_DATE}){_NUMBERING}\.(?=[ {_SIGNS}])"""
+    rf"""((?:\A|[{_SIGNS}])(?:(?:-|\d+\.) )*"?(?!{_DATE}){_NUMBERING})\.(?=[ {_SIGNS}])"""
 )
-"""``c.`` at the start of a line: many write ``c)`` for it."""
+"""``c.`` at the start of a line, or behind the number there: many write ``c)`` for it."""
 _MARK_WITH_BRACKET = re.compile(rf"(?<![^\W_]){_NUMBERING}\)")
 _BORDER = re.compile(r"(?<!\\)\|")
 _REPEATED_CELL = re.compile(r"(^[ \t|]*)?(?<!\\)\| *\N{DITTO MARK}(?:\\.|[^|\n])*", re.MULTILINE)
@@ -215,8 +215,9 @@ _A_MARK = (
 )
 _LOOK = "Call get_section({slug!r}, {section_id!r}) to read the actual text."
 
-Places = Callable[[str, str, str], Iterator[int]]
-"""Where words stand in a text, given with and without the signs for the ends of its lines."""
+_MOST_LOOKS = 1_000_000
+"""Pieces of a quotation times places where its longest piece stands. Only a text that says
+one short thing thousands of times gets near, and that one is not looked through to its end."""
 
 
 def quote_refusal(quote: str, section: Mapping[str, Any], fold: Callable[[str], str]) -> str | None:
@@ -229,27 +230,23 @@ def quote_refusal(quote: str, section: Mapping[str, Any], fold: Callable[[str], 
     if not _WORD.search(forms[1]):
         return "quote has no word or number to compare"
     whole = _without_signs(f"{section['heading']}\n\n{section['body']}")
-    readings, again = tee(_comparable(reading, fold) for reading in _readings(whole))
-    fault = _fault(forms, readings, _places)
-    if fault is not None and _MARK_WITH_BRACKET.search(forms[1]):
-        with_dots = _fault(forms[1:], again, _places_with_dots)
-        fault = fault if with_dots == _NOT_FOUND else with_dots
+    fault = _fault(forms, (_comparable(reading, fold) for reading, _ in groupby(_readings(whole))))
     if fault is None and _ONLY_A_MARK.fullmatch(forms[1]):
         fault = _A_MARK
     if fault == _NOT_FOUND and _MARKUP.search(quote):
-        fault = _fault(forms, [_comparable(_with_row_signs(whole), fold)], _places)
+        fault = _fault(forms, [_comparable(_with_row_signs(whole), fold)])
     if fault is None:
         return None
     return f"{fault}{_LOOK}".format(slug=section["slug"], section_id=section["section_id"])
 
 
-def _fault(forms: Iterable[str], readings: Iterable[str], places: Places) -> str | None:
+def _fault(forms: Iterable[str], readings: Iterable[str]) -> str | None:
     """Why no form of the quotation counts in any reading, or ``None`` when one does."""
     fault = _NOT_FOUND
     for reading in readings:
         text = _without_signs(reading)
         for form in dict.fromkeys(forms):
-            for at in places(_without_signs(form), text, reading):
+            for at in _places(_without_signs(form), text, reading):
                 found = _fault_at(reading, at, form)
                 if found is None:
                     return None
@@ -257,29 +254,33 @@ def _fault(forms: Iterable[str], readings: Iterable[str], places: Places) -> str
     return fault
 
 
-def _places(words: str, text: str, _reading: str) -> Iterator[int]:
-    """Where ``words`` stand in ``text``, which is ``reading`` without its signs."""
-    at = text.find(words)
+def _places(words: str, text: str, reading: str) -> Iterator[int]:
+    """Where ``words`` stand in ``text``, which is ``reading`` without its signs. A ``c)`` in
+    them may be the ``c.`` that begins a line, each mark by itself: many write
+    ``1. Unntatt er: a) fisk``."""
+    if len(words) > len(text):
+        return
+    ends = [mark.end() for mark in _MARK_WITH_BRACKET.finditer(words)]
+    pieces = [*pairwise([0, *ends, len(words) + 1])]
+    first, last = max(pieces, key=lambda piece: piece[1] - piece[0])
+    marked = reading
+    for _ in range(2 if ends else 0):  # 1. a. fisk
+        marked = _DOTTED_MARK.sub(r"\1)", marked)
+    for found in islice(_finds(words[first : last - 1], text), _MOST_LOOKS // len(pieces)):
+        at = found - first
+        if (
+            at >= 0
+            and all(text.startswith(words[a : b - 1], at + a) for a, b in pieces)
+            and all(marked[at + end - 1] == ")" for end in ends)
+        ):
+            yield at
+
+
+def _finds(piece: str, text: str) -> Iterator[int]:
+    at = text.find(piece)
     while at >= 0:
         yield at
-        at = text.find(words, at + 1)
-
-
-def _places_with_dots(words: str, text: str, reading: str) -> Iterator[int]:
-    """The same when a ``c)`` in ``words`` may be the ``c.`` that begins a line. Each mark is
-    looked at by itself: many write ``1. Unntatt er: a) fisk``."""
-    brackets = [mark.end() - 1 for mark in _MARK_WITH_BRACKET.finditer(words)]
-    signs = [*map(re.escape, words)]
-    for bracket in brackets:
-        signs[bracket] = "[.)]"
-    either = re.compile("".join(signs))
-    dots = {mark.end() - 1 for mark in _DOTTED_MARK.finditer(reading)}
-    found = either.search(text)
-    while found:
-        at = found.start()
-        if all(text[at + bracket] == ")" or at + bracket in dots for bracket in brackets):
-            yield at
-        found = either.search(text, at + 1)
+        at = text.find(piece, at + 1)
 
 
 def _fault_at(reading: str, at: int, quoted: str) -> str | None:

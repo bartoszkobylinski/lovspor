@@ -5,7 +5,10 @@ sentence in five was refused, for a link or an escape in the middle of it, while
 was confirmed where the constitution says ``uskyldig``.
 """
 
+import gc
+import re
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -250,6 +253,8 @@ def test_other_brackets_in_an_item_are_no_marks(
         ("- a. Fisk\n- b. Kjøtt", "- b) Kjøtt", None),
         ("- a. Fisk\n- b.\n\n  Gevinsten føres", "b)\nGevinsten føres", None),
         ("- «6. Alle henvisninger»", "«6) Alle henvisninger»", None),
+        ("- 1. Fisk\n- 2. [Slettet.]", "2) [Slettet.]", None),
+        ("- 1. Fisk\n- 2. [Slettet.]", "1) [Slettet.]", NOT_FOUND),
         # With no such item, the first reason stays.
         ("- a. Baccalaureate (IB)\n- c. Oppnådd sertifikat", "b) Oppnådd sertifikat", CUT),
         ("- a. Unntak, jf. bokstav b)\n- c. Gevinsten føres", "b) Gevinsten føres", ONE_LINE),
@@ -296,6 +301,13 @@ def test_each_mark_may_be_written_with_a_dot_or_with_a_bracket(
         ("- 4a. Fisk\n- 4b. Kjøtt", "4b) Fisk", NOT_FOUND),
         ("- a. lam\n- b. svin\n\nNr. 2 gjelder ikke rein.", "b) svin\n\nNr. 2 gjelder", None),
         ("1. - a. fisk\n   - b. kjøtt", "1. a. fisk", None),
+        # An item that begins with a list of its own has two marks on one line.
+        ("1. - a. fisk\n   - b. kjøtt", "1. a) fisk b) kjøtt", None),
+        ("1. - a. fisk\n   - b. kjøtt", "1) a) fisk", None),
+        ("1. - a. fisk\n   - b. kjøtt", "1) a. fisk", None),
+        ("1. - a. fisk\n   - b. kjøtt", "a) fisk", None),
+        ("1. - a. fisk\n   - b. kjøtt", "1. b) fisk", NOT_FOUND),
+        ("1. Etter a. fisk\n2. kjøtt", "1. Etter a) fisk", NOT_FOUND),
         # The same number begins both lines, and each keeps its own sign.
         ("1. Unntatt er:\n\n   - 1\\. fisk\n   - 2\\. kjøtt", "1. Unntatt er: 1) fisk", None),
         # The words stand twice, and only the second time behind the mark.
@@ -307,6 +319,12 @@ def test_a_bracket_counts_for_the_dot_of_a_mark_only(
     tmp_path: Path, body: str, quote: str, reason: str | None
 ) -> None:
     assert _answer(tmp_path, body, quote) == _said(reason)
+
+
+def test_a_quotation_does_not_begin_in_front_of_the_text() -> None:
+    section = {"heading": ") fisk", "body": "og kjøtt a", "slug": SLUG, "section_id": "1"}
+
+    assert quote_refusal("a) fisk", section, _normalize_for_quote_match) == NOT_FOUND
 
 
 def test_a_counted_list_with_lettered_items_is_quoted_with_both(tmp_path: Path) -> None:
@@ -1255,6 +1273,8 @@ LONG_QUOTES = {
     "items": "1. " * 33_000 + "a",
     "carets": "10^9 " * 20_000,
     "words": "ord " * 25_000,
+    "words-behind-a-mark": "a) " + "ord " * 25_000,
+    "marks-with-brackets": "a) b) " * 16_000,
 }
 
 
@@ -1268,6 +1288,61 @@ def test_a_very_long_quotation_is_answered_at_once(tmp_path: Path, quote: str) -
 
     assert time.process_time() - start < 3
     assert answer["verified"] is False
+
+
+@pytest.mark.parametrize(
+    ("body", "times"),
+    [("Fradrag gis etter loven.", 1), ("Som regnes\n\n- fisk\n- kjøtt", 2), (MARKS, 3)],
+    ids=["text", "a list without marks", "a list with marks"],
+)
+def test_a_section_is_compared_once_for_each_way_it_reads(body: str, times: int) -> None:
+    section = {"heading": "§ 1. Formål", "body": body, "slug": SLUG, "section_id": "1"}
+    folded: list[str] = []
+
+    def fold(text: str) -> str:
+        folded.append(text)
+        return _normalize_for_quote_match(text)
+
+    assert quote_refusal("Finnes ikke her", section, fold) == NOT_FOUND
+    assert len(folded) - 2 == len(set(folded[2:])) == times
+
+
+def _memory(quote: str, body: str) -> tuple[int, int]:
+    """What the comparison takes at most, and what it leaves behind."""
+    section = {"heading": "§ 1. Unntak", "body": body, "slug": SLUG, "section_id": "1"}
+    re.purge()
+    quote_refusal("a) ord", section, _normalize_for_quote_match)
+    gc.collect()
+    tracemalloc.start()
+    try:
+        quote_refusal(quote, section, _normalize_for_quote_match)
+        most = tracemalloc.get_traced_memory()[1]
+        gc.collect()
+        return most, tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    ("quote", "without_marks"),
+    [("a) " + "ord " * 25_000, "a, " + "ord " * 25_000), ("a) b) " * 16_000, "a, b, " * 16_000)],
+    ids=["one mark", "only marks"],
+)
+def test_the_marks_of_a_long_quotation_take_no_memory(quote: str, without_marks: str) -> None:
+    """A request may have 4 MiB, and the server answers several at a time in 1 700 MB."""
+    most, left = _memory(quote, MARKS)
+
+    assert most < 1.5 * _memory(without_marks, MARKS)[0]
+    assert left < 50_000
+
+
+def test_a_quotation_as_long_as_its_section_takes_little_memory_for_its_marks() -> None:
+    body = "- a. fisk\n- b. lam\n" * 5_000
+
+    most, left = _memory("a) fisk b) lam " * 5_000, body)
+
+    assert most < 3 * _memory("a. fisk b. lam " * 5_000, body)[0]
+    assert left < 3 * len(body)
 
 
 def test_a_section_with_a_line_of_numbers_is_read_at_once(tmp_path: Path) -> None:
@@ -1288,8 +1363,15 @@ def test_a_section_with_a_line_of_numbers_is_read_at_once(tmp_path: Path) -> Non
         ("3. b", "b 3. " * 1_200 + "b 3."),
         ("ord\n\n1. ord", "ord 1. ord " * 600 + "ord 1."),
         ("ord § 3\n\na. b", "ord § 3 a. b " * 400 + "ord"),
+        ("- a. ord § 3", "a) ord § 3 " * 400 + "a) ord"),
     ],
-    ids=["the mark ends a line", "the mark begins a line", "items", "a letter below its section"],
+    ids=[
+        "the mark ends a line",
+        "the mark begins a line",
+        "items",
+        "a letter below its section",
+        "a letter with a bracket",
+    ],
 )
 def test_a_section_that_repeats_itself_is_read_at_once(line: str, quote: str) -> None:
     body = f"{line}\n\n" * 4_000
@@ -1300,6 +1382,23 @@ def test_a_section_that_repeats_itself_is_read_at_once(line: str, quote: str) ->
 
     assert time.process_time() - start < 5
     assert reason == ONE_LINE
+
+
+@pytest.mark.parametrize(
+    ("last", "expected"), [("b) x", NOT_FOUND), ("a) xy", NOT_FOUND), ("a)", ONE_LINE)]
+)
+def test_a_quotation_of_one_item_thousands_of_times_is_answered_at_once(
+    last: str, expected: str
+) -> None:
+    """Every item of the list is a place to look at, and all marks but the last one fit there."""
+    body = "- a. x\n" * 12_000
+    section = {"heading": "§ 1. Formål", "body": body, "slug": SLUG, "section_id": "1"}
+
+    start = time.process_time()
+    reason = quote_refusal("a) x " * 6_000 + last, section, _normalize_for_quote_match)
+
+    assert time.process_time() - start < 5
+    assert reason == expected
 
 
 @pytest.mark.parametrize("quote", ["a", "ab a", "9", "a\u00ad"])
