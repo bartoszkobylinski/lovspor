@@ -14,6 +14,10 @@ release, and checks only what can be checked from the tree alone. The two
 overlap on nothing except the representation hash, which is cheap here and
 is exactly the check that catches a corrupted copy.
 
+The one question about the content is whether a page shows its own text
+(:mod:`lovspor.publish.shown`): the Markdown in the twin, read apart from the
+code that made the page.
+
 The machine-readable set is checked the same way as the pages (#340): the
 companion sitemaps and the emitted ``index.json`` twins must name each
 other in both directions, so a half-copied tree cannot advertise a twin it
@@ -38,6 +42,7 @@ from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.publish.companion import SCHEMA_VERSION
 from lovspor.publish.inventory import PublishError
 from lovspor.publish.pages import COMPANION_NAME, SITE_ORIGIN
+from lovspor.publish.shown import difference
 from lovspor.publish.sitemaps import COMPANION_INDEX
 
 # The corpus namespaces the generator owns (emit._clear_previous_build). Anything
@@ -89,6 +94,7 @@ def check_release(root: Path) -> ReleaseReport:
     documents = _document_pages(root, pages, promised)
     for page in pages:
         _check_twin(root, page)
+        _check_text(root, page)
     sitemap_urls = _check_sitemaps(root, pages)
     _check_companions(root, pages)
     redirects = _check_redirects(root)
@@ -207,6 +213,22 @@ def _check_twin(root: Path, page: Path) -> None:
             f"{page.relative_to(root)}: twin records representation_hash {recorded!r}, "
             f"the HTML hashes to {actual}"
         )
+
+
+def _check_text(root: Path, page: Path) -> None:
+    """The page must show the words, lists and tables of the text in its twin.
+
+    The generator renders that text itself, and an error of its reader stands
+    alike in every copy: the pages agreed with each other while 1,368 acts
+    were shown otherwise than their text. The hash cannot see that, because it
+    is made from the page.
+    """
+    text = _read_object(root, page.with_name(COMPANION_NAME)).get("text")
+    if not isinstance(text, str) or not text:
+        raise PublishError(f"{page.with_name(COMPANION_NAME).relative_to(root)} carries no text")
+    found = difference(text, _read_text(root, page))
+    if found is not None:
+        raise PublishError(f"{page.relative_to(root)} {found}")
 
 
 def _path_for(url: str) -> str | None:
