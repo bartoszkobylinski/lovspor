@@ -84,7 +84,7 @@ Hosted MCP and site
 - Hourly aggregate usage metrics (#479) — #485; load-test harness (#480) — #483
 - Hosted OAuth re-enabled alongside opaque tokens (owner decision 2026-09-30) — #473
 - Instance-wide ceiling and separate self-service limits, bounding total load and embedding spend (#251) — #252; code `src/lovspor/access.py`, `src/lovspor/quota.py`. Registration stays open: access is governed by these limits, not by approving who signs up (owner, 2026-10-17)
-- Public site and corpus pages (ADR-0013/0014): generator, sitemaps, atomic release deploy, release envelope, `/connect/` and `/docs/` in two languages, landing page with LLHB results — #244, #249, #250, #257, #263, #265, #266, #268, #269, #336, #341, #586, #602
+- Public site and corpus pages (ADR-0013/0014): generator, sitemaps, atomic release deploy, release envelope, `/connect/` and `/docs/` in two languages, landing page (its LLHB results are withdrawn until they are counted again, #1421) — #244, #249, #250, #257, #263, #265, #266, #268, #269, #336, #341, #586, #602
 - Self-service OAuth via WorkOS AuthKit — `12326482`; Streamable HTTP transport (`lovspor mcp-http`) — `5a752a41`
 
 Temporal layer

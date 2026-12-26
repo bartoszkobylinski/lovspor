@@ -54,6 +54,7 @@ from tests.unit.site_fixtures import (
     ENVIRONMENT,
     INTERPRETER,
     OBSERVED_AT,
+    PUBLICATION_FIXTURE,
     TREE,
     add_publication,
     available_observation,
@@ -823,11 +824,10 @@ class TestLandingBenchmark:
         self, fresh_build: tuple[Path, SiteBuildReport]
     ) -> None:
         artifacts = {entry["id"]: entry["sha256"] for entry in _facts(fresh_build[0])["artifacts"]}
-        manifest = json.loads((_REPO / "benchmarks" / "llhb" / "PUBLICATION.json").read_text())
+        manifest = PUBLICATION_FIXTURE.read_bytes()
+        assert artifacts["benchmarks/llhb/PUBLICATION.json"] == _sha(manifest)
 
-        for relative in {"benchmarks/llhb/PUBLICATION.json"} | {
-            entry["source"] for entry in manifest["entries"]
-        }:
+        for relative in {entry["source"] for entry in json.loads(manifest)["entries"]}:
             assert artifacts[relative] == _sha((_REPO / relative).read_bytes()), relative
 
     def test_without_a_manifest_the_section_is_absent(self, world: World, tmp_path: Path) -> None:
@@ -838,6 +838,29 @@ class TestLandingBenchmark:
         assert "How well does it work?" not in _page(out, "/en/")
         assert "Jak dobrze to działa?" not in _page(out, "/pl/")
         assert not [e for e in _facts(out)["artifacts"] if e["id"].startswith("benchmarks/")]
+        assert _h2s(_page(out, "/en/")) == [
+            heading for heading in _SECTIONS["/en/"] if heading != "How well does it work?"
+        ]
+
+    @pytest.mark.parametrize(
+        ("path", "limit"),
+        [
+            ("/", "Det fjerner ikke hallusinasjoner og garanterer ikke juridisk riktige svar."),
+            ("/en/", "It does not eliminate hallucinations or guarantee legally correct answers."),
+            (
+                "/pl/",
+                "Nie eliminuje halucynacji i nie gwarantuje prawnie poprawnych odpowiedzi.",
+            ),
+        ],
+    )
+    def test_the_limit_of_the_headline_does_not_depend_on_a_benchmark(
+        self, world: World, tmp_path: Path, path: str, limit: str
+    ) -> None:
+        """The section used to carry it alone, under a headline that needs it."""
+        out = tmp_path / "site"
+        _rebased(world, tmp_path, publication=False, extra={}).build(out)
+
+        assert limit in _page(out, path)
 
     def test_an_unlisted_report_changes_no_page(
         self, world: World, built: tuple[Path, SiteBuildReport], tmp_path: Path
@@ -2099,7 +2122,7 @@ def _strings(node: object) -> list[str]:
 
 def _publication_files() -> set[str]:
     manifest = "benchmarks/llhb/PUBLICATION.json"
-    entries = json.loads((_REPO / manifest).read_text(encoding="utf-8"))["entries"]
+    entries = json.loads(PUBLICATION_FIXTURE.read_text(encoding="utf-8"))["entries"]
     return {manifest} | {entry["source"] for entry in entries}
 
 
