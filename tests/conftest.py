@@ -1,5 +1,6 @@
 """Shared pytest fixtures."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,20 @@ def _hermetic_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     for name in _GIT_REPO_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_mutation_lane_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Strip the nightly mutation lane's ``MUTMUT_PR_*`` inputs (#1221).
+
+    mutmut's stats pass runs this suite inside the nightly step, whose
+    environment sets them for scripts/mutmut-pr.sh. Inherited by a test's own
+    run of that script, the re-measure file added the claimed functions to its
+    run arguments, failed the stats pass and ended the night as tool_failure.
+    A test that needs one sets it itself.
+    """
+    for name in [name for name in os.environ if name.startswith("MUTMUT_PR_")]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture(autouse=True)
