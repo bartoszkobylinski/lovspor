@@ -17,7 +17,7 @@ abbreviation (``folketrygdloven-ftrl``), but a person — and a model —
 writes ``folketrygdloven § 8-18`` or ``ftrl. § 8-18``. :func:`slugs_named`
 resolves an act's short name when it is exact: the kortform without the
 abbreviation, or the abbreviation written with its dot. It is never a
-prefix or a near miss (``folketrygd`` names nothing), and a name that
+prefix, a near miss (``folketrygd`` names nothing) or a number, and a name that
 several slugs carry (``skatteloven-sktl`` beside ``skatteloven-2``) is
 ambiguous: the callers refuse it with the candidates instead of guessing.
 """
@@ -88,11 +88,13 @@ def slugs_named(slugs: Iterable[str], name: str) -> list[str]:
 
     ``name`` is the slug itself, the kortform without Lovdata's abbreviation
     (``folketrygdloven`` names ``folketrygdloven-ftrl``), or the abbreviation
-    written with its dot (``ftrl.``). Short tokens are words, not names.
+    written with its dot (``ftrl.``). Short tokens are words, not names, and
+    the year that ends a sentence is no abbreviation, although slugs end in years.
     """
     key = name.lower().rstrip(".")
     abbreviated = name.endswith(".")
-    if len(key) < (_MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS):
+    shortest = _MIN_ABBREVIATION_CHARS if abbreviated else _MIN_SHORT_NAME_CHARS
+    if len(key) < shortest or key.isdecimal():
         return []
     named = [slug for slug in slugs if slug == key or slug.rpartition("-")[0] == key]
     if named or not abbreviated:
@@ -139,6 +141,54 @@ def cited_acts(
     if acts and acts[0] in claimed:
         return [], _claimed_slug_ambiguity(acts[0], list(named))
     return acts, None
+
+
+def names_in(
+    index: SlugIndex, citation_lower: str, token_in: Callable[[str, str], bool]
+) -> dict[str, list[str]]:
+    """``name -> slugs`` for every name in a citation: the acts of ``index`` it can mean.
+
+    :func:`cited_acts` judges the whole citation and refuses two short names. Here each
+    is read on its own, so a second act in the text hides none.
+    """
+    exact = {slug: [slug] for slug in index if token_in(slug, citation_lower)}
+    return _short_names_in([*index, *index.ambiguous], citation_lower) | exact
+
+
+def aliases_in(
+    state: SlugIndex, today: SlugIndex, citation_lower: str, token_in: Callable[[str, str], bool]
+) -> tuple[dict[str, str], list[str]]:
+    """What the names of today in a citation mean in an earlier state that does not know them.
+
+    First the acts by the slug they have today, each with the one it had then. Then the
+    acts no § can be looked up in, because the name means several or the state does not
+    hold the act: beside another act such a name is a second act, alone it is a
+    historical negative. A name the state reads itself comes first and is in neither.
+    """
+    own = names_in(state, citation_lower, token_in)
+    read = {slug for slugs in own.values() for slug in slugs}
+    then = {doc_id: slug for slug, (doc_id, _record) in state.items()}
+    aliases: dict[str, str] = {}
+    unread: dict[str, None] = {}
+    for name, slugs in names_in(today, citation_lower, token_in).items():
+        if name in own:
+            continue
+        entry = today.get(slugs[0]) if len(slugs) == 1 else None
+        slug = then.get(entry[0]) if entry else None
+        if slug is None:
+            unread |= dict.fromkeys(slugs)
+        elif slug not in read:
+            aliases[slugs[0]] = slug
+    rest = [slug for slug in unread if slug not in aliases]
+    return aliases, rest if len(read) + len(aliases) + len(rest) > 1 else []
+
+
+def name_in(citation_lower: str, slug: str, token_in: Callable[[str, str], bool]) -> str:
+    """The word of a citation that names ``slug``: the slug itself, else a short name."""
+    if token_in(slug, citation_lower):
+        return slug
+    words = _NAME_TOKEN.findall(citation_lower)
+    return next((word for word in words if slugs_named([slug], word)), slug)
 
 
 def _claimed_slug_ambiguity(slug: str, names: list[str]) -> str:

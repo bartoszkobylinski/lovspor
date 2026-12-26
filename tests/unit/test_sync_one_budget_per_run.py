@@ -20,7 +20,6 @@ from lovspor.embeddings.cache import CACHE_DIR_VARIABLE
 from lovspor.embeddings.inputs import build_embedding_inputs
 from lovspor.embeddings.meter import BUDGET_VARIABLE, PROGRESS_VARIABLE
 from lovspor.embeddings.model import count_input_tokens
-from lovspor.errors import EmbeddingBudgetError
 from lovspor.sync.orchestrator import run_sync
 from tests.unit.test_sync_change_guard_before_backfill import _with_one_stale_sidecar
 from tests.unit.test_sync_change_reembed_guard import (
@@ -29,7 +28,6 @@ from tests.unit.test_sync_change_reembed_guard import (
     _corpus,
     _CountingEmbedder,
     _doc,
-    _state,
 )
 
 _AMENDED = "Body. Amended."
@@ -102,11 +100,10 @@ def test_backfill_and_change_share_one_budget(
     monkeypatch.setenv(BUDGET_VARIABLE, str(_one_request_budget()))
     monkeypatch.setenv(PROGRESS_VARIABLE, "1")
 
-    with pytest.raises(
-        EmbeddingBudgetError, match=f"{_tokens(0)} estimated tokens in completed calls"
-    ):
-        run_sync(settings)
+    report = run_sync(settings)
 
+    assert f"{_tokens(0)} estimated tokens in completed calls" in str(report.waiting_vectors.reason)
+    assert (report.changed_count, report.waiting_vectors.documents) == (1, 1)
     assert provider.requests == 1
     spend = [line for line in capsys.readouterr().err.splitlines() if "embedding-spend" in line]
     assert spend == [
@@ -206,36 +203,3 @@ def test_next_sync_gets_a_fresh_budget(
     _provider_for(monkeypatch, docs, provider)
     assert run_sync(settings).changed_count == 1
     assert provider.requests == 2
-
-
-@pytest.mark.parametrize("cache", [False, True], ids=["cache-off", "cache-on"])
-@pytest.mark.codex_proposal
-@pytest.mark.xfail(strict=True, reason="codex proposal: budget refusal leaves corpus unchanged")
-def test_budget_refusal_leaves_changed_corpus_unpublished(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: bool
-) -> None:
-    """Proposal: extend no refused-phase commit to an unchanged corpus tree."""
-    settings = _corpus(tmp_path, _CORPUS)
-    repo = settings.lovverk_repo_path
-    before_state = _state(repo)
-    before_files = {
-        str(path.relative_to(repo)): path.read_bytes()
-        for path in repo.rglob("*")
-        if path.is_file() and ".git" not in path.relative_to(repo).parts
-    }
-    if cache:
-        _cache_on(monkeypatch, tmp_path / "cache")
-    provider = _Provider()
-    _provider_for(monkeypatch, _upstream(changed=True), provider)
-    monkeypatch.setenv(BUDGET_VARIABLE, str(_tokens(1, _AMENDED) - 1))
-
-    with pytest.raises(EmbeddingBudgetError):
-        run_sync(settings)
-
-    assert provider.requests == 0
-    assert _state(repo) == before_state
-    assert {
-        str(path.relative_to(repo)): path.read_bytes()
-        for path in repo.rglob("*")
-        if path.is_file() and ".git" not in path.relative_to(repo).parts
-    } == before_files

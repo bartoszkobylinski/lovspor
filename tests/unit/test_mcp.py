@@ -51,6 +51,7 @@ from lovspor.errors import (
     AmbiguousSlugError,
     ConfigError,
     CorpusStateError,
+    EmbeddingUnavailableError,
     UnsupportedSidecarVersionError,
 )
 from lovspor.mcp import (
@@ -270,6 +271,8 @@ def _record(
         last_changed=last_changed,
         total_changes=total_changes,
         eu_basis=eu_basis,
+        # As the sync stamps it: vectors of the text the record describes.
+        embedding_hash="a" * 64 if embedding_space_id else None,
         embedding_space=LEGACY_SPACE_DESCRIPTOR if embedding_space_id else None,
         embedding_space_id=embedding_space_id,
     )
@@ -293,13 +296,13 @@ def _seed_corpus(
         root / "manifest.json",
     )
     if write_files:
-        for record in records.values():
+        for doc_id, record in records.items():
             doc_path = root / record.markdown_path
             doc_path.parent.mkdir(parents=True, exist_ok=True)
             custom_body = (body_for or {}).get(record.slug or "")
             body = custom_body if custom_body is not None else f"# {record.title}\n"
             doc_path.write_text(
-                f"---\nid: x\ntitle: {record.title}\n---\n\n{body}",
+                f"---\nid: {doc_id}\ntitle: {record.title}\n---\n\n{body}",
                 encoding="utf-8",
             )
     if write_history_for:
@@ -507,14 +510,18 @@ def test_build_embedder_flushes_the_missing_key_warning(
     assert stderr.flush_calls == 1
 
 
+@pytest.mark.parametrize("error", [ConfigError, EmbeddingUnavailableError])
 def test_build_embedder_reports_and_flushes_invalid_configuration(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
-    """Configuration errors use the same immediate operator warning contract."""
+    """Configuration errors use the same immediate operator warning contract.
+
+    So does an adapter whose tokenizer cannot be downloaded: twenty tools need none.
+    """
     stderr = _FlushSpy()
 
     def invalid_config():  # type: ignore[no-untyped-def]
-        raise ConfigError("bad provider")
+        raise error("bad provider")
 
     monkeypatch.setattr(mcp_module.EmbeddingConfig, "from_env", invalid_config)
     monkeypatch.setattr(mcp_module.sys, "stderr", stderr)
@@ -549,7 +556,7 @@ def test_build_embedder_uses_tight_interactive_timeout_budget(
 def test_at_head_state_installs_callable_live_namespace_providers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pinned HEAD has no lineage fallback and reads the live slug namespace."""
+    """Pinned HEAD maps no name of today and reads the live slug namespace."""
     reader = object.__new__(CorpusReader)
     ref = mcp_module.CorpusStateRef(
         sha="a" * 40,
@@ -563,8 +570,8 @@ def test_at_head_state_installs_callable_live_namespace_providers(
     state = reader.at_head_state()
 
     assert state._data is data
-    assert state._lineage_path("anything") is None
-    assert state._current_slugs() == ["a", "b"]
+    assert state._record_of_todays_act("anything") is None
+    assert state._today() == ["a", "b"]
 
 
 def _hammer_cold_cache(
@@ -2051,7 +2058,7 @@ def test_search_body_ignores_frontmatter_and_title_heading(tmp_path: Path) -> No
     # Confirm the seeded file actually has frontmatter that contains
     # 'frontmatter_term' so the test would catch a regression — patch
     # the seeded file to inject the term into the frontmatter block.
-    patched = raw.replace("id: x\n", "id: x\nministry: frontmatter_term\n")
+    patched = raw.replace("id: nl-1\n", "id: nl-1\nministry: frontmatter_term\n")
     (tmp_path / "lover" / "skatteloven.md").write_text(patched, encoding="utf-8")
 
     reader = CorpusReader(tmp_path)
@@ -3560,7 +3567,7 @@ def test_get_section_uses_cached_body_index_without_frontmatter(
     raw = (tmp_path / "lover" / "skatteloven.md").read_text(encoding="utf-8")
     # Inject a fake section heading INTO the frontmatter — must not be
     # picked up by the section parser.
-    patched = raw.replace("id: x\n", "id: x\n### § 99-99. Fake\n")
+    patched = raw.replace("id: nl-1\n", "id: nl-1\n### § 99-99. Fake\n")
     (tmp_path / "lover" / "skatteloven.md").write_text(patched, encoding="utf-8")
     with pytest.raises(CorpusNotFoundError):
         CorpusReader(tmp_path).get_section("skatteloven", "99-99")
@@ -4555,7 +4562,9 @@ def test_get_law_at_translates_missing_revision_to_corpus_not_found(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    _git_init_corpus(tmp_path)
     _seed_corpus(tmp_path, {"nl-1": _record(slug="skatteloven", title="Skatteloven")})
+    _commit_corpus_at(tmp_path, "add(lov): skatteloven", "2026-01-01T12:00:00+00:00")
 
     def fake_get_law_at_revision(*_args: object) -> str:
         raise RevisionNotFoundError("too early")
@@ -6901,7 +6910,9 @@ def test_diff_law_versions_translates_missing_revision_to_corpus_not_found(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    _git_init_corpus(tmp_path)
     _seed_corpus(tmp_path, {"nl-1": _record(slug="skatteloven", title="Skatteloven")})
+    _commit_corpus_at(tmp_path, "add(lov): skatteloven", "2026-01-01T12:00:00+00:00")
 
     def fake_resolve(*_args: object) -> RevisionResult:
         raise RevisionNotFoundError("too early")
@@ -6932,7 +6943,7 @@ def _law_body(title: str, sections: list[tuple[str, str, str]]) -> str:
 
 
 def _write_doc(path: Path, title: str, body: str) -> None:
-    path.write_text(f"---\nid: x\ntitle: {title}\n---\n\n{body}", encoding="utf-8")
+    path.write_text(f"---\nid: nl-1\ntitle: {title}\n---\n\n{body}", encoding="utf-8")
 
 
 def _commit_corpus_at(repo: Path, message: str, when: str) -> str:

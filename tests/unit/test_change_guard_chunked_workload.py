@@ -7,14 +7,12 @@ import pytest
 
 from lovspor.embeddings.inputs import build_embedding_inputs
 from lovspor.embeddings.model import count_input_tokens
-from lovspor.errors import MassReembedError
 from lovspor.sync import orchestrator
 from tests.unit.test_sync_change_reembed_guard import (
     _OBSERVED,
     _corpus,
     _CountingEmbedder,
     _doc,
-    _state,
     _upstream,
 )
 
@@ -38,9 +36,6 @@ def test_change_guard_counts_all_chunks_as_one_document(
     tokens = sum(count_input_tokens(item.text) for item in inputs)
     assert tokens > max(count_input_tokens(item.text) for item in inputs)
     settings = settings.model_copy(update={"reembed_guard_max_tokens": tokens + budget_offset})
-    repo = settings.lovverk_repo_path
-    before = _state(repo)
-    manifest_before = (repo / "manifest.json").read_bytes()
     payloads: list[str] = []
 
     class RecordingEmbedder(_CountingEmbedder):
@@ -51,18 +46,17 @@ def test_change_guard_counts_all_chunks_as_one_document(
     embedder = RecordingEmbedder()
     _upstream(monkeypatch, [doc], embedder)
 
+    report = orchestrator.run_sync(settings)
+
+    assert report.changed_count == 1
     if budget_offset == -1:
-        with pytest.raises(MassReembedError) as refused:
-            orchestrator.run_sync(settings)
-        assert "1 changed document(s)" in str(refused.value)
-        assert f"token workload {tokens:,} > {tokens - 1:,}" in str(refused.value)
+        refusal = str(report.waiting_vectors.reason)
+        assert "1 changed document(s)" in refusal
+        assert f"token workload {tokens:,} > {tokens - 1:,}" in refusal
         assert payloads == []
         assert embedder.texts == 0
-        assert _state(repo) == before
-        assert (repo / "manifest.json").read_bytes() == manifest_before
     else:
-        report = orchestrator.run_sync(settings)
-        assert report.changed_count == 1
+        assert report.waiting_vectors.reason is None
         assert payloads == [item.text for item in inputs]
         assert embedder.texts == len(inputs)
         assert sum(count_input_tokens(text) for text in payloads) == tokens

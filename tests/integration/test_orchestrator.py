@@ -39,7 +39,7 @@ from lovspor.embeddings.store import (
     sidecar_sha256,
     write_embeddings,
 )
-from lovspor.errors import ConfigError, MassReembedError, RenderError
+from lovspor.errors import ConfigError, RenderError
 from lovspor.history import Lineage
 from lovspor.parsing.xml_normalizer import hash_normalized_xml
 from lovspor.rendering.markdown_renderer import RENDERER_VERSION
@@ -58,6 +58,7 @@ from lovspor.sync.orchestrator import (
     _has_rename_path_overlap,
     run_sync,
 )
+from lovspor.sync.vector_supply import VectorSupply
 
 _COLLISION_TITLE = "Vass og avlopsanleggslova"
 _COLLISION_SLUG = "vass-og-avlopsanleggslova"
@@ -2398,7 +2399,7 @@ def test_sprint9_embeddings_migration_skips_non_targets_and_commits_once(
     orchestrator_module._run_sprint9_embeddings_migration(
         Settings(data_dir=tmp_path / "data", lovverk_repo_path=corpus),
         prior,
-        object(),
+        VectorSupply(object()),
         datetime(2026, 5, 2, tzinfo=UTC),
     )
 
@@ -2480,7 +2481,7 @@ def test_sprint9_embeddings_migration_noops_when_no_current_doc_needs_sidecar(
     orchestrator_module._run_sprint9_embeddings_migration(
         Settings(data_dir=tmp_path / "data", lovverk_repo_path=corpus),
         prior,
-        object(),
+        VectorSupply(object()),
         datetime(2026, 5, 2, tzinfo=UTC),
     )
 
@@ -5467,7 +5468,7 @@ def test_an_unannotated_corpus_trips_the_mass_guard_before_any_provider_call(
 ) -> None:
     """The designed fail-closed outcome (ADR-0006 §6 sequencing note): a
     current keyed engine meeting records without input identity computes the
-    repair scope, trips the guard, and stops with ZERO encode calls and no
+    repair scope, trips the guard, and buys nothing: ZERO encode calls and no
     manifest movement. The explicit override then permits the same run."""
     data_dir = tmp_path / "data"
     corpus = tmp_path / "lovverk"
@@ -5496,11 +5497,11 @@ def test_an_unannotated_corpus_trips_the_mass_guard_before_any_provider_call(
         reembed_guard_max_tokens=1,
     )
     _register_lovdata_mocks(httpx_mock, lover_tar, forskrifter_tar)
-    with pytest.raises(MassReembedError) as exc_info:
-        run_sync(guarded)
+    refused = run_sync(guarded)
     assert calls == []
     assert (corpus / "manifest.json").read_bytes() == manifest_before
-    assert "token workload" in str(exc_info.value)
+    assert refused.waiting_vectors.documents == 1
+    assert "token workload" in str(refused.waiting_vectors.reason)
 
     _register_lovdata_mocks(httpx_mock, lover_tar, forskrifter_tar)
     run_sync(guarded, allow_mass_reembed=True)

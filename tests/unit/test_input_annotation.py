@@ -212,6 +212,25 @@ def test_a_missing_sidecar_basis_aborts(tmp_path: Path) -> None:
         annotate_embedding_input_identity(settings)
 
 
+def test_a_document_that_waits_for_vectors_aborts(tmp_path: Path) -> None:
+    """Its sidecar embeds an earlier text: stamping today's input hash on it would
+    make the record claim vectors it does not have, and no later run would repair it."""
+    settings, corpus = _seed_corpus(tmp_path)
+    path = corpus / "manifest.json"
+    manifest = read_manifest(path)
+    waiting = manifest.documents["lov-y"].model_copy(update={"embedding_hash": None})
+    write_manifest(
+        manifest.model_copy(update={"documents": {**manifest.documents, "lov-y": waiting}}), path
+    )
+    _git(corpus, "commit", "-am", "published without vectors")
+    before = path.read_bytes()
+
+    with pytest.raises(CorpusStateError, match="'y' waits for vectors of its current text"):
+        annotate_embedding_input_identity(settings)
+
+    assert path.read_bytes() == before
+
+
 def test_a_corrupt_sidecar_basis_aborts(tmp_path: Path) -> None:
     """An existing-but-unreadable sidecar is no basis either: the current
     reader rejects it, so there are no vectors for the annotation to certify.

@@ -12,10 +12,13 @@ Reuse is allowed only after the committed rows are proven to belong to those
 texts (:func:`load_prior_vectors`):
 
 * the prior record's sidecar was written for its current content
-  (``embedding_hash == xml_hash``), in the target space (record ESI);
+  (``embedding_hash == xml_hash``), or the document was published without new
+  vectors beside its older sidecar (``embedding_hash`` empty); in the target
+  space (record ESI);
 * the committed Markdown re-derives exactly the inputs that sidecar was built
   from (the ADR-0006 ``embedding_input_hash``), so row *i* is the vector of
-  input *i*'s text;
+  input *i*'s text. Beside an older sidecar that is the Markdown of the commit
+  that last wrote it (:mod:`lovspor.sync.earlier_text`);
 * the sidecar parses, is LSPE version 2 with the target ESI in its header,
   has the target dimension, and has one row per input with the same section
   ids in the same order.
@@ -65,7 +68,7 @@ What the proof assumes, because bytes alone cannot show it:
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -81,7 +84,8 @@ from lovspor.embeddings.store import EmbeddingFile, read_embeddings
 from lovspor.errors import EmbeddingResponseError, MassReembedError
 from lovspor.storage.manifest import ManifestRecord
 from lovspor.sync.document_io import embeddings_path
-from lovspor.sync.reembed_guard import OVERRIDE_HINT
+from lovspor.sync.earlier_text import earlier_text
+from lovspor.sync.reembed_guard import OVERRIDE_HINT, BackfillItem
 
 _INT8_MAX = 127.0
 
@@ -106,7 +110,7 @@ class RepayHeadroom:
                 f"keeping a delta-embedded document byte-identical to a full re-embed needs "
                 f"its carried inputs re-paid ({tokens:,} tokens), more than the {self.tokens:,} "
                 "tokens left under the re-embed guard's token ceiling. That call was not sent "
-                f"and nothing was committed. {OVERRIDE_HINT}",
+                f"and no sidecar was written. {OVERRIDE_HINT}",
             )
         self.tokens -= tokens
 
@@ -169,6 +173,18 @@ def prior_for(
 ) -> PriorVectors | None:
     """The committed rows the change path may carry into ``inputs``, decided before spend."""
     return exact_prior(load_prior_vectors(repo, record, target), inputs)
+
+
+def carrying_older_rows(
+    repo: Path, item: BackfillItem, target: EmbeddingTarget | None
+) -> BackfillItem:
+    """``item`` with the rows its older sidecar still proves, sized by what is left to pay."""
+    older = load_prior_vectors(repo, item.record, target)
+    if older is None:
+        return item
+    inputs = build_embedding_inputs(item.rendered)
+    rows = exact_prior(older, inputs)
+    return replace(item, older_rows=rows, input_tokens=paid_tokens(inputs, rows))
 
 
 def exact_prior(prior: PriorVectors | None, inputs: list[EmbeddingInput]) -> PriorVectors | None:
@@ -296,24 +312,40 @@ def _tokens(texts: list[str]) -> int:
 
 
 def _record_vouches(record: ManifestRecord, target: EmbeddingTarget) -> bool:
-    """The record says its sidecar embeds its current content in the target space."""
+    """The record names a sidecar in the target space and the inputs it embeds.
+
+    ``embedding_hash`` is its content's, or empty when the document was published
+    without new vectors beside its older sidecar. Any other value is a state no
+    writer leaves, and proves nothing.
+    """
     return (
         record.status == "current"
         and record.slug is not None
-        and record.embedding_hash == record.xml_hash
+        and record.embedding_hash in (None, record.xml_hash)
         and record.embedding_space_id == target.space_id
         and record.embedding_input_hash is not None
     )
 
 
 def _committed_inputs(repo: Path, record: ManifestRecord) -> list[EmbeddingInput] | None:
-    """The inputs the committed Markdown derives, if they are the ones the sidecar embeds."""
-    path = repo / record.markdown_path
-    try:
-        inputs = build_embedding_inputs(path.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return None
-    return inputs if hash_embedding_inputs(inputs) == record.embedding_input_hash else None
+    """The inputs the sidecar embeds, derived again from the text they were made from.
+
+    The published text, or an earlier one when the document waits for new vectors.
+    The stored input hash decides, so a wrong text is never taken for the right one.
+    """
+    waits = record.embedding_hash is None
+    for read in (_published_text, earlier_text) if waits else (_published_text,):
+        try:
+            inputs = build_embedding_inputs(read(repo, record) or "")
+        except (ValueError, OSError):
+            continue
+        if hash_embedding_inputs(inputs) == record.embedding_input_hash:
+            return inputs
+    return None
+
+
+def _published_text(repo: Path, record: ManifestRecord) -> str:
+    return (repo / record.markdown_path).read_text(encoding="utf-8")
 
 
 def _committed_sidecar(
