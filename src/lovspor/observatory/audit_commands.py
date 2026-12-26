@@ -65,7 +65,12 @@ def verify() -> None:
     tombstoned blob is not a defect — a recorded, explained removal is the
     sanctioned way for bytes to disappear.
     """
-    result = verify_snapshot(ObservationLog(_root()))
+    root = _root()
+    if not root.path.is_dir():
+        # A disk that is not mounted would read as an archive without a fault.
+        typer.echo(f"Cannot locate the observatory archive: no folder at {root.path}", err=True)
+        raise typer.Exit(1)
+    result = verify_snapshot(ObservationLog(root))
     typer.echo(f"artifacts checked: {result.artifacts_checked}")
     if result.tombstoned:
         typer.echo(f"removed under a tombstone: {len(result.tombstoned)} (sanctioned)")
