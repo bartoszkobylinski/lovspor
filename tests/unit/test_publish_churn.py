@@ -70,10 +70,10 @@ def _build_pair(repo: Path, shas: tuple[str, str], tmp_path: Path) -> tuple[dict
     return _tree(tmp_path / "before"), _tree(tmp_path / "after")
 
 
-def _set_manifest_title(repo: Path, doc_id: str, title: str) -> None:
+def _set_in_manifest(repo: Path, doc_id: str, key: str, value: str) -> None:
     manifest_path = repo / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["documents"][doc_id]["title"] = title
+    manifest["documents"][doc_id][key] = value
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
@@ -124,6 +124,30 @@ class TestContentOnlyChurn:
         assert changed.isdisjoint(REDIRECT_ARTIFACTS)
         assert Path("sitemaps/forskrifter-1.xml") not in changed
 
+    def test_the_words_about_the_start_reach_the_pages_of_their_document_alone(
+        self,
+        corpus: tuple[Path, str],  # noqa: F811
+        tmp_path: Path,
+    ) -> None:
+        """A sync completes them in the manifest, and the Markdown of the act stays as it is."""
+        repo, pinned = corpus
+        _set_in_manifest(repo, "doc-1", "commencement_source", "Kongen bestemmer")
+        updated = _commit_later(repo, "sync: update manifest")
+
+        before, after = _build_pair(repo, (pinned, updated), tmp_path)
+
+        page, twin = Path("lov/testloven/index.html"), Path("lov/testloven/index.json")
+        assert _changed(before, after) == {
+            SITE_MANIFEST,
+            page,
+            twin,
+            *(Path(f"lov/testloven/paragraf/{n}/{f.name}") for n in "12" for f in (page, twin)),
+        }
+        row = b"<dt>I kraft</dt><dd>Kongen bestemmer</dd>\n"
+        assert after[page].replace(row, b"") == before[page]
+        revisions = [json.loads(t[twin])["provenance"]["source_revision"] for t in (before, after)]
+        assert revisions[0] == revisions[1]
+
 
 class TestIdentityChurn:
     def test_a_title_change_moves_nothing_outside_its_dependant_set(
@@ -132,7 +156,7 @@ class TestIdentityChurn:
         tmp_path: Path,
     ) -> None:
         repo, pinned = corpus
-        _set_manifest_title(repo, "doc-4", "Vimpel omdøpt")
+        _set_in_manifest(repo, "doc-4", "title", "Vimpel omdøpt")
         updated = _commit_later(repo, "identity update: title")
 
         before, after = _build_pair(repo, (pinned, updated), tmp_path)

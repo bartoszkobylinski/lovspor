@@ -19,7 +19,7 @@
 
 <h3 id="coverage-scope">Zakres, źródło i licencja</h3>
 <ul>
-  <li>Jurysdykcja: Norwegia, obowiązujące prawo krajowe z otwartych danych Lovdata (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), na licencji <span data-literal>NLOD 2.0</span>; każdy plik zawiera licencję we własnym front matter.</li>
+  <li>Jurysdykcja: Norwegia, prawo krajowe z otwartych danych Lovdata, także akty uchwalone, które jeszcze nie weszły w życie (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), na licencji <span data-literal>NLOD 2.0</span>; każdy plik zawiera licencję we własnym front matter.</li>
   <li>Ustawy (<code>lover/</code>): {{ fact("corpus.coverage.lover.current", kind="corpus") }} aktualnych dokumentów. Rozporządzenia centralne (<code>forskrifter/</code>): {{ fact("corpus.coverage.forskrifter.current", kind="corpus") }} aktualnych dokumentów.</li>
   <li>Jednostka liczenia: jeden aktualny rekord w manifeście korpusu. Wersja językowa to osobny rekord — konstytucja w bokmål i w nynorsk liczy się podwójnie. Rekordy usunięte (tombstones) nie są liczone.</li>
   <li>Te liczby należą do wydania wskazanego commitem korpusu powyżej; dowodem integralności jest suma kontrolna manifestu powyżej.</li>
@@ -46,7 +46,7 @@
 </ul>
 
 <h3 id="coverage-removed">Akty usunięte i uchylone</h3>
-<p>Gdy dokument znika ze zbioru Lovdata z obowiązującymi przepisami, najbliższa synchronizacja oznacza go jako usunięty: rekord zostaje w manifeście ze statusem <code>removed</code>, a tekst opuszcza aktualny korpus. W tym wydaniu tak oznaczonych jest {{ fact("corpus.coverage.lover.removed", kind="corpus") }} ustaw i {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} rozporządzeń centralnych.</p>
+<p>Gdy dokument znika ze zbioru danych Lovdata, najbliższa synchronizacja oznacza go jako usunięty: rekord zostaje w manifeście ze statusem <code>removed</code>, a tekst opuszcza aktualny korpus. W tym wydaniu tak oznaczonych jest {{ fact("corpus.coverage.lover.removed", kind="corpus") }} ustaw i {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} rozporządzeń centralnych.</p>
 <ul>
   <li>Zniknięcie ze zbioru nie jest dowodem uchylenia. Korpus rejestruje tylko, że źródło już go nie podaje; nie odróżnia uchylenia od innego usunięcia.</li>
   <li>Usuniętego dokumentu nie da się znaleźć po slugu w aktualnym korpusie. Jego wcześniejszy tekst zostaje w historii git lovverk i można go odczytać z <code>recorded_at</code> ustawionym na dzień, w którym był aktualny.</li>

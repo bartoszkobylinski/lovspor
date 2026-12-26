@@ -9,6 +9,8 @@ deterministic bytes.
 
 import json
 
+import pytest
+
 from lovspor.publish.companion import (
     companion_json_bytes,
     document_companion,
@@ -24,7 +26,7 @@ PROVENANCE = PageProvenance(
 )
 
 
-def _plan() -> DocumentPlan:
+def _plan(**overrides: object) -> DocumentPlan:
     return DocumentPlan.model_validate(
         {
             "doc_id": "nl-20241220-096",
@@ -42,6 +44,7 @@ def _plan() -> DocumentPlan:
             "last_change_in_force": None,
             "provisions": (ProvisionRef(pid="1", heading_id="1", title="Formål"),),
             "duplicate_pids": {},
+            **overrides,
         },
     )
 
@@ -76,6 +79,28 @@ class TestDocumentCompanion:
         assert temporal["status"] == "current"
         assert temporal["date_in_force"] == "2025-06-01"
         assert "applicability" in temporal["note"]
+
+    @pytest.mark.parametrize("words", ["Kongen bestemmer", "2027-01-01", ""])
+    def test_the_words_about_the_start_are_quoted_and_not_judged(self, words: str) -> None:
+        """The twin is built once and read for weeks, so it says no status of its own."""
+        plan = _plan(commencement_source=words)
+        context = (plan, plan.provisions[0])
+
+        for envelope in (
+            document_companion(plan, "Tekst.", PROVENANCE, "d" * 64),
+            provision_companion(context, "Tekst.", PROVENANCE, "d" * 64),
+        ):
+            assert envelope["temporal"] == {
+                "status": "current",
+                "date_in_force": "2025-06-01",
+                "commencement_source": words,
+                "last_change_in_force": None,
+                "note": "Current corpus state; not an applicability-at-date determination.",
+            }
+
+    def test_a_manifest_without_the_words_leaves_the_key_out(self) -> None:
+        doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)
+        assert "commencement_source" not in doc["temporal"]
 
     def test_no_fabricated_source_url(self) -> None:
         doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)

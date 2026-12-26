@@ -5356,13 +5356,13 @@ def test_build_server_preserves_name_bind_and_embedder(
 
     server = build_server(tmp_path, http=HttpConfig(host="127.0.0.9", port=9999))
     semantic_tool = server._tool_manager._tools["semantic_search"]
-    reader = inspect.getclosurevars(semantic_tool.fn).nonlocals["fn"]
-    reader = inspect.getclosurevars(reader).nonlocals["reader"]
+    body = inspect.getclosurevars(semantic_tool.fn).nonlocals["fn"]
+    served = inspect.getclosurevars(body).nonlocals["served"]
 
     assert server.name == "lovverk"
     assert server.settings.host == "127.0.0.9"
     assert server.settings.port == 9999
-    assert reader._embedder is embedder
+    assert served._reader._embedder is embedder
 
 
 _ADR_0002_CONTRACT_SENTENCES = (

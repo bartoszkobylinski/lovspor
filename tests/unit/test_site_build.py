@@ -595,6 +595,21 @@ class TestTree:
         for name in _ROOT_FILES:
             assert "gmail.com" not in (out / name).read_text(encoding="utf-8"), name
 
+    def test_no_page_says_that_every_act_of_the_corpus_is_in_force(
+        self, built: tuple[Path, SiteBuildReport]
+    ) -> None:
+        """Lovdata's ``gjeldende-*`` datasets also hold acts that are passed and have not
+        started: 253 of 6,129 on 2026-12-24."""
+        out, _ = built
+        claim = re.compile(
+            r"currently in force|(?:legislation|regulations) in force, (?:from|with|the)"
+            r"|>In force, with|gjeldende (?:lover og|nasjonalt|regelverk)|>Gjeldende rett, med"
+            r"|obowiązując\w+ (?:norweskie |prawo )?(?:ustaw|krajowe)|>Prawo obowiązujące, z"
+            r"|z obowiązującymi przepisami"
+        )
+        for page in emitted_pages():
+            assert claim.findall(_page(out, page.path)) == [], page.path
+
     def test_placeholder_pages_carry_the_status_vocabulary(
         self, built: tuple[Path, SiteBuildReport]
     ) -> None:

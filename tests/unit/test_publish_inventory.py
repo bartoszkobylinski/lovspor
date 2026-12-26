@@ -278,6 +278,16 @@ class TestBuildInventory:
         assert plan.title == "Manifestens tittel"
         assert plan.last_change_in_force == "2026-08-15"
 
+    @pytest.mark.parametrize("words", ["Kongen bestemmer", "", None])
+    def test_the_words_about_the_start_come_from_the_manifest(self, words: str | None) -> None:
+        """The front matter keeps a leading date alone, and a page needs all of the words."""
+        manifest = _manifest({"doc-1": _record(commencement_source=words)})
+
+        plan = build_inventory(manifest, lambda _path: BODY).documents[0]
+
+        assert plan.commencement_source == words
+        assert plan.date_in_force == "2025-06-01"
+
     def test_document_id_is_preserved_in_provenance_error(self) -> None:
         body = BODY.replace('language: "nb"', 'language: "xx"')
         manifest = _manifest({"specific-doc-id": _record()})

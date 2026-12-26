@@ -304,7 +304,7 @@ def _provenance_rows(
     provenance: PageProvenance,
 ) -> list[tuple[str, str]]:
     rows = [
-        ("Kilde", "Lovdata (gjeldende regelverk)"),
+        ("Kilde", "Lovdata (åpne data)"),
         ("Referanse", plan.ref_id),
         ("Hentet", plan.retrieved_at),
         ("Kilderevisjon", provenance.source_revision[:12]),
@@ -312,8 +312,12 @@ def _provenance_rows(
     ]
     if provenance.renderer_version is not None:
         rows.append(("Rendererversjon", str(provenance.renderer_version)))
-    if plan.date_in_force:
-        rows.append(("I kraft", plan.date_in_force))
+    # The words, and no judgement of them: a page is built once and read for weeks.
+    start = plan.commencement_source
+    if start is None:  # a manifest older than the words
+        start = plan.date_in_force
+    if start:
+        rows.append(("I kraft", start))
     if plan.last_change_in_force:
         rows.append(("Siste endring i kraft", plan.last_change_in_force))
     return rows

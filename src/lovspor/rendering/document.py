@@ -162,9 +162,9 @@ def extract_xml_metadata(xml_bytes: bytes) -> dict[str, Any]:
         "language": normalize_language(root.get("lang")),
         "ministry": _find_dd_list(dl, "ministry"),
         "date_in_force": _parse_date(_find_dd(dl, "dateInForce")),
-        "last_change_in_force": _parse_date(
-            _find_dd(dl, "lastChangeInForce"),
-        ),
+        # Every word of the same field, for the manifest: the front matter keeps the date alone.
+        "commencement_source": " ".join((_find_dd(dl, "dateInForce") or "").split()),
+        "last_change_in_force": _parse_date(_find_dd(dl, "lastChangeInForce")),
         "last_updated": _parse_date(_find_dd(dl, "lastupdated")),
         "eu_basis": _find_eu_basis(dl),
     }
