@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import BaseModel
 
-from lovspor.rendering.frontmatter import serialize_frontmatter
+from lovspor.rendering.frontmatter import read_frontmatter, serialize_frontmatter
 
 
 class _Simple(BaseModel):
@@ -154,3 +154,46 @@ def test_serialize_preserves_problematic_characters_in_quoted_string(
     (\\n, \\r, \\t) are escaped and covered by dedicated tests above."""
     out = serialize_frontmatter(_Simple(title=f"pre{special}post", count=0))
     assert f"pre{special}post" in out
+
+
+# --- read_frontmatter: the way back ---
+
+
+def test_read_is_the_inverse_of_serialize() -> None:
+    model = _Full(
+        title='Lov om "prøver": \\n er ikke\nlinjeskift\r\tog \x0b',
+        count=1234,
+        ratio=0.5,
+        active=True,
+        missing=None,
+        tags=['a: "b"', "  - c", ""],
+        empty_list=[],
+        when=datetime(2026, 4, 22, tzinfo=UTC),
+    )
+    text = f"{serialize_frontmatter(model)}\n# Tittel\n\nid: ikke et felt\n\n---\n"
+
+    fields = read_frontmatter(text)
+
+    assert fields == {**model.model_dump(), "when": "2026-04-22T00:00:00+00:00"}
+    assert list(fields) == list(_Full.model_fields)
+
+
+def test_read_gives_each_field_its_own_list() -> None:
+    text = '---\nfirst:\n  - "a"\nsecond:\n  - "b"\n  - "c"\nthird: []\n---\n'
+
+    assert read_frontmatter(text) == {"first": ["a"], "second": ["b", "c"], "third": []}
+
+
+def test_read_returns_a_value_that_is_no_json_as_it_stands() -> None:
+    text = "---\nid: nl-1\ntitle: Lov: om prøver\nday: 2026-05-01\n---\nTekst\n"
+
+    assert read_frontmatter(text) == {"id": "nl-1", "title": "Lov: om prøver", "day": "2026-05-01"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "Tekst: a", "---\nid: x\n", "Tekst\n---\nid: x\n---\n", "id: x\n---\n"],
+    ids=["empty", "no block", "not closed", "not at the top", "not opened"],
+)
+def test_read_finds_nothing_without_a_closed_block_at_the_top(text: str) -> None:
+    assert read_frontmatter(text) == {}

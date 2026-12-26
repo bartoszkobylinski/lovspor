@@ -69,6 +69,17 @@ def test_shared_abbreviation_includes_a_multiply_claimed_slug() -> None:
     )
 
 
+def test_a_number_that_ends_a_sentence_names_no_act() -> None:
+    """``grunnloven § 2, endret i 1977.`` was confirmed for the regulation of 1977."""
+    slugs = ["prøveloven-pl", "forskrift-om-avsetning-1977"]
+
+    assert slugs_named(slugs, "1977.") == []
+    assert cited_acts(slugs, "prøveloven § 2, endret i 1977.", _slug_token_in_citation) == (
+        ["prøveloven-pl"],
+        None,
+    )
+
+
 @pytest.mark.parametrize("name", ["lex", "LEX", "lex.", "LEX."])
 def test_three_character_name_requires_abbreviation_dot(name: str) -> None:
     expected = ["lex"] if name.endswith(".") else []
