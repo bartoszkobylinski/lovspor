@@ -80,6 +80,18 @@ WORD_BESIDE = re.compile(
 """The word directly before the ``§``, the one after ``§ 1 i``, and the one directly behind the
 ``§``. Of ``plan- og bygningsloven`` it is the second, which has the ending of both."""
 
+_ALSO_A_WORD = {"fjell.", "inkl.", "sjøl."}
+"""Abbreviations that are words too: ``arveloven, inkl. § 1`` is "§ 1 included"."""
+_AS_A_SOURCE = re.compile(
+    rf"(?:{ANOTHER_SOURCE}\.?(?:\s+også)?|\b(?:etter|iht\.?|ifølge|medhold\s+av|hjemmel\s+i))"
+    rf"\s+{ACT}{NO_WORD}{SECTION}",
+    re.IGNORECASE,
+)
+"""``arveloven, jf. inkl. § 1``: here it is none."""
+_RUN_TOGETHER = re.compile(
+    rf"(?<!{SLUG_CHARACTER})({NAME.pattern})\s+{ACT}{NO_WORD}{SECTION}", re.IGNORECASE
+)
+
 _LIKE_A_SLUG = re.compile(
     rf"{SECTION}{PARTS}|(?<![\w-])((?!sørge-for-)[^\W\d_]+(?:-[^\W_]+)*?"
     r"-(?:av|etter|for|fra|i|med|mellom|mot|og|om|på|til|um|under|ved)(?:-[^\W_]+)+)(?![\w-])",
@@ -282,6 +294,17 @@ class CitedAct(NamedTuple):
     def has_title(self, title: str) -> bool:
         """Whether its title is ``title`` or begins so: ``Lov om arbeidsmiljø``."""
         return f"{_title_words(self.title)} ".startswith(f"{_title_words(title)} ")
+
+
+def before_an_abbreviation(marked: str, name: str) -> str:
+    """What can have the ``§`` behind the abbreviation ``name`` as well: the act or the document
+    right before it, ``arveloven mfl. § 1``. The short titles of the corpus write "med flere"
+    that way too: ``Deleg. etter aksjeloven mfl.``"""
+    if name in _ALSO_A_WORD and not _AS_A_SOURCE.search(marked):
+        return marked.partition(SECTION)[0]
+    found = _RUN_TOGETHER.search(marked)
+    has_a_section = rf"{_ACT_WORD.pattern}|{_TEXT}"
+    return found[1] if found and re.fullmatch(has_a_section, found[1], re.IGNORECASE) else ""
 
 
 def where_else(marked: str, act: CitedAct) -> str:

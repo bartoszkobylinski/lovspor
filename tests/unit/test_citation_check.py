@@ -5,6 +5,7 @@ words beside the § that nothing checked come back in ``not_checked``, so a
 ``valid: true`` never covers more than was looked up.
 """
 
+import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,6 +57,8 @@ TITLES = {
     "forskrift-om-skifte-asal": "Overgangsregler til lov 14. juni 2019 nr. 21 om arv. Oslo m.v.",
     "nav-loven": "Lov om velferdsforvaltningen (arbeids- og velferdsforvaltningsloven) [Nav-loven]",
     "forskrift-om-planter-gmo": "Forskrift etter lov om gener (genloven) (planteforskriften)",
+    "deleg-til-arbeidstilsynet-etter-aml": "Delegering etter arbeidsmiljøloven § 5",
+    "forskrift-om-tvisteløsning-etter-aml": "Forskrift om tvisteløsning etter arbeidsmiljøloven",
 }
 """The acts whose title a test compares. The others have their slug for a title."""
 DOC_IDS = {
@@ -2087,6 +2090,137 @@ def test_a_second_act_whose_name_several_acts_carry_is_refused(tmp_path: Path) -
         "cite the canonical slug",
         "5-12",
     )
+
+
+# --- hostile length ---
+
+
+def _with_short_titles(root: Path, short_titles: dict[str, str]) -> CorpusReader:
+    """A corpus of acts with one ``§`` 5 each, whose files say what each is called for short."""
+    reader = _write_corpus(root, {slug: ["5"] for slug in short_titles})
+    for slug, short_title in short_titles.items():
+        path = root / "lover" / f"{slug}.md"
+        said = f"id: x\nshort_title: {json.dumps(short_title)}"
+        path.write_text(path.read_text("utf-8").replace("id: x", said), encoding="utf-8")
+    return reader
+
+
+WORKING_ENVIRONMENT = {
+    "deleg-til-arbeidstilsynet-etter-aml": "Deleg. til Arbeidstilsynet etter aml.",
+    "arbeidsmiljøloven-aml": "Arbeidsmiljøloven \u2013 aml",
+    "forskrift-om-tvisteløsning-etter-aml": "Forskrift om tvisteløsning etter aml",
+}
+
+
+@pytest.mark.parametrize(
+    ("citation", "not_checked"),
+    [
+        ("aml. § 5", None),
+        ("Aml. § 5", None),
+        ("AML. § 5", None),
+        ("aml. § 5, jf. arbeidsmiljøloven", None),
+        ("§ 5 i aml.", None),
+        ("aml. § 5 første ledd", "første ledd"),
+        ("arbeidsmiljøloven (aml.) § 5", None),
+    ],
+)
+def test_an_abbreviation_is_read_as_the_act_that_has_it_as_its_own(
+    tmp_path: Path, citation: str, not_checked: str | None
+) -> None:
+    """``aml. § 14-9`` was refused: the slugs of five regulations under the act end in ``aml``."""
+    reader = _with_short_titles(tmp_path, WORKING_ENVIRONMENT)
+    expected = _confirmed("arbeidsmiljøloven-aml", "5", not_checked)
+    assert reader.validate_citation(citation) == expected
+    assert reader.get_section("aml.", "5")["slug"] == "arbeidsmiljøloven-aml"
+
+
+MARKETING = {"arveloven": "", "markedsføringsloven-mfl": "Markedsføringsloven \u2013 mfl"}
+
+
+@pytest.mark.parametrize(
+    ("citation", "why"),
+    [
+        ("§ 5 mfl.", "no act identifier"),
+        ("jf. § 5 første ledd bokstav a) mfl.", "no act identifier"),
+        ("Se § 5 mfl. i arveloven", "more than one provision"),
+        ("arveloven § 5 mfl.", "more than one provision"),
+        ("markedsføringsloven § 5 mfl.", "more than one provision"),
+    ],
+)
+def test_a_section_and_others_is_none_of_the_act_with_that_abbreviation(
+    tmp_path: Path, citation: str, why: str
+) -> None:
+    """``mfl.`` is "med flere" there."""
+    result = _with_short_titles(tmp_path, MARKETING).validate_citation(citation)
+    assert result["valid"] is False
+    assert why in result["reason"]
+
+
+@pytest.mark.parametrize("citation", ["§ 5 i mfl.", "§ 5 (mfl.)", "jf. mfl. § 5"])
+def test_the_abbreviation_of_the_marketing_act_is_one_elsewhere(
+    tmp_path: Path, citation: str
+) -> None:
+    result = _with_short_titles(tmp_path, MARKETING).validate_citation(citation)
+    assert result == _confirmed("markedsføringsloven-mfl", "5", None)
+
+
+ALSO_WORDS = {
+    "arveloven": "",
+    "skatteloven-sktl": "Skatteloven \u2013 sktl",
+    "inkassoloven-inkl": "Inkassoloven \u2013 inkl",
+    "fjellova-fjell": "Fjellova \u2013 fjell",
+}
+
+
+@pytest.mark.parametrize(
+    ("citation", "other"),
+    [
+        ("arveloven, inkl. § 5", "inkassoloven-inkl"),
+        ("arveloven kap. 2 (inkl. § 5)", "inkassoloven-inkl"),
+        ("Reglene i sktl., inkl. § 5", "inkassoloven-inkl"),
+        ("Etter arveloven kan ingen arve et fjell. § 5 gjelder resten", "fjellova-fjell"),
+    ],
+)
+def test_the_section_behind_a_word_can_be_one_of_the_act_before_it(
+    tmp_path: Path, citation: str, other: str
+) -> None:
+    """``inkl. § 5`` is "§ 5 included" there, and not only § 5 of inkassoloven."""
+    result = _with_short_titles(tmp_path, ALSO_WORDS).validate_citation(citation)
+    assert (result["valid"], result["slug"]) == (False, None)
+    assert other in result["reason"]
+
+
+PENAL_CODES = {
+    "arveloven": "",
+    "straffeloven-strl": "Straffeloven \u2013 strl",
+    "militær-straffelov-milstrl": "Militær straffelov \u2013 milstrl",
+}
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "mil.strl. § 5",
+        "mil. strl. § 5",
+        "Se mil. strl. § 5, jf. arveloven",
+        "mil. strl. § 5, jf. straffeloven",
+        # The corpus does not have these, so nothing says which act they mean.
+        "gml.strl. § 5",
+        "da.strl. § 5, jf. arveloven",
+    ],
+)
+def test_an_abbreviation_can_be_the_end_of_a_longer_one(tmp_path: Path, citation: str) -> None:
+    """``mil. strl.`` is ``milstrl.``: § 5 of straffeloven is another ``§``."""
+    result = _with_short_titles(tmp_path, PENAL_CODES).validate_citation(citation)
+    assert (result["valid"], result["slug"]) == (False, None)
+
+
+def test_an_act_that_mentions_an_abbreviation_does_not_have_it(tmp_path: Path) -> None:
+    """``offanskl. § 5`` was read as § 5 of the delegation under the law on procurement."""
+    mentions = {"deleg-til-ad-etter-offanskl": "Deleg. til AD etter offanskl."}
+    result = _with_short_titles(tmp_path, mentions).validate_citation("offanskl. § 5")
+    assert (result["valid"], result["slug"]) == (False, None)
+    assert "no act identifier" in result["reason"]
 
 
 # --- hostile length ---

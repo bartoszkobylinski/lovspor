@@ -2,12 +2,20 @@
 
 import json
 from collections.abc import Callable, Collection
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from lovspor.mcp import CorpusReader, _slug_token_in_citation
-from lovspor.slug_index import names_in, slugs_named
+from lovspor.slug_index import (
+    SlugIndex,
+    build_slug_index,
+    names_in,
+    short_name_entry,
+    slugs_named,
+)
+from lovspor.storage.manifest import ManifestRecord
 
 
 def cited_acts(
@@ -185,6 +193,217 @@ def test_shared_abbreviation_includes_a_multiply_claimed_slug() -> None:
         "ambiguous citation: 'abc.' names 2 acts: testloven-abc, annenloven-abc; "
         "cite the canonical slug",
     )
+
+
+# --- whose abbreviation it is ---
+
+
+def index_of(*acts: tuple[str, str, str]) -> SlugIndex:
+    """One state of the corpus: the slug, the title and the short title of each act.
+
+    An empty short title is one the file has as ``null``, ``-`` one it says nothing of.
+    """
+    records = {f"nl-{n}": _record(slug, title) for n, (slug, title, _short) in enumerate(acts)}
+    lines = {"": "short_title: null\n", "-": ""}
+    files = {
+        f"{slug}.md": f"---\n{lines.get(short, f'short_title: {json.dumps(short)}{chr(10)}')}---\n"
+        for slug, _title, short in acts
+    }
+    return build_slug_index(records, lambda record: files[record.markdown_path])
+
+
+def _record(slug: str, title: str) -> ManifestRecord:
+    return ManifestRecord(
+        doc_type="lov",
+        xml_hash="a" * 64,
+        markdown_path=f"{slug}.md",
+        source_dataset="gjeldende-lover",
+        last_seen=datetime(2026, 4, 27, tzinfo=UTC),
+        status="current",
+        slug=slug,
+        title=title,
+    )
+
+
+WORKING_ENVIRONMENT = (
+    "arbeidsmiljøloven-aml",
+    "Lov om arbeidsmiljø (arbeidsmiljøloven)",
+    "Arbeidsmiljøloven \u2013 aml",
+)
+DELEGATED_UNDER_IT = (
+    "deleg-til-arbeidstilsynet-etter-aml",
+    "Delegering av myndighet etter arbeidsmiljøloven § 4-1",
+    "Deleg. til Arbeidstilsynet etter aml.",
+)
+COMPANIES = ("selskapsloven-sel", "Lov om ansvarlige selskaper", "Selskapsloven \u2013 sel")
+
+
+@pytest.mark.parametrize("name", ["aml.", "Aml.", "AML."])
+@pytest.mark.parametrize(
+    "acts",
+    [
+        (WORKING_ENVIRONMENT, DELEGATED_UNDER_IT),
+        (DELEGATED_UNDER_IT, WORKING_ENVIRONMENT),
+        # Written with its dot, and in capitals.
+        (
+            ("arbeidsmiljøloven-aml", "Lov om arbeidsmiljø", "Arbeidsmiljøloven \u2013 AML."),
+            ("forskrift-om-delegering-etter-aml", "Forskrift om vern", "Delegering etter AML"),
+        ),
+    ],
+)
+def test_an_abbreviation_is_the_name_of_the_act_that_has_it_as_its_own(
+    acts: tuple[tuple[str, str, str], ...], name: str
+) -> None:
+    """``aml. § 14-9`` was refused: the slugs of five regulations under the act end in ``aml``."""
+    index = index_of(*acts)
+    entry = short_name_entry(index, name)
+
+    assert entry is not None
+    assert entry[1].slug == "arbeidsmiljøloven-aml"
+    assert cited_acts(index, f"{name.lower()} § 14-9", _slug_token_in_citation) == (
+        ["arbeidsmiljøloven-aml"],
+        None,
+    )
+
+
+def test_an_abbreviation_of_two_acts_is_refused_with_these_two() -> None:
+    index = index_of(
+        ("grunnloven-bokmål-grl", "Kongeriket Norges Grunnlov", "Grunnloven (bokmål) \u2013 Grl."),
+        ("deleg-etter-grl", "Delegering etter Grunnloven", "Deleg. etter grl."),
+        ("grunnlova-nynorsk-grl", "Kongeriket Noregs grunnlov", "Grunnlova (nynorsk) \u2013 Grl."),
+    )
+    assert cited_acts(index, "grl. § 100", _slug_token_in_citation) == (
+        [],
+        "ambiguous citation: 'grl.' names 2 acts: grunnloven-bokmål-grl, grunnlova-nynorsk-grl; "
+        "cite the canonical slug",
+    )
+
+
+@pytest.mark.parametrize(
+    ("word", "slug", "title", "short"),
+    [
+        (
+            "offanskl.",
+            "deleg-til-ad-etter-offanskl",
+            "Delegering etter lov om offentlige anskaffelser",
+            "Deleg. til AD etter offanskl.",
+        ),
+        (
+            "tobakksl.",
+            "ikrafttr-av-lov-1997-13-tobakksl",
+            "Ikrafttredelse av lov 17. januar 1997 nr. 13",
+            "Ikrafttr. av lov 1997:13 (tobakksl.)",
+        ),
+        (
+            "fugl.",
+            "forskrift-om-jakt-på-utsatt-fugl",
+            "Forskrift om jakt på utsatt fugl",
+            "Forskrift om jakt på utsatt fugl",
+        ),
+        ("strutsefugl.", "forskrift-om-strutsefugl", "Forskrift om strutsefugl", ""),
+    ],
+)
+def test_an_abbreviation_that_no_act_has_as_its_own_names_none(
+    word: str, slug: str, title: str, short: str
+) -> None:
+    """``offanskl. § 5`` was read as § 5 of the delegation that mentions the law."""
+    index = index_of((slug, title, short))
+    assert short_name_entry(index, word) is None
+    assert cited_acts(index, f"{word} § 5", _slug_token_in_citation) == ([], None)
+
+
+@pytest.mark.parametrize(
+    "short", ["Byggteknisk forskrift (TEK17)", "Byggteknisk forskrift \u2013 TEK17"]
+)
+def test_an_abbreviation_right_behind_the_name_of_the_act_is_its_own(short: str) -> None:
+    title = "Forskrift om tekniske krav til byggverk (Byggteknisk forskrift)"
+    index = index_of(("byggteknisk-forskrift-tek17", title, short))
+    assert short_name_entry(index, "TEK17.") == index["byggteknisk-forskrift-tek17"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        (
+            "deleg-etter-forskrift-om-sel",
+            "Delegering av myndighet etter forskrift om forvaltning av sel på norskekysten § 5",
+            "Deleg. etter forskrift om sel",
+        ),
+        (
+            "forskrift-om-fangstforbud-av-ross-sel",
+            "Forskrift om forbud mot fangst av Ross-sel.",
+            "Forskrift om fangstforbud av Ross-sel",
+        ),
+        # Nothing says what the act is called.
+        ("deleg-etter-sel", "Delegering", "-"),
+    ],
+)
+def test_an_abbreviation_that_is_a_word_as_well_names_the_acts_it_did(
+    other: tuple[str, str, str],
+) -> None:
+    """``§ 3 gjelder fangst av sel.`` is not a citation of ``Selskapsloven \u2013 sel``: the title
+    of the other act is written out, and has the word."""
+    index = index_of(COMPANIES, other)
+    assert cited_acts(index, "sel. § 3", _slug_token_in_citation) == (
+        [],
+        f"ambiguous citation: 'sel.' names 2 acts: selskapsloven-sel, {other[0]}; "
+        "cite the canonical slug",
+    )
+
+
+def test_a_slug_two_acts_claim_can_be_the_owner_of_the_abbreviation() -> None:
+    called = {
+        "deleg-etter-aml": "Deleg. etter aml.",
+        "arbeidsmiljøloven-aml": "Arbeidsmiljøloven \u2013 aml",
+    }
+    slugs = [*called, "arbeidsmiljøloven-aml"]
+    index = build_slug_index(
+        {f"nl-{number}": _record(slug, "Lov") for number, slug in enumerate(slugs)},
+        lambda record: f'---\nshort_title: "{called[record.slug or ""]}"\n---\n',
+    )
+    acts, refusal = cited_acts(index, "aml. § 1", _slug_token_in_citation, index.ambiguous)
+    assert acts == []
+    assert refusal is not None
+    assert "a slug several current documents claim" in refusal
+
+
+def test_a_file_is_read_once_and_only_for_an_abbreviation() -> None:
+    asked: list[str] = []
+
+    def text_of(record: ManifestRecord) -> str:
+        asked.append(record.markdown_path)
+        return '---\nshort_title: "Arbeidsmiljøloven \u2013 aml"\n---\n'
+
+    index = build_slug_index({"nl-1": _record("arbeidsmiljøloven-aml", "Lov")}, text_of)
+    short_name_entry(index, "arbeidsmiljøloven")
+    assert asked == []
+    short_name_entry(index, "aml.")
+    short_name_entry(index, "aml.")
+    assert asked == ["arbeidsmiljøloven-aml.md"]
+
+
+@pytest.mark.parametrize("name", ["ehandelsloven", "Ehandelsloven", "e-hl.", "ehandelsloven-e-hl"])
+def test_an_abbreviation_can_have_a_hyphen(name: str) -> None:
+    """``ehandelsloven § 8`` named no act: only ``hl`` was left off."""
+    assert slugs_named(["ehandelsloven-e-hl", "ehandelsforskriften"], name) == [
+        "ehandelsloven-e-hl"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "slug"),
+    [
+        ("ehandelsloven-e", "ehandelsloven-e-hl"),
+        ("hl.", "ehandelsloven-e-hl"),
+        # "m.fl." and "i fjell" are no abbreviations of an act.
+        ("sentralbankloven", "sentralbankloven-m-fl"),
+        ("m-fl.", "endringslov-til-sentralbankloven-m-fl"),
+        ("forskrift-om-jakt", "forskrift-om-jakt-i-fjell"),
+        ("i-fjell.", "forskrift-om-jakt-i-fjell"),
+    ],
+)
+def test_the_two_last_parts_of_a_slug_are_no_other_abbreviation(name: str, slug: str) -> None:
+    assert slugs_named([slug], name) == []
 
 
 def test_a_number_that_ends_a_sentence_names_no_act() -> None:

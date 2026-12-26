@@ -1688,14 +1688,16 @@ class CorpusReader:
         self._remember_body(slug, body, epoch)
         return body
 
-    def _read_stripped_body(self, record: ManifestRecord) -> str:
+    def _read_text(self, record: ManifestRecord) -> str | None:
+        """The Markdown file of ``record``; ``None`` if it is missing or outside the corpus."""
         try:
             path = self._safe_join(record.markdown_path)
         except CorpusNotFoundError:
-            return ""
-        if not path.exists():
-            return ""
-        return _strip_frontmatter_and_h1(path.read_text(encoding="utf-8"))
+            return None
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def _read_stripped_body(self, record: ManifestRecord) -> str:
+        return _strip_frontmatter_and_h1(self._read_text(record) or "")
 
     def _load_body_index(self) -> dict[str, str]:
         """Lazy-build the slug -> body-text dict for ``search_body``.
@@ -1722,14 +1724,9 @@ class CorpusReader:
                 return self._body_index
             index: dict[str, str] = {}
             for slug, (_doc_id, record) in slug_index.items():
-                try:
-                    path = self._safe_join(record.markdown_path)
-                except CorpusNotFoundError:
-                    continue
-                if not path.exists():
-                    continue
-                raw = path.read_text(encoding="utf-8")
-                index[slug] = _strip_frontmatter_and_h1(raw)
+                raw = self._read_text(record)
+                if raw is not None:
+                    index[slug] = _strip_frontmatter_and_h1(raw)
             self._body_index = index
             return self._body_index
 
@@ -1862,7 +1859,7 @@ class CorpusReader:
         with self._lock:
             if self._slug_index is not None:
                 return self._slug_index
-            self._slug_index = build_slug_index(self.manifest.documents)
+            self._slug_index = build_slug_index(self.manifest.documents, self._read_text)
             return self._slug_index
 
     def _find_current_by_slug(self, slug: str) -> ManifestRecord:

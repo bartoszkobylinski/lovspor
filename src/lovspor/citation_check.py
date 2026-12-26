@@ -36,6 +36,7 @@ from lovspor.whose_section import (
     WORD_BESIDE,
     CitedAct,
     another_name,
+    before_an_abbreviation,
     where_else,
 )
 
@@ -214,7 +215,7 @@ _NUMBER = r"(?<![^\W_])(?<!-)\d"
 
 _SECOND_PROVISION = re.compile(
     rf"""{SECTION}[\s{ACT}]*(?:
-            (?:flg|ff)\b
+            (?:flg|ff|mfl)\b
             # § 5-12 og 5-13, but not § 5-12, 1. og 2. ledd
             |{_JOINT}\s*(?!{_LEDD_NUMBERS})\d
             # § 43 a og b, but not § 43 a - i ACT
@@ -412,12 +413,10 @@ def _cited_act(
     act = _act_of(beside[0] if len(beside) == 1 else acts[0], entry_of)
     marked = texts[act.slug]
     rest = where_else(marked, act) if len(beside) == 1 else marked
-    words = WORD_BESIDE.findall(marked)
-    others, unclear = names.acts_in(" ".join([rest, *map("".join, words)]).lower())
-    if others:
-        unclear = _SEVERAL_ACTS.format(", ".join(sorted([act.slug, *others])))
+    if not rest and names.only_abbreviate(act.slug):
+        rest = before_an_abbreviation(marked, names.name_of(act.slug))
     dated = _marked(text, act.slug, names)
-    unclear = unclear or _other_kind(words, act) or _another_act_before(dated, marked, act)
+    unclear = _another_named(rest, marked, act, names) or _another_act_before(dated, marked, act)
     # The date of another act, which is read next, says more than its title.
     if unclear is None and _without_own_date(dated, act)[1] is None:
         other = another_name(rest, marked, act, lambda: _headings(act.slug, text, names, resolve))
@@ -425,6 +424,15 @@ def _cited_act(
             return act.slug, _another_of_the_name(marked, act, entry_of)
         unclear = _can_be_one_of(other, act)
     return (act.slug if unclear is None else None), unclear
+
+
+def _another_named(rest: str, marked: str, act: CitedAct, names: CitedNames) -> str | None:
+    """Why the ``§`` can be one of another act that is named in ``rest`` or beside the ``§``."""
+    words = WORD_BESIDE.findall(marked)
+    others, unclear = names.acts_in(" ".join([rest, *map("".join, words)]).lower())
+    if others:
+        return _SEVERAL_ACTS.format(", ".join(sorted([act.slug, *others])))
+    return unclear or _other_kind(words, act)
 
 
 def _headings(slug: str, text: str, names: CitedNames, resolve: Lookup) -> list[str] | None:

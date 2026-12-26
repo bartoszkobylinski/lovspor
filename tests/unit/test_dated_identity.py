@@ -38,7 +38,8 @@ class Act:
 
     ``states`` is the id its front matter carries: its own by default, ``None``
     for a file that carries none. ``filed=False`` lists the act without its file;
-    ``unnamed`` names the record fields the manifest leaves empty.
+    ``unnamed`` names the record fields the manifest leaves empty. ``short`` is the
+    short title in its front matter, which has none by default.
     """
 
     doc_id: str
@@ -47,6 +48,7 @@ class Act:
     states: str | None = "its own"
     filed: bool = True
     unnamed: tuple[str, ...] = ()
+    short: str | None = None
 
     @property
     def title(self) -> str:
@@ -59,6 +61,7 @@ class Act:
     def markdown(self) -> str:
         carried = self.doc_id if self.states == "its own" else self.states
         head = "" if carried is None else f'id: "{carried}"\n'
+        head += "" if self.short is None else f'short_title: "{self.short}"\n'
         return (
             f'---\n{head}title: "{self.title}"\n---\n\n# {self.title}\n\n'
             f"## Kapittel 1.\n\n### § 1. Formål\n\n{self.text}\n"
@@ -918,6 +921,29 @@ def test_a_name_of_today_that_no_slug_can_hold_is_mapped_too(repo: Path) -> None
 
     assert (answer["valid"], answer["slug"]) == (True, NEW)
     assert answer["mapped_from_slug"] == "medisinf-rloven"
+
+
+def test_the_files_of_that_day_say_whose_abbreviation_it_was(repo: Path) -> None:
+    """``aml.`` ends the slug of a delegation too, which only mentions it."""
+    deleg = Act(NEW, "deleg-etter-aml", _wording("deleg"), short="Deleg. etter aml.")
+    act = Act(OLD, "arbeidsmiljøloven-aml", _wording("vern"), short="Arbeidsmiljøloven \u2013 aml")
+    _state(repo, "2026-05-01", deleg, act)
+    _state(repo, "2026-05-10", deleg)
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("aml. § 1")
+
+    assert (answer["valid"], answer["slug"]) == (True, "arbeidsmiljøloven-aml")
+
+
+def test_a_file_that_a_state_lacks_leaves_the_abbreviation_open(repo: Path) -> None:
+    deleg = Act(NEW, "deleg-etter-aml", "", filed=False)
+    act = Act(OLD, "arbeidsmiljøloven-aml", _wording("vern"), short="Arbeidsmiljøloven \u2013 aml")
+    _state(repo, "2026-05-01", deleg, act)
+
+    answer = CorpusReader(repo).at_state("2026-05-03").validate_citation("aml. § 1")
+
+    assert (answer["valid"], answer["slug"]) == (False, None)
+    assert "'aml.' names 2 acts: deleg-etter-aml, arbeidsmiljøloven-aml" in answer["reason"]
 
 
 @pytest.mark.parametrize("slug", ["annenloven-al", OLD])

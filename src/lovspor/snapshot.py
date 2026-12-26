@@ -258,7 +258,10 @@ class CorpusSnapshot:
         slug is ambiguous, issue #243) for reasons other than the state.
         """
         if self._slug_index is None:
-            self._slug_index = build_slug_index(_named(self.manifest.documents))
+            self._slug_index = build_slug_index(
+                _named(self.manifest.documents),
+                lambda record: self.read_text(record.markdown_path),
+            )
         return self._slug_index
 
     def iter_texts(self, paths: Collection[str]) -> Iterator[tuple[str, str]]:
