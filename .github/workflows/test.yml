@@ -1,0 +1,330 @@
+name: Test
+
+# The full suite (unit, integration, property) on every supported interpreter:
+# the merge gate's authority on test results and, on 3.12, on coverage.
+#
+# One hosted runner has 4 cores and the suite is ~55 CPU-minutes, so each
+# interpreter's suite is split by file across `test-shard` jobs
+# (scripts/ci/suite_shards.py). `test (3.x)` -- the check the ruleset requires
+# by name -- passes only when every shard of that interpreter passed and the
+# shards together ran exactly the tests a full collection holds: a shard that
+# never ran, ran less than its share, or was cancelled leaves its interpreter's
+# check red. Measurements and the decision record: docs/ci-performance.md.
+
+on:
+  push:
+    branches: [main]
+  # Any base, not only main (issue #572): a stacked PR's base is a feature
+  # branch, and the retarget to main when that base merges fires only `edited`.
+  # A main-only filter left the ruleset-required `test (3.x)` checks missing on
+  # the head SHA, so the PR stayed BLOCKED until closed and reopened.
+  # ready_for_review: a draft runs fast-ci only (tiered CI, owner decision
+  # 2026-11-11); marking it ready runs this workflow on the head SHA.
+  # edited: a base change (a retarget, a stacked PR whose base merged) changes
+  # the merge the checks stand for, so the suite runs again on it; any other
+  # edit (title, body) does not run it (`decide`, below). The independent
+  # test author asked for this on #1158.
+  # labeled: the `merge-gate` label is a manual fallback (docs/ci-performance.md
+  # §25): it asks this workflow for the full matrix on the PR's merge. Any other
+  # label runs nothing new.
+  # With MERGE_GATE_MODE = auto (or label, its older name), a PR's matrix is the
+  # PR Pipeline's, after `ready` (E9): this workflow then runs it on a PR only
+  # for a retarget or the fallback label, and carries on any other event.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
+
+permissions:
+  contents: read
+
+# Runs on one PR head queue instead of overlapping: an event that arrives while
+# the matrix runs (a body edit, a label) then decides after it, and carries its
+# result instead of hiding the run in flight (#1360). Never cancels a run in
+# progress; on a push the group is the commit, so nothing ever waits.
+concurrency:
+  group: test-${{ github.event.pull_request.number || 'push' }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # What this event does (scripts/ci/gate_mode.py):
+  # - run: the full matrix (every push to main; on a PR, the gate below);
+  # - carry: no run is asked for, but a Test run on this exact head already
+  #   passed every shard; `test (3.x)` checks that run's evidence again. The
+  #   ruleset reads the newest Test run on a head, and one with no
+  #   `test (3.x)` hid the older green one (#1360, a body edit after a push);
+  # - none: the required checks stay absent, so the PR stays blocked.
+  # The gate, by MERGE_GATE_MODE:
+  # - auto or label (E9): a retarget (a base change) or the `merge-gate` label
+  #   being added, on a PR that is not a draft. Every other PR event carries.
+  # - unset or anything else: today's triggers, not a draft and not an edit that
+  #   leaves the base alone, and no label event.
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      run_id: ${{ steps.mode.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Run, carry or none
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          PR: ${{ github.event.pull_request.number }}
+          RETARGET: ${{ github.event.action == 'edited' && github.event.changes.base != null }}
+          GATE: >-
+            ${{ github.event_name != 'pull_request' ||
+            (github.event.pull_request.draft == false &&
+             (((vars.MERGE_GATE_MODE == 'auto' || vars.MERGE_GATE_MODE == 'label') &&
+               ((github.event.action == 'edited' && github.event.changes.base != null) ||
+                (github.event.action == 'labeled' && github.event.label.name == 'merge-gate'))) ||
+              (vars.MERGE_GATE_MODE != 'auto' && vars.MERGE_GATE_MODE != 'label' &&
+               (github.event.action != 'edited' || github.event.changes.base != null) &&
+               github.event.action != 'labeled'))) }}
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/gate_mode.py ]; then :; else
+            echo "::error::scripts/ci/gate_mode.py is missing; nothing decides what this run does"
+            exit 1
+          fi
+          pr=()
+          if [ -n "$PR" ]; then pr=(--pr "$PR"); fi
+          python3 scripts/ci/gate_mode.py --head "$HEAD_SHA" --gate "$GATE" --draft "$DRAFT" \
+            --retarget "$RETARGET" --this-run "$GITHUB_RUN_ID" "${pr[@]}"
+
+  test-shard:
+    name: test shard (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.mode == 'run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Coverage is measured on 3.12 only. On one SHA, 3.13 and 3.14 covered
+        # the same branches as 3.12 and the same lines up to version-specific
+        # statements (docs/ci-performance.md); measuring it again per
+        # interpreter repeated one fact.
+        include:
+          - {python-version: "3.12", shards: 4, shard: 1, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 2, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 3, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 4, coverage: true}
+          - {python-version: "3.13", shards: 3, shard: 1, coverage: false}
+          - {python-version: "3.13", shards: 3, shard: 2, coverage: false}
+          - {python-version: "3.13", shards: 3, shard: 3, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 1, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 2, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 3, coverage: false}
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Setup Python
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Ruff and mypy under this interpreter
+        # Once per interpreter, on its first shard: the other shards would
+        # repeat the same result.
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          uv run ruff check
+          uv run ruff format --check
+          uv run mypy src/
+
+      - name: Plan the shards
+        # Every shard collects the whole suite and computes the same plan, so no
+        # planning job sits on the critical path; `test (3.x)` checks that all
+        # shards saw the same collection.
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/suite_shards.py ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py is missing; the suite cannot be split"
+            exit 1
+          fi
+          OUT="$RUNNER_TEMP/shard"
+          mkdir -p "$OUT"
+          uv run pytest --collect-only -q -p no:cacheprovider > "$OUT/collected.txt"
+          uv run python scripts/ci/suite_shards.py plan --collected "$OUT/collected.txt" \
+            --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
+
+      - name: Pytest
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Everything the shard hands on lives in one directory: an artifact
+          # of paths from two roots is stored under their common ancestor.
+          OUT="$RUNNER_TEMP/shard"
+          export COVERAGE_FILE="$OUT/.coverage.shard-${{ matrix.shard }}"
+          cov=()
+          if [ "${{ matrix.coverage }}" = "true" ]; then cov=(--cov --cov-report=); fi
+          mapfile -t files < "$OUT/plan/shard-${{ matrix.shard }}.txt"
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::shard ${{ matrix.shard }} of ${{ matrix.shards }} was given no test file"
+            exit 1
+          fi
+          # The commit this shard tested: `test (3.x)` refuses evidence from any other.
+          git rev-parse HEAD > "$OUT/sha.txt"
+          # The PR head and base it stands for: a later run carries it only for both.
+          echo "$HEAD_SHA" > "$OUT/head.txt"
+          echo "$BASE_REF" > "$OUT/base.txt"
+          uv run pytest "${files[@]}" -n 4 "${cov[@]}" --junitxml="$OUT/junit.xml"
+          echo passed > "$OUT/passed"
+
+      - name: Upload the shard's evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-shard-${{ matrix.python-version }}-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: ignore
+          # A re-run attempt replaces its own earlier evidence instead of failing
+          # on the name; a shard that is not re-run keeps its passing evidence for
+          # the same commit.
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/shard/collected.txt
+            ${{ runner.temp }}/shard/junit.xml
+            ${{ runner.temp }}/shard/sha.txt
+            ${{ runner.temp }}/shard/head.txt
+            ${{ runner.temp }}/shard/base.txt
+            ${{ runner.temp }}/shard/passed
+            ${{ runner.temp }}/shard/.coverage.shard-*
+          retention-days: 7
+
+  test:
+    # The ruleset requires `test (3.12)`, `test (3.13)` and `test (3.14)` by
+    # name. 3.12 is the LLHB apparatus leg: it is the only leg that verifies
+    # the frozen tool-surface hash (tests/unit/test_llhb_mcp_surface.py,
+    # APPARATUS_PYTHON). Do not remove it without moving the apparatus.
+    name: test (${{ matrix.python-version }})
+    needs: [decide, test-shard]
+    # Runs whatever the shards did, so a failed or skipped shard makes this
+    # check red instead of skipped (a ruleset counts a skipped check as passed).
+    # A failed `decide` makes it red too. On `none` it is skipped before the
+    # matrix expands, so no required context is touched (docs/ci-performance.md §9).
+    if: >-
+      !cancelled() &&
+      (needs.decide.result != 'success' ||
+       needs.decide.outputs.mode == 'run' || needs.decide.outputs.mode == 'carry')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+        # shards and coverage must match test-shard's entries for the same version
+        # (pinned by tests/unit/test_test_workflow_shards.py).
+        include:
+          - {python-version: "3.12", shards: 4, coverage: true}
+          - {python-version: "3.13", shards: 3, coverage: false}
+          - {python-version: "3.14", shards: 3, coverage: false}
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download every shard's evidence
+        # carry: the evidence of the earlier run on this head, which `decide`
+        # found with every shard passed; run: this run's.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-shard-${{ matrix.python-version }}-*
+          path: ${{ runner.temp }}/shards
+          run-id: ${{ needs.decide.outputs.mode == 'carry' && needs.decide.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Every shard passed, on this commit, and together they ran the whole suite
+        # scripts/ci/suite_shards.py gate: exactly COUNT shard reports, each with
+        # its passed marker, junit, collection and the commit it tested (= this
+        # job's checkout), one collection for all, coverage data on 3.12, and
+        # each collected test run exactly once. Anything missing, extra, stale or
+        # unreadable is a failure.
+        env:
+          COUNT: ${{ matrix.shards }}
+          COVERAGE: ${{ matrix.coverage && '--require-coverage' || '' }}
+          # The shard jobs' own verdict in this attempt. A shard re-run that fails
+          # before it writes anything leaves an earlier attempt's evidence in
+          # place; the evidence would pass while the shard is red.
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          MODE: ${{ needs.decide.outputs.mode }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          CARRIED_RUN: ${{ needs.decide.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$DECIDE_RESULT" != "success" ]; then
+            echo "::error::decide ended '$DECIDE_RESULT'; nothing says what this run checks"
+            exit 1
+          fi
+          if [ -x scripts/ci/suite_shards.py ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py is missing; the shards cannot be checked"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if [ "$MODE" = "carry" ]; then
+            # The earlier run tested the merge of this same head with the base
+            # of its day; its shards all name that merge commit. The gate checks
+            # every report against it, exactly as on the run that made them.
+            sha=$(cat "$RUNNER_TEMP"/shards/*/sha.txt | sort -u)
+            if [ "$(printf '%s\n' "$sha" | wc -l)" -ne 1 ] || [ -z "$sha" ]; then
+              echo "::error::the carried evidence names no single commit"
+              exit 1
+            fi
+            # Each shard also names the PR head and base it ran for. A retarget
+            # or another PR's run is not this PR's evidence.
+            for shard in "$RUNNER_TEMP"/shards/*/; do
+              if [ "$(cat "$shard/head.txt" 2>/dev/null)" != "$HEAD_SHA" ] ||
+                 [ "$(cat "$shard/base.txt" 2>/dev/null)" != "$BASE_REF" ]; then
+                echo "::error::$shard ran for another head or base, not $HEAD_SHA on $BASE_REF"
+                exit 1
+              fi
+            done
+            echo "carry: run $CARRIED_RUN tested $sha for head $HEAD_SHA; its shards are checked again"
+          elif [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::test-shard jobs ended '$SHARDS_RESULT', not success"
+            exit 1
+          fi
+          uv run python scripts/ci/suite_shards.py gate --dir "$RUNNER_TEMP/shards" \
+            --count "$COUNT" --sha "$sha" $COVERAGE
+
+      - name: Coverage threshold
+        if: matrix.coverage
+        run: |
+          set -euo pipefail
+          uv run coverage combine --keep "$RUNNER_TEMP"/shards/*/.coverage.shard-*
+          uv run coverage report --fail-under=90

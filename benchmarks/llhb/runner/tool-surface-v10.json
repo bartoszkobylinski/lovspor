@@ -1,0 +1,27 @@
+{
+  "description": "Apparatus surface after issue #1238: the search_body and corpus_status descriptions change, nothing else. search_body's empty-result note no longer says the corpus holds no municipal regulations; it says the tool scans acts and central regulations only and the observed local regulations (incomplete, not asserted to be in force) are opt-in through search_laws(dataset=\"lokale-forskrifter\"). corpus_status's description names the scope field and says local regulations are observed and not asserted. No tool name, input schema or output schema changes (eighteen tools). Supersedes tool-surface-v9.json for FUTURE runs; v1-v9 stay committed untouched because the runs that recorded their hashes must remain verifiable (pass --surface-path for a re-check against any of them). A run must not span the change. The surface is corpus-independent but interpreter-dependent: tool descriptions come from docstrings, and CPython 3.13 dedents docstrings at compile time, so the hash is only defined together with the `python` field below. A unit test regenerates this document from the code on every run; changing this file is an explicit apparatus decision, not drift. check_fairness.py reads this document as the expectation the declared tool_config is compared against.",
+  "generated_by": "lovspor.llhb.mcp_surface.tool_surface()/allowed_tools() on branch fix/1238-corpus-scope-note (issue #1238)",
+  "python": "3.12",
+  "server": "lovverk",
+  "tool_schema_sha256": "c8515aab97eb27b38d73854a47c7fb0a5c1373c1dbfb3ddb0aeb36aaf83e7751",
+  "tools": [
+    "mcp__lovverk__corpus_status",
+    "mcp__lovverk__diff_law_versions",
+    "mcp__lovverk__get_eu_basis",
+    "mcp__lovverk__get_law",
+    "mcp__lovverk__get_law_at",
+    "mcp__lovverk__get_law_history",
+    "mcp__lovverk__get_observation_history",
+    "mcp__lovverk__get_section",
+    "mcp__lovverk__get_temporal_events",
+    "mcp__lovverk__list_law_versions",
+    "mcp__lovverk__list_recent_changes",
+    "mcp__lovverk__list_sections",
+    "mcp__lovverk__search_body",
+    "mcp__lovverk__search_eu_implementations",
+    "mcp__lovverk__search_laws",
+    "mcp__lovverk__semantic_search",
+    "mcp__lovverk__validate_citation",
+    "mcp__lovverk__verify_quote"
+  ]
+}

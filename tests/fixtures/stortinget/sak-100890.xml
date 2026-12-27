@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <respons_dato_tid>2026-12-18T13:05:33.5475044+01:00</respons_dato_tid>
+  <versjon>1.6</versjon>
+  <dokumentgruppe>proposisjon</dokumentgruppe>
+  <emne_liste>
+    <emne>
+      <respons_dato_tid>2026-12-18T12:14:47.6001437+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <er_hovedemne>false</er_hovedemne>
+      <hovedemne_id>11</hovedemne_id>
+      <id>14</id>
+      <navn>Strafferett</navn>
+      <underemne_liste />
+    </emne>
+    <emne>
+      <respons_dato_tid>2026-12-18T12:14:47.6001437+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <er_hovedemne>false</er_hovedemne>
+      <hovedemne_id>11</hovedemne_id>
+      <id>17</id>
+      <navn>Personvern</navn>
+      <underemne_liste />
+    </emne>
+    <emne>
+      <respons_dato_tid>2026-12-18T12:14:47.6001437+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <er_hovedemne>true</er_hovedemne>
+      <hovedemne_id>40</hovedemne_id>
+      <id>40</id>
+      <navn>Familie</navn>
+      <underemne_liste />
+    </emne>
+    <emne>
+      <respons_dato_tid>2026-12-18T12:14:47.6001437+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <er_hovedemne>false</er_hovedemne>
+      <hovedemne_id>11</hovedemne_id>
+      <id>141</id>
+      <navn>Politi og påtalemyndighet</navn>
+      <underemne_liste />
+    </emne>
+  </emne_liste>
+  <ferdigbehandlet>true</ferdigbehandlet>
+  <henvisning>Prop. 30 L (2024-2025), Innst. 142 L (2024-2025), Lovvedtak 34 (2024-2025)</henvisning>
+  <id>100890</id>
+  <innstillingstekst>Innstilling fra justiskomiteen om Lov om Statens kommisjon for partnerdrap</innstillingstekst>
+  <komite>
+    <respons_dato_tid>2026-12-18T12:01:27.7520925+01:00</respons_dato_tid>
+    <versjon>1.6</versjon>
+    <id>JUSTIS</id>
+    <navn>Justiskomiteen</navn>
+  </komite>
+  <korttittel>Lov om Statens kommisjon for partnerdrap</korttittel>
+  <kortvedtak>Stortinget har vedtatt Lov om Statens kommisjon for partnerdrap. Regjeringen har opprettet en permanent kommisjon for partnerdrap. Loven skal gi rammer for kommisjonens arbeid, organisering og tilgang til opplysninger. Kommisjonen skal undersøke offentlige instansers arbeid i saker forut for draps- og andre voldsaker med dødsfølge begått eller medvirket til av fornærmedes daværende eller tidligere ektefelle, samboer eller kjæreste.</kortvedtak>
+  <parentestekst i:nil="true" />
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id i:nil="true" />
+      <lenke_tekst>Prop. 30 L (2024-2025)</lenke_tekst>
+      <lenke_url>http://www.regjeringen.no/id/PRP202420250030000DDDEPIS</lenke_url>
+      <type>regjering</type>
+      <undertype>proposisjon</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>refs-202425-11-26</eksport_id>
+      <lenke_tekst>Stortingsreferat 26.11.2024</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-11-26/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:34.5320473+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>inns-202425-142l</eksport_id>
+      <lenke_tekst>Innst. 142 L (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2024-2025/inns-202425-142l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:36.0480455+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>refs-202425-03-04</eksport_id>
+      <lenke_tekst>Stortingsreferat 04.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-04/3</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:36.1418146+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>vedtak-202425-034</eksport_id>
+      <lenke_tekst>Lovvedtak 34 (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Lovvedtak/2024-2025/vedtak-202425-034/</lenke_url>
+      <type>lovvedtak</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:36.3605871+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>refs-202425-03-04</eksport_id>
+      <lenke_tekst>Stortingsreferat 04.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-04/voteringer#040325-3</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <respons_dato_tid>2026-12-18T13:05:36.4074854+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <eksport_id>refs-202425-03-18</eksport_id>
+      <lenke_tekst>Stortingsreferat 18.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-18/1</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_nummer>30</sak_nummer>
+  <sak_opphav>
+    <respons_dato_tid>2026-12-18T13:05:33.5475044+01:00</respons_dato_tid>
+    <versjon>1.6</versjon>
+    <forslagstiller_liste />
+  </sak_opphav>
+  <sak_relasjon_liste />
+  <sak_sesjon>2024-2025</sak_sesjon>
+  <saksgang>
+    <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+    <versjon>1.6</versjon>
+    <id>KPRPLOV</id>
+    <navn>KLovforslag fra Regjeringen</navn>
+    <saksgang_steg_liste>
+      <saksgang_steg>
+        <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+        <versjon>1.6</versjon>
+        <id>SAK</id>
+        <navn>Lovforslag</navn>
+        <saksgang_hendelse_liste>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.01.0001 00:00:00</dato>
+            <id>FRADEP</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>10000</sorterings_nummer>
+            <stegnummer>1</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.01.0001 00:00:00</dato>
+            <id>SAK</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>20000</sorterings_nummer>
+            <stegnummer>1</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>22.11.2024 00:00:00</dato>
+            <id>FREMMET</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>30000</sorterings_nummer>
+            <stegnummer>1</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>26.11.2024 00:00:00</dato>
+            <id>REFS</id>
+            <publikasjonsReferanse>http://www.stortinget.no/stid/2024/si241126.html</publikasjonsReferanse>
+            <sorterings_nummer>40010</sorterings_nummer>
+            <stegnummer>1</stegnummer>
+          </saksgang_hendelse>
+        </saksgang_hendelse_liste>
+        <steg_nummer>1</steg_nummer>
+        <uaktuell>false</uaktuell>
+      </saksgang_steg>
+      <saksgang_steg>
+        <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+        <versjon>1.6</versjon>
+        <id>KOMBEH</id>
+        <navn>Komitebehandling</navn>
+        <saksgang_hendelse_liste>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>26.11.2024 00:00:00</dato>
+            <id>SENDT</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>50000</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.01.0001 00:00:00</dato>
+            <id>KOMITE</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>60000</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>08.01.2025 00:00:00</dato>
+            <id>HOERFRIST</id>
+            <publikasjonsReferanse>http://epos.stortinget.no/HenvPrMail.aspx?HenvGrup</publikasjonsReferanse>
+            <sorterings_nummer>80000</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>14.01.2025 00:00:00</dato>
+            <id>HOER</id>
+            <publikasjonsReferanse>http://epos.stortinget.no/HoeringsProgram.aspx?Hoe</publikasjonsReferanse>
+            <sorterings_nummer>80575</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.01.0001 00:00:00</dato>
+            <id>ORDFORER</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>90000</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>20.02.2025 00:00:00</dato>
+            <id>AVGITT</id>
+            <publikasjonsReferanse>http://www.stortinget.no/inns/2024/inns-202425-142.html</publikasjonsReferanse>
+            <sorterings_nummer>110000</sorterings_nummer>
+            <stegnummer>2</stegnummer>
+          </saksgang_hendelse>
+        </saksgang_hendelse_liste>
+        <steg_nummer>2</steg_nummer>
+        <uaktuell>false</uaktuell>
+      </saksgang_steg>
+      <saksgang_steg>
+        <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+        <versjon>1.6</versjon>
+        <id>DEBATT</id>
+        <navn>Første behandling</navn>
+        <saksgang_hendelse_liste>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>04.03.2025 00:00:00</dato>
+            <id>BEH1LOV</id>
+            <publikasjonsReferanse>http://www.stortinget.no/otid/2024/oi250304-03.html</publikasjonsReferanse>
+            <sorterings_nummer>130000</sorterings_nummer>
+            <stegnummer>3</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.01.0001 00:00:00</dato>
+            <id>LOVLENKE1</id>
+            <publikasjonsReferanse>http://www.stortinget.no/bess/bess-202425-034.html</publikasjonsReferanse>
+            <sorterings_nummer>135034</sorterings_nummer>
+            <stegnummer>3</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>04.03.2025 00:00:00</dato>
+            <id>VOTLOV1</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>135500</sorterings_nummer>
+            <stegnummer>3</stegnummer>
+          </saksgang_hendelse>
+        </saksgang_hendelse_liste>
+        <steg_nummer>3</steg_nummer>
+        <uaktuell>false</uaktuell>
+      </saksgang_steg>
+      <saksgang_steg>
+        <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+        <versjon>1.6</versjon>
+        <id>VEDTAK</id>
+        <navn>Andre behandling</navn>
+        <saksgang_hendelse_liste>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>18.03.2025 00:00:00</dato>
+            <id>BEH2LOV</id>
+            <publikasjonsReferanse>http://www.stortinget.no/ltid/2024/li250318-01.html</publikasjonsReferanse>
+            <sorterings_nummer>136001</sorterings_nummer>
+            <stegnummer>4</stegnummer>
+          </saksgang_hendelse>
+        </saksgang_hendelse_liste>
+        <steg_nummer>4</steg_nummer>
+        <uaktuell>false</uaktuell>
+      </saksgang_steg>
+      <saksgang_steg>
+        <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+        <versjon>1.6</versjon>
+        <id>LOV</id>
+        <navn>Lov</navn>
+        <saksgang_hendelse_liste>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>28.03.2025 00:00:00</dato>
+            <id>LOVVEDT</id>
+            <publikasjonsReferanse>http://www.stortinget.no/bess/bess-202425-034.html</publikasjonsReferanse>
+            <sorterings_nummer>150034</sorterings_nummer>
+            <stegnummer>5</stegnummer>
+          </saksgang_hendelse>
+          <saksgang_hendelse>
+            <respons_dato_tid>2026-12-18T13:05:34.344529+01:00</respons_dato_tid>
+            <versjon>1.6</versjon>
+            <dato>01.04.2025 00:00:00</dato>
+            <id>LOVIKRAFT</id>
+            <publikasjonsReferanse i:nil="true" />
+            <sorterings_nummer>160034</sorterings_nummer>
+            <stegnummer>5</stegnummer>
+          </saksgang_hendelse>
+        </saksgang_hendelse_liste>
+        <steg_nummer>5</steg_nummer>
+        <uaktuell>false</uaktuell>
+      </saksgang_steg>
+    </saksgang_steg_liste>
+  </saksgang>
+  <saksordfoerer_liste />
+  <status>behandlet</status>
+  <stikkord_liste xmlns:d2p1="http://schemas.microsoft.com/2003/10/Serialization/Arrays" />
+  <tittel>Lov om Statens kommisjon for partnerdrap</tittel>
+  <type>lovsak</type>
+  <vedtakstekst i:nil="true" />
+</detaljert_sak>

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <sak_id>100678</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>4</antall_for>
+      <antall_mot>95</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>23811</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 4 på vegne av R.</votering_tema>
+      <votering_tid>2024-12-13T13:20:32.633</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>13</antall_for>
+      <antall_mot>86</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>23812</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 2, 3 og 5 på vegne av R.</votering_tema>
+      <votering_tid>2024-12-13T13:21:00.023</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>17</antall_for>
+      <antall_mot>83</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>23813</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 1 på vegne av FrP og KrF.</votering_tema>
+      <votering_tid>2024-12-13T13:21:18.933</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>23814</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Forslag nr. 6 på vegne av R.</votering_tema>
+      <votering_tid>2024-12-13T13:21:31.793</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>23815</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Innstillingens tilråding.</votering_tema>
+      <votering_tid>2024-12-13T13:21:49.763</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_mot>-1</antall_mot>
+      <sak_id>100678</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>23816</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Lovens overskrift og loven i sin helhet.</votering_tema>
+      <votering_tid>2024-12-13T13:21:55.643</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>

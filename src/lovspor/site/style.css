@@ -1,0 +1,724 @@
+  /* One stylesheet, two surfaces: the site pages and the corpus pages
+     (issue #335, ADR-0014 Decision 5). Inline on every page, so it must
+     stay small, and it may fetch nothing: no imports, no external
+     references, no web font. System stacks only, so the pages render
+     identically offline whatever the network did.
+
+     Note for editors: the words this paragraph is avoiding are matched
+     literally by lovspor.site.scan, which refuses them anywhere inside a
+     style block -- a comment mentioning one would fail every site page.
+
+     The look is a reference page, not a product page: a plain background,
+     one accent (the link colour), body text at seventeen to eighteen
+     pixels with a line height of about one and a half, a measure of about
+     seventy characters, and links that look like links. Every pair of
+     text and background colours below meets WCAG AA in both palettes. */
+
+  :root {
+    color-scheme: light dark;
+
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+    --bg: #ffffff;
+    --surface: #f4f5f7;
+    --ink: #1a1d21;
+    --muted: #4d5560;
+    --line: #dce0e5;
+    --rule: #c3c9d1;
+    --accent: #1b5a96;
+    --accent-ink: #174d82;
+    --accent-wash: #e9f0f8;
+    --on-accent: #ffffff;
+    --code-bg: #f4f5f7;
+    --code-ink: #1a1d21;
+
+    --max: 46rem;
+    --measure: 70ch;
+    --gutter: 1rem;
+    --step: 1.75rem;
+    --rail: 5.6rem;
+  }
+
+  /* The explicit choice wins in both directions; the bare :root palette
+     above is the light one, so only the dark values are redefined. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15181c;
+      --surface: #1d2127;
+      --ink: #e7e9ec;
+      --muted: #aab2bc;
+      --line: #2d333b;
+      --rule: #3d444e;
+      --accent: #8dbaf0;
+      --accent-ink: #9fc5f2;
+      --accent-wash: #1c2a3b;
+      --on-accent: #10161d;
+      --code-bg: #1d2127;
+      --code-ink: #e7e9ec;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #15181c;
+    --surface: #1d2127;
+    --ink: #e7e9ec;
+    --muted: #aab2bc;
+    --line: #2d333b;
+    --rule: #3d444e;
+    --accent: #8dbaf0;
+    --accent-ink: #9fc5f2;
+    --accent-wash: #1c2a3b;
+    --on-accent: #10161d;
+    --code-bg: #1d2127;
+    --code-ink: #e7e9ec;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+  }
+
+  /* One place sets the side gutter, so nothing can scroll sideways at 320px. */
+  .wrap {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding-inline: var(--gutter);
+  }
+
+  /* ---------- the shared chrome ---------- */
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1.25rem;
+    padding-block: 1.1rem 0.9rem;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .brand {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  .brand span { color: var(--accent); }
+
+  /* The site navigation: plain words in one wrapping row, the gaps doing
+     the work separators would. A narrow viewport gets a second row, never
+     a sideways scroll, and every link is a comfortable tap target. */
+  nav.site,
+  nav.switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 1.1rem;
+    font-size: 0.95rem;
+  }
+
+  nav.site { flex: 1 1 auto; }
+
+  nav.site a,
+  nav.switch a,
+  nav.switch strong {
+    display: inline-block;
+    padding-block: 0.2rem;
+  }
+
+  nav.site a { color: var(--ink); }
+
+  nav.site a[aria-current="page"] {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  nav.switch { gap: 0.15rem 0.8rem; }
+
+  nav.switch a { color: var(--muted); }
+
+  nav.switch strong {
+    color: var(--ink);
+    font-weight: 650;
+  }
+
+  .lang {
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  .lang a { color: var(--muted); }
+
+  .lang strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* The corpus frame answers an English reader (ADR-0014 Amendment 2): each
+     Norwegian label carries an English gloss. The gloss is a second voice,
+     not a second link -- it inherits the nav's own muted colour, so it meets
+     AA against both palettes exactly as the label beside it does, and is set
+     smaller and italic so the eye reads it as an aside rather than as two
+     navigation items. Only the corpus nav has one: a site label needs none,
+     because its twin in the reader's language is a page of its own. */
+  .lang.corpus .gloss {
+    font-size: 0.9em;
+    font-style: italic;
+  }
+
+  /* A label and its gloss are one unit, so the nav breaks at the separators
+     between items rather than between a word and its translation. The nav
+     itself stays a wrapping flow inside a header that already wraps, so a
+     narrow viewport gets more rows, never a sideways scroll. */
+  .lang.corpus a { white-space: nowrap; }
+
+  main {
+    padding-block: var(--step) 1rem;
+  }
+
+  footer {
+    margin-top: 3.5rem;
+    padding-block: 1.5rem 3rem;
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+
+  footer a { color: var(--muted); }
+
+  /* ---------- links and focus ---------- */
+
+  a {
+    color: var(--accent-ink);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+
+  a:hover { text-decoration-thickness: 2px; }
+
+  :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* ---------- headings ---------- */
+
+  h1, h2, h3, h4, h5, h6 {
+    line-height: 1.25;
+    letter-spacing: -0.005em;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: clamp(1.7rem, 1.45rem + 1.1vw, 2.15rem);
+    margin: 0 0 0.75rem;
+    max-width: var(--measure);
+  }
+
+  h2 {
+    font-size: clamp(1.3rem, 1.2rem + 0.45vw, 1.5rem);
+    margin: 2.6rem 0 0.6rem;
+  }
+
+  /* A provision heading is the citable address of the text under it, so it
+     is marked as a boundary rather than merely set larger: rule above, the
+     paragraph mark in the accent. */
+  main h3 {
+    font-size: clamp(1.08rem, 1.03rem + 0.25vw, 1.2rem);
+    margin: 2.25rem 0 0.5rem;
+    padding-top: 1.1rem;
+    border-top: 1px solid var(--rule);
+    scroll-margin-top: 1rem;
+  }
+
+  main h3:first-of-type {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  main h4, main h5, main h6 {
+    font-size: 1rem;
+    margin: 1.6rem 0 0.4rem;
+  }
+
+  /* ---------- prose ---------- */
+
+  p, ul, ol, blockquote, table, dl {
+    max-width: var(--measure);
+  }
+
+  p { margin: 0 0 0.95rem; }
+
+  ul, ol {
+    margin: 0 0 0.95rem;
+    padding-left: 1.4rem;
+  }
+
+  li { margin: 0.35rem 0; }
+
+  blockquote {
+    margin: 1.2rem 0;
+    padding: 0.2rem 0 0.2rem 1.1rem;
+    border-left: 3px solid var(--rule);
+    color: var(--ink);
+  }
+
+  blockquote p:last-child { margin-bottom: 0; }
+
+  strong { font-weight: 650; }
+
+  .muted { color: var(--muted); }
+
+  .accent { font-weight: 650; }
+
+  /* ---------- tables: data, not a spreadsheet grid ---------- */
+
+  /* Fixed layout on purpose: a legal table of four columns sizes to its
+     content by default and drags the whole document wider than the phone
+     it is being read on, which scrolls the page sideways. Fixed makes the
+     cells wrap inside the measure instead, and unlike display:block it
+     leaves the table a table for a screen reader. */
+  table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    margin: 1.3rem 0;
+    font-size: 0.95rem;
+  }
+
+  th, td {
+    padding: 0.6rem 0.9rem 0.6rem 0;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  th {
+    font-weight: 650;
+    border-bottom: 2px solid var(--ink);
+  }
+
+  td { border-bottom: 1px solid var(--line); }
+
+  tbody tr:last-child td { border-bottom: 0; }
+
+  /* ---------- the table of contents ---------- */
+
+  /* Navigation, not a wall of links: one tap target per row on a phone,
+     several columns only when there is room for them. */
+  nav.toc {
+    margin: 1.5rem 0 2.5rem;
+    padding: 1rem 1.15rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  nav.toc ul {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.1rem 1.75rem;
+  }
+
+  nav.toc li { margin: 0; }
+
+  /* Two columns inside the row: the paragraph number the law is cited by,
+     then its title. The numbers line up as one scannable rail instead of
+     sitting inside a sentence. Full height so the rule under a one-line
+     entry meets the rule under the two-line entry beside it. */
+  nav.toc a {
+    display: grid;
+    grid-template-columns: var(--rail) 1fr;
+    gap: 0 0.5rem;
+    height: 100%;
+    padding: 0.55rem 0.2rem;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* The rail is sized for a compound section number, not for "§ 1": a law
+     is as likely to number its sections 8-18 or 10-4-1 as 1, and the rail
+     is one width for every row or it stops being a rail. overflow-wrap is
+     the guard behind that -- a number longer than the rail wraps inside
+     its own column, where nowrap would print it over the title. */
+  nav.toc .pid {
+    color: var(--accent-ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  nav.toc a:hover {
+    color: var(--accent-ink);
+    text-decoration: underline;
+  }
+
+  /* ---------- breadcrumb and neighbours ---------- */
+
+  nav[aria-label="Del av"] {
+    font-size: 0.9rem;
+    margin-bottom: 1.25rem;
+    color: var(--muted);
+  }
+
+  nav[aria-label="Naboer"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
+    margin: 2.5rem 0 0;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.95rem;
+  }
+
+  /* ---------- provenance ---------- */
+
+  .provenance {
+    margin-top: 3rem;
+    padding-top: 1.3rem;
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  .provenance p { max-width: var(--measure); }
+
+  .provenance dl {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.1rem 1.25rem;
+    margin: 1.1rem 0 0;
+    max-width: none;
+  }
+
+  .provenance dt {
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .provenance dd {
+    margin: 0 0 0.6rem;
+    font-family: var(--mono);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- browse indexes (the letter groups of /lov/ and /forskrift/) ---------- */
+
+  main section:not(.provenance) {
+    margin-top: 2.25rem;
+  }
+
+  main section:not(.provenance) h2 {
+    margin: 0 0 0.6rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 2px solid var(--rule);
+    font-size: 1.15rem;
+  }
+
+  main section:not(.provenance) ul {
+    max-width: none;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.1rem 1.75rem;
+  }
+
+  main section:not(.provenance) li { margin: 0; }
+
+  main section:not(.provenance) a {
+    display: block;
+    height: 100%;
+    padding: 0.5rem 0.2rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  main section:not(.provenance) a:hover {
+    color: var(--accent-ink);
+    text-decoration: underline;
+  }
+
+  /* ---------- site page components ---------- */
+
+  .lede {
+    font-size: 1.15rem;
+    line-height: 1.55;
+    color: var(--ink);
+    margin: 0 0 1.1rem;
+    max-width: var(--measure);
+  }
+
+  /* The landing's summary: what it is, what it costs, how you get in,
+     what it holds -- as a plain definition list, label then answer. */
+  dl.summary {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0 1.25rem;
+    margin: 1.4rem 0 1.5rem;
+    padding: 0.4rem 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  dl.summary dt {
+    font-weight: 650;
+    padding-top: 0.55rem;
+  }
+
+  dl.summary dd {
+    margin: 0;
+    padding-bottom: 0.55rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1.4rem;
+    margin: 1.2rem 0 0.5rem;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 1.05rem 1.2rem;
+    margin: 1.2rem 0;
+    max-width: var(--measure);
+  }
+
+  .panel > :last-child { margin-bottom: 0; }
+
+  /* A caveat the reader must not miss: the same box, with the accent rule. */
+  .note {
+    border-left: 4px solid var(--accent);
+  }
+
+  .cover {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.75rem;
+    margin: 0.75rem 0;
+  }
+
+  .cover div { flex: 1 1 16rem; }
+
+  .cover ul { list-style: none; padding-left: 0; }
+
+  .yes::before {
+    content: "\2713\00a0";
+    color: var(--accent-ink);
+    font-weight: 700;
+  }
+
+  .no::before {
+    content: "\2014\00a0";
+    color: var(--muted);
+  }
+
+  .cta {
+    display: inline-block;
+    background: var(--accent);
+    color: var(--on-accent);
+    text-decoration: none;
+    font-weight: 650;
+    padding: 0.7rem 1.3rem;
+    border-radius: 6px;
+  }
+
+  .cta:hover {
+    background: var(--accent-ink);
+    text-decoration: underline;
+  }
+
+  .tag {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0.1rem 0.5rem;
+  }
+
+  /* Numbered steps: the numbers are the list's own counter, never typed
+     digits, so the page text stays free of numerals the scan would refuse. */
+  ol.steps {
+    list-style: none;
+    counter-reset: step;
+    padding-left: 0;
+  }
+
+  ol.steps > li {
+    counter-increment: step;
+    position: relative;
+    padding-left: 2.4rem;
+    margin: 0.9rem 0;
+  }
+
+  ol.steps > li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 0.05rem;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    background: var(--accent-wash);
+    color: var(--accent-ink);
+    font-weight: 700;
+    font-size: 0.9rem;
+    line-height: 1.7rem;
+    text-align: center;
+  }
+
+  /* The connect chooser: one row per guide, the name as the link and one
+     line of what it covers under it. */
+  ul.choices {
+    list-style: none;
+    padding: 0;
+    margin: 1.2rem 0 1.5rem;
+    border-top: 1px solid var(--line);
+  }
+
+  ul.choices li {
+    margin: 0;
+    padding: 0.8rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  ul.choices a {
+    font-size: 1.12rem;
+    font-weight: 650;
+  }
+
+  ul.choices p {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+  }
+
+  /* The connect guide (#648). The site runs no script, so an address or a
+     command is copied by selecting it: one click selects the whole block. */
+  .copyable {
+    -webkit-user-select: all;
+    user-select: all;
+    cursor: text;
+  }
+
+  p.address code {
+    display: inline-block;
+    font-size: 1.05rem;
+    padding: 0.35rem 0.6rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* Jump links: one wrapping row of plain words, each a full tap target. */
+  nav.jump ul {
+    list-style: none;
+    padding: 0;
+    margin: 1.2rem 0 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+  }
+
+  nav.jump li { margin: 0; }
+
+  nav.jump a {
+    display: inline-block;
+    padding: 0.35rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    text-decoration: none;
+  }
+
+  nav.jump a:hover { text-decoration: underline; }
+
+  h2[id], h3[id] { scroll-margin-top: 1rem; }
+
+  p.tested { color: var(--muted); }
+
+  .tag[data-pending] {
+    margin-left: 0.4rem;
+    vertical-align: middle;
+    font-weight: 600;
+  }
+
+  pre {
+    background: var(--code-bg);
+    color: var(--code-ink);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin: 0.9rem 0;
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+
+  pre code { font-size: inherit; }
+
+  /* ---------- wider viewports ---------- */
+
+  @media (min-width: 34rem) {
+    :root { --gutter: 1.5rem; }
+
+    .provenance dl,
+    dl.summary {
+      grid-template-columns: minmax(8rem, max-content) 1fr;
+    }
+
+    dl.summary dd { padding-top: 0.55rem; }
+
+    .provenance dd { margin-bottom: 0.25rem; }
+  }
+
+  @media (min-width: 46rem) {
+    body { font-size: 1.125rem; }
+
+    nav.toc ul,
+    main section:not(.provenance) ul {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }

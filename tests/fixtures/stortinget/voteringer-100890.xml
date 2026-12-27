@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
+  <versjon>1.6</versjon>
+  <sak_id>100890</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>20</antall_for>
+      <antall_ikke_tilstede>67</antall_ikke_tilstede>
+      <antall_mot>82</antall_mot>
+      <behandlingsrekkefoelge>1</behandlingsrekkefoelge>
+      <dagsorden_sak_nummer>3</dagsorden_sak_nummer>
+      <fri_votering>false</fri_votering>
+      <kommentar i:nil="true" />
+      <mote_kart_nummer>55</mote_kart_nummer>
+      <personlig_votering>true</personlig_votering>
+      <sak_id>100890</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>24168</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 1 på vegne av SV og V.</votering_tema>
+      <votering_tid>2025-03-04T15:01:37.247</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>61</antall_for>
+      <antall_ikke_tilstede>69</antall_ikke_tilstede>
+      <antall_mot>39</antall_mot>
+      <behandlingsrekkefoelge>1</behandlingsrekkefoelge>
+      <dagsorden_sak_nummer>3</dagsorden_sak_nummer>
+      <fri_votering>false</fri_votering>
+      <kommentar i:nil="true" />
+      <mote_kart_nummer>55</mote_kart_nummer>
+      <personlig_votering>true</personlig_votering>
+      <sak_id>100890</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>24169</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>§ 7 første ledd</votering_tema>
+      <votering_tid>2025-03-04T15:02:12.647</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_ikke_tilstede>-1</antall_ikke_tilstede>
+      <antall_mot>-1</antall_mot>
+      <behandlingsrekkefoelge>1</behandlingsrekkefoelge>
+      <dagsorden_sak_nummer>3</dagsorden_sak_nummer>
+      <fri_votering>false</fri_votering>
+      <kommentar i:nil="true" />
+      <mote_kart_nummer>55</mote_kart_nummer>
+      <personlig_votering>false</personlig_votering>
+      <sak_id>100890</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>24170</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Resten av § 7 samt øvrige paragrafer</votering_tema>
+      <votering_tid>2025-03-04T15:02:27.99</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <respons_dato_tid>2026-12-18T13:06:06.6233553+01:00</respons_dato_tid>
+      <versjon>1.6</versjon>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>-1</antall_for>
+      <antall_ikke_tilstede>-1</antall_ikke_tilstede>
+      <antall_mot>-1</antall_mot>
+      <behandlingsrekkefoelge>1</behandlingsrekkefoelge>
+      <dagsorden_sak_nummer>3</dagsorden_sak_nummer>
+      <fri_votering>false</fri_votering>
+      <kommentar i:nil="true" />
+      <mote_kart_nummer>55</mote_kart_nummer>
+      <personlig_votering>false</personlig_votering>
+      <sak_id>100890</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>24171</votering_id>
+      <votering_resultat_type>enstemmig_vedtatt</votering_resultat_type>
+      <votering_resultat_type_tekst>Enstemmig vedtatt</votering_resultat_type_tekst>
+      <votering_tema>Lovens overskrift og loven i sin helhet.</votering_tema>
+      <votering_tid>2025-03-04T15:02:35.987</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>

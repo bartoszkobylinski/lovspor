@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <henvisning>Dokument 8:44 L (2024-2025), Innst. 144 L (2024-2025), Lovvedtak 36 (2024-2025)</henvisning>
+  <id>101397</id>
+  <komite>
+    <id>ENERGI</id>
+    <navn>Energi- og miljøkomiteen</navn>
+  </komite>
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <eksport_id>dok8-202425-044l</eksport_id>
+      <lenke_tekst>Dokument 8:44 L (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Representantforslag/2024-2025/dok8-202425-044l/</lenke_url>
+      <type>dok8</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-01-14</eksport_id>
+      <lenke_tekst>Stortingsreferat 14.01.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-01-14/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>inns-202425-144l</eksport_id>
+      <lenke_tekst>Innst. 144 L (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2024-2025/inns-202425-144l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refe-202425-03-06</eksport_id>
+      <lenke_tekst>Stortingsreferat 06.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-06/7</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>vedtak-202425-036</eksport_id>
+      <lenke_tekst>Lovvedtak 36 (2024-2025)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Vedtak/Beslutninger/Lovvedtak/2024-2025/vedtak-202425-036/</lenke_url>
+      <type>lovvedtak</type>
+      <undertype i:nil="true" />
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refe-202425-03-06</eksport_id>
+      <lenke_tekst>Stortingsreferat 06.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-06/voteringer#060325-7</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-202425-03-18</eksport_id>
+      <lenke_tekst>Stortingsreferat 18.03.2025</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2024-2025/refs-202425-03-18/3</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_sesjon>2024-2025</sak_sesjon>
+  <vedtakstekst i:nil="true" />
+</detaljert_sak>

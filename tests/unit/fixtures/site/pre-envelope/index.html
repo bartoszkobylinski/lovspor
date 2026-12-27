@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lovspor — norsk lovtekst KI-en kan etterprøve</title>
+<meta name="description" content="lovspor gir KI-verktøy den faktiske teksten i norske lover og forskrifter — med henvisninger du kan etterprøve, ikke paragrafnumre modellen har funnet på.">
+<link rel="alternate" hreflang="en" href="https://lovspor.no/en/">
+<link rel="alternate" hreflang="no" href="https://lovspor.no/">
+<style>
+  :root {
+    --ink: #14181f; --muted: #5b6672; --line: #e4e7ec;
+    --bg: #ffffff; --panel: #f7f8fa; --accent: #ba3a2e; --accent-ink: #8f2a20;
+    --code-bg: #14181f; --code-ink: #e8eaed;
+    --max: 760px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 22px; }
+  header { padding: 30px 0 8px; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  .lang { font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .lang a { color: var(--muted); }
+  .lang strong { color: var(--ink); }
+  .brand { font-weight: 700; letter-spacing: -0.02em; font-size: 20px; }
+  .brand span { color: var(--accent); }
+  main { padding: 22px 0 8px; }
+  h1 { font-size: 40px; line-height: 1.12; letter-spacing: -0.03em; margin: 22px 0 14px; }
+  h2 { font-size: 22px; letter-spacing: -0.02em; margin: 46px 0 10px; }
+  .lede { font-size: 20px; color: var(--muted); margin: 0 0 8px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--muted); }
+  .accent { color: var(--accent-ink); font-weight: 600; }
+  ul { padding-left: 20px; margin: 0 0 14px; }
+  li { margin: 6px 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 18px 0; }
+  .cover { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0; }
+  .cover div { flex: 1 1 300px; }
+  .yes::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+  .no::before  { content: "— "; color: var(--muted); }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border-radius: 12px;
+    padding: 16px 18px; overflow-x: auto; font-size: 14px; line-height: 1.5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 12px 0;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  a { color: var(--accent-ink); }
+  .cta {
+    display: inline-block; background: var(--accent); color: #fff; text-decoration: none;
+    font-weight: 600; padding: 13px 22px; border-radius: 10px; margin: 6px 0;
+  }
+  .cta:hover { background: var(--accent-ink); }
+  .tag { display:inline-block; font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    color: var(--accent-ink); background: #f6e3e0; border-radius: 999px; padding: 3px 10px; }
+  footer { border-top: 1px solid var(--line); margin-top: 54px; padding: 26px 0 60px; color: var(--muted); font-size: 14px; }
+  footer a { color: var(--muted); }
+  @media (max-width: 560px) { h1 { font-size: 32px; } .lede { font-size: 18px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">lov<span>spor</span></div>
+    <nav class="lang"><strong>NO</strong> · <a href="/en/">EN</a></nav>
+  </header>
+
+  <main>
+    <span class="tag">Privat beta</span>
+    <h1>Norsk lovtekst KI-en ikke dikter opp.</h1>
+    <p class="lede">lovspor gir ChatGPT, Claude og de KI-verktøyene du allerede bruker <strong>den faktiske teksten</strong> i norske lover og forskrifter — med henvisninger du kan etterprøve, ikke paragrafnumre modellen har funnet på.</p>
+
+    <div class="panel">
+      Spør en vanlig KI om <code>folketrygdloven § 8-18</code>, og den svarer med selvtillit — ofte med henvisning til paragrafer som ikke finnes. <span class="accent">I juss er et sannsynlig svar et farlig svar.</span> lovspor gjør at modellen siterer den virkelige bestemmelsen, eller sier at den ikke vet.
+    </div>
+
+    <h2>Hva det er</h2>
+    <p>En <a href="https://modelcontextprotocol.io">MCP</a>-server over et løpende oppdatert, hash-verifisert korpus av norsk rett — <strong>~5 900 lover og sentrale forskrifter</strong> som gjelder i dag. Seksten verktøy: semantisk søk, etterprøving av henvisninger og sitater, oppslag i enkeltbestemmelser, endringshistorikk og diff. Hvert svar kan spores tilbake til ordlyden i kilden.</p>
+
+    <h2>Hvem det er for</h2>
+    <p><strong>Alle.</strong> Motoren er åpen kildekode under AGPL-3.0, og korpuset bygges fra Lovdatas åpne data. Trenger du norsk lovtekst i et KI-verktøy, kan du kjøre hele greia selv — uten å spørre noen, og uten å betale for det.</p>
+    <p>Den driftede tjenesten er i privat beta fordi jeg drifter den alene. <span class="accent">Koden er det ikke.</span></p>
+
+    <h2>Hva det dekker — ærlig</h2>
+    <div class="cover">
+      <div>
+        <p><strong>Dekket</strong></p>
+        <ul>
+          <li class="yes">Lover</li>
+          <li class="yes">Sentrale forskrifter</li>
+          <li class="yes">Gjeldende rett, med endringshistorikk</li>
+        </ul>
+      </div>
+      <div>
+        <p><strong>Ikke dekket</strong></p>
+        <ul>
+          <li class="no">Rettspraksis</li>
+          <li class="no">Kommunale arealplaner</li>
+          <li class="no">Lukkede standarder (NS-kontrakter)</li>
+        </ul>
+      </div>
+    </div>
+    <p class="muted">Kilde: Lovdatas åpne data (NLOD 2.0). lovspor er et oppslagsverktøy som viser lovteksten — det er ikke juridisk rådgivning.</p>
+
+    <h2>Slik bruker du det</h2>
+    <p>Inne i KI-verktøyet du allerede jobber i — ingen ny app å lære.</p>
+    <ul>
+      <li><strong>Som connector i ChatGPT og Claude</strong> — ett klikk, ingenting å konfigurere. <em>Kommer snart — slik de fleste vil bruke det.</em></li>
+      <li><strong>I Claude Code, Codex eller Cursor</strong> — virker i dag; legg inn tokenet på én linje:</li>
+    </ul>
+    <pre>claude mcp add --transport http lovverk \
+  https://lovspor.no/mcp \
+  --header "Authorization: Bearer YOUR_TOKEN"</pre>
+
+    <h2>Få tilgang</h2>
+    <p>Privat beta. Send meg en e-post for et token.</p>
+    <p><a class="cta" href="mailto:bartosz.kobylinski@gmail.com?subject=lovspor%20tilgang">Be om et beta-token →</a></p>
+    <p class="muted">Eller kjør det selv — motoren er åpen kildekode under AGPL-3.0: <a href="https://github.com/bartoszkobylinski/lovspor">github.com/bartoszkobylinski/lovspor</a>.</p>
+  </main>
+
+  <footer>
+    Inneholder data under <a href="https://data.norge.no/nlod/2.0">NLOD 2.0</a> fra Lovdata. Ikke tilknyttet eller godkjent av Lovdata.
+    lovspor viser lovtekst til oppslag; det er ikke juridisk rådgivning. Bygget av Bartosz Kobyliński.
+    <br><a href="/observatory/">Om roboten vår</a> — for nettstedsansvarlige som fant <code>lovspor-observatory</code> i loggene sine.
+  </footer>
+</div>
+</body>
+</html>

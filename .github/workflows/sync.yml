@@ -1,0 +1,746 @@
+name: Sync legal corpus
+
+# Lovdata publishes nightly tarball drops at ~01:30 UTC (see decisions.md
+# §3). We run at 04:00 UTC = ~05:00–06:00 CET to catch the latest data
+# with comfortable margin. Manual dispatch is also supported for testing
+# and for re-runs after a transient upstream failure.
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      repair_embeddings:
+        description: >-
+          Re-embed documents whose sidecar under-counts their sections.
+          Opt-in, never on the schedule: it rewrites the manifest and spends
+          OpenAI budget on documents the change detector considers current.
+        type: boolean
+        default: false
+
+# Engine repo only needs read access to itself; corpus push uses the deploy
+# key LOVVERK_DEPLOY_KEY, a secret of the `lovverk-sync` and `lovverk-seal`
+# environments (a repository secret until the owner moves it). issues:write lets the
+# run file an upstream-schema-drift issue against this repo (see the last step).
+permissions:
+  contents: read
+  issues: write
+
+# Only one sync at a time. A second invocation while one is running would
+# either race or duplicate work; queue with cancel-in-progress=false so
+# the running job finishes before the next starts.
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  # Owner approval for every run that is not the nightly schedule. The
+  # `lovverk-sync` and `lovverk-seal` environments carry no required reviewer,
+  # so the schedule runs unattended; a dispatch (by the owner, an agent session
+  # or anything else holding a token that can dispatch) waits here until the
+  # owner approves it in the `lovverk-dispatch-approval` environment, which
+  # holds no secret. `github.event_name` is set by GitHub, not by the caller.
+  # The schedule always runs the head of `main`, so changing what it does needs
+  # a reviewed merge. Known limits (docs/publication-seal.md, "Dispatch
+  # approval"): a re-run of a scheduled run keeps `event_name == 'schedule'`,
+  # and re-running only the failed jobs of an approved dispatch does not ask
+  # again; while this job waits, the workflow-level concurrency group holds the
+  # next scheduled run, so a dispatch that is not wanted should be rejected.
+  dispatch_approval:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lovverk-dispatch-approval
+    permissions: {}
+    steps:
+      - name: Owner approved this dispatch
+        run: echo "Approved ${GITHUB_EVENT_NAME} run on ${GITHUB_REF}"
+
+  # P0 (E2): which engine commit the sync runs. The head the run was
+  # triggered on when CI passed it (waiting up to 30 minutes while its checks
+  # are still running), else the newest commit on main's first-parent history
+  # that CI passed. The laws are still published that night, by the last engine
+  # CI passed. No passing commit in 20, or GitHub unreadable: nothing is chosen,
+  # the sync does not run, and an issue says so (scripts/ci/select_engine.py).
+  # No environment, no secret: it only reads.
+  select_engine:
+    needs: dispatch_approval
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
+    runs-on: ubuntu-latest
+    # Up to 30 minutes waiting for a head's checks, then the walk back.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      sha: ${{ steps.choose.outputs.sha }}
+      fallback: ${{ steps.choose.outputs.fallback }}
+    steps:
+      - name: Checkout lovspor (history to choose from)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      - name: Choose the engine commit
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -x scripts/ci/select_engine.py ]; then
+            python3 scripts/ci/select_engine.py --head "$GITHUB_SHA"
+          else
+            # Fail closed: without the chooser nothing says which engine CI passed.
+            echo "::error::engine: scripts/ci/select_engine.py is missing or not executable; not syncing"
+            exit 1
+          fi
+
+      - name: Report a night with no engine to run
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly sync: no engine commit CI passed"
+          printf '%s\n' \
+            "The sync did not run. Run: ${RUN_URL}" \
+            "" \
+            "No commit among the last 20 on main's first-parent history from \`${GITHUB_SHA}\`" \
+            "has every required check green, or GitHub could not be read. The step log names the" \
+            "verdict of each commit. Fix main (or re-run when GitHub answers); the next night" \
+            "chooses again." \
+            > select-alert.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file select-alert.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file select-alert.md
+          fi
+
+  sync:
+    needs: [dispatch_approval, select_engine]
+    # `!cancelled()` lets the job run when `dispatch_approval` was skipped (the
+    # schedule); otherwise only an approved, successful gate admits it. It runs
+    # only the engine select_engine chose.
+    if: ${{ !cancelled() && needs.select_engine.result == 'success' && needs.select_engine.outputs.sha != '' && (github.event_name == 'schedule' || needs.dispatch_approval.result == 'success') }}
+    runs-on: ubuntu-latest
+    # Holds the lovverk write key. With this environment restricted to `main`
+    # and the key stored as its secret instead of a repository secret, a run
+    # from any other branch (a dispatch, a push or a pull request carrying a
+    # modified workflow) cannot read it. Until the owner sets that up, GitHub
+    # creates the environment unrestricted on first use and the repository
+    # secret keeps working (docs/publication-seal.md, Owner setup).
+    environment: lovverk-sync
+    # Routine syncs finish in under a minute; the one-time Sprint 9
+    # embeddings backfill (first keyed run over the whole corpus) needed
+    # room for ~1000 batched OpenAI calls plus retries.
+    timeout-minutes: 120
+    # Read by the `seal` job below (docs/publication-seal.md).
+    outputs:
+      seal_state: ${{ steps.seal_compose.outputs.state }}
+      seal_tag: ${{ steps.seal_compose.outputs.tag }}
+      head: ${{ steps.seal_compose.outputs.head }}
+      published: ${{ steps.published.outputs.published }}
+    env:
+      # The engine commit this job runs (select_engine): GITHUB_SHA, or the
+      # newest commit CI passed when GITHUB_SHA has no passing CI.
+      ENGINE_SHA: ${{ needs.select_engine.outputs.sha }}
+      LOVVERK_PATH: ${{ github.workspace }}/../lovverk
+      LOVSPOR_DATA_DIR: ${{ github.workspace }}/../lovspor-data
+      LOVSPOR_OUTPUT_REPO_PATH: ${{ github.workspace }}/../lovverk
+    steps:
+      # An empty ref would make actions/checkout take the event's ref: code
+      # nobody judged. Only a full SHA goes on.
+      - name: Refuse anything but a chosen commit
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::engine: chosen SHA '$ENGINE_SHA' is not a commit"; exit 1; }
+
+      - name: Checkout lovspor (engine)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select_engine.outputs.sha }}
+
+      # What CI concluded about the commit this checkout actually holds, against
+      # the one select_engine chose. A log line: the choice was made above.
+      - name: Published SHA verdict (shadow)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -x scripts/ci/published_sha.py ]; then
+            python3 scripts/ci/published_sha.py --path sync --sha "$(git rev-parse HEAD)" --expected "$ENGINE_SHA"
+          else
+            echo "published-sha sync: checker not in this checkout (shadow, skipped)"
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Setup Python
+        run: uv python install 3.12
+
+      # --no-dev on BOTH uv commands, not just this one: `uv run` re-syncs the
+      # environment before executing and re-installs the dev group by default, so
+      # `uv sync --frozen --no-dev` on its own is a no-op here. This job holds two
+      # live secrets; mutmut, ruff, pytest and pre-commit have no business being
+      # installed next to them. Runtime deps only — 44 packages instead of 76.
+      - name: Sync engine dependencies
+        run: uv sync --frozen --no-dev
+
+      # This job holds two live secrets (LOVVERK_DEPLOY_KEY, OPENAI_API_KEY) and
+      # pushes to the corpus over SSH, so github.com's host key is pinned rather
+      # than harvested with ssh-keyscan — a scan trusts whatever answers at that
+      # moment, which is trust-on-first-use, not a check. The literal below is
+      # GitHub's published ed25519 host key (fingerprint
+      # SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU); the authoritative
+      # copy lives at https://api.github.com/meta under `.ssh_keys`. If GitHub
+      # rotates it this step fails closed — that is the intended behaviour. Re-pin
+      # from that endpoint, never from memory.
+      - name: Configure SSH for lovverk push
+        env:
+          DEPLOY_KEY: ${{ secrets.LOVVERK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/lovverk_deploy_key
+          chmod 600 ~/.ssh/lovverk_deploy_key
+          cat >> ~/.ssh/known_hosts <<'EOF'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          EOF
+          chmod 600 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<'EOF'
+          Host github.com
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/lovverk_deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+
+      # The pin above has exactly one way to decay: GitHub rotates its host key.
+      # The clone then fails with a bare "Host key verification failed" — correct,
+      # but it names neither the cause nor the fix, and it arrives at 04:00 UTC.
+      # So compare the pin against GitHub's published list first and say plainly
+      # what broke. This never blocks the sync: an unreachable endpoint is not a
+      # drift signal, and the pin — not this check — is what enforces trust. It
+      # only ever turns a cryptic ssh error into an actionable one.
+      - name: Warn if GitHub rotated its published host key
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          published=$(curl -sS --max-time 20 https://api.github.com/meta | jq -r '.ssh_keys[]?')
+          if [ -z "$published" ]; then
+            echo "::warning::Could not read api.github.com/meta — skipping the pin freshness check."
+            exit 0
+          fi
+          # Extract exactly the key we pin — not "whatever is in known_hosts".
+          # `grep -F` reads a multi-line pattern as alternatives, so handing it the
+          # whole file would report a match whenever ANY entry is published. That
+          # passes even when our ed25519 pin has gone stale (e.g. alongside
+          # GitHub's still-published RSA key) — silent on the one event this check
+          # exists to catch.
+          pinned=$(awk '$1 == "github.com" && $2 == "ssh-ed25519" { print $2, $3 }' ~/.ssh/known_hosts)
+          if [ "$(printf '%s\n' "$pinned" | grep -c .)" -ne 1 ]; then
+            echo "::error::Expected exactly one pinned github.com ed25519 key in known_hosts."
+            echo "Found: ${pinned:-<none>}"
+            exit 0
+          fi
+          if printf '%s\n' "$published" | grep -qxF "$pinned"; then
+            echo "Pinned host key is still in GitHub's published list."
+            exit 0
+          fi
+          echo "::error::GitHub's published host keys no longer include the key pinned in sync.yml."
+          echo "GitHub appears to have rotated its host key. The clone below will fail."
+          echo "Re-pin the ed25519 key from https://api.github.com/meta (.ssh_keys) in"
+          echo ".github/workflows/sync.yml and update tests/unit/test_ci_workflow.py."
+
+      - name: Clone lovverk corpus
+        run: git clone git@github.com:bartoszkobylinski/lovverk.git "$LOVVERK_PATH"
+
+      # A plain clone omits refs/notes/*. Without this fetch the first
+      # attestation write on a fresh runner would start a SECOND notes
+      # history and the push below would be rejected non-fast-forward —
+      # and any reader on such a clone would misread every remote
+      # attestation as a local absence (PR #227 review, blocker 1).
+      # The gate-epoch ref (ADR-0012 Amendment 1) is fetched the same way:
+      # the epoch step below must see an existing record, or it would try
+      # to write a second one.
+      # ls-remote separates "ref not there yet" (bootstrap, fine) from a
+      # network failure (fails the job).
+      - name: Fetch attestation notes (plain clone omits notes refs)
+        working-directory: ${{ env.LOVVERK_PATH }}
+        run: |
+          set -euo pipefail
+          for ref in refs/notes/temporal-attestations refs/notes/temporal-attestations-epoch; do
+            rc=0
+            git ls-remote --exit-code origin "$ref" >/dev/null || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              git fetch origin "+$ref:$ref"
+            elif [ "$rc" -eq 2 ]; then
+              # git's documented "ref not found" exit — the bootstrap case,
+              # and the ONLY non-zero outcome allowed to pass: anything else
+              # (network, auth) must fail the job rather than let a later
+              # write fork the notes history (fail-closed evidence channel).
+              echo "No $ref on the remote yet (bootstrap)."
+            else
+              echo "ls-remote failed for $ref (rc=$rc) — refusing to guess." >&2
+              exit "$rc"
+            fi
+          done
+
+      # Publication seal, chain of custody (docs/publication-seal.md): the run
+      # may only build on a head that the seal key already vouched for, so a
+      # commit pushed with a stolen deploy key is never sealed by a later run.
+      # A glob refspec that matches nothing is fine (bootstrap).
+      - name: Fetch publication seal tags
+        working-directory: ${{ env.LOVVERK_PATH }}
+        run: |
+          set -euo pipefail
+          git fetch origin '+refs/tags/sync/*:refs/tags/sync/*'
+
+      # Required: the starting head must carry a verifying seal, or the job
+      # stops before any corpus work. Not required: a warning, and only once
+      # ops/publication-signers holds a key.
+      - name: Verify starting head seal
+        env:
+          SEAL_REQUIRED: ${{ vars.LOVVERK_SEAL_REQUIRED }}
+        run: |
+          set -euo pipefail
+          if [ "${SEAL_REQUIRED:-}" = "true" ]; then
+            uv run --no-dev lovspor publication-seal verify --corpus-path "$LOVVERK_PATH" \
+              --commit HEAD --allowed-signers ops/publication-signers
+          elif grep -Eq '^[[:space:]]*[^#[:space:]]' ops/publication-signers; then
+            uv run --no-dev lovspor publication-seal verify --corpus-path "$LOVVERK_PATH" \
+              --commit HEAD --allowed-signers ops/publication-signers \
+              || echo "::warning::The starting corpus head carries no verifying publication seal."
+          else
+            echo "ops/publication-signers holds no key; the starting head is not checked."
+          fi
+
+      - name: Configure git author for sync commits
+        working-directory: ${{ env.LOVVERK_PATH }}
+        run: |
+          git config user.name "lovspor-sync[bot]"
+          git config user.email "lovspor-sync@noreply.github.com"
+          git config commit.gpgsign false
+
+      # ADR-0012 Amendment 1: the gate epoch is recorded at run start and
+      # pushed BEFORE any corpus work, so a run whose reconciliation gate
+      # then fails still leaves the epoch on origin — and the gate-era
+      # state it built reads as refused, never as a pre-gate 'unattested'.
+      # The command writes only on the first run under a new
+      # TEMPORAL_PARSER_VERSION; otherwise it reports and writes nothing.
+      # continue-on-error: the corpus sync must never be blocked by it. A
+      # missing record fails closed at serving time (AttestationError).
+      - name: Record the temporal gate epoch before any corpus work
+        id: epoch
+        continue-on-error: true
+        run: >-
+          uv run --no-dev lovspor temporal-epoch --corpus-path "$LOVVERK_PATH"
+          record-sync-run --sync-run "$GITHUB_RUN_ID"
+
+      # Owner changes to lokale-forskrifter/ and forarbeider/ pinned in ops/lovverk-owner-changes
+      # (docs/owner-changes.md; design: docs/proposals/owner-changes-sync-step.md).
+      # After the epoch step, whose note is anchored at the starting head and
+      # already pushed, and before any corpus work, so the merged head is the
+      # head the sync attests and the seal job seals. A refused pin is skipped
+      # and reported below; an empty pin file makes no git call. Only a git
+      # failure that leaves the clone in an unknown state fails the job, before
+      # anything is pushed.
+      # Only after a successful epoch step: its note must be on origin before
+      # the head moves. Otherwise the pins wait for the next run.
+      - name: Apply pinned owner changes
+        id: owner_changes
+        if: steps.epoch.outcome == 'success'
+        run: >-
+          uv run --no-dev lovspor ops owner-changes apply --corpus-path "$LOVVERK_PATH"
+          --file ops/lovverk-owner-changes --report "$RUNNER_TEMP/owner-changes.json"
+          --run "$ENGINE_SHA:$GITHUB_RUN_ID"
+
+      # Clears embedding_hash on documents whose sidecar holds fewer vectors
+      # than the current chunker would write, so the sync below rebuilds them.
+      # Diagnostic/recovery tooling since ADR-0006: the embedding_input_hash
+      # staleness condition now catches pipeline drift automatically on every
+      # keyed sync (including the same-count case this heuristic cannot see);
+      # this step stays as an independent safety net during the rollout. The
+      # incident class it was built for: pipeline changes rather than law
+      # changes — the 2026-07-23 grammar/block changes stranded 797 documents
+      # (measured from the flag migration; an earlier comment here said 791),
+      # and only those whose Markdown also changed were ever rebuilt.
+      #
+      # Opt-in and never scheduled, for two reasons: it rewrites the manifest
+      # for documents the change detector calls current, and the re-embed it
+      # triggers spends real budget. Deliberately WITHOUT the OpenAI key — this
+      # step only reads Markdown and writes the manifest; the sync below is
+      # what talks to OpenAI.
+      - name: Flag under-embedded documents for re-embed
+        if: inputs.repair_embeddings
+        run: uv run --no-dev lovspor repair-embeddings
+
+      - name: Run lovspor sync
+        id: sync
+        # Below the job's 120 minutes on purpose (#790): a sync killed by the
+        # job timeout is cancelled with the job, while one killed here fails
+        # its step, and the alert at the end of the job still runs.
+        timeout-minutes: 105
+        # OPENAI_API_KEY enables the per-section embedding sidecars
+        # (Sprint 9). Without it the engine still syncs Markdown
+        # normally and skips every .bin write, which is how production ran
+        # keyless from Sprint 9 until 2026-06-10 with zero embeddings and a
+        # structurally dead semantic_search; such a run now reports the
+        # documents that wait, and a step below files an issue.
+        # The first keyed run auto-triggers the Sprint 9 backfill
+        # migration and embeds the whole corpus (one-time long run;
+        # timeout-minutes raised accordingly).
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: uv run --no-dev lovspor sync
+
+      # Nothing in the run may change a file a pin set: if the sync did, the
+      # step fails and nothing is pushed.
+      - name: Check pinned owner changes are unchanged
+        if: steps.owner_changes.outcome == 'success'
+        run: >-
+          uv run --no-dev lovspor ops owner-changes check-applied --corpus-path "$LOVVERK_PATH"
+          --report "$RUNNER_TEMP/owner-changes.json"
+
+      # The audit is the only check that compares the manifest against disk;
+      # every sync-time mechanism compares upstream against the manifest, so
+      # drift like a tombstoned-but-present file (2026-07-24) or the 48
+      # orphans of 2026-05/07 is invisible to the sync itself and can never
+      # self-heal. It runs AFTER the sync has built the corpus and BEFORE the
+      # push, so a run that corrupts the corpus fails loudly here instead of
+      # publishing the corruption. Default mode fails on INTEGRITY findings
+      # only: the 18 pre-existing unparsed_section_heading findings are
+      # registered follow-up work, and a gate that is permanently red is one
+      # nobody reads. No continue-on-error — failing the job is the point.
+      - name: Audit corpus integrity before push
+        run: uv run --no-dev lovspor audit --corpus-path "$LOVVERK_PATH"
+
+      # One issue per refused (commit, attempt), and one per refused pin file
+      # while open; never re-filed on later nights. Never fails the job.
+      - name: Report pinned owner changes not applied
+        if: ${{ !cancelled() && steps.owner_changes.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ runner.temp }}/owner-changes.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          file_issue() {
+            local title="$1" body="$2" state="$3"
+            # Listed into a variable first: `grep -q` stops reading early, and
+            # a SIGPIPE in gh under pipefail would read as "not reported".
+            local titles
+            titles=$(gh issue list --repo "$GITHUB_REPOSITORY" --state "$state" --limit 1000 \
+              --json title --jq '.[].title')
+            if grep -qxF -- "$title" <<<"$titles"; then
+              echo "already reported: $title"
+              return 0
+            fi
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          }
+          jq -c '.refused[]' "$REPORT" | while IFS= read -r entry; do
+            title=$(jq -r '"Pinned owner change not applied: lovverk#\(.pin.pull_request) \(.pin.commit) attempt \(.pin.attempt)"' <<<"$entry")
+            body=$(jq -r --arg run "$RUN_URL" '"This pin was not applied in this run. Whether the run published anything else is in its log.\n\nRefusal: `\(.code)`\n\n\(.detail | split("\n") | map("    " + .) | join("\n"))\n\nRun: \($run)\n\nHow to fix and re-pin: docs/owner-changes.md"' <<<"$entry")
+            file_issue "$title" "$body" all
+          done
+          if [ "$(jq '.file_problems | length' "$REPORT")" -gt 0 ]; then
+            body=$(jq -r --arg run "$RUN_URL" '"No pin was applied.\n\n" + (.file_problems | map("- " + .) | join("\n")) + "\n\nRun: \($run)"' "$REPORT")
+            file_issue "Owner-change pin file refused" "$body" open
+          fi
+
+      # The unsigned seal tag for the audited HEAD, composed without any key
+      # and handed to the `seal` job as an artifact. No message when a seal
+      # on HEAD already verifies: a sealed head is never sealed again.
+      - name: Compose publication seal
+        id: seal_compose
+        env:
+          SEAL_TAG: sync/seal-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          payload="$RUNNER_TEMP/publication-seal/payload"
+          mkdir -p "$RUNNER_TEMP/publication-seal"
+          rm -f "$payload"
+          uv run --no-dev lovspor publication-seal compose --corpus-path "$LOVVERK_PATH" \
+            --tag-name "$SEAL_TAG" --allowed-signers ops/publication-signers --out "$payload"
+          if [ -f "$payload" ]; then
+            {
+              echo "state=composed"
+              echo "tag=$SEAL_TAG"
+              echo "head=$(sed -n '1s/^object //p' "$payload")"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "state=already-sealed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload publication seal payload
+        if: steps.seal_compose.outputs.state == 'composed'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publication-seal-payload
+          path: ${{ runner.temp }}/publication-seal/payload
+          if-no-files-found: error
+          retention-days: 7
+
+      # Shadow (P0): just before publishing, is the engine still the commit the
+      # verdict above was about? Shell only: by now the write key is on disk, so
+      # nothing new runs here. Warns, never stops the push.
+      - name: Engine checkout unchanged before the push (shadow)
+        continue-on-error: true
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ "$head" = "$ENGINE_SHA" ] && git diff --quiet HEAD --; then
+            echo "published-sha sync-before-push: HEAD $head is the chosen engine, tracked files unchanged"
+          else
+            echo "::warning::published-sha sync-before-push: HEAD $head, chosen $ENGINE_SHA, or tracked files changed during the run"
+          fi
+
+      - name: Push corpus changes if any
+        working-directory: ${{ env.LOVVERK_PATH }}
+        run: |
+          # Attestation notes push UNCONDITIONALLY and FIRST (ADR-0012
+          # point 2a): a no-op sync can still mint a fresh attestation
+          # for the unchanged HEAD (a TEMPORAL_PARSER_VERSION bump), so
+          # gating the notes push on "main is ahead" would strand it
+          # locally. Pushing an already-up-to-date ref is a no-op, and a
+          # note-first ordering means no reader can observe a gate-era
+          # corpus commit without its attestation.
+          if git rev-parse --verify refs/notes/temporal-attestations >/dev/null 2>&1; then
+            git push origin refs/notes/temporal-attestations
+          fi
+          if git log origin/main..HEAD --oneline | grep -q .; then
+            echo "Commits ahead of origin — pushing..."
+            git push origin main
+          else
+            echo "No new commits — nothing to push."
+          fi
+
+      # Marks the push as done, so the seal job still runs when a later
+      # notification step fails: a pushed head must not stay unsealed (with
+      # sealing required, the next sync would refuse to start from it).
+      - name: Record that the corpus push completed
+        id: published
+        run: echo "published=true" >> "$GITHUB_OUTPUT"
+
+      # LovdataArchive tolerates unknown /list fields (extra="allow") so an
+      # additive upstream change can never take the nightly sync offline. That
+      # silence is the point of this step: it is what tells the maintainer to
+      # model the new field. Runs after the push so notification can never
+      # block the corpus write. Idempotent — while a drift issue is open we
+      # stay quiet rather than filing a fresh one every night.
+      - name: File an issue on upstream schema drift
+        if: steps.sync.outputs.schema_drift_fields != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIELDS: ${{ steps.sync.outputs.schema_drift_fields }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Lovdata schema drift: unmodelled /list field(s)"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq '[.[] | select(.title | startswith("Lovdata schema drift"))][0].number // empty')
+          if [ -n "$existing" ]; then
+            echo "Open drift issue #${existing} already tracks this — not filing another."
+            exit 0
+          fi
+          printf '%s\n' \
+            "The nightly sync saw field(s) in Lovdata's \`/list\` response that \`LovdataArchive\` does not model:" \
+            "" \
+            "**\`${FIELDS}\`**" \
+            "" \
+            'The sync **tolerated** them and ran normally (`extra="allow"`) — nothing is broken and no data was lost.' \
+            'Update `LovdataArchive` in `src/lovspor/sources/lovdata.py` to model the new field(s), then close this issue.' \
+            "" \
+            "Run: ${RUN_URL}" \
+            > drift-issue.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file drift-issue.md
+
+      # The law does not wait for its vectors (ADR-0006 §5). When the service or
+      # the cost guard refused them, the text is pushed all the same and this
+      # says so: production once ran for weeks with its vectors silently missing
+      # (#344). One open issue; each later night adds the count to it, so a wait
+      # that does not end stays visible.
+      - name: File an issue on documents waiting for vectors
+        if: steps.sync.outputs.waiting_vectors_reason != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAITING: ${{ steps.sync.outputs.waiting_vectors }}
+          REASON: ${{ steps.sync.outputs.waiting_vectors_reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Semantic search is waiting for vectors"
+          printf '%s\n' \
+            "A sync published the law and could not make vectors for all of it. Run: ${RUN_URL}" \
+            "" \
+            "Current documents without vectors of their current text: ${WAITING}" \
+            "" \
+            "> ${REASON}" \
+            "" \
+            "Until then \`semantic_search\` ranks these documents by their earlier text, or cannot reach" \
+            "them when they are new or have moved. Every other tool reads the current text." \
+            "" \
+            "A purchase the cost guard refused waits for the owner: docs/operations.md, \"A refused" \
+            "embedding purchase\". After a failure of the service a later sync makes them up, as long as" \
+            "the guard allows what they then cost." \
+            "Close this issue when a sync no longer adds to it." \
+            > waiting-vectors.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file waiting-vectors.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file waiting-vectors.md
+          fi
+
+      # Issue #790: on 2026-10-20 and 10-21 the keyed sync was killed by the
+      # job timeout, its paid embeddings were lost with the workspace, and
+      # nothing said so, so the next night paid again. A run that fails or is
+      # cancelled files one issue; every repeat comments on it, so the second
+      # paid repeat is visible the morning after the first.
+      - name: Report a sync that did not complete
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_OUTCOME: ${{ steps.sync.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PUBLISHED: ${{ steps.published.outputs.published }}
+          SEAL_HEAD: ${{ steps.seal_compose.outputs.head }}
+          SEAL_STATE: ${{ steps.seal_compose.outputs.state }}
+        run: |
+          set -euo pipefail
+          title="Nightly sync did not complete"
+          printf '%s\n' \
+            "A sync run did not complete. Run: ${RUN_URL}" \
+            "" \
+            "\`Run lovspor sync\` outcome: \`${SYNC_OUTCOME:-not reached}\`. Nothing was pushed if the run" \
+            "stopped before \`Push corpus changes if any\`." \
+            "" \
+            "A keyed sync that ran long may have spent embedding budget on work it then lost" \
+            "(#790, #802). Read the log before re-running or waiting for the next schedule." \
+            > sync-alert.md
+          # A run cancelled after its push skips the seal job, whose own report
+          # then never runs: name the published, unsealed head here.
+          if [ "${PUBLISHED:-}" = "true" ] && [ "${SEAL_STATE:-}" = "composed" ]; then
+            printf '%s\n' "" \
+              "main WAS pushed (head \`${SEAL_HEAD}\`) and a publication seal was due." \
+              "Cancelled run: the seal job did not run, the head is unsealed, and only a re-bootstrap" \
+              "recovers it (re-running the workflow brings back the sync job, which refuses an" \
+              "unsealed head once LOVVERK_SEAL_REQUIRED=true). Failed run: the seal job still ran;" \
+              "check its result, and if it failed, re-run only that job within six hours, else" \
+              "re-bootstrap (docs/publication-seal.md)." >> sync-alert.md
+          fi
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file sync-alert.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file sync-alert.md
+          fi
+
+  # Publication seal signing (docs/publication-seal.md). A fresh runner that
+  # never runs lovspor engine code, uv or Python: engine code in the sync job
+  # could otherwise plant git config, BASH_ENV or PATH entries that the
+  # signing step would execute. It re-derives the composed tag from origin
+  # and signs only an exact match. The seal lands shortly after main;
+  # consumers that require one hold until it does.
+  seal:
+    needs: sync
+    if: ${{ !cancelled() && needs.sync.outputs.seal_state == 'composed' && needs.sync.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: lovverk-seal
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the seal script and pinned signers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/seal/sign-and-tag.sh
+            ops/publication-signers
+
+      - name: Download publication seal payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publication-seal-payload
+          path: ${{ runner.temp }}/publication-seal
+
+      - name: Configure SSH for lovverk push
+        env:
+          DEPLOY_KEY: ${{ secrets.LOVVERK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/lovverk_deploy_key
+          chmod 600 ~/.ssh/lovverk_deploy_key
+          cat >> ~/.ssh/known_hosts <<'EOF'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          EOF
+          chmod 600 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<'EOF'
+          Host github.com
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/lovverk_deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+
+      # The only step that sees LOVVERK_SEAL_SIGNING_KEY.
+      - name: Sign and push publication seal
+        env:
+          SEAL_SIGNING_KEY: ${{ secrets.LOVVERK_SEAL_SIGNING_KEY }}
+          SEAL_REQUIRED: ${{ vars.LOVVERK_SEAL_REQUIRED }}
+          SEAL_PAYLOAD: ${{ runner.temp }}/publication-seal/payload
+          SEAL_HEAD: ${{ needs.sync.outputs.head }}
+          SEAL_TAG: ${{ needs.sync.outputs.seal_tag }}
+          SEAL_SIGNERS: ops/publication-signers
+          SEAL_REMOTE: git@github.com:bartoszkobylinski/lovverk.git
+        run: scripts/seal/sign-and-tag.sh
+
+      # main is already pushed when this job runs, so a seal that did not land
+      # leaves a published head unsealed: consumers that require seals hold,
+      # and with sealing required the next sync refuses to start. Say so where
+      # the maintainer looks, with the recovery (re-run only this job within
+      # six hours, else re-bootstrap; docs/publication-seal.md).
+      - name: Report a seal that did not complete
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEAL_HEAD: ${{ needs.sync.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Publication seal did not complete"
+          printf '%s\n' \
+            "The seal job failed after the corpus push. Run: ${RUN_URL}" \
+            "" \
+            "Published head \`${SEAL_HEAD}\` is unsealed. Consumers that require a seal hold;" \
+            "with LOVVERK_SEAL_REQUIRED=true the next sync refuses to start from it." \
+            "Recovery: re-run only the seal job within six hours of the run while origin main" \
+            "is still that head; otherwise re-bootstrap (docs/publication-seal.md)." \
+            > seal-alert.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file seal-alert.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file seal-alert.md
+          fi

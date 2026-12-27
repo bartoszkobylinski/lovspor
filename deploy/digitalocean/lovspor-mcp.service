@@ -1,0 +1,74 @@
+[Unit]
+Description=lovspor MCP — Streamable HTTP transport (bearer auth + per-credential quotas)
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lovspor
+Group=lovspor
+# HOME so XDG defaults resolve under the service tree:
+#   corpus      -> $HOME/.cache/lovverk        (also pinned via LOVVERK_CORPUS_PATH)
+#   credentials -> $HOME/.config/lovspor/credentials.json
+Environment=HOME=/opt/lovspor
+Environment=LOVVERK_CORPUS_PATH=/opt/lovspor/.cache/lovverk
+# Secrets (OPENAI_API_KEY for semantic_search) live here, NOT in the repo.
+# Optional self-service OAuth also comes from here: LOVSPOR_AUTHKIT_DOMAIN and
+# LOVSPOR_PUBLIC_URL. Give BOTH a value or NEITHER — one alone makes the server exit
+# with a ConfigError instead of silently serving without OAuth. (Present-but-empty
+# counts as unset, so `LOVSPOR_PUBLIC_URL=` is opaque mode, not an error.)
+# LOVSPOR_PUBLIC_URL is this droplet's public /mcp URL (must match the Caddy vhost),
+# not the WorkOS one. It is also the OAuth resource identifier a connector checks
+# against the URL it dialled, so a stale value here (an old alias, say) makes
+# every one-click connector refuse the server.
+# Quota knobs, all optional, all integers >= 1 (unset or empty = built-in default,
+# anything else = startup refusal): LOVSPOR_SELF_SERVICE_{MAX_IN_FLIGHT,
+# RATE_PER_MINUTE,RATE_BURST,DAILY_QUOTA} tune what every self-service OAuth user
+# gets; LOVSPOR_SERVICE_{MAX_IN_FLIGHT,DAILY_QUOTA} cap the whole instance across
+# all users, including LOVSPOR_SERVICE_PAID_DAILY_QUOTA, the wallet bound on
+# semantic_search. LOVSPOR_SEMANTIC_QUERY_MAX_TOKENS caps the query before it is
+# embedded (this is what fixes the price of one call) and
+# LOVSPOR_SEMANTIC_QUERY_CACHE_ENTRIES sizes the in-process query-vector cache.
+# LOVSPOR_HISTORICAL_CACHE_MIB (default 256) is the byte budget for cached
+# recorded_at states; it is sized against MemoryMax below (issue #223).
+# See docs/mcp.md § Limits and § What the hosted endpoint costs to run.
+# Read ONLY at start — run `systemctl restart lovspor-mcp` after editing it.
+EnvironmentFile=/etc/lovspor/lovspor.env
+WorkingDirectory=/opt/lovspor/app
+# Run the venv console script directly — no `uv` at runtime.
+ExecStart=/opt/lovspor/app/.venv/bin/lovspor mcp-http --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+# Warming ~5,900 docs + the embedding index at boot is IO/CPU heavy; don't let
+# systemd treat a slow warm as a start failure. (Type=simple => "active" on exec,
+# so Caddy may 502 for the first few seconds until the port is listening.)
+TimeoutStartSec=180
+
+# --- Memory (2 GB droplet, ZERO swap by default — add the swapfile, see README) ---
+# Measured on the real corpus: ~672 MB steady-state, ~1.24 GB PEAK during startup warm.
+# Cap below total RAM so a runaway can never take the whole droplet down, but above
+# the warm peak so boot always succeeds. Re-measure and raise if the corpus grows.
+MemoryHigh=1400M
+MemoryMax=1700M
+
+# --- Hardening: filesystem/kernel protections that are SAFE for asyncio + a thread pool ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+# The running server writes ONLY the corpus cache and the credential store — never the
+# app checkout, venv, systemd units, or the deploy key. Narrow write access so a
+# compromised tool body cannot tamper with files provision.sh later installs as root.
+ReadWritePaths=/opt/lovspor/.cache /opt/lovspor/.config
+# The read-only deploy key is for git deploys only, never the server — hide it entirely.
+InaccessiblePaths=/opt/lovspor/.ssh
+# DELIBERATELY OMITTED: RestrictNamespaces / MemoryDenyWriteExecute / SystemCallFilter.
+# mcp-http offloads every tool body to a worker thread (pthread_create -> clone3). A
+# namespace/seccomp filter can block clone3 on some kernel+glibc combos and kill the
+# service the moment it spawns a thread. Do not add these without testing thread spawn
+# on the target kernel first.
+
+[Install]
+WantedBy=multi-user.target

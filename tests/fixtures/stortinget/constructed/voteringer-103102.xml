@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sak_votering_oversikt xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <sak_id>103102</sak_id>
+  <sak_votering_liste>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>48</antall_for>
+      <antall_mot>52</antall_mot>
+      <sak_id>103102</sak_id>
+      <vedtatt>false</vedtatt>
+      <votering_id>26462</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 3 på vegne av SV.</votering_tema>
+      <votering_tid>2025-12-02T15:10:46.65</votering_tid>
+    </sak_votering>
+    <sak_votering>
+      <alternativ_votering_id>-1</alternativ_votering_id>
+      <antall_for>52</antall_for>
+      <antall_mot>47</antall_mot>
+      <sak_id>103102</sak_id>
+      <vedtatt>true</vedtatt>
+      <votering_id>26463</votering_id>
+      <votering_resultat_type>ikke_spesifisert</votering_resultat_type>
+      <votering_resultat_type_tekst i:nil="true" />
+      <votering_tema>Forslag nr. 2 på vegne av A.</votering_tema>
+      <votering_tid>2025-12-02T15:11:09.113</votering_tid>
+    </sak_votering>
+  </sak_votering_liste>
+</sak_votering_oversikt>

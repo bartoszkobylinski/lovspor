@@ -1,0 +1,42 @@
+[Unit]
+Description=Publish the lovverk corpus and the site as one release envelope (build, validate, config swap)
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+# The build resolves HEAD of the corpus clone; resolving it mid-fetch would
+# validate fine and still be stale. After= holds a release's start job until a
+# running fetch's job ends, so it builds on the finished pull. A fetch that
+# starts during a release cannot change what it publishes: the build pins HEAD
+# to a commit and emits from that commit's objects, and the fetch only
+# fast-forwards. At worst a pull rewriting manifest.json fails the build before
+# the switch, which leaves the live release untouched and alerts. No Conflicts=:
+# it is symmetric, so the 05:30 timer (or a fetch retry) would stop a release in
+# flight, and a release would stop a running fetch (#545).
+After=lovspor-fetch-corpus.service
+# A failed release tells the operator (#478); the live release is untouched.
+OnFailure=lovspor-alert@%n.service
+
+[Service]
+Type=oneshot
+# Root, the release/reconcile identity (ADR-0014 Decision 6): it opens Caddy's
+# admin socket, writes the release fragment and reloads Caddy. The build itself
+# is run as the lovspor user inside the script.
+User=root
+# Root must not write bytecode into the lovspor user's venv: a root-owned
+# __pycache__ makes the next deploy's `uv sync` fail to remove it (#667).
+Environment=PYTHONDONTWRITEBYTECODE=1
+# `caddy validate`/`caddy adapt` inside the release commands need LOVSPOR_DOMAIN,
+# which only Caddy's own drop-in exports. Read the same file; the script also
+# reads it for manual runs.
+EnvironmentFile=-/etc/default/caddy-lovspor
+# The release probe's credential (ADR-0014 Decision 4), delivered as
+# $CREDENTIALS_DIRECTORY/site-probe to root only; the script hands it to the
+# build user on stdin. Issue and store it as docs/mcp.md describes.
+LoadCredential=site-probe:/etc/lovspor/credentials/site-probe
+ExecStart=/opt/lovspor/app/deploy/digitalocean/publish-release.sh
+# Measured end to end on the 2 GB / 1 vCPU droplet (#1256): 25 min 45 s on
+# 2026-11-30; 44 min 2 s and 43 min 19 s on 2026-12-10 (build ~34 min, then
+# commit and prune), I/O- and swap-bound (iowait ~60%, ~1.2 GB swap in use).
+# The old 1800 s bound killed the first 2026-12-10 attempt mid-build. Bounded so a wedged build cannot hold the unit forever and
+# still alerts through OnFailure=; generous so a slow disk does not abort a good
+# release mid-build (nothing public changes until the configuration swap, so an
+# abort here costs time, not correctness).
+TimeoutStartSec=5400

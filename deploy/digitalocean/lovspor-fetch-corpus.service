@@ -1,0 +1,38 @@
+[Unit]
+Description=Refresh the local lovverk corpus clone
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+After=network-online.target
+Wants=network-online.target
+# A transient GitHub failure (issue #234) should cost minutes, not the day until
+# the next timer run: retry up to 4 starts within 2 h, then stay failed so a
+# permanent fault does not loop forever. The window is shorter than a day, so
+# the next 05:30 run is never blocked by the limit.
+StartLimitIntervalSec=2h
+StartLimitBurst=4
+# The operator hears about the final failure only (#478): RestartMode=direct
+# (below) skips OnFailure= on each auto-restart, so the alert fires once, when
+# the start limit refuses a fifth start and the unit enters `failed`.
+OnFailure=lovspor-alert@%n.service
+
+[Service]
+Type=oneshot
+User=lovspor
+Group=lovspor
+Environment=HOME=/opt/lovspor
+Environment=LOVVERK_CORPUS_PATH=/opt/lovspor/.cache/lovverk
+WorkingDirectory=/opt/lovspor/app
+# --full-history: the hosted MCP exposes the time-machine tools, which walk
+# git log; a shallow checkout would silently limit them to post-clone dates
+# and make get_law_at misreport pre-clone corpus states (ADR-0003).
+ExecStart=/opt/lovspor/app/.venv/bin/lovspor fetch-corpus --full-history
+# oneshot disables the start timeout by default; bound it so a stalled git fetch
+# cannot wedge the unit and block every subsequent timer run.
+TimeoutStartSec=600
+# Restart= on a oneshot needs systemd >= 244; the droplet runs Ubuntu 24.04.
+Restart=on-failure
+RestartSec=10min
+# systemd >= 254 (Ubuntu 24.04 ships 255). Without it every failed attempt
+# passes through `failed` and fires OnFailure=, i.e. up to four alerts per day.
+RestartMode=direct
+# No mcp restart needed: the running reader drops every cache when manifest.json
+# changes (_refresh_if_stale) and rebuilds indices on the next query.

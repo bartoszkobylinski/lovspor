@@ -1,0 +1,2046 @@
+# Agentic CI: fast checks -> independent Codex test author (once, on ready) -> READY.
+# Mutation is not in this pipeline: it runs nightly on main and reports
+# (.github/workflows/nightly-mutation.yml). Architecture: docs/agentic-ci.md
+name: PR Pipeline
+
+on:
+  pull_request:
+    # ready_for_review: a draft gets fast-ci only; marking it ready is what
+    # starts the independent test author (the `author_lane` condition below),
+    # unless the pull request changes nothing outside tests/ (`diff-scope`).
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Post-merge check. On every commit that lands on main, test.yml runs the whole
+  # suite on every interpreter, which catches the combined breakage of two PRs
+  # that were each green alone; fast-ci here runs lint, types, the scans and the
+  # policy checks. Its `Unit tests` step is skipped on this event: test.yml runs
+  # those same tests on the same commit. Only fast-ci does work on this event:
+  # `decide` answers none (E9), so the matrix jobs report skipped entries, and
+  # every other job is gated on pull_request.
+  push:
+    branches: [main]
+
+# A draft's run is cheap and a new push makes it stale, so a draft cancels its
+# predecessor. A ready PR's run carries the agent round and is never killed
+# mid-run: the next run queues behind it instead. A push to main gets one
+# group per commit, so no post-merge check evicts another.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('main-{0}', github.sha) || format('pr-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event.pull_request.draft == true }}
+
+permissions:
+  contents: read
+
+jobs:
+  fast-ci:
+    runs-on: ubuntu-latest
+    # pull-requests: read lets the pin-file step list the pull request's files
+    # and commits. Nothing in this job writes.
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The unit-test scope is the diff from the merge base (unit_targets.py).
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: No committed conflict markers
+        # docs/architecture.md carried an unresolved merge block on main for a week
+        # (issue #196); nothing read it and nothing checked it. The fast gate runs
+        # the same script, so the two cannot drift apart (issue #558).
+        run: scripts/quality/check_conflict_markers.sh
+
+      - name: Only tests and fixtures under tests/
+        # Two agent run reports were committed into tests/ and reached main
+        # (issue #596). Same script as the fast gate (issue #558).
+        run: scripts/quality/check_tests_tree.sh
+
+      - name: Ruff lint
+        run: uv run ruff check
+
+      - name: Ruff format check
+        run: uv run ruff format --check
+
+      - name: Mypy strict
+        run: uv run mypy src/
+
+      - name: Security scan (fail-closed)
+        # bandit reports a file it could not read in a footer and still exits 0
+        # (issue #253: three modules skipped, every run green). The checker fails
+        # on a MEDIUM/HIGH finding, on anything unreadable, and on any file the
+        # report never mentions. Here as a step in fast-ci, not a job of its own:
+        # the main-branch-protection ruleset requires fast-ci by name, so a new
+        # job would not block a merge until that required set was edited — the
+        # false-green this step exists to prevent (issue #323, criterion 12).
+        run: uv run python scripts/quality/check_security_scan.py
+
+      - name: Mutation-equivalents register is current
+        # A refused entry means the gate applies fewer waivers than the register
+        # lists; a stale one waives a line that left its file. Nothing ran this
+        # check, so #443's stale `scan_into` entry sat on main until found by
+        # hand (issue #535). A fast-ci step for the same reason as the scan
+        # above. Through the CLI only, never the register's path, so the step
+        # holds whether the register is one file or a directory (#516).
+        run: uv run python scripts/ci/mutation_to_json.py --check-equivalents
+
+      - name: Dependency and tool policy
+        # A direct import of a transitive dependency (click, pydantic_core,
+        # markupsafe were three) is an ImportError on the first clean host whose
+        # parent package drops it, and a staged backup or mutant file is a
+        # commit nobody meant. Same script as the fast gate (issue #465,
+        # docs/decisions.md §9j).
+        run: uv run python scripts/quality/check_dependency_policy.py
+
+      - name: Owner-change pin file follows the grammar
+        # ops/lovverk-owner-changes names lovverk commits the sync may later
+        # merge into lokale-forskrifter/ or forarbeider/ (docs/owner-changes.md). A malformed
+        # file is refused here, on every pull request and on main. A step in
+        # fast-ci, not a job, because the ruleset requires fast-ci by name.
+        run: uv run lovspor ops owner-changes check --file ops/lovverk-owner-changes
+
+      - name: Owner-change pin file is changed alone
+        # A pull request that changes the pin file changes nothing else and
+        # carries no automated agent commit (scripts/ci/check_owner_change_pr.py).
+        # Whether the file changed is read from git, so a pull request that
+        # does not touch it makes no API call and keeps its old behaviour; one
+        # that does is checked from the API listing and fails closed.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- ops/lovverk-owner-changes; then
+            echo "ops/lovverk-owner-changes: not changed"
+            exit 0
+          fi
+          # Creating the file with no pin carries no authority (the pull request
+          # that introduced it): the grammar step above has already parsed it.
+          if ! git cat-file -e "$BASE_SHA:ops/lovverk-owner-changes" 2>/dev/null &&
+            uv run lovspor ops owner-changes check --file ops/lovverk-owner-changes |
+              grep -qx 'ok ops/lovverk-owner-changes: 0 pins'; then
+            echo "ops/lovverk-owner-changes: created with no pin"
+            exit 0
+          fi
+          if [ -x scripts/ci/check_owner_change_pr.py ]; then :; else
+            echo "::error::the pin file changed but scripts/ci/check_owner_change_pr.py is missing"
+            exit 1
+          fi
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+            --jq '.[] | {filename, previous_filename}' > "$RUNNER_TEMP/pin-files.jsonl"
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" \
+            --jq '.[].commit.message | split("\n")[0]' > "$RUNNER_TEMP/pin-subjects.txt"
+          scripts/ci/check_owner_change_pr.py --changed-files "$CHANGED_FILES" \
+            --commits "$COMMITS" --files "$RUNNER_TEMP/pin-files.jsonl" \
+            --subjects "$RUNNER_TEMP/pin-subjects.txt"
+
+      - name: Unit tests
+        # The unit tests the change can reach, by the deep gate's rules
+        # (scripts/ci/unit_targets.py): the whole unit suite on a shared-
+        # infrastructure change, otherwise the files that import or name what
+        # changed. The full suite on every interpreter is `test (3.x)` in
+        # test.yml, required to merge; running it here as well repeated ~20 min
+        # of the same 3.12 tests on every push (docs/ci-performance.md).
+        # -n auto (pytest-xdist): a full-scope run is ~26 000 tests.
+        # Pull requests only. On a push to main test.yml runs the whole suite on
+        # the same commit, 3.12 included, so the merge's scope here repeated a
+        # subset of it: 1 304 runner-minutes over 101 merges, 2026-12-04 to 12-15.
+        # test_test_workflow_runs_the_whole_suite_on_every_push_to_main pins
+        # what this relies on.
+        if: github.event_name == 'pull_request'
+        env:
+          PRE_COMMIT_FROM_REF: ${{ github.event.pull_request.base.sha }}
+          PRE_COMMIT_TO_REF: HEAD
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/unit_targets.py ]; then :; else
+            echo "::error::scripts/ci/unit_targets.py is missing"
+            exit 1
+          fi
+          # Through a file, never `< <(...)`: a process substitution's exit status
+          # is invisible to `set -e`, so a crashed selector would read as "no unit
+          # test reaches this change" and pass. Here a selector failure fails the step.
+          targets_file="$RUNNER_TEMP/unit-targets.txt"
+          uv run python scripts/ci/unit_targets.py > "$targets_file"
+          mapfile -t targets < "$targets_file"
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "No unit test reaches this change; test (3.x) runs the whole suite."
+            exit 0
+          fi
+          uv run pytest "${targets[@]}" -n auto
+
+  # Owner decision 2026-11-21 (#986): a pull request made only of tests does not
+  # start the independent test author. The author writes tests for the code a
+  # pull request changes; a tests-only one holds no such code, and its round
+  # would still cost a session of the agent's quota and a place in the one
+  # runner's queue. Survivors of the nightly mutation lane are killed in exactly
+  # such pull requests, by the dozen (#984).
+  # The answer is read from the diff, never from a label. It runs on the same
+  # events as the author and nowhere else, hosted, with a read-only token.
+  diff-scope:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event.action == 'ready_for_review' ||
+       (github.event.action == 'opened' && github.event.pull_request.draft == false))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tests_only: ${{ steps.scope.outputs.tests_only }}
+      pin_only: ${{ steps.scope.outputs.pin_only }}
+    steps:
+      # The PR head, as `ready` takes it: the pull request that changes the
+      # helper must be able to call the version it ships.
+      - name: Check out the scope helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Does the pull request change anything outside tests/?
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          # The `[ -x ]` guard is the repo rule for new scripts/ci calls (#381).
+          # Without the helper nothing can earn the skip, so the author runs.
+          if [ -x scripts/ci/pr_diff_scope.py ]; then
+            # A failure here fails the job with no output, and `codex-author`
+            # reads a missing answer as "not tests-only".
+            gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+              --jq '.[] | {filename, previous_filename}' > "$RUNNER_TEMP/changed-files.jsonl"
+            python3 scripts/ci/pr_diff_scope.py --changed-files "$CHANGED_FILES" \
+              < "$RUNNER_TEMP/changed-files.jsonl" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "::warning::scripts/ci/pr_diff_scope.py is not on this head; the test author runs"
+            echo "tests_only=false" >> "$GITHUB_OUTPUT"
+            echo "pin_only=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'tests_only=true' "$GITHUB_OUTPUT"; then
+            echo "Every changed file is under \`tests/\`: the independent test author is not started (#986)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # The agent lane runs on two machines on purpose. `codex-author` stays on the
+  # self-hosted Mac mini runner because the Codex session's `auth.json` is a long-lived
+  # ChatGPT credential that cannot be handed to a hosted runner. Everything
+  # downstream of the agent — the full unit suite, the lint, the convergence
+  # verdict, the push — runs hosted. Both legs used to share the box (1 shared
+  # core, 2 GB, no swap): it died twice in one afternoon under a single job, the
+  # second death 28 minutes into `Run tests on Codex additions` (issue #272).
+  # Holding the agent session is what that box is for; running the suite is not.
+  codex-author:
+    # Serialization is the single `codex-lovspor`-labelled runner's job queue,
+    # which is a real FIFO. A shared concurrency group is not: GitHub holds ONE pending entry
+    # per group, so a second PR's job evicted the first before it ever got a
+    # runner — a red required check with zero steps, no artifact, no comment,
+    # no label, because every reporting step is downstream of one that never ran
+    # (issue #139).
+    runs-on: [self-hosted, macOS, codex-lovspor]
+    # `codex-lovspor` is carried by exactly one runner, lovspor's own on the Mac
+    # mini (#445). Mikrus's `mikrus-codex` carries `self-hosted, Linux, X64,
+    # codex`, a set this one is not a subset of, so the lane can never land on
+    # the box whose lock five repositories share.
+    # A stuck agent job must not hold the lane indefinitely, and GitHub's
+    # default kill is 6 h (#101). The ceiling is the step's queue-plus-round
+    # budget (105 min, below) plus checkout and setup: the wait for the shared
+    # box is legitimate queueing, so the job must outlive it (#382).
+    timeout-minutes: 120
+    # The runner holding Codex auth never executes fork code.
+    # Nor dependabot code: that actor gets no repository secrets, so the lanes
+    # cannot check out; fast-ci and the Test matrix still judge the bump (#361).
+    # The author runs ONCE per PR, when it becomes ready: on `ready_for_review`,
+    # or on `opened` when the PR was opened ready. Never on a draft, never on
+    # `synchronize` (a later push, the author's own push included) and never on
+    # `reopened`. A skipped author is not a failure: `ready` accepts it.
+    # Nor on a pull request that changes only ops/lovverk-owner-changes: that
+    # file must be changed alone with no agent commit, and the round would add
+    # one (scripts/ci/check_owner_change_pr.py).
+    # Nor on a pull request that changes nothing outside tests/ (#986). Only
+    # the answer `true` skips: when `diff-scope` failed or said nothing, the
+    # author runs. `!cancelled()` is what lets this job judge a `diff-scope`
+    # that failed, instead of being skipped with it.
+    needs: [diff-scope]
+    if: >-
+      !cancelled() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event.action == 'ready_for_review' ||
+       (github.event.action == 'opened' && github.event.pull_request.draft == false)) &&
+      needs.diff-scope.outputs.tests_only != 'true' &&
+      needs.diff-scope.outputs.pin_only != 'true'
+    # No push token and no write scopes on this lane: the box produces a
+    # patch, the hosted verifier is the only leg that can reach the branch.
+    permissions:
+      contents: read
+    env:
+      UV_PYTHON: "3.12"
+    outputs:
+      skip: ${{ steps.antiloop.outputs.skip }}
+      author: ${{ steps.author.outputs.author }}
+      before_sha: ${{ steps.base.outputs.before_sha }}
+      patch: ${{ steps.patch.outputs.patch }}
+      not_run: ${{ steps.ran.outputs.not_run }}
+    steps:
+      # Head branch (not merge ref). No credentials persist on this lane: it
+      # writes a patch, it does not push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Anti-loop: never regenerate tests for an agent-authored HEAD.
+      - name: Anti-loop check
+        id: antiloop
+        run: |
+          # Subject line only, anchored: scanning the whole message meant a
+          # commit that merely wrote about the marker silently disabled the test
+          # author while the job still reported success.
+          if git log -1 --pretty=%s | grep -qE '\[agent:(codex|claude)-(tests|mutation)\]$'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record base SHA
+        id: base
+        if: steps.antiloop.outputs.skip != 'true'
+        # An output as well as an env var: every scope and diff check on the
+        # verifier is anchored to this SHA, and that runs on another machine.
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "BEFORE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "before_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # The agent still needs an environment: it runs the tests it just wrote,
+      # by path (.github/codex/pr-tests.md). It must NOT run the whole suite
+      # here — that is the verifier's job, on a machine sized for it.
+      - name: Sync dependencies
+        if: steps.antiloop.outputs.skip != 'true'
+        run: uv sync --frozen
+
+      - name: Sample memory while the agent runs
+        id: sampler
+        if: steps.antiloop.outputs.skip != 'true'
+        # Issue #272 could not say which process held 1.7 GB of this box's 2 GB
+        # when it died: nothing was sampling, a container sees no host dmesg,
+        # and the shell stopped answering before `ps` could run. This makes the
+        # next incident attributable instead of inferred. `timeout` bounds the
+        # loop because this runner does not force-kill process trees on
+        # cancellation (runbook: `Force kill process on cancellation: 'False'`),
+        # so an unbounded background loop would outlive the job.
+        run: |
+          nohup bash -c '
+            deadline=$((SECONDS + 3300))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              {
+                date -u +%FT%TZ
+                if command -v free >/dev/null; then free -m | sed -n 2p; else vm_stat | sed -n 2,5p; fi
+                ps -A -o rss=,comm= | sort -rn | head -5
+              } >> "$RUNNER_TEMP/agent-rss.log"
+              sleep 10
+            done' >/dev/null 2>&1 &
+          echo "pid=$!" >> "$GITHUB_OUTPUT"
+
+      - name: Codex — independent PR test author
+        id: author
+        if: steps.antiloop.outputs.skip != 'true'
+        # The ceiling belongs on the STEP, not only on the job: a job-level
+        # timeout CANCELS the job, and a cancelled job skips the escalation
+        # steps that would say why it died. On the step, the same hang fails
+        # the step and the reporting below still runs (issue #157, seen on
+        # the remediation side when the Codex CLI hung for ~50 minutes).
+        #
+        # 105 = up to 60 min queueing for the agent lock + the 45 min an
+        # agent round is allowed. The two budgets are in one step because the
+        # lock lives on fd 9, which no later step inherits; a 45 min ceiling
+        # therefore spent the whole round's budget waiting (#382).
+        timeout-minutes: 105
+        env:
+          CLAUDE_TESTS_OAUTH_TOKEN: ${{ secrets.CLAUDE_TESTS_OAUTH_TOKEN }}
+          CLAUDE_TESTS_MODEL: ${{ vars.CLAUDE_TESTS_MODEL }}
+        run: |
+          # The Codex homes belong to the runner's user, not to the repository:
+          # a repository variable can name only one machine's paths, which is
+          # what pinned these lanes to the Linux box (#445). The primary must be
+          # logged in: a missing one would otherwise read as "every account
+          # rate-limited" and hand the round to the fallback author in silence.
+          # The secondary is optional. Without it the failover asks the primary
+          # alone, and the primary's limit goes to the fallback author, as an
+          # exhausted secondary's would.
+          CODEX_PRIMARY_HOME="$HOME/.codex-lovspor"
+          CODEX_SECONDARY_HOME="$HOME/.codex-lovspor-secondary"
+          [ -f "$CODEX_PRIMARY_HOME/auth.json" ] || {
+            echo "no Codex login at $CODEX_PRIMARY_HOME on runner $RUNNER_NAME — run the Mac mini runner operator steps in docs/agentic-ci.md" >&2
+            exit 1
+          }
+          secondary_args=(--secondary-home "$CODEX_SECONDARY_HOME")
+          if [ ! -f "$CODEX_SECONDARY_HOME/auth.json" ]; then
+            echo "::warning::no Codex login at $CODEX_SECONDARY_HOME on runner $RUNNER_NAME — account failover is disabled, this round runs on the primary account only"
+            secondary_args=()
+          fi
+          # Serialize with every other agent job this runner's user runs. The
+          # lock lives under that user's home, a dedicated account on the Mac
+          # mini, so the path assumes nothing about who the user is: the lanes
+          # moved off the box whose /home/runner/.mikrus-agent.lock five
+          # repositories shared, and where a neighbour's round held it for the
+          # whole wait (#382, #445).
+          # fd_lock.py stands in for util-linux `flock -w`, which macOS lacks.
+          # The fd stays open for the life of this step, so the lock releases
+          # even if the job is cancelled.
+          agent_lock="$HOME/.agent-box.lock"
+          # mikrus-codex stays registered as the fallback runner. Should the lane
+          # ever be pointed back at it, it must queue behind the lock its
+          # neighbours take there, or it recreates the 2 GB OOM of 2026-08-18.
+          if [ -e /home/runner/.mikrus-agent.lock ]; then agent_lock=/home/runner/.mikrus-agent.lock; fi
+          exec 9>"$agent_lock"
+          lock_wait_start=$SECONDS
+          python3 scripts/ci/fd_lock.py --wait 3600 9 || {
+            echo "the agent lock was held for $(( (SECONDS - lock_wait_start) / 60 )) minutes by another agent job of this runner's user ($agent_lock, #382/#445) — this is runner contention, not a fault in this PR" >&2
+            exit 1
+          }
+          # The round's own output is kept in RUNNER_TEMP (#220): a round that
+          # dies mid-way may already have run pytest and named a failing test,
+          # and that line exists nowhere else. The failure-only steps below
+          # turn it into the section the escalation appends.
+          set +e
+          python3 scripts/ci/codex_account_failover.py \
+            --primary-home "$CODEX_PRIMARY_HOME" \
+            ${secondary_args[@]+"${secondary_args[@]}"} \
+            --threshold 95 \
+            -- codex exec \
+              --sandbox workspace-write \
+              "$(cat .github/codex/pr-tests.md)" 2>&1 | tee "$RUNNER_TEMP/codex-author.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          # 75 = every Codex account rate-limited (EX_TEMPFAIL, and only that
+          # case): a separate non-Fable Claude writes the tests instead of the
+          # whole pipeline blocking until a limit window resets. Any other
+          # failure stays fatal — a provider refusing the model itself included:
+          # the owner ruled out a model fallback in the test author (#220), and
+          # such a round reports what it already found instead. The scope guard
+          # below applies to both authors.
+          if [ "$status" -eq 75 ]; then
+            scripts/ci/claude_test_author.sh .github/codex/pr-tests.md
+            echo "author=claude" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          else
+            echo "author=codex" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Issue #489: on PR #469 (run 36677467828) the author could not run one
+      # command — `codex-code-mode-host` was missing (#448) — yet `codex exec`
+      # exited 0, and this lane and `codex-tests` went green: a check claiming
+      # an independent review nobody made. A round whose transcript holds no
+      # `exec` line, or that left no transcript, fails here. The Claude
+      # fallback's transcript has no such marker, so Codex rounds only (#472).
+      - name: Fail a round that executed no command
+        id: ran
+        if: steps.author.outputs.author == 'codex'
+        run: |
+          log="$RUNNER_TEMP/codex-author.log"
+          if [ -x scripts/ci/author_transcript.py ]; then
+            reason="$(python3 scripts/ci/author_transcript.py --log "$log")" && exit 0
+            reason="${reason#not_run=}"
+          elif [ -s "$log" ] && grep -Eq '^([0-9TZ:.-]+ )?exec$' "$log"; then
+            # A head cut before the helper landed: the same marker, by hand.
+            exit 0
+          else
+            reason="the agent executed no command"
+          fi
+          reason="${reason:-author_transcript.py gave no reason}"
+          echo "not_run=$reason" >> "$GITHUB_OUTPUT"
+          echo "::error::The independent test author executed no command (#489): $reason. No test reviewed this PR, so this lane must not pass."
+          exit 1
+
+      - name: Stop the memory sampler
+        if: always() && steps.sampler.outputs.pid != ''
+        run: kill "${{ steps.sampler.outputs.pid }}" 2>/dev/null || true
+
+      - name: Upload the memory sample
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-rss-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-rss.log
+          if-no-files-found: ignore
+
+      # Mechanical guard after every Codex run. The prompt is not a boundary.
+      # It runs on both lanes: failing on the machine that produced the violation
+      # keeps a scope break out of the patch entirely.
+      - name: Scope guard
+        if: steps.antiloop.outputs.skip != 'true'
+        run: scripts/ci/assert_codex_scope.sh "$BEFORE_SHA"
+
+      - name: Hand the agent's work to the verifier
+        id: patch
+        if: steps.antiloop.outputs.skip != 'true'
+        run: |
+          # Diff the INDEX against BEFORE_SHA, not the worktree: the agent
+          # sometimes commits its own work (which is why the push step on the
+          # verifier squashes with `git reset --soft`), and `git add -A` stages
+          # whatever it left untracked. Comparing the index to the base tree
+          # gives the same patch either way.
+          git add -A
+          git diff --cached --binary "$BEFORE_SHA" > "$RUNNER_TEMP/agent-tests.patch"
+          if [ -s "$RUNNER_TEMP/agent-tests.patch" ]; then
+            echo "patch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "patch=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the agent's tests
+        if: steps.patch.outputs.patch == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-tests-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-tests.patch
+
+      # #95 and #160: the agent's work must survive the lane failing, or a round
+      # is discarded with nothing to read. On this lane the patch handoff may
+      # never have run, so preserve independently of it.
+      - name: Preserve agent work when the author lane fails
+        if: failure()
+        run: |
+          git add -N tests/
+          git diff "${BEFORE_SHA:-HEAD}" -- tests/ > "$RUNNER_TEMP/agent-work.patch" || true
+
+      # #220: a partial round's findings ride with its preserved work, so the
+      # verifier's escalation can put them in the sticky comment. An empty
+      # section means the round found nothing, and the comment is unchanged.
+      - name: Collect the failing tests a partial round already found
+        if: failure()
+        run: |
+          [ -x scripts/ci/partial_round_failures.py ] || { : > "$RUNNER_TEMP/partial-round-failures.md"; exit 0; }
+          python3 scripts/ci/partial_round_failures.py \
+            --log "$RUNNER_TEMP/codex-author.log" \
+            --out "$RUNNER_TEMP/partial-round-failures.md" \
+            || : > "$RUNNER_TEMP/partial-round-failures.md"
+
+      - name: Upload preserved agent work
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-work-author-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/agent-work.patch
+            ${{ runner.temp }}/partial-round-failures.md
+          if-no-files-found: ignore
+
+  # The verdict lane. It runs the suite, so it keeps the name every escalation,
+  # every doc and every downstream job already uses. Hosted for two reasons:
+  # lovspor is public, so hosted minutes are free and its 4 cores / 16 GB cost
+  # nothing — and a lane that does not share a machine with the agent survives
+  # the failure mode it has to report (issue #193).
+  # D6 (owner decision 2026-12-06): the verdict lane's whole unit suite, split by
+  # file across four runners, so codex-tests stops spending ~19 min of the READY
+  # path on one. Each shard applies and normalizes the agent's tests exactly as
+  # codex-tests does, records the tree it tested, and runs its share under the
+  # same bounded codex_suite.sh. codex-tests accepts the shards only if their
+  # evidence proves the whole suite ran on the very tree it verifies itself;
+  # otherwise it runs the whole suite on its own, as before. Read-only: no push
+  # token, no escalation, no verdict here.
+  codex-tests-shard:
+    name: codex-tests shard (${{ matrix.shard }}/${{ matrix.shards }})
+    needs: [codex-author]
+    # #1189: an explicitly empty patch leaves nothing of the agent's to shard; if
+    # codex-tests then cannot prove NO_CHANGE it runs the whole suite itself.
+    if: ${{ !cancelled() && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true' && needs.codex-author.outputs.patch != 'false' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shard: 1, shards: 4}
+          - {shard: 2, shards: 4}
+          - {shard: 3, shards: 4}
+          - {shard: 4, shards: 4}
+    env:
+      UV_PYTHON: "3.12"
+      BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CODEX_SHARD_BUDGET_SECONDS: "1500"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-tests-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Apply the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        run: git apply --index --whitespace=nowarn "$RUNNER_TEMP/agent-tests.patch"
+
+      - name: Normalize and lint Codex output
+        run: scripts/ci/normalize_agent_tests.sh tests/
+
+      - name: Run this shard of the unit suite
+        # A red test is evidence, not a failure of this job: the status goes into
+        # the evidence and codex-tests reaches the verdict. `passed` here means
+        # "pytest reached a test verdict" (status 0 or 1); anything else leaves no
+        # marker, and codex-tests then runs the whole suite itself.
+        run: |
+          set +e
+          OUT="$RUNNER_TEMP/codex-shard"
+          mkdir -p "$OUT"
+          if [ -x scripts/ci/suite_shards.py ] && [ -x scripts/ci/codex_suite.sh ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py or codex_suite.sh is missing; codex-tests runs the whole suite"
+            exit 0
+          fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/tree.index"
+          git add -A && git write-tree > "$OUT/sha.txt"
+          unset GIT_INDEX_FILE
+          # E8: what the PR and the agent's tests reach, or the whole unit suite.
+          # codex-tests uses these shards only for the same scope it computes.
+          if [ -x scripts/ci/codex_targets.sh ]; then
+            scripts/ci/codex_targets.sh "$BASE_SHA" "$OUT/targets.txt"
+          else
+            echo "tests/unit/" > "$OUT/targets.txt"
+          fi
+          mapfile -t targets < "$OUT/targets.txt"
+          uv run pytest "${targets[@]}" --collect-only -q -p no:cacheprovider > "$OUT/collected.txt" &&
+            uv run python scripts/ci/suite_shards.py plan --collected "$OUT/collected.txt" \
+              --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
+          if [ $? -ne 0 ]; then
+            echo "::error::the shard could not be planned; codex-tests runs the whole suite"
+            exit 0
+          fi
+          mapfile -t files < "$OUT/plan/shard-${{ matrix.shard }}.txt"
+          if [ "${#files[@]}" -eq 0 ]; then
+            # A scope smaller than the shard count leaves this shard nothing; it
+            # leaves no evidence either, so codex-tests runs the scope itself.
+            echo "::notice::this shard was given no test file; codex-tests runs the scope"
+            exit 0
+          fi
+          scripts/ci/codex_suite.sh "$CODEX_SHARD_BUDGET_SECONDS" "$OUT/pytest.log" \
+            "${files[@]}" -n 4 --junitxml="$OUT/junit.xml"
+          status=$?
+          echo "$status" > "$OUT/status.txt"
+          if [ "$status" -eq 0 ] || [ "$status" -eq 1 ]; then echo passed > "$OUT/passed"; fi
+
+      - name: Upload the shard's evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-shard-${{ github.event.pull_request.head.sha }}-${{ matrix.shard }}
+          if-no-files-found: ignore
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/codex-shard/collected.txt
+            ${{ runner.temp }}/codex-shard/junit.xml
+            ${{ runner.temp }}/codex-shard/sha.txt
+            ${{ runner.temp }}/codex-shard/targets.txt
+            ${{ runner.temp }}/codex-shard/passed
+            ${{ runner.temp }}/codex-shard/status.txt
+            ${{ runner.temp }}/codex-shard/pytest.log
+          retention-days: 7
+
+  codex-tests:
+    needs: [codex-author, codex-tests-shard]
+    # `!cancelled()` rather than `success()`: when the agent lane dies with its
+    # box this job must still run, because it is the escalation path for exactly
+    # that. A fork PR skips `codex-author`, and a skipped need is not a failure.
+    # A SKIPPED author (draft, `synchronize`, `reopened`, fork, dependabot: its
+    # own `if`) is no round at all, so this verifier skips with it. A dead
+    # author is `failure`, never `skipped`, and still reaches the escalation.
+    if: ${{ !cancelled() && needs.codex-author.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    # A backstop, not the verdict's clock (#854): each suite run below has its
+    # own budget and ends in an explicit pipeline error. Two full runs (the
+    # advisory recheck is the second), each with its 60 s kill grace, plus 15
+    # minutes for set-up, the verdict and the push fit under it, so the budget
+    # always fires first. The verdict's reruns of foreign failures (#1273: eight
+    # at most, 240 s each, in codex_convergence.py) never run beside the
+    # advisory recheck: a round that reruns has no advisory test to recheck. A job GitHub cancels at this limit runs none of its
+    # own escalation steps; codex-tests-report speaks for it then.
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      UV_PYTHON: "3.12"
+      # Measured (#854): fast-ci's xdist `Unit tests`, same suite and runner
+      # class, took 573-1387 s over 52 green runs to 2026-11-30. Serially the
+      # suite reached 33 % of 24 640 tests in 30 minutes (run 46506444383).
+      CODEX_SUITE_BUDGET_SECONDS: "2400"
+      CODEX_SHARDS: "4"
+      SHARDS_RESULT: ${{ needs.codex-tests-shard.result }}
+      # The authoring lane's HEAD. Every scope check, diff and squash below is
+      # anchored to it, and it was recorded on another machine.
+      BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+      commit_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      # Head branch (not merge ref). #1254: no push credential anywhere in this
+      # job; the push is `codex-push`'s, on a runner that never ran this code.
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The author lane did not finish
+        # Checked after the checkout, because the escalation steps at the end of
+        # this job need the helper scripts in the tree. A green check here would
+        # claim independent tests ran, which is precisely what did not happen.
+        if: needs.codex-author.result != 'success'
+        run: |
+          echo "::error::codex-author finished as '${{ needs.codex-author.result }}'"
+          exit 1
+
+      - name: Install uv
+        if: needs.codex-author.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        if: needs.codex-author.outputs.skip != 'true'
+        run: uv sync --frozen
+
+      - name: Download the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-tests-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Apply the agent's tests
+        if: needs.codex-author.outputs.patch == 'true'
+        # --index so the scope guard below sees staged files exactly as it saw
+        # them on the authoring box, and so an unapplyable patch fails loudly
+        # here instead of silently running the pre-existing suite and calling
+        # that an independent round.
+        run: git apply --index --whitespace=nowarn "$RUNNER_TEMP/agent-tests.patch"
+
+      - name: Scope guard
+        if: needs.codex-author.outputs.skip != 'true'
+        run: scripts/ci/assert_codex_scope.sh "$BEFORE_SHA"
+
+      # Codex output is not always ruff-clean (issue #66): normalize before the
+      # pipeline's own lint gate sees it. What ruff cannot fix safely gets an
+      # explicit, annotated `# noqa` instead of ending the round: a hard-fail
+      # here discarded correct tests twice and called it a pipeline failure
+      # (issues #232, #256). Only a draft ruff cannot read still fails.
+      - name: Normalize and lint Codex output
+        if: needs.codex-author.outputs.skip != 'true'
+        run: scripts/ci/normalize_agent_tests.sh tests/
+
+      # #1189: a round that wrote nothing leaves nothing of the agent's to
+      # verify, and re-running the whole suite on the PR head repeats the
+      # required test (3.x) matrix on the same commit. The suite is skipped only
+      # on a proven NO_CHANGE (scripts/ci/codex_round_state.py); FAILURE,
+      # UNKNOWN, a missing output, another head or a draft keep the full run.
+      - name: Classify the author round
+        id: round
+        if: needs.codex-author.outputs.skip != 'true'
+        env:
+          AUTHOR_RESULT: ${{ needs.codex-author.result }}
+          SKIP: ${{ needs.codex-author.outputs.skip }}
+          PATCH: ${{ needs.codex-author.outputs.patch }}
+          AUTHOR: ${{ needs.codex-author.outputs.author }}
+          NOT_RUN: ${{ needs.codex-author.outputs.not_run }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          CHECKOUT_SHA="$(git rev-parse HEAD)"
+          CLEAN=false
+          if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA" HEAD; then
+            CLEAN=true
+          fi
+          export CHECKOUT_SHA CLEAN
+          if [ -x scripts/ci/codex_round_state.py ]; then
+            python3 scripts/ci/codex_round_state.py | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "state=UNKNOWN" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record a round that changed nothing
+        if: steps.round.outputs.state == 'NO_CHANGE'
+        env:
+          REASON: ${{ steps.round.outputs.reason }}
+        run: |
+          {
+            echo "### codex-tests: NO_CHANGE"
+            echo ""
+            echo "The author round completed on this head and wrote no tests ($REASON)."
+            echo "Nothing of the agent's to verify: the whole unit suite on this commit is the required"
+            echo "\`test (3.x)\` matrix's (#1189). No earlier verdict is reused."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::codex-tests NO_CHANGE: the author wrote no tests; the suite is the required matrix's (#1189)"
+
+      # The log lives in RUNNER_TEMP, never the workspace: the push step squashes
+      # with `git add -A`, so a workspace file WILL end up committed to the
+      # branch (issue #98).
+      - name: Download the shards' evidence
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && needs.codex-tests-shard.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: codex-shard-${{ github.event.pull_request.head.sha }}-*
+          path: ${{ runner.temp }}/codex-shards
+
+      - name: Run tests on Codex additions
+        id: codex-pytest
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE'
+        env:
+          PATCH: ${{ needs.codex-author.outputs.patch }}
+        # Never fails on its own: a red suite here is evidence, not a verdict.
+        # The convergence step below decides whether the failures block (#248).
+        # -n auto as in fast-ci, which runs the same suite parallel-safe; serially
+        # it no longer fits any job limit (#854). The script stops the run at its
+        # budget with status 124, which the verdict reads as a pipeline error.
+        # Guarded for one release cycle (#381): this job checks out the PR head,
+        # and a head that predates the script runs the same bounded command inline.
+        # D6: the shards' run counts only when suite_shards.py gate proves it is
+        # the whole unit suite on this very tree (each shard's tree id against
+        # this job's own, after the same apply and normalize). The gate admits
+        # only shards whose status.txt is a test verdict (--require-status: exactly
+        # 0 or 1), so the combined status is 1 if any shard had a failing test,
+        # else 0; a shard without one is no evidence and the whole suite runs.
+        # Any doubt falls through to the whole suite here, as before.
+        run: |
+          set +e
+          SHARDS="$RUNNER_TEMP/codex-shards"
+          merged=""
+          # E8: the scope, as the shards computed it, on this job's own tree. The
+          # verdict's recheck reads the same file.
+          # A round with no applied patch (UNKNOWN, an empty patch) keeps the whole
+          # suite, as #1189 promises: there is no agent change to scope by.
+          TARGETS="$RUNNER_TEMP/codex-targets.txt"
+          if [ "$PATCH" = "true" ] && [ -x scripts/ci/codex_targets.sh ]; then
+            scripts/ci/codex_targets.sh "$BASE_SHA" "$TARGETS"
+          else
+            echo "tests/unit/" > "$TARGETS"
+          fi
+          mapfile -t targets < "$TARGETS"
+          if [ "${#targets[@]}" -eq 0 ]; then targets=(tests/unit/); fi
+          same_scope=false
+          if [ -d "$SHARDS" ]; then
+            same_scope=true
+            for shard in "$SHARDS"/*/; do
+              cmp -s "$shard/targets.txt" "$TARGETS" || same_scope=false
+            done
+            if [ "$same_scope" != "true" ]; then
+              echo "::warning::the shards ran another scope than this job's; running it here"
+            fi
+          fi
+          if [ "$same_scope" = "true" ] && [ "$SHARDS_RESULT" = "success" ] && [ -d "$SHARDS" ] && [ -x scripts/ci/suite_shards.py ]; then
+            tree=$(GIT_INDEX_FILE="$RUNNER_TEMP/tree.index" sh -c 'git add -A && git write-tree')
+            if uv run python scripts/ci/suite_shards.py gate --dir "$SHARDS" --count "$CODEX_SHARDS" \
+                --sha "$tree" --require-status &&
+              uv run python scripts/ci/suite_shards.py merge --out "$RUNNER_TEMP/codex-junit.xml" \
+                "$SHARDS"/*/junit.xml; then
+              cat "$SHARDS"/*/pytest.log > "$RUNNER_TEMP/codex-pytest.log"
+              # gate --require-status admitted only shards whose status.txt is 0 or 1.
+              if grep -qx 1 "$SHARDS"/*/status.txt; then merged=1; else merged=0; fi
+              echo "the scope ran in $CODEX_SHARDS shards on tree $tree (status $merged)"
+            else
+              echo "::warning::the shards' evidence does not prove the scope on this tree; running it here"
+            fi
+          fi
+          if [ -n "$merged" ]; then
+            (exit "$merged")
+          elif [ -x scripts/ci/codex_suite.sh ]; then
+            scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-pytest.log" \
+              "${targets[@]}" -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml"
+          else
+            timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+              uv run pytest "${targets[@]}" -n auto --junitxml="$RUNNER_TEMP/codex-junit.xml" 2>&1 \
+              | tee "$RUNNER_TEMP/codex-pytest.log"
+            (exit "${PIPESTATUS[0]}")
+          fi
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      # Issue #248: the author has no notion of diminishing returns, so this
+      # step supplies one. A pre-existing test broken by the PR always blocks.
+      # An author test the author itself marked `codex_proposal` is advisory.
+      # After CODEX_BLOCKING_CAP blocking rounds on one PR, every new author
+      # failure is advisory. Advisory tests are committed as xfail(strict=True):
+      # visible, tracked, and a hard failure the day the proposal is implemented.
+      # Round count comes from the sticky comment — a blocking round pushes no
+      # commit, so the comment is the only durable record.
+      - name: Convergence verdict
+        id: verdict
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODEX_BLOCKING_CAP: ${{ vars.CODEX_BLOCKING_CAP || '3' }}
+          # A collection error or crash exits non-zero with no failing testcase
+          # in the junit. "No failures parsed" is not "everything passed".
+          PYTEST_STATUS: ${{ steps.codex-pytest.outputs.status || '1' }}
+        run: |
+          gh pr view "${{ github.event.pull_request.number }}" --json comments \
+            --jq '[.comments[] | select(.body | contains("<!-- lovspor-sticky:pipeline -->")) | .body] | join("\n")' \
+            > "$RUNNER_TEMP/sticky-pipeline.md" || : > "$RUNNER_TEMP/sticky-pipeline.md"
+          uv run python scripts/ci/codex_convergence.py \
+            --before-sha "$BEFORE_SHA" \
+            --junit "$RUNNER_TEMP/codex-junit.xml" \
+            --pytest-status "$PYTEST_STATUS" \
+            --sticky-body "$RUNNER_TEMP/sticky-pipeline.md" \
+            --cap "$CODEX_BLOCKING_CAP" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --verdict "$RUNNER_TEMP/verdict.json" \
+            --comment "$RUNNER_TEMP/escalation.md" \
+            --apply
+          blocks=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["blocks"]).lower())' "$RUNNER_TEMP/verdict.json")
+          advisory=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["advisory"]))' "$RUNNER_TEMP/verdict.json")
+          perror=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["pipeline_error"] is not None).lower())' "$RUNNER_TEMP/verdict.json")
+          discard=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("discard", False)).lower())' "$RUNNER_TEMP/verdict.json")
+          echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
+          echo "discard=$discard" >> "$GITHUB_OUTPUT"
+          echo "advisory=$advisory" >> "$GITHUB_OUTPUT"
+          echo "pipeline_error=$perror" >> "$GITHUB_OUTPUT"
+          if [ "$blocks" = "true" ]; then
+            echo "codex-tests BLOCKED — see the verdict" >&2
+            exit 1
+          fi
+          # #1273: the author's patch broke a pre-existing test that passes on the
+          # clean head. The head is not blamed and the patch is never pushed: the
+          # push step is skipped on discard. The patch is kept as evidence, and no
+          # advisory test of the discarded patch is marked or rechecked.
+          if [ "$discard" = "true" ]; then
+            git add -N tests/
+            git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/codex-tests.patch"
+            advisory=0
+            {
+              echo ""
+              echo "The discarded patch: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`."
+            } >> "$RUNNER_TEMP/escalation.md"
+            echo "::notice::codex-tests discarded the author's patch: it broke pre-existing tests that pass on the clean head (#1273)"
+          fi
+          # Advisory tests were just marked xfail in place; prove the tree is green
+          # before it is committed, and normalize the one line the marker added.
+          # The same full suite, under the same budget: a recheck that fails or
+          # runs out is no verdict on the round, so it is a pipeline error (#854).
+          if [ "$advisory" -gt 0 ]; then
+            set +e
+            recheck_stage="formatting the marked tests"
+            uv run ruff format tests/
+            recheck=$?
+            if [ "$recheck" -eq 0 ]; then
+              recheck_stage="the recheck of the round's unit scope"
+              mapfile -t targets < "$RUNNER_TEMP/codex-targets.txt" 2>/dev/null || targets=()
+              if [ "${#targets[@]}" -eq 0 ]; then targets=(tests/unit/); fi
+              if [ -x scripts/ci/codex_suite.sh ]; then
+                scripts/ci/codex_suite.sh "$CODEX_SUITE_BUDGET_SECONDS" "$RUNNER_TEMP/codex-recheck.log" \
+                  "${targets[@]}" -q -n auto
+              else
+                timeout --signal=TERM --kill-after=60 "$CODEX_SUITE_BUDGET_SECONDS" \
+                  uv run pytest "${targets[@]}" -q -n auto
+              fi
+              recheck=$?
+            fi
+            set -e
+            if [ "$recheck" -ne 0 ]; then
+              echo "recheck_error=true" >> "$GITHUB_OUTPUT"
+              case "$recheck_stage:$recheck" in
+                formatting*) why="ruff could not format them" ;;
+                *:124) why="it ran out of its ${CODEX_SUITE_BUDGET_SECONDS}s budget" ;;
+                *:137) why="it was killed, after its budget or out of memory" ;;
+                *:1) why="a test failed after the proposals were marked xfail" ;;
+                *) why="pytest did not reach a verdict" ;;
+              esac
+              {
+                echo "codex-tests PIPELINE ERROR — no test verdict (#854)."
+                echo ""
+                echo "The advisory proposals below were marked \`xfail(strict=True)\`, and $recheck_stage"
+                echo "exited $recheck: $why. Nothing was pushed."
+                echo ""
+                python3 -c 'import json,sys; [print(f"- `{n}`") for n in json.load(open(sys.argv[1]))["advisory"]]' "$RUNNER_TEMP/verdict.json"
+                echo ""
+                echo "Recheck log: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`."
+                echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              } > "$RUNNER_TEMP/escalation.md"
+              exit 1
+            fi
+          fi
+
+      # Contract (docs/agentic-ci.md, Failure escalation): a Codex test failing
+      # against this head must label the PR, comment, and preserve the tests —
+      # a bare red check buries the evidence in an expiring log (issue #95).
+      # git add -N: Codex's new test files are untracked, a plain diff misses them.
+      - name: Preserve Codex tests on failure
+        if: failure() && steps.verdict.outcome == 'failure'
+        run: |
+          git add -N tests/
+          git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/codex-tests.patch"
+
+      - name: Upload Codex tests and log
+        if: failure() && steps.verdict.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-tests-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/codex-tests.patch
+            ${{ runner.temp }}/codex-pytest.log
+            ${{ runner.temp }}/codex-recheck.log
+
+      - name: Escalate — Codex test exposed an implementation defect
+        if: failure() && steps.verdict.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A run that ended without a test verdict (a budget, a crash, no
+          # report, a failed recheck) is the pipeline's, never the
+          # implementation's (#854). Only a verdict that blocked AND found no
+          # pipeline error blames the head; a verdict step that died before
+          # writing either, or failed after a green verdict, is the pipeline's.
+          PIPELINE_ERROR: ${{ steps.verdict.outputs.pipeline_error }}${{ steps.verdict.outputs.recheck_error }}
+          BLOCKS: ${{ steps.verdict.outputs.blocks }}
+        run: |
+          if [ "$BLOCKS" = "true" ] && [ "$PIPELINE_ERROR" = "false" ]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-implementation-fix"
+          else
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          fi
+          [ -s "$RUNNER_TEMP/escalation.md" ] || {
+            echo "codex-tests PIPELINE ERROR — the convergence verdict did not complete, so there"
+            echo "is no test verdict. Nothing was pushed."
+          } >> "$RUNNER_TEMP/escalation.md"
+          # The verdict already wrote the escalation body, carrying the round
+          # number and the exact phrase the round counter reads. Append the
+          # evidence pointer — append, never overwrite.
+          {
+            echo ""
+            echo "Tests + log: artifact \`codex-tests-${{ github.event.pull_request.head.sha }}\`"
+          } >> "$RUNNER_TEMP/escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
+
+      # A round that produced only proposals is green. Say so where the owner
+      # reads it. Same sticky marker as the blocked rounds — one per workflow —
+      # and the advisory body never contains the counted BLOCKED phrase, so it
+      # sits in the history without inflating the round count.
+      - name: Upload the discarded author patch
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && steps.verdict.outputs.discard == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-tests-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/codex-tests.patch
+            ${{ runner.temp }}/codex-pytest.log
+
+      - name: Report advisory proposals
+        if: needs.codex-author.outputs.skip != 'true' && steps.round.outputs.state != 'NO_CHANGE' && (steps.verdict.outputs.advisory != '0' || steps.verdict.outputs.discard == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/escalation.md"
+
+      # #1254: this job runs the agent's tests and the code under test, so it
+      # holds no push credential at all. It builds the one marker commit and
+      # hands it to `codex-push` as a git bundle; that job, on a fresh runner,
+      # verifies the commit with trusted helpers and only then mints and pushes.
+      # #1273: a discarded patch is never committed, so never handed over.
+      - name: Commit the test additions for the push job
+        id: commit
+        if: needs.codex-author.outputs.skip != 'true' && steps.verdict.outputs.discard != 'true'
+        run: |
+          if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
+            echo "commit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Squash everything since BEFORE_SHA into ONE marker commit — the anti-loop
+          # check reads the HEAD message, even if Codex committed on its own without it.
+          git reset --soft "$BEFORE_SHA"
+          # The committer identity names the author that actually ran, like the
+          # marker does. Hardcoding codex-ci attributed the Claude fallback's work
+          # to Codex in git blame and `git log --author` — fabricated provenance,
+          # caught on a real commit in milamber_assistant.
+          author="${{ needs.codex-author.outputs.author || 'codex' }}"
+          git config user.name "${author}-ci"
+          git config user.email "${author}-ci@users.noreply.github.com"
+          git add -A
+          # The marker names the ACTUAL author — a Claude-written commit
+          # stamped [agent:codex-tests] would be fabricated provenance.
+          git commit -m "test: add independent coverage for PR #${{ github.event.pull_request.number }} [agent:${{ needs.codex-author.outputs.author || 'codex' }}-tests]"
+          git branch -f agent-commit HEAD
+          git bundle create "$RUNNER_TEMP/agent-commit.bundle" "$BEFORE_SHA..agent-commit"
+          echo "commit=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the commit to the push job
+        if: steps.commit.outputs.commit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-commit-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-commit.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+      # Issue #160: an unfixable lint in agent output failed the normalize step
+      # before the tests ran. The job went red, the PR got nothing, and the
+      # author's whole run was discarded. #95 preserved the tests when they
+      # FAILED; they must also survive the pipeline itself failing.
+      # #1248: with no checkout there is no tree to diff; the author's tests
+      # are still in its own artifact.
+      - name: Preserve agent work when the pipeline fails
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success'
+        run: |
+          git add -N tests/
+          # Diff against BEFORE_SHA, not the worktree: the agent commits its own
+          # work (which is why the push step squashes with `git reset --soft`),
+          # and a bare `git diff` would then preserve an empty patch — exactly
+          # in the case this step exists for. Caught by the independent author
+          # on this PR; the older preserve step from #95 already did it right.
+          git diff "$BEFORE_SHA" -- tests/ > "$RUNNER_TEMP/agent-work.patch" || true
+
+      - name: Upload preserved agent work
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-work-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-work.patch
+          if-no-files-found: ignore
+
+      # #220: a round that died after finding a failing test must say so. Best
+      # effort — a lane that died with its box uploaded nothing, and that
+      # absence must not stop the escalation below.
+      - name: Download the partial round's findings
+        if: failure() && needs.codex-author.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-work-author-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/author-partial
+
+      # Issue #493: an author with no outputs at all failed before its first own
+      # step — in GitHub's `Set up job`, as when the Mac runner timed out on a
+      # pinned action download. This job cannot read the jobs API to tell that
+      # apart, and its generic round made the hosted reporter stand down on the
+      # label. `codex-tests-report` fires on exactly that author failure and
+      # classifies it, so it owns the report. So does an author round that ran
+      # no command (#489): `not_run` set means the reporter names it.
+      # #1248: a failed checkout leaves no helper to post with. The label alone
+      # then made `codex-tests-report` stand down, and its credential report
+      # (#270), the one naming the rejected push token, never reached the PR.
+      # It checks out `scripts/ci` itself, so it owns that report.
+      - name: Escalate — the pipeline failed before the tests ran
+        if: failure() && steps.verdict.outcome != 'failure' && steps.checkout.outcome == 'success' && !(needs.codex-author.result == 'failure' && needs.codex-author.outputs.skip == '') && needs.codex-author.outputs.not_run == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # #782: the commit step runs only after the verdict passed, so the
+          # tests did run. Saying "before the tests ran" sent the reader to the
+          # wrong half of the job. The push itself is codex-push's (#1254),
+          # which reports its own failure.
+          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
+              echo "codex-tests BLOCKED after the tests passed: committing the round"
+              echo "for the push job failed. This is a pipeline failure, not evidence"
+              echo "about the implementation."
+            else
+              echo "codex-tests BLOCKED before the tests ran — this is a pipeline"
+              echo "failure, not evidence about the implementation."
+            fi
+            echo ""
+            echo "Nothing was pushed, and the independent author's work for this"
+            echo "round is preserved as artifact \`agent-work-${{ github.event.pull_request.head.sha }}\`."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/pipeline-escalation.md"
+          findings="$RUNNER_TEMP/author-partial/partial-round-failures.md"
+          if [ -s "$findings" ]; then
+            {
+              echo ""
+              cat "$findings"
+              echo ""
+              echo "The author's tests: artifact \`agent-work-author-${{ github.event.pull_request.head.sha }}\`."
+            } >> "$RUNNER_TEMP/pipeline-escalation.md"
+          fi
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/pipeline-escalation.md"
+
+      # #854: GitHub cancels a job at its `timeout-minutes`, and a cancelled job
+      # runs none of the `failure()` steps above: on PR #1062 that left no
+      # verdict, no label and no comment. An `always()` step still runs on a
+      # cancel (the runner re-evaluates step conditions; post-steps ran in run
+      # 46506444383), so the lane speaks for itself. A hand-cancelled round is
+      # reported the same way; the label is retracted by the next green run.
+      - name: Report a round cancelled before its verdict
+        if: always() && job.status == 'cancelled' && needs.codex-author.result == 'success' && needs.codex-author.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            echo "codex-tests PIPELINE ERROR — no test verdict: the job was cancelled (#854)."
+            echo ""
+            echo "GitHub stopped the job before its verdict: its time limit, or a manual cancel."
+            echo "Nothing here is evidence about the implementation, and nothing was pushed."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/cancel-escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/cancel-escalation.md"
+
+  # Issue #193. Both escalations in `codex-tests` are steps of that job, and a
+  # step cannot run on a runner that no longer exists — so no in-job condition
+  # can report a job that died with its runner. On #192 five steps ran, the
+  # self-hosted box went offline mid-Codex-step, and the PR ended red with no
+  # label and no comment. This reporter runs on a hosted runner so it cannot
+  # share the failure mode it exists to report.
+  codex-tests-report:
+    # Both lanes: `codex-author` is the one that dies with the box, and
+    # `codex-tests` can still fail before it reaches its own escalation.
+    needs: [codex-author, codex-tests]
+    # `always()` would fire on a concurrency cancellation as well, and a run
+    # cancelled by the next push is not a blocked PR. `!cancelled()` still runs
+    # after a failed dependency, without claiming a cancelled one. A skipped
+    # lane (fork PRs) is not a failure either, and `== 'failure'` excludes it.
+    # #854: a job stopped at its own `timeout-minutes` ends `cancelled`, not
+    # `failure`, and none of its `failure()` steps run. `codex-tests` reports
+    # that itself in its last step (`job.status == 'cancelled'`); this job is
+    # the second line, for a lane whose own step could not run. Whether
+    # `!cancelled()` holds after a job timeout is not verified (the run itself
+    # concluded `cancelled` in 46506444383), and `always()` is ruled out here
+    # (#101). The classifier needs GitHub's time-limit annotation to call a
+    # cancelled lane a timeout; a manual or concurrency cancel labels nothing.
+    if: ${{ !cancelled() && (needs.codex-tests.result == 'failure' || needs.codex-tests.result == 'cancelled' || needs.codex-author.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      # Job logs (#270): the refusal of a credential is only in the failed
+      # lane job's log, never in the jobs payload.
+      actions: read
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      # The PR head, not the default branch: this job reports on a `pull_request`
+      # run, so it holds no elevated context the head could abuse, and
+      # `codex-tests` already executes that same head. Off the default branch, a
+      # PR that *introduces* the helper would have none to call here and the
+      # reporter would die on a missing file — the silent BLOCKED of issue #193.
+      - name: Check out the escalation helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      # Issue #272: a job that died with its runner is recorded as `failure`
+      # while the step it was running is still `in_progress` — it never
+      # completed and never failed. Reporting that as "BLOCKED before the tests
+      # ran" reads as a verdict about the diff; on PR #269 that misreading cost
+      # about three hours. The classifier is mechanical, so the message can be.
+      - name: Classify the lane failure
+        id: classify
+        # Never fatal. This job exists because the agent lane can fail without
+        # speaking; a transient jobs-API hiccup here must not make the fallback
+        # itself go silent — that is the failure of #193, reintroduced one level
+        # up. A missing verdict downgrades the wording, it does not remove it.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs" \
+            --paginate > "$RUNNER_TEMP/jobs.json"
+          classify() {
+            python3 scripts/ci/classify_lane_failure.py \
+              --jobs "$RUNNER_TEMP/jobs.json" \
+              --lane codex-author \
+              --lane codex-tests "$@"
+          }
+          # Issue #270: an expired push token kills `actions/checkout`, and only
+          # the failed job's log says so. A log that cannot be fetched stays
+          # empty — no evidence, so the verdict falls back to the old wording.
+          first="$(classify)"
+          job="$(printf '%s\n' "$first" | sed -n 's/^job=//p')"
+          : > "$RUNNER_TEMP/lane.log"
+          if [ -n "$job" ]; then
+            id="$(jq -rn --arg name "$job" \
+              'first(inputs | .jobs[] | select(.name == $name) | .id)' "$RUNNER_TEMP/jobs.json")"
+            # Issue #542: every job log holds terminal escapes (the runner
+            # echoes each script in colour), and the runner image's gh refuses
+            # to print them without the flag; an older gh rejects the flag.
+            logs="repos/${{ github.repository }}/actions/jobs/$id/logs"
+            gh api --allow-escape-sequences "$logs" > "$RUNNER_TEMP/lane.log" \
+              || gh api "$logs" > "$RUNNER_TEMP/lane.log" \
+              || { : > "$RUNNER_TEMP/lane.log"; echo "::warning::could not fetch the $job log; classifying without it"; }
+          fi
+          # #854: GitHub's time-limit annotation is in the check run, not the log.
+          # An older head's classifier (#381) never says kind=cancelled, so it
+          # never gets --annotations it cannot parse.
+          # Only a cancelled lane needs them, so a failed lane's calls are unchanged.
+          if printf '%s\n' "$first" | grep -qx 'kind=cancelled'; then
+            gh api "repos/${{ github.repository }}/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json" \
+              || echo "[]" > "$RUNNER_TEMP/annotations.json"
+            classify --log "$RUNNER_TEMP/lane.log" --annotations "$RUNNER_TEMP/annotations.json" >> "$GITHUB_OUTPUT"
+          else
+            classify --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report a codex-tests job that never reached its own escalation
+        # always(): the classifier above is best-effort, and a skipped reporting
+        # step would leave the PR red and silent — the one outcome this job was
+        # added to prevent. The job's own `if` already keeps it out of a
+        # concurrency cancellation.
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BLOCKED_LABELS: "needs-implementation-fix needs-human:mutation needs-human:pipeline"
+          SIGNATURE: ${{ steps.classify.outputs.signature }}
+        run: |
+          set -euo pipefail
+          # #854: under `always()` this job also sees a lane cancelled by hand or
+          # by a newer run. That is not a blocked PR: say nothing, label nothing.
+          if [ "${{ steps.classify.outputs.kind }}" = "cancelled" ]; then
+            echo "lane cancelled without GitHub's time-limit annotation; not a blocked PR"
+            exit 0
+          fi
+          # The in-job escalation runs before `codex-tests` completes, so its
+          # label is already visible here. Two labels and two comments for one
+          # failure trains a reader to ignore both.
+          current=$(gh pr view "$PR" --json labels --jq '.labels[].name')
+          for label in $BLOCKED_LABELS; do
+            if printf '%s\n' "$current" | grep -Fxq "$label"; then
+              echo "already reported: $label"
+              exit 0
+            fi
+          done
+          gh pr edit "$PR" --add-label "needs-human:pipeline"
+          if [ "${{ steps.classify.outputs.kind }}" = "timeout" ]; then
+            {
+              echo "codex-tests PIPELINE ERROR — no test verdict: the job hit its time limit (#854)."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` was cancelled at its \`timeout-minutes\` in step"
+              echo "\`${{ steps.classify.outputs.step }}\`, before its own verdict and escalation. Nothing here"
+              echo "is evidence about the implementation, and nothing was pushed."
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "infrastructure" ]; then
+            {
+              echo "codex-tests BLOCKED by an INFRASTRUCTURE failure — the machine, not the diff."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` was recorded as failed while its step"
+              echo "\`${{ steps.classify.outputs.step }}\` was still running: that step never completed"
+              echo "and never failed, which is what a runner going away mid-job looks like (#272)."
+              echo ""
+              echo "Nothing here is evidence about the implementation. Check the machine, then re-run:"
+              echo "\`gh api repos/${{ github.repository }}/actions/runners\`"
+              echo "\`gh run rerun ${{ github.run_id }} --failed\`"
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "runner_setup" ]; then
+            {
+              echo "codex-tests BLOCKED by a RUNNER SET-UP failure — the runner, not the diff and not Codex."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` failed in \`${{ steps.classify.outputs.step }}\`, before any step of"
+              echo "the workflow ran: nothing was checked out and no Codex round started. The usual"
+              echo "cause is the self-hosted runner timing out while downloading a pinned action (#493)."
+              echo ""
+              echo "Re-run the failed jobs:"
+              echo "\`gh run rerun ${{ github.run_id }} --failed\`"
+              echo "If the rerun fails in the same place, read that job's log: an action reference"
+              echo "that cannot be resolved fails here too, and no rerun clears it."
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "runner_tool" ]; then
+            {
+              echo "codex-tests BLOCKED by an INFRASTRUCTURE failure — the runner's Codex install, not the diff."
+              echo ""
+              echo "Codex could not start its execution tool (\`failed to spawn code-mode host\`): the"
+              echo "independent test author ran no command, so **no independent test reviewed this PR**."
+              echo "The runner needs \`codex-code-mode-host\` next to \`codex\`: docs/agentic-ci.md, Mac mini"
+              echo "runner, operator step 3 (#448). Then re-run:"
+              echo "\`gh run rerun ${{ github.run_id }} --failed\`"
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "agent_did_not_run" ]; then
+            {
+              echo "codex-tests BLOCKED — the independent test author ran no command. A lane failure, not the diff."
+              echo ""
+              echo "\`codex exec\` exited 0, but job \`${{ steps.classify.outputs.job }}\` found no executed command"
+              echo "in its transcript (or no transcript at all), so **no independent test reviewed this PR** (#489)."
+              echo "A green check here would claim a review that never happened. The job's log holds"
+              echo "Codex's own account of why; once that cause is cleared, re-run:"
+              echo "\`gh run rerun ${{ github.run_id }} --failed\`"
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          elif [ "${{ steps.classify.outputs.kind }}" = "credential" ]; then
+            # Issue #270 named the push token here, because `codex-tests` checked
+            # out with it. Since #1254 every checkout runs on the per-run
+            # GITHUB_TOKEN; a refused push credential is reported by the
+            # lane itself, in the step that pushes.
+            secret="GITHUB_TOKEN"
+            {
+              echo "codex-tests BLOCKED by a REJECTED CREDENTIAL — an operator action, not the diff."
+              echo ""
+              echo "Job \`${{ steps.classify.outputs.job }}\` failed at step"
+              echo "\`${{ steps.classify.outputs.step }}\` and its log carries:"
+              echo "\`$SIGNATURE\`"
+              echo "GitHub refused the credential that job authenticates with: \`$secret\`."
+              echo "A rerun reproduces this byte for byte, and no change to the code can clear it (#270)."
+              echo ""
+              echo "\`GITHUB_TOKEN\` is issued per run: check the job's \`permissions:\` block, then re-run:"
+              echo "\`gh run rerun ${{ github.run_id }} --failed\`"
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          else
+            {
+              echo "codex-tests BLOCKED and reported nothing itself — the job ended"
+              echo "without reaching its own escalation steps."
+              echo ""
+              echo "This is a pipeline failure, not evidence about the implementation."
+              echo "Check the runner before re-reading the diff:"
+              echo "\`gh api repos/${{ github.repository }}/actions/runners\`"
+              echo ""
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > "$RUNNER_TEMP/lane-escalation.md"
+          fi
+          scripts/ci/pr_sticky_comment.sh pipeline "$PR" "$RUNNER_TEMP/lane-escalation.md"
+
+  # #1254: the push lane. `codex-tests` ran the agent's tests and the code
+  # under test, and anything that ran there could have outlived its step on
+  # that runner. So the write credential never enters that job: this one, on
+  # a fresh hosted runner, takes its helpers from the workflow's own commit
+  # (never from the agent's tree), checks out the round's base, verifies the
+  # handed-over commit (one commit on the base, pinned identity and message,
+  # the lane's scope, no symlink or submodule), and only then mints the
+  # `lovspor-ci-push` token, or falls back to the PAT, and pushes the
+  # verified commit id. Nothing from the agent's tree is executed here.
+  codex-push:
+    needs: [codex-author, codex-tests]
+    if: needs.codex-tests.result == 'success' && needs.codex-tests.outputs.commit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      BEFORE_SHA: ${{ needs.codex-author.outputs.before_sha }}
+      COMMIT_SHA: ${{ needs.codex-tests.outputs.commit_sha }}
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+      pushed_sha: ${{ steps.push.outputs.sha }}
+    steps:
+      # The workflow's own commit (the PR's merge ref), sparse: the helpers
+      # this job runs come from the tree that defined it, never the bundle.
+      - name: Check out the push helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check out the round's base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.codex-author.outputs.before_sha }}
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-commit-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/agent-commit
+
+      - name: Verify the commit before any credential exists
+        id: verify
+        env:
+          IDENTITY: ${{ needs.codex-author.outputs.author || 'codex' }}-ci
+          MESSAGE: "test: add independent coverage for PR #${{ github.event.pull_request.number }} [agent:${{ needs.codex-author.outputs.author || 'codex' }}-tests]"
+        run: |
+          if [ -x scripts/ci/verify_agent_commit.sh ]; then
+            verify="$PWD/scripts/ci/verify_agent_commit.sh"
+          else
+            echo "::error::scripts/ci/verify_agent_commit.sh is missing; an unverified commit is never pushed"
+            exit 1
+          fi
+          cd subject
+          "$verify" "$RUNNER_TEMP/agent-commit/agent-commit.bundle" "$BEFORE_SHA" "$COMMIT_SHA" tests "$IDENTITY" "$MESSAGE"
+
+      # #1254: minted only after the verification, for this repository and
+      # `contents: write`. The push step revokes it as it ends; the action's
+      # own post step revokes it again at the end of the job (a second
+      # revocation is a logged warning, never a failure), which also covers a
+      # cancelled job. Without the App (LOVSPOR_CI_APP_CLIENT_ID unset) the
+      # push falls back to the PAT, in this same job: the rollback path until
+      # the PAT is retired (docs/ci-push-app.md).
+      - name: Mint the push token
+        id: mint
+        if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the verified commit
+        id: push
+        env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          echo "identity=${PUSH_IDENTITY:-}" >> "$GITHUB_OUTPUT"
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked here; the job end revokes it, and it lapses within an hour"' EXIT
+          fi
+          # Issue #782: a GitHub 5xx on this push cost a whole green round. The
+          # script retries server errors only, bounded; a real rejection fails
+          # on its first answer. The verified id is pushed, never a branch: a
+          # branch that moved since the round's base refuses it as non-fast-forward.
+          if [ -x scripts/ci/push_with_retry.sh ]; then
+            push=("$PWD/scripts/ci/push_with_retry.sh" origin "$COMMIT_SHA:refs/heads/$BRANCH")
+          else
+            push=(git push origin "$COMMIT_SHA:refs/heads/$BRANCH")
+          fi
+          cd subject
+          "${push[@]}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            echo "Pushed as the lovspor-ci-push App." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Pushed with the LOVSPOR_CI_PUSH_TOKEN fallback (no App configured)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The tests passed in codex-tests; only the hand-over, the credential or
+      # the push failed. Also when the job is cancelled (its time limit): a
+      # cancelled job runs no `failure()` step, and must not leave the PR silent.
+      - name: Escalate — the verified round could not be pushed
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          MINT_OUTCOME: ${{ steps.mint.outcome }}
+          PUSH_OUTCOME: ${{ steps.push.outcome }}
+          PUSH_IDENTITY: ${{ steps.push.outputs.identity }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" --add-label "needs-human:pipeline"
+          {
+            if [ "${VERIFY_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: the handed-over commit"
+              echo "failed verification, so no credential was minted and nothing was"
+              echo "pushed. The run log names the check it failed."
+            elif [ "${MINT_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: the lovspor-ci-push App"
+              echo "could not mint a push token. A credential problem, not evidence"
+              echo "about the implementation: see docs/ci-push-app.md (key rotation,"
+              echo "rollback to the PAT)."
+            elif [ "${PUSH_OUTCOME:-}" = "failure" ]; then
+              echo "codex-push BLOCKED after the tests passed: pushing the commit"
+              echo "failed. This is a pipeline failure, not evidence about the"
+              echo "implementation; the push log in the run says whether GitHub"
+              echo "refused it or kept answering with a server error."
+              echo "It pushed as: ${PUSH_IDENTITY:-unknown} (app = lovspor-ci-push, pat ="
+              echo "LOVSPOR_CI_PUSH_TOKEN). A refused credential: docs/ci-push-app.md."
+            else
+              echo "codex-push BLOCKED after the tests passed: the push job failed or"
+              echo "was cancelled before it pushed. A pipeline failure, not evidence"
+              echo "about the implementation."
+            fi
+            echo ""
+            echo "The verified round is the artifact \`agent-commit-${{ github.event.pull_request.head.sha }}\`"
+            echo "(a git bundle of one commit, kept for a day)."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/push-escalation.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "${{ github.event.pull_request.number }}" "$RUNNER_TEMP/push-escalation.md"
+
+  # Issue #798. A push skips ready for the synchronize run it fires, and on PR
+  # #791 that run never came: no verdict, nothing red. This waits, bounded, for
+  # a run on the exact pushed SHA. A ready PR's group does not cancel (see
+  # `concurrency`), so the follow-up run exists as a QUEUED run behind this
+  # one, and the runs API lists a queued run: the wait ends on it, this run
+  # finishes, and the queued one starts. When none exists, the PR is labelled
+  # needs-human:pipeline and told how to start it. It never closes, reopens or
+  # pushes anything itself.
+  follow-up:
+    needs: codex-push
+    if: needs.codex-push.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      # The PR head, for the reason `ready` takes it: the PR that adds the
+      # script must be able to run the version it ships.
+      - name: Check out the escalation helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Wait for the run on the pushed head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FOLLOWUP_ATTEMPTS: "20"
+          FOLLOWUP_INTERVAL_SECONDS: "60"
+        run: |
+          # Guarded for one release cycle (#381): a head that predates the
+          # script cannot run it, and says so instead of failing.
+          if [ -x scripts/ci/await_followup_run.sh ]; then
+            scripts/ci/await_followup_run.sh "${{ github.event.pull_request.number }}" \
+              "${{ needs.codex-push.outputs.pushed_sha }}" "${{ github.event.pull_request.head.sha }}"
+          else
+            echo "this head predates scripts/ci/await_followup_run.sh (#798); not watched"
+          fi
+
+  # The ruleset `main-branch-protection` requires a check named `mutation`, so
+  # this job stays, by name, as a trivial pass. Mutation itself runs nightly on
+  # main and reports there (nightly-mutation.yml): it is not a merge gate, and
+  # `ready` does not need it. Pull requests only, like the check it stands for.
+  mutation:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mutation is not a PR check
+        run: echo "mutation moved to the nightly lane (docs/agentic-ci.md)"
+
+  # Issue #191. The pipeline's verdict is durable only in the labels: checks
+  # scroll off a PR, labels sit on it and on every filtered list. Six
+  # `--add-label` calls existed across the two workflows and no `--remove-label`
+  # anywhere, so a PR that was blocked, fixed and re-run green kept asserting a
+  # defect that had been resolved rounds earlier. The error runs in the
+  # expensive direction — a genuinely blocked PR then looks like a resolved one.
+  ready:
+    needs: [fast-ci, codex-tests]
+    # READY is a claim about fast-ci and the independent author's round. A
+    # skipped author round (draft-to-ready already ran it, or a later push) is
+    # no objection; a failed one is. A fork PR's author is skipped because the
+    # Codex runner never runs fork code: no independent round ever reviewed it,
+    # so a fork never reaches READY here, as before. Not made on the run where the author just
+    # handed a commit to codex-push (#1254): pushed, the synchronize run for that push
+    # reaches its own verdict; refused, codex-push escalates. Not
+    # made on a draft, which gets fast-ci only, nor on the push-to-main check.
+    # Mutation is not a claim READY makes any more (nightly-mutation.yml).
+    # Nor is the whole suite: fast-ci runs the diff's unit scope, and the full
+    # suite on every interpreter is test.yml's `test (3.x)`, which the ruleset
+    # requires to merge (docs/ci-performance.md).
+    if: >-
+      !cancelled() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      needs.fast-ci.result == 'success' &&
+      (needs.codex-tests.result == 'success' ||
+       (needs.codex-tests.result == 'skipped' &&
+        github.event.pull_request.head.repo.full_name == github.repository)) &&
+      needs.codex-tests.outputs.commit != 'true'
+    runs-on: ubuntu-latest
+    # E9: the required matrix waits on this job, so it must not hang for GitHub's
+    # 6 h default. Its work is a few `gh` calls.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      # The PR head, for the reason `codex-tests-report` takes it: this job runs
+      # on `pull_request` with no elevated context, and off the default branch
+      # the PR that changes the helper must be able to call the version it
+      # ships, not die on a file the default branch does not have yet.
+      - name: Check out the escalation helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Retract the blocked labels this run disproved
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          # Read by tests/unit/test_agentic_ci_workflows.py, which compares this
+          # list against every `--add-label` in both workflows: a new blocked
+          # label with no retraction here is a failing test, not a silent
+          # regression.
+          BLOCKED_LABELS: "needs-implementation-fix needs-human:mutation needs-human:pipeline"
+        run: |
+          set -euo pipefail
+          # Ask before removing. `--remove-label` on a label the PR does not
+          # carry is an API call that can fail the job at the one moment the
+          # pipeline is trying to report that everything passed.
+          current=$(gh pr view "$PR" --json labels --jq '.labels[].name')
+          for label in $BLOCKED_LABELS; do
+            if printf '%s\n' "$current" | grep -Fxq "$label"; then
+              gh pr edit "$PR" --remove-label "$label"
+              echo "retracted $label"
+            fi
+          done
+          echo "READY TO MERGE"
+
+      # Issue #255: the labels were retracted, the sticky comment was not, so
+      # #250 reached READY with its `pipeline` comment still ending on a
+      # round-3 BLOCKED. READY goes into that comment through the same helper
+      # — appended, never rewritten: the convergence verdict counts blocked
+      # rounds out of this comment's history, and this body carries none of
+      # the phrase it counts.
+      - name: Report READY TO MERGE where the blocked rounds were reported
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # A PR nothing ever escalated on has no sticky comment, and creating
+          # one would mail the author on every green PR — the noise the helper
+          # exists to stop. Ask first, as the retraction does.
+          existing=$(gh pr view "$PR" --json comments \
+            --jq '[.comments[] | select(.body | contains("<!-- lovspor-sticky:pipeline -->"))] | length')
+          if [ "$existing" -eq 0 ]; then
+            echo "no pipeline sticky comment to resolve"
+            exit 0
+          fi
+          {
+            echo "**READY TO MERGE** — every check on this head is green. The rounds"
+            echo "above are resolved and their labels retracted."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/ready.md"
+          scripts/ci/pr_sticky_comment.sh pipeline "$PR" "$RUNNER_TEMP/ready.md"
+
+  # E9 (docs/ci-performance.md §25): the required `test (3.x)` matrix runs here,
+  # once `ready` passed on this run's head, so nobody has to start it. The
+  # shard and verdict jobs below are test.yml's, byte for byte (pinned by
+  # tests/unit/test_test_workflow_shards.py); only `decide` differs. It answers
+  # run only with MERGE_GATE_MODE = auto (or label), on a PR whose current head
+  # is this run's and whose base is main; a superseded head (a newer push, an
+  # agent commit), a stacked PR, a draft, a push to main or a run `ready` did
+  # not pass answers none, and the checks stay absent instead of red. A red
+  # check from either workflow blocks the merge; measured on the sandbox.
+  decide:
+    needs: [ready]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      run_id: ${{ steps.mode.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Run the matrix on this head or not
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          PR: ${{ github.event.pull_request.number }}
+          READY: ${{ needs.ready.result }}
+          MERGE_GATE_MODE: ${{ vars.MERGE_GATE_MODE }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$FORK" = "true" ]; then
+            # A fork never reaches `ready` (no independent author round for fork
+            # code), so nothing starts its matrix. Say so where the owner looks.
+            echo "::warning::fork PR: no automatic matrix; after review the owner adds the merge-gate label (docs/ci-performance.md §25)"
+            echo "Fork PR: no automatic matrix. After review the owner adds the \`merge-gate\` label." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -x scripts/ci/gate_mode.py ]; then :; else
+            echo "::error::scripts/ci/gate_mode.py is missing; nothing decides whether the matrix runs"
+            exit 1
+          fi
+          pr=()
+          if [ -n "$PR" ]; then pr=(--pr "$PR"); fi
+          python3 scripts/ci/gate_mode.py --head "$HEAD_SHA" --gate false --draft "$DRAFT" \
+            --pipeline-ready "$READY" --merge-gate-mode "$MERGE_GATE_MODE" "${pr[@]}"
+
+  test-shard:
+    name: test shard (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.mode == 'run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Coverage is measured on 3.12 only. On one SHA, 3.13 and 3.14 covered
+        # the same branches as 3.12 and the same lines up to version-specific
+        # statements (docs/ci-performance.md); measuring it again per
+        # interpreter repeated one fact.
+        include:
+          - {python-version: "3.12", shards: 4, shard: 1, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 2, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 3, coverage: true}
+          - {python-version: "3.12", shards: 4, shard: 4, coverage: true}
+          - {python-version: "3.13", shards: 3, shard: 1, coverage: false}
+          - {python-version: "3.13", shards: 3, shard: 2, coverage: false}
+          - {python-version: "3.13", shards: 3, shard: 3, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 1, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 2, coverage: false}
+          - {python-version: "3.14", shards: 3, shard: 3, coverage: false}
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Setup Python
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Ruff and mypy under this interpreter
+        # Once per interpreter, on its first shard: the other shards would
+        # repeat the same result.
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          uv run ruff check
+          uv run ruff format --check
+          uv run mypy src/
+
+      - name: Plan the shards
+        # Every shard collects the whole suite and computes the same plan, so no
+        # planning job sits on the critical path; `test (3.x)` checks that all
+        # shards saw the same collection.
+        run: |
+          set -euo pipefail
+          if [ -x scripts/ci/suite_shards.py ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py is missing; the suite cannot be split"
+            exit 1
+          fi
+          OUT="$RUNNER_TEMP/shard"
+          mkdir -p "$OUT"
+          uv run pytest --collect-only -q -p no:cacheprovider > "$OUT/collected.txt"
+          uv run python scripts/ci/suite_shards.py plan --collected "$OUT/collected.txt" \
+            --weights .github/test-shard-weights.json --shards ${{ matrix.shards }} --out "$OUT/plan"
+
+      - name: Pytest
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Everything the shard hands on lives in one directory: an artifact
+          # of paths from two roots is stored under their common ancestor.
+          OUT="$RUNNER_TEMP/shard"
+          export COVERAGE_FILE="$OUT/.coverage.shard-${{ matrix.shard }}"
+          cov=()
+          if [ "${{ matrix.coverage }}" = "true" ]; then cov=(--cov --cov-report=); fi
+          mapfile -t files < "$OUT/plan/shard-${{ matrix.shard }}.txt"
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::shard ${{ matrix.shard }} of ${{ matrix.shards }} was given no test file"
+            exit 1
+          fi
+          # The commit this shard tested: `test (3.x)` refuses evidence from any other.
+          git rev-parse HEAD > "$OUT/sha.txt"
+          # The PR head and base it stands for: a later run carries it only for both.
+          echo "$HEAD_SHA" > "$OUT/head.txt"
+          echo "$BASE_REF" > "$OUT/base.txt"
+          uv run pytest "${files[@]}" -n 4 "${cov[@]}" --junitxml="$OUT/junit.xml"
+          echo passed > "$OUT/passed"
+
+      - name: Upload the shard's evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-shard-${{ matrix.python-version }}-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: ignore
+          # A re-run attempt replaces its own earlier evidence instead of failing
+          # on the name; a shard that is not re-run keeps its passing evidence for
+          # the same commit.
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/shard/collected.txt
+            ${{ runner.temp }}/shard/junit.xml
+            ${{ runner.temp }}/shard/sha.txt
+            ${{ runner.temp }}/shard/head.txt
+            ${{ runner.temp }}/shard/base.txt
+            ${{ runner.temp }}/shard/passed
+            ${{ runner.temp }}/shard/.coverage.shard-*
+          retention-days: 7
+
+  test:
+    # The ruleset requires `test (3.12)`, `test (3.13)` and `test (3.14)` by
+    # name. 3.12 is the LLHB apparatus leg: it is the only leg that verifies
+    # the frozen tool-surface hash (tests/unit/test_llhb_mcp_surface.py,
+    # APPARATUS_PYTHON). Do not remove it without moving the apparatus.
+    name: test (${{ matrix.python-version }})
+    needs: [decide, test-shard]
+    # Runs whatever the shards did, so a failed or skipped shard makes this
+    # check red instead of skipped (a ruleset counts a skipped check as passed).
+    # A failed `decide` makes it red too. On `none` it is skipped before the
+    # matrix expands, so no required context is touched (docs/ci-performance.md §9).
+    if: >-
+      !cancelled() &&
+      (needs.decide.result != 'success' ||
+       needs.decide.outputs.mode == 'run' || needs.decide.outputs.mode == 'carry')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+        # shards and coverage must match test-shard's entries for the same version
+        # (pinned by tests/unit/test_test_workflow_shards.py).
+        include:
+          - {python-version: "3.12", shards: 4, coverage: true}
+          - {python-version: "3.13", shards: 3, coverage: false}
+          - {python-version: "3.14", shards: 3, coverage: false}
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download every shard's evidence
+        # carry: the evidence of the earlier run on this head, which `decide`
+        # found with every shard passed; run: this run's.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-shard-${{ matrix.python-version }}-*
+          path: ${{ runner.temp }}/shards
+          run-id: ${{ needs.decide.outputs.mode == 'carry' && needs.decide.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Every shard passed, on this commit, and together they ran the whole suite
+        # scripts/ci/suite_shards.py gate: exactly COUNT shard reports, each with
+        # its passed marker, junit, collection and the commit it tested (= this
+        # job's checkout), one collection for all, coverage data on 3.12, and
+        # each collected test run exactly once. Anything missing, extra, stale or
+        # unreadable is a failure.
+        env:
+          COUNT: ${{ matrix.shards }}
+          COVERAGE: ${{ matrix.coverage && '--require-coverage' || '' }}
+          # The shard jobs' own verdict in this attempt. A shard re-run that fails
+          # before it writes anything leaves an earlier attempt's evidence in
+          # place; the evidence would pass while the shard is red.
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          MODE: ${{ needs.decide.outputs.mode }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          CARRIED_RUN: ${{ needs.decide.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$DECIDE_RESULT" != "success" ]; then
+            echo "::error::decide ended '$DECIDE_RESULT'; nothing says what this run checks"
+            exit 1
+          fi
+          if [ -x scripts/ci/suite_shards.py ]; then :; else
+            echo "::error::scripts/ci/suite_shards.py is missing; the shards cannot be checked"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if [ "$MODE" = "carry" ]; then
+            # The earlier run tested the merge of this same head with the base
+            # of its day; its shards all name that merge commit. The gate checks
+            # every report against it, exactly as on the run that made them.
+            sha=$(cat "$RUNNER_TEMP"/shards/*/sha.txt | sort -u)
+            if [ "$(printf '%s\n' "$sha" | wc -l)" -ne 1 ] || [ -z "$sha" ]; then
+              echo "::error::the carried evidence names no single commit"
+              exit 1
+            fi
+            # Each shard also names the PR head and base it ran for. A retarget
+            # or another PR's run is not this PR's evidence.
+            for shard in "$RUNNER_TEMP"/shards/*/; do
+              if [ "$(cat "$shard/head.txt" 2>/dev/null)" != "$HEAD_SHA" ] ||
+                 [ "$(cat "$shard/base.txt" 2>/dev/null)" != "$BASE_REF" ]; then
+                echo "::error::$shard ran for another head or base, not $HEAD_SHA on $BASE_REF"
+                exit 1
+              fi
+            done
+            echo "carry: run $CARRIED_RUN tested $sha for head $HEAD_SHA; its shards are checked again"
+          elif [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::test-shard jobs ended '$SHARDS_RESULT', not success"
+            exit 1
+          fi
+          uv run python scripts/ci/suite_shards.py gate --dir "$RUNNER_TEMP/shards" \
+            --count "$COUNT" --sha "$sha" $COVERAGE
+
+      - name: Coverage threshold
+        if: matrix.coverage
+        run: |
+          set -euo pipefail
+          uv run coverage combine --keep "$RUNNER_TEMP"/shards/*/.coverage.shard-*
+          uv run coverage report --fail-under=90

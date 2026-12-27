@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<detaljert_sak xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://data.stortinget.no">
+  <henvisning>Prop. 63 L (2016-2017), Innst. 257 L (2016-2017)</henvisning>
+  <id>68175</id>
+  <komite>
+    <id>ENERGI</id>
+    <navn>Energi- og miljøkomiteen</navn>
+  </komite>
+  <publikasjon_referanse_liste>
+    <publikasjon_referanse>
+      <eksport_id i:nil="true" />
+      <lenke_tekst>Prop. 63 L (2016-2017)</lenke_tekst>
+      <lenke_url>http://www.regjeringen.no/id/PRP201620170063000DDDEPIS</lenke_url>
+      <type>regjering</type>
+      <undertype>proposisjon</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201617-03-07</eksport_id>
+      <lenke_tekst>Stortingsreferat 07.03.2017</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2016-2017/refs-201617-03-07/referatsaker/</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>inns-201617-257l</eksport_id>
+      <lenke_tekst>Innst. 257 L (2016-2017)</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Innstillinger/Stortinget/2016-2017/inns-201617-257l/</lenke_url>
+      <type>innstilling</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+    <publikasjon_referanse>
+      <eksport_id>refs-201617-04-25</eksport_id>
+      <lenke_tekst>Stortingsreferat 25.04.2017</lenke_tekst>
+      <lenke_url>//www.stortinget.no/no/Saker-og-publikasjoner/Publikasjoner/Referater/Stortinget/2016-2017/refs-201617-04-25/1</lenke_url>
+      <type>referat</type>
+      <undertype>storting</undertype>
+    </publikasjon_referanse>
+  </publikasjon_referanse_liste>
+  <sak_sesjon>2016-2017</sak_sesjon>
+  <vedtakstekst>Vedtak i samsvar med innstillingen</vedtakstekst>
+</detaljert_sak>

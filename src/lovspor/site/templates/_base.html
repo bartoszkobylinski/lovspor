@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="{{ canonical }}">
+{% for hreflang, href in alternates %}
+<link rel="alternate" hreflang="{{ hreflang }}" href="{{ href }}">
+{% endfor %}
+<style>
+{{ stylesheet | safe }}</style>
+</head>
+<body>
+<div class="wrap">
+{% include "_chrome_header.html" %}
+
+<main>
+{% block main %}{% endblock %}
+</main>
+
+{% include "_chrome_footer.html" %}
+</div>
+</body>
+</html>

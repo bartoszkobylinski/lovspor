@@ -1,0 +1,118 @@
+{#- The English landing, the twin of landing.nb.html section for section
+    (owner decision 2026-10-07, superseding the word-for-word migration of
+    2026-09-09). Every count is a fact; every digit in an example, a
+    quotation or an external citation is a marked literal. The connector
+    claim is gated on the release observation (oauth_discovery_consistent),
+    and access is through the OAuth connector only (owner decision
+    2026-10-07).
+    LLHB values come from benchmarks/llhb/PUBLICATION.json through
+    `benchmark`, and the section is absent when no manifest exists (ADR-0014,
+    ADR:706). The quoted law text stays in Norwegian, verbatim from the corpus;
+    the English beside it is a translation, marked as one. -#}
+{% extends "_base.html" %}
+{% block main %}
+{% set oauth = reading("hosted.comparisons.oauth_discovery_consistent", kind="hosted") %}
+    <h1>Norwegian law your AI won't hallucinate.</h1>
+    <p class="lede">lovspor gives ChatGPT, Claude and the AI tools you already use the <strong>actual text</strong> of Norwegian statutes and regulations — with exact citations you can verify, not invented paragraph numbers. It is an open <a href="https://modelcontextprotocol.io">MCP</a> server over {{ fact("corpus.documents", kind="corpus") }} acts and central regulations, with {{ fact("code.tool_surface.tool_count", kind="code") }} tools that look up, search and verify.</p>
+    <dl class="summary">
+      <dt>What</dt>
+      <dd>An open MCP server: your AI assistant looks up Norwegian legal text instead of recalling it.</dd>
+      <dt>Price</dt>
+      <dd>Free, with no key to paste.</dd>
+      <dt>Access</dt>
+      <dd>You sign in with <span data-literal>OAuth</span> through a connector in Claude or ChatGPT.</dd>
+      <dt>Contents</dt>
+      <dd>Acts and central regulations from Lovdata's open data, and local regulations as observed on the municipalities' own websites — labelled as observed, not asserted to be in force.</dd>
+    </dl>
+    <p class="actions"><a class="cta" href="/en/connect/">Connect</a> <a href="/en/docs/">Read the documentation</a></p>
+
+    <h2>A question you can ask</h2>
+    <div class="panel">
+      <p><strong>“Hvor lenge må jeg ha jobbet for å få sykepenger fra arbeidsgiveren?”</strong> <span class="muted">(How long must I have worked to get sick pay from my employer?)</span></p>
+      <p>With lovspor the model looks up <a href="/lov/folketrygdloven-ftrl/paragraf/8-18/"><span data-literal>folketrygdloven § 8-18</span> “Sykepenger fra arbeidsgiveren”</a> and quotes it:</p>
+      <blockquote><p>«For å få rett til sykepenger fra arbeidsgiveren må arbeidstakeren ha vært ansatt hos arbeidsgiveren i minst fire uker (opptjeningstid).»</p></blockquote>
+      <p class="muted">Translation: to be entitled to sick pay from the employer, the employee must have been employed by that employer for at least four weeks (the qualifying period).</p>
+      <p>The tool also checks the provision's own cross-reference, to <span data-literal>§ 8-7</span>.</p>
+      <p>Ask instead about <span data-literal>folketrygdloven § 8-99</span>, and the tool answers that the section does not exist. <span class="accent">For law, a plausible answer is a dangerous answer.</span></p>
+    </div>
+
+    <h2>Connect</h2>
+{% if oauth == "true" %}
+    <p>As a connector in Claude.ai and ChatGPT it works today: you sign in, and there is nothing to paste.</p>
+{% else %}
+    <p><span class="accent">The hosted connector is unavailable right now</span>: at this release the sign-in is not attested (the comparison reads {{ fact("hosted.comparisons.oauth_discovery_consistent", kind="hosted") }}; see <a href="/en/status/">status</a>). Run it yourself in the meantime, as below.</p>
+{% endif %}
+    <ol>
+      <li>Add a custom connector with the address <code>https://lovspor.no/mcp</code> (in ChatGPT: turn on developer mode first, and choose <strong>OAuth</strong>).</li>
+      <li>In Claude: choose <strong>Register automatically</strong> for client registration.</li>
+      <li>Sign in on the page that opens.</li>
+    </ol>
+    <p>Or run it yourself, with no account. In Claude Code it is two lines:</p>
+    <pre>uvx lovspor fetch-corpus
+claude mcp add lovverk -- uvx lovspor mcp</pre>
+    <p>Step by step: <a href="/en/connect/claude/">guide for Claude</a> · <a href="/en/connect/chatgpt/">guide for ChatGPT</a> · <a href="/en/connect/">other clients</a></p>
+{% if benchmark %}
+
+    <h2>How well does it work?</h2>
+    <p>We measure it with LLHB: the same questions about Norwegian law, put to {{ fact(benchmark.model.ids.model, kind="code") }} without and with lovspor's tools, {{ fact(benchmark.pair.ids.cases, kind="code") }} {{ benchmark.pair.wording }}. Every citation in an answer is checked mechanically against the legal text; no language model judges. <span class="tag">{{ benchmark.pair.label }}</span></p>
+    <table>
+      <thead><tr><th></th><th>Without tools</th><th>With lovspor</th></tr></thead>
+      <tbody>
+{% for key in ["citation_hallucination_rate", "citation_accuracy"] %}
+{% set row = benchmark[key] %}
+        <tr><td>{{ row.wording }}</td><td>{{ fact(row.ids.control_numerator, kind="code") }}/{{ fact(row.ids.control_denominator, kind="code") }} ({{ fact(row.ids.control_percent, kind="code") }}%)</td><td>{{ fact(row.ids.treatment_numerator, kind="code") }}/{{ fact(row.ids.treatment_denominator, kind="code") }} ({{ fact(row.ids.treatment_percent, kind="code") }}%)</td></tr>
+{% endfor %}
+{% for key in ["correct_provision_identification", "false_premise_rejection_rate"] %}
+{% set row = benchmark[key] %}
+        <tr><td>{{ row.wording }}</td><td>{{ fact(row.ids.control_numerator, kind="code") }}/{{ fact(row.ids.control_denominator, kind="code") }}</td><td>{{ fact(row.ids.treatment_numerator, kind="code") }}/{{ fact(row.ids.treatment_denominator, kind="code") }}</td></tr>
+{% endfor %}
+      </tbody>
+    </table>
+    <p><strong>What did not improve.</strong></p>
+    <ul>
+{% set row = benchmark.no_invention_rate %}
+      <li>{{ row.wording }}: {{ fact(row.ids.control_numerator, kind="code") }}/{{ fact(row.ids.control_denominator, kind="code") }} without tools, {{ fact(row.ids.treatment_numerator, kind="code") }}/{{ fact(row.ids.treatment_denominator, kind="code") }} with ({{ row.label }}).</li>
+{% set row = benchmark.c2_hallucination %}
+      <li>{{ row.wording }}: {{ fact(row.ids.control_numerator, kind="code") }}/{{ fact(row.ids.control_denominator, kind="code") }} without tools, {{ fact(row.ids.treatment_numerator, kind="code") }}/{{ fact(row.ids.treatment_denominator, kind="code") }} with.</li>
+      <li>Across {{ fact(benchmark.stability.ids.repeats, kind="code") }} {{ benchmark.stability.wording }} the gain in citation accuracy holds, but the reduction in invented citations does not hold every time ({{ benchmark.stability.label }}).</li>
+    </ul>
+    <p class="muted">LLHB measures behaviour on this benchmark. It does not show that lovspor eliminates hallucinations or guarantees legally correct answers.</p>
+
+    <h3>How it compares</h3>
+{% set row = benchmark.citation_hallucination_rate %}
+    <p>Legal hallucination is well documented, but almost only for US law in English. <a href="https://doi.org/10.1093/jla/laae003">Dahl et al. (<span data-literal>2024</span>)</a> found that general-purpose models answering without sources hallucinated in <span data-literal>58–88%</span> of answers about US federal court cases. <a href="https://doi.org/10.1111/jels.12413">Magesh et al. (<span data-literal>2025</span>)</a> found that commercial legal research tools using retrieval (RAG) still hallucinated in <span data-literal>17–33%</span> of responses. Established benchmarks such as <a href="https://arxiv.org/abs/2308.11462">LegalBench</a> and <a href="https://arxiv.org/abs/2110.00976">LexGLUE</a> measure legal reasoning and classification, not invented citations. LLHB is complementary: Norwegian statutes and regulations in bokmål, the same model with and without lovspor's tools, and every citation checked mechanically against a pinned legal text. In a post-hoc diagnostic run, answers containing an invented citation fell from {{ fact(row.ids.control_percent, kind="code") }}% to {{ fact(row.ids.treatment_percent, kind="code") }}%, but the difference was not stable across five repeats. The figures are not directly comparable: the jurisdiction, language, task definition, models and dates all differ.</p>
+    <p class="muted">References: Dahl, Magesh, Suzgun and Ho, “Large Legal Fictions”, <em>Journal of Legal Analysis</em> (<a href="https://arxiv.org/abs/2401.01301">arXiv</a>); Magesh, Surani, Dahl, Suzgun, Manning and Ho, “Hallucination-Free?”, <em>Journal of Empirical Legal Studies</em> (<a href="https://arxiv.org/abs/2405.20362">arXiv</a>).</p>
+{% endif %}
+
+    <h2>Sources</h2>
+    <ul>
+      <li><strong>Acts and central regulations:</strong> Lovdata's open data (publicData), under <span data-literal>NLOD 2.0</span>.</li>
+      <li><strong>EU and EEA:</strong> links to the EU acts a Norwegian act implements, as CELEX identifiers.</li>
+      <li><strong>Local regulations:</strong> observed on the municipalities' own websites and published on the basis of <span data-literal>åndsverkloven § 14</span>, labelled as observed, not asserted to be in force. In MCP you get them only when you ask for them, and they are not published on this website.</li>
+    </ul>
+
+    <h2>What it covers — honestly</h2>
+    <div class="cover">
+      <div>
+        <p><strong>Covered</strong></p>
+        <ul>
+          <li class="yes">National laws (<em>lover</em>)</li>
+          <li class="yes">Central regulations (<em>forskrifter</em>)</li>
+          <li class="yes">In force, with change history</li>
+        </ul>
+      </div>
+      <div>
+        <p><strong>Not covered</strong></p>
+        <ul>
+          <li class="no">Court case law</li>
+          <li class="no">Municipal zoning plans</li>
+          <li class="no">Proprietary standards (NS contracts)</li>
+        </ul>
+      </div>
+    </div>
+    <p class="muted">lovspor is a research tool that surfaces the law — it is not legal advice.</p>
+
+    <h2>Open source</h2>
+    <p>The engine is open source under <span data-literal>AGPL-3.0</span> and the corpus is built from Lovdata's open data. If you need Norwegian legal text inside an AI tool, you can run the whole thing yourself — without asking anyone, and without paying for it: <a href="https://github.com/bartoszkobylinski/lovspor">github.com/bartoszkobylinski/lovspor</a>.</p>
+    <p class="muted">One person operates the service. Questions and feedback: <a href="mailto:kontakt@lovspor.no">kontakt@lovspor.no</a>.</p>
+{% endblock %}

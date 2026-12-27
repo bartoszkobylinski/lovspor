@@ -1,0 +1,44 @@
+"""Runner-minutes over each PR's life: as it ran (old) vs the #1158 layout (new), from real runs."""
+import json, subprocess, statistics as st, collections
+from datetime import datetime
+ts = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
+J = json.load(open("jobs.json"))
+prs = json.loads(subprocess.run(["gh","pr","list","-R","bartoszkobylinski/lovspor","--state","all","--limit","300",
+    "--json","number,headRefName,createdAt"],capture_output=True,text=True,check=True).stdout)
+by_branch = {p["headRefName"]: p for p in prs}
+window_start = min(ts(j["run_created"]) for j in J)
+# runs per (branch, run id) for pull_request events
+runs = collections.defaultdict(list)
+for j in J:
+    if j["event"] == "pull_request":
+        runs[(j["branch"], j["run"], j["wf"], j["sha"])].append(j)
+def ready_at(n):
+    ev = json.loads(subprocess.run(["gh","api","--paginate",f"repos/bartoszkobylinski/lovspor/issues/{n}/timeline"],capture_output=True,text=True).stdout or "[]")
+    t = [e["created_at"] for e in ev if e.get("event") == "ready_for_review"]
+    return ts(t[0]) if t else None
+NEW_TEST = 116.0      # #1158 ready run, measured
+NEW_FAST_NARROW = 1.3 # wave 3
+FULL_SHARE = 0.21     # D10 replay: share of PRs whose fast-ci scope is the whole suite
+out = []
+for branch, pr in by_branch.items():
+    mine = {k: v for k, v in runs.items() if k[0] == branch}
+    if not mine or ts(pr["createdAt"]) < window_start:
+        continue  # only PRs whose whole life is inside the 4-day window
+    r_at = ready_at(pr["number"])
+    old = new = 0.0
+    for (b, run, wf, sha), jobs in mine.items():
+        created = ts(jobs[0]["run_created"]); draft = r_at is None or created < r_at
+        for j in jobs:
+            m = j["dur_s"] / 60; old += m
+            if wf == "Test":
+                new += 0 if draft else NEW_TEST / 3   # three legs per run in the old data
+            elif j["job"] == "fast-ci":
+                new += FULL_SHARE * m + (1 - FULL_SHARE) * NEW_FAST_NARROW
+            else:
+                new += m
+    out.append((pr["number"], round(old), round(new), r_at is not None))
+print("PRs fully inside window:", len(out))
+O = sum(o for _, o, _, _ in out); N = sum(n for _, _, n, _ in out)
+print(f"runner-min over these PRs' lives: old {O:.0f}, new {N:.0f}, change {100*(N/O-1):.0f}%")
+print("per PR median old/new:", st.median(o for _,o,_,_ in out), st.median(n for _,_,n,_ in out))
+json.dump(out, open("lifecycle.json","w"))

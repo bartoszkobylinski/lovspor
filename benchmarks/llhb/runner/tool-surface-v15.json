@@ -1,0 +1,30 @@
+{
+  "description": "Apparatus surface after issue #1373 (Innst. L, owner decisions O1-O5 2026-12-18): the forarbeider tools serve a second family, Storting committee recommendations on law proposals (document_type innst-l, from data.stortinget.no), beside Prop. L, Prop. LS and Ot.prp. from regjeringen.no. The notice and the descriptions of list_forarbeider, get_forarbeider and search_forarbeider change: they name both families and the document_type values, an Innst. L's status_notice (stated first in every answer about it, and opening a part's body), its adoption state, source_terms (the API source's licence, kept apart from the åndsverkloven § 14 basis), stortinget_page_url, the snippet rule that keeps a committee remark's opening, and that a fraction's remark is that fraction's view. No tool name, input schema or other description changes (twenty-one tools), and existing calls answer byte-identically (tests/unit/test_mcp_existing_calls.py). Supersedes tool-surface-v14.json for FUTURE runs; v1-v14 stay committed untouched because the runs that recorded their hashes must remain verifiable (pass --surface-path for a re-check against any of them). A run must not span the change. The surface is corpus-independent but interpreter-dependent: tool descriptions come from docstrings, and CPython 3.13 dedents docstrings at compile time, so the hash is only defined together with the `python` field below. A unit test regenerates this document from the code on every run; changing this file is an explicit apparatus decision, not drift. check_fairness.py reads this document as the expectation the declared tool_config is compared against.",
+  "generated_by": "lovspor.llhb.mcp_surface.tool_surface()/allowed_tools() on branch feat/1373-innst-l-mcp-docs (issue #1373)",
+  "python": "3.12",
+  "server": "lovverk",
+  "tool_schema_sha256": "2941938b0bbb6d6815896ec545e7deea2b5de18dadda9f0233e69cbcaff893a1",
+  "tools": [
+    "mcp__lovverk__corpus_status",
+    "mcp__lovverk__diff_law_versions",
+    "mcp__lovverk__get_eu_basis",
+    "mcp__lovverk__get_forarbeider",
+    "mcp__lovverk__get_law",
+    "mcp__lovverk__get_law_at",
+    "mcp__lovverk__get_law_history",
+    "mcp__lovverk__get_observation_history",
+    "mcp__lovverk__get_section",
+    "mcp__lovverk__get_temporal_events",
+    "mcp__lovverk__list_forarbeider",
+    "mcp__lovverk__list_law_versions",
+    "mcp__lovverk__list_recent_changes",
+    "mcp__lovverk__list_sections",
+    "mcp__lovverk__search_body",
+    "mcp__lovverk__search_eu_implementations",
+    "mcp__lovverk__search_forarbeider",
+    "mcp__lovverk__search_laws",
+    "mcp__lovverk__semantic_search",
+    "mcp__lovverk__validate_citation",
+    "mcp__lovverk__verify_quote"
+  ]
+}

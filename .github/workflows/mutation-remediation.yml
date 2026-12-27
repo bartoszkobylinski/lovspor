@@ -1,0 +1,874 @@
+# Codex remediation of surviving mutants — tests only, max 2 cycles, then BLOCKED.
+# workflow_run is a PRIVILEGED trigger: same-repo runs only, the artifact is DATA
+# (schema-validated, never sourced), and the SHA must match before Codex runs.
+name: Mutation Remediation
+
+on:
+  workflow_run:
+    workflows: ["PR Pipeline"]
+    types: [completed]
+
+# One Codex auth.json — never used in parallel. That serialization is the single
+# `codex-lovspor`-labelled runner's queue, not a concurrency group: a repo-wide group kept
+# one pending entry and evicted the rest (issue #139), and an evicted remediation
+# is invisible — no cycle, no comment, no label, the PR just stays red. Per branch,
+# where superseding an older head is exactly what should happen.
+concurrency:
+  group: mutation-remediation-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Two lanes, for the reason in issue #272 (then a 1-core, 2 GB box with no
+  # swap; since #445 lovspor's own runner on the Mac mini): the self-hosted
+  # runner exists to hold the Codex session's auth.json, which cannot go to a
+  # hosted runner. `remediate` runs the agent; `remediate-verify`
+  # runs the lint, the full unit suite and the push, hosted and free.
+  remediate:
+    runs-on: [self-hosted, macOS, codex-lovspor]
+    # `codex-lovspor` is carried by exactly one runner, lovspor's own on the Mac
+    # mini (#445). Mikrus's `mikrus-codex` carries `self-hosted, Linux, X64,
+    # codex`, a set this one is not a subset of, so the lane can never land on
+    # the box whose lock five repositories share.
+    # Above the agent step's queue-plus-round budget (105 min, below): waiting
+    # for a neighbouring repository's agent to release the box is legitimate
+    # queueing, and the job has to outlive it (#382).
+    timeout-minutes: 120
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+    outputs:
+      run: ${{ steps.cycle.outputs.run }}
+      pr: ${{ steps.cycle.outputs.pr }}
+      count: ${{ steps.cycle.outputs.count }}
+      author: ${{ steps.author.outputs.author }}
+      before_sha: ${{ steps.base.outputs.before_sha }}
+      patch: ${{ steps.patch.outputs.patch }}
+      blocked: ${{ steps.blocked.outputs.message }}
+      not_run: ${{ steps.ran.outputs.not_run }}
+    env:
+      UV_PYTHON: "3.12"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      # Every mutation sticky round names the head it describes, and says so
+      # when the PR has moved past it (#477).
+      STICKY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      # The escalation helper has to exist before the first step that can
+      # escalate, and the budget-exceeded path below runs ahead of the full
+      # checkout. Pinned to the default branch, not the PR head: this job holds
+      # a write token, so the script that reports on a PR is never a script
+      # that PR can rewrite.
+      - name: Check out the escalation helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Download mutation artifact for this SHA
+        id: artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: mutation-result-${{ github.event.workflow_run.head_sha }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/mutation
+
+      - name: Validate result as data; decide whether remediation applies
+        id: gate
+        run: |
+          f="${{ runner.temp }}/mutation/mutation-result.json"
+          if [ "${{ steps.artifact.outcome }}" != "success" ] || [ ! -f "$f" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0   # not a mutation failure
+          fi
+          jq -e '
+            .schema_version == 1 and
+            (.commit | type == "string" and length == 40) and
+            (.gate.passed | type == "boolean") and
+            (.survivors | type == "array")
+          ' "$f" >/dev/null || { echo "invalid mutation-result.json" >&2; exit 1; }
+          # Stale results are ignored, never acted on.
+          if [ "$(jq -r .commit "$f")" != "$HEAD_SHA" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Mutants mutmut killed with a signal got no verdict at all (#283):
+          # the same unmeasured surface as a budget cut, beyond any new test.
+          if [ "$(jq -r .gate.reason "$f")" = "unmeasured_mutants" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "signal_killed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A budget-exceeded gate is not remediable by tests: the surface
+          # was never fully measured, so there is nothing for new tests to
+          # kill. Route it straight to a human instead of burning cycles.
+          if [ "$(jq -r .gate.reason "$f")" = "budget_exceeded" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "budget=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Same for a run that died before measuring anything: the tool or
+          # the clean baseline failed, so there are no survivors to classify
+          # and Codex would only report "non-killable" about nothing (#311).
+          case "$(jq -r .gate.reason "$f")" in
+            tool_failed|baseline_tests_failed)
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "unmeasured=true" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          if [ "$(jq -r .gate.passed "$f")" = "false" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Read here, while the workspace still holds the default-branch helper and
+      # the artifact: the verifier that reports "no change" has neither. The
+      # words name the buckets that blocked the gate — on PR #395 the fixed
+      # text blamed "survivors classified non-killable" for two timed-out
+      # mutants and zero survivors (#423).
+      - name: Say what blocked the gate, should remediation change nothing
+        id: blocked
+        if: steps.gate.outputs.run == 'true'
+        # Never fatal: an artifact the helper refuses leaves the message empty,
+        # and the verifier falls back to wording that claims no bucket at all.
+        # The same helper writes the agent's work list, every bucket apart: a
+        # timeout-only failure has no survivor, and a prompt that read only
+        # survivors gave the agent nothing to do (#776). A helper that refuses
+        # the artifact, or predates `--brief`, leaves the list empty.
+        run: |
+          message="$(python3 scripts/ci/mutation_gate.py --no-change "${{ runner.temp }}/mutation/mutation-result.json" || true)"
+          echo "message=$message" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/mutation_gate.py --brief "${{ runner.temp }}/mutation/mutation-result.json" \
+            > "${{ runner.temp }}/remediation-brief.md" 2>/dev/null \
+            || : > "${{ runner.temp }}/remediation-brief.md"
+
+      - name: BLOCKED — mutants got no verdict, tests cannot fix an unmeasured surface
+        if: steps.gate.outputs.signal_killed == 'true'
+        run: |
+          pr="$(gh pr list --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')"
+          [ -n "$pr" ] || { echo "no open PR for $HEAD_BRANCH" >&2; exit 1; }
+          gh pr edit "$pr" --add-label "needs-human:mutation"
+          n="$(jq -r .mutants.unmeasured "${{ runner.temp }}/mutation/mutation-result.json")"
+          {
+            echo "Mutation gate: $n mutant(s) got no verdict — mutmut killed them with a signal and filed them as \"segfault\", a bucket its progress line never prints (artifact: mutation-result-$HEAD_SHA, run: ${{ github.event.workflow_run.html_url }}). Codex remediation skipped: tests cannot kill unmeasured mutants. Re-run the mutation job, or read the mutants' status with \`mutmut results\`. Human decision required."
+          } > "$RUNNER_TEMP/unmeasured-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "$pr" "$RUNNER_TEMP/unmeasured-escalation.md"
+
+      - name: BLOCKED — budget exceeded, tests cannot fix an unmeasured surface
+        if: steps.gate.outputs.budget == 'true'
+        run: |
+          pr="$(gh pr list --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')"
+          [ -n "$pr" ] || { echo "no open PR for $HEAD_BRANCH" >&2; exit 1; }
+          gh pr edit "$pr" --add-label "needs-human:mutation"
+          {
+            echo "Mutation gate: wall-clock budget exceeded — the changed surface was not fully measured (artifact: mutation-result-$HEAD_SHA, run: ${{ github.event.workflow_run.html_url }}). Codex remediation skipped: tests cannot kill unmeasured mutants. Human decision required."
+          } > "$RUNNER_TEMP/budget-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "$pr" "$RUNNER_TEMP/budget-escalation.md"
+
+      - name: BLOCKED — mutation did not run, nothing was measured
+        if: steps.gate.outputs.unmeasured == 'true'
+        run: |
+          pr="$(gh pr list --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')"
+          [ -n "$pr" ] || { echo "no open PR for $HEAD_BRANCH" >&2; exit 1; }
+          gh pr edit "$pr" --add-label "needs-human:mutation"
+          {
+            python3 scripts/ci/mutation_gate.py --unmeasured "${{ runner.temp }}/mutation/mutation-result.json"
+            echo
+            echo "Artifact: mutation-result-$HEAD_SHA (run: ${{ github.event.workflow_run.html_url }})."
+          } > "$RUNNER_TEMP/unmeasured-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "$pr" "$RUNNER_TEMP/unmeasured-escalation.md"
+
+      # The agent box never holds the push token: this lane never pushes (its
+      # work travels to `remediate-verify` as a patch), and a persisted
+      # credential would sit in the workspace's git config while the agent runs.
+      # The run's own read-only token fetches the branch and is not kept.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.run == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve PR number and remediation cycle
+        id: cycle
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          # The branch must still be at the SHA the result was computed for.
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          pr="$(gh pr list --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')"
+          [ -n "$pr" ] || { echo "no open PR for $HEAD_BRANCH" >&2; exit 1; }
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          # Count [agent:codex-mutation] commits in the trailing agent-authored block;
+          # any human/Claude commit on top resets the count.
+          count=0
+          while IFS= read -r subj; do
+            case "$subj" in
+              *"[agent:codex-mutation]"* | *"[agent:claude-mutation]"*) count=$((count+1)) ;;
+              *"[agent:codex-tests]"* | *"[agent:claude-tests]"*)    ;;
+              *) break ;;
+            esac
+          done < <(git log --pretty=%s)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -ge 2 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "blocked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "blocked=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: BLOCKED — remediation limit reached
+        if: steps.gate.outputs.run == 'true' && steps.cycle.outputs.blocked == 'true'
+        run: |
+          gh pr edit "${{ steps.cycle.outputs.pr }}" --add-label "needs-human:mutation"
+          {
+            echo "Mutation remediation BLOCKED after 2 cycles. Human decision required. Artifact: mutation-result-$HEAD_SHA (run: ${{ github.event.workflow_run.html_url }})."
+          } > "$RUNNER_TEMP/limit-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "${{ steps.cycle.outputs.pr }}" "$RUNNER_TEMP/limit-escalation.md"
+
+      - name: Record base SHA
+        id: base
+        if: steps.cycle.outputs.run == 'true'
+        # An output as well as an env var: the verifier runs on another machine
+        # and anchors its scope guard, its diff and its squash to this SHA.
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "BEFORE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "before_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Sync dependencies
+        if: steps.cycle.outputs.run == 'true'
+        run: uv sync --frozen
+
+      - name: Sample memory while the agent runs
+        id: sampler
+        if: steps.cycle.outputs.run == 'true'
+        # Issue #272: when this box died, nothing was sampling and a container
+        # sees no host dmesg, so the deaths could not be attributed. `timeout`
+        # bounds the loop — this runner does not force-kill process trees on
+        # cancellation, so an unbounded one would outlive the job.
+        run: |
+          nohup bash -c '
+            deadline=$((SECONDS + 3300))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              {
+                date -u +%FT%TZ
+                if command -v free >/dev/null; then free -m | sed -n 2p; else vm_stat | sed -n 2,5p; fi
+                ps -A -o rss=,comm= | sort -rn | head -5
+              } >> "$RUNNER_TEMP/agent-rss.log"
+              sleep 10
+            done' >/dev/null 2>&1 &
+          echo "pid=$!" >> "$GITHUB_OUTPUT"
+
+      - name: Codex — mutation remediation (tests only)
+        # Below the job ceiling on purpose: a job-level timeout cancels the
+        # job and skips the escalation, which is exactly how run 32423861392
+        # ended with a red check, no label and no comment (issue #157).
+        #
+        # 105 = up to 60 min queueing for the agent lock + the 45 min an
+        # agent round is allowed. Both budgets live in this one step because
+        # the lock is fd 9, which no later step inherits (#382).
+        timeout-minutes: 105
+        id: author
+        if: steps.cycle.outputs.run == 'true'
+        env:
+          CLAUDE_TESTS_OAUTH_TOKEN: ${{ secrets.CLAUDE_TESTS_OAUTH_TOKEN }}
+          CLAUDE_TESTS_MODEL: ${{ vars.CLAUDE_TESTS_MODEL }}
+        run: |
+          # The Codex homes belong to the runner's user, not to the repository:
+          # a repository variable can name only one machine's paths, which is
+          # what pinned these lanes to the Linux box (#445). The primary must be
+          # logged in: a missing one would otherwise read as "every account
+          # rate-limited" and hand the round to the fallback author in silence.
+          # The secondary is optional. Without it the failover asks the primary
+          # alone, and the primary's limit goes to the fallback author, as an
+          # exhausted secondary's would.
+          CODEX_PRIMARY_HOME="$HOME/.codex-lovspor"
+          CODEX_SECONDARY_HOME="$HOME/.codex-lovspor-secondary"
+          [ -f "$CODEX_PRIMARY_HOME/auth.json" ] || {
+            echo "no Codex login at $CODEX_PRIMARY_HOME on runner $RUNNER_NAME — run the Mac mini runner operator steps in docs/agentic-ci.md" >&2
+            exit 1
+          }
+          secondary_args=(--secondary-home "$CODEX_SECONDARY_HOME")
+          if [ ! -f "$CODEX_SECONDARY_HOME/auth.json" ]; then
+            echo "::warning::no Codex login at $CODEX_SECONDARY_HOME on runner $RUNNER_NAME — account failover is disabled, this round runs on the primary account only"
+            secondary_args=()
+          fi
+          # Serialize with every other agent job this runner's user runs. The
+          # lock lives under that user's home, a dedicated account on the Mac
+          # mini, so the path assumes nothing about who the user is: the lanes
+          # moved off the box whose /home/runner/.mikrus-agent.lock five
+          # repositories shared, and where a neighbour's round held it for the
+          # whole wait (#382, #445).
+          # fd_lock.py stands in for util-linux `flock -w`, which macOS lacks.
+          # The fd stays open for the life of this step, so the lock releases
+          # even if the job is cancelled.
+          agent_lock="$HOME/.agent-box.lock"
+          # mikrus-codex stays registered as the fallback runner. Should the lane
+          # ever be pointed back at it, it must queue behind the lock its
+          # neighbours take there, or it recreates the 2 GB OOM of 2026-08-18.
+          if [ -e /home/runner/.mikrus-agent.lock ]; then agent_lock=/home/runner/.mikrus-agent.lock; fi
+          exec 9>"$agent_lock"
+          lock_wait_start=$SECONDS
+          python3 scripts/ci/fd_lock.py --wait 3600 9 || {
+            echo "the agent lock was held for $(( (SECONDS - lock_wait_start) / 60 )) minutes by another agent job of this runner's user ($agent_lock, #382/#445) — this is runner contention, not a fault in this PR" >&2
+            exit 1
+          }
+          set +e
+          # The transcript is kept (#448, #472): `codex exec` exits 0 even when
+          # its execution tool never started, and only its output says so.
+          python3 scripts/ci/codex_account_failover.py \
+            --primary-home "$CODEX_PRIMARY_HOME" \
+            ${secondary_args[@]+"${secondary_args[@]}"} \
+            --threshold 95 \
+            -- codex exec \
+              --sandbox workspace-write \
+              "$(cat .github/codex/mutation-remediation.md)
+
+              $(cat "${{ runner.temp }}/remediation-brief.md" 2>/dev/null)
+
+              mutation-result.json for this PR is at: ${{ runner.temp }}/mutation/mutation-result.json" \
+            2>&1 | tee "$RUNNER_TEMP/remediation-agent.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          # 75 = every Codex account rate-limited: hand the SAME prompt to the
+          # non-Fable Claude fallback instead of stalling the remediation cycle.
+          if [ "$status" -eq 75 ]; then
+            {
+              cat .github/codex/mutation-remediation.md
+              echo
+              cat "${{ runner.temp }}/remediation-brief.md" 2>/dev/null || true
+              echo
+              echo "mutation-result.json for this PR is at: ${{ runner.temp }}/mutation/mutation-result.json"
+            } > "${{ runner.temp }}/remediation-prompt.md"
+            scripts/ci/claude_test_author.sh "${{ runner.temp }}/remediation-prompt.md"
+            echo "author=claude" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          else
+            echo "author=codex" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Issue #472: on PR #469 the agent could not run one command, `codex exec`
+      # exited 0, and the no-change wording said "survivors called
+      # non-killable" about a classification nobody made. A transcript with no
+      # executed command is a remediation that did not run, and the verifier
+      # says that instead.
+      - name: Did the agent run a command
+        id: ran
+        if: steps.author.outputs.author == 'codex'
+        run: |
+          if [ -x scripts/ci/remediation_transcript.py ]; then
+            python3 scripts/ci/remediation_transcript.py \
+              --log "$RUNNER_TEMP/remediation-agent.log" \
+              --result "${{ runner.temp }}/mutation/mutation-result.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "remediation_transcript.py not on this head; the no-change wording stands (issue #381)" >&2
+          fi
+
+      - name: Stop the memory sampler
+        if: always() && steps.sampler.outputs.pid != ''
+        run: kill "${{ steps.sampler.outputs.pid }}" 2>/dev/null || true
+
+      - name: Upload the memory sample
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-rss-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/agent-rss.log
+          if-no-files-found: ignore
+
+      # Issue #448: the standalone codex-cli 0.159.0 on the Mac runner ships
+      # without `codex-code-mode-host`, every tool call fails to spawn it, and
+      # `codex exec` still exits 0 (run 36670610064). That round did nothing,
+      # so it fails here, loudly, and the verifier's classifier names it a
+      # runner install failure — never a verdict about the survivors.
+      - name: Stop when the agent could not start its execution tool
+        id: tool
+        if: steps.author.outputs.author == 'codex'
+        run: |
+          signature='ERROR codex_core::tools::router: error=failed to spawn code-mode host /'
+          if grep -Fq -- "$signature" "$RUNNER_TEMP/remediation-agent.log" 2>/dev/null; then
+            echo "::error::Codex could not start its execution tool: codex-code-mode-host is missing on runner $RUNNER_NAME. The agent ran no command, so no survivor was classified. Install it per docs/agentic-ci.md, Mac mini runner step 3 (#448)."
+            exit 1
+          fi
+
+      # Issue #596: the report used to land in tests/ and ride into the commit.
+      # It now goes to a gitignored path, which no `git add -A` stages, and is
+      # published here even when the round fails, since that is when it is read.
+      - name: Upload the remediation report
+        if: always() && steps.cycle.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-report-${{ github.event.workflow_run.head_sha }}
+          path: .agent-reports/mutation-remediation-report.md
+          if-no-files-found: ignore
+
+      # `remediation`: tests/unit/*.py only. Any other path (a report under
+      # tests/, a fixture, mutation-equivalents/) fails the round (#596).
+      - name: Scope guard
+        if: steps.cycle.outputs.run == 'true'
+        run: scripts/ci/assert_codex_scope.sh "$BEFORE_SHA" remediation
+
+      - name: Hand the agent's work to the verifier
+        id: patch
+        if: steps.cycle.outputs.run == 'true'
+        run: |
+          # Diff the INDEX against BEFORE_SHA, not the worktree: the agent
+          # sometimes commits its own work (which is why the push step on the
+          # verifier squashes with `git reset --soft`), and `git add -A` stages
+          # whatever it left untracked.
+          git add -A
+          git diff --cached --binary "$BEFORE_SHA" > "$RUNNER_TEMP/remediation-tests.patch"
+          if [ -s "$RUNNER_TEMP/remediation-tests.patch" ]; then
+            echo "patch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "patch=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the agent's tests
+        if: steps.patch.outputs.patch == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-tests-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/remediation-tests.patch
+
+      # Issue #67: a remediation job that dies mid-run must never fail silently —
+      # the escalation contract (label + comment) applies to the failure itself.
+      - name: Escalate on remediation failure
+        # cancelled() as well as failure(): a job killed by its ceiling is not
+        # a failed job, and `failure()` alone let that path end in silence.
+        # A missing tool host (#448) is left to the verifier, whose classifier
+        # names it; two rounds for one failure train a reader to skip both.
+        if: >-
+          (failure() || cancelled()) && steps.cycle.outputs.pr != '' &&
+          steps.tool.outcome != 'failure'
+        run: |
+          gh pr edit "${{ steps.cycle.outputs.pr }}" --add-label "needs-human:mutation"
+          {
+            echo "Mutation remediation run FAILED before completing its escalation path. Human review required: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RUNNER_TEMP/failure-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "${{ steps.cycle.outputs.pr }}" "$RUNNER_TEMP/failure-escalation.md"
+
+  # The verdict lane: everything the box does not have to do. Hosted minutes are
+  # free on this public repo, and a lane that does not share a machine with the
+  # agent still reports when that machine dies.
+  remediate-verify:
+    needs: [remediate]
+    # Also when the agent lane died (#254): a box that goes away mid-job takes
+    # the job's outputs with it, so `run` arrives empty and a lane waiting on it
+    # alone stayed skipped — the PR red, with no label and no comment. A
+    # job-level timeout is `cancelled` on the job, and is reported too; a run a
+    # human cancelled is not a blocked PR, which `!cancelled()` keeps out.
+    if: >-
+      !cancelled() &&
+      (needs.remediate.outputs.run == 'true' ||
+      needs.remediate.result == 'failure' || needs.remediate.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # The agent lane's job log (#448): a missing tool host is only there.
+      actions: read
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      UV_PYTHON: "3.12"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      # Every mutation sticky round names the head it describes, and says so
+      # when the PR has moved past it (#477).
+      STICKY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      # Recorded on the agent's machine; every diff and squash below is anchored
+      # to it.
+      BEFORE_SHA: ${{ needs.remediate.outputs.before_sha }}
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+      commit_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      # `steps.gate` lives on the agent lane — naming it here would evaluate to
+      # empty, skip the checkout, and leave every later step running against an
+      # empty workspace. The gate's verdict reaches this lane as a job output.
+      # #1254: no push credential anywhere in this job; the push is
+      # `remediate-push`'s, on a runner that never ran this code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.remediate.outputs.run == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No round ran, so the PR head was not checked out: take the helper from
+      # the default branch, for the reason `remediate` does — this job holds a
+      # write token, and the script that reports on a PR is never one that PR
+      # can rewrite.
+      - name: Check out the escalation helper
+        if: needs.remediate.outputs.run != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: The remediation lane did not finish
+        # After the checkout, because the escalation below needs the helper
+        # scripts in the tree.
+        if: needs.remediate.result != 'success'
+        run: |
+          echo "::error::remediate finished as '${{ needs.remediate.result }}'"
+          exit 1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+
+      - name: Sync dependencies
+        if: needs.remediate.outputs.run == 'true'
+        run: uv sync --frozen
+
+      - name: Download the agent's tests
+        if: needs.remediate.outputs.patch == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: remediation-tests-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}
+
+      - name: Apply the agent's tests
+        if: needs.remediate.outputs.patch == 'true'
+        # --index so the scope guard sees staged files as the box saw them, and
+        # an unapplyable patch fails loudly instead of passing the pre-existing
+        # suite off as a remediation round.
+        run: git apply --index --whitespace=nowarn "$RUNNER_TEMP/remediation-tests.patch"
+
+      - name: Scope guard
+        if: needs.remediate.outputs.run == 'true'
+        run: scripts/ci/assert_codex_scope.sh "$BEFORE_SHA" remediation
+
+      # Codex output is not always ruff-clean (issue #66): normalize before the
+      # pipeline's own lint gate sees it. What ruff cannot fix safely gets an
+      # explicit, annotated `# noqa` instead of ending the cycle (issues #232,
+      # #256); only a draft ruff cannot read still fails.
+      - name: Normalize and lint Codex output
+        if: needs.remediate.outputs.run == 'true'
+        run: scripts/ci/normalize_agent_tests.sh tests/
+
+      - name: Run tests on Codex additions
+        if: needs.remediate.outputs.run == 'true'
+        run: uv run pytest tests/unit/
+
+      # #1254: as on codex-tests, this job runs the agent's tests and holds no
+      # push credential. It builds the one marker commit and hands it to
+      # `remediate-push`, which verifies it on a fresh runner and only then
+      # mints and pushes.
+      - name: Commit, or report BLOCKED
+        id: commit
+        if: needs.remediate.outputs.run == 'true'
+        env:
+          # Data, never interpolated into the script: it quotes the artifact.
+          BLOCKED_BY: ${{ needs.remediate.outputs.blocked }}
+          # Set only when the agent ran no command (#472): then no survivor
+          # was classified, and the no-change wording would claim one was.
+          NOT_RUN: ${{ needs.remediate.outputs.not_run }}
+        run: |
+          if [ -z "$(git status --porcelain)" ] && git diff --quiet "$BEFORE_SHA"..HEAD; then
+            gh pr edit "${{ needs.remediate.outputs.pr }}" --add-label "needs-human:mutation"
+            {
+              echo "${NOT_RUN:-${BLOCKED_BY:-Mutation remediation made no safe test-only change.}} Human review required. Artifact: mutation-result-$HEAD_SHA."
+            } > "$RUNNER_TEMP/nochange-escalation.md"
+            scripts/ci/pr_sticky_comment.sh mutation "${{ needs.remediate.outputs.pr }}" "$RUNNER_TEMP/nochange-escalation.md"
+            exit 0
+          fi
+          # One marker commit, even if Codex committed on its own.
+          git reset --soft "$BEFORE_SHA"
+          git config user.name "codex-ci"
+          git config user.email "codex-ci@users.noreply.github.com"
+          git add -A
+          # Normalize and pytest ran since the guard step: guard the exact tree
+          # this commit takes, so `git add -A` sweeps in nothing else (#596).
+          scripts/ci/assert_codex_scope.sh "$BEFORE_SHA" remediation
+          # The marker names the ACTUAL author — never stamp codex on a
+          # Claude-written commit.
+          git commit -m "test: kill mutation survivors for PR #${{ needs.remediate.outputs.pr }} [agent:${{ needs.remediate.outputs.author || 'codex' }}-mutation]"
+          git branch -f agent-commit HEAD
+          git bundle create "$RUNNER_TEMP/agent-commit.bundle" "$BEFORE_SHA..agent-commit"
+          echo "commit=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the commit to the push job
+        if: steps.commit.outputs.commit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-commit-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/agent-commit.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+      # Issue #254: the lane died before it could say which PR it was on. Only
+      # when nothing else could have reported — an empty `pr` means neither the
+      # in-job escalation nor the step above ever had a PR to label — and only
+      # for a pipeline that failed: a green one had nothing to remediate.
+      - name: Classify the lane failure
+        id: classify
+        # Every failure, not only a lane that died before naming its PR: a
+        # missing tool host (#448) fails a lane that did name it.
+        if: failure()
+        # Never fatal: a jobs-API hiccup downgrades the wording below, it must
+        # not silence the report (#193, one level up).
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+            > "$RUNNER_TEMP/jobs.json"
+          # The failed lane's log refines the verdict (#270, #448). A log that
+          # cannot be fetched stays empty: no evidence, the old wording.
+          id="$(jq -rn 'first(inputs | .jobs[] | select(.name == "remediate") | .id)' \
+            "$RUNNER_TEMP/jobs.json")"
+          # Issue #542: job logs hold terminal escapes, which the runner
+          # image's gh refuses to print without the flag; an older gh rejects it.
+          logs="repos/$GH_REPO/actions/jobs/$id/logs"
+          gh api --allow-escape-sequences "$logs" > "$RUNNER_TEMP/lane.log" \
+            || gh api "$logs" > "$RUNNER_TEMP/lane.log" \
+            || { : > "$RUNNER_TEMP/lane.log"; echo "::warning::could not fetch the remediate log; classifying without it"; }
+          python3 scripts/ci/classify_lane_failure.py \
+            --jobs "$RUNNER_TEMP/jobs.json" --lane remediate \
+            --log "$RUNNER_TEMP/lane.log" >> "$GITHUB_OUTPUT"
+
+      - name: Escalate a remediation lane that died without reporting
+        if: >-
+          failure() && needs.remediate.outputs.pr == '' &&
+          github.event.workflow_run.conclusion == 'failure'
+        env:
+          RESULT: ${{ needs.remediate.result }}
+          KIND: ${{ steps.classify.outputs.kind }}
+          STEP: ${{ steps.classify.outputs.step }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          pr="$(gh pr list --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')"
+          if [ -z "$pr" ]; then
+            echo "::warning::no open PR for $HEAD_BRANCH — nothing to label"
+            exit 0
+          fi
+          view="$(gh pr view "$pr" --json headRefOid,labels --jq '.headRefOid, .labels[].name')"
+          # A superseded head is owned by the new head's own pipeline.
+          if [ "${view%%$'\n'*}" != "$HEAD_SHA" ]; then
+            echo "PR #$pr moved past $HEAD_SHA — its new head reports for itself"
+            exit 0
+          fi
+          if grep -Fxq "needs-human:mutation" <<< "$view"; then
+            echo "already reported: needs-human:mutation"
+            exit 0
+          fi
+          gh pr edit "$pr" --add-label "needs-human:mutation"
+          if [ "$KIND" = "infrastructure" ]; then
+            {
+              echo "Mutation remediation BLOCKED by an INFRASTRUCTURE failure — the machine, not the diff."
+              echo ""
+              echo "Job \`remediate\` was recorded as failed while its step \`$STEP\` was still"
+              echo "running: a runner going away mid-job (#254). Whether remediation applies is unknown."
+              echo "Check the machine, then re-run:"
+              echo "\`gh api repos/$GH_REPO/actions/runners\`"
+              echo "\`gh run rerun ${RUN_URL##*/} --failed\`"
+              echo ""
+              echo "Run: $RUN_URL"
+            } > "$RUNNER_TEMP/dead-lane-escalation.md"
+          # Issue #499, the twin of #493: a lane the runner never set up has
+          # no outputs, so it lands here, never in the in-job escalation.
+          elif [ "$KIND" = "runner_setup" ]; then
+            {
+              echo "Mutation remediation BLOCKED by a RUNNER SET-UP failure — the runner, not the diff and not Codex."
+              echo ""
+              echo "Job \`remediate\` failed in \`$STEP\`, before any step of the workflow ran:"
+              echo "nothing was checked out and no Codex round started, so whether remediation"
+              echo "applies is unknown. The usual cause is the self-hosted runner timing out while"
+              echo "downloading a pinned action (#493)."
+              echo ""
+              echo "Re-run the failed jobs:"
+              echo "\`gh run rerun ${RUN_URL##*/} --failed\`"
+              echo "If the rerun fails in the same place, read that job's log: an action reference"
+              echo "that cannot be resolved fails here too, and no rerun clears it."
+              echo ""
+              echo "Run: $RUN_URL"
+            } > "$RUNNER_TEMP/dead-lane-escalation.md"
+          else
+            {
+              echo "Mutation remediation ended '$RESULT' without reporting its own state — the job"
+              echo "never reached its escalation steps. Whether remediation applies is unknown."
+              echo "Human review required. Run: $RUN_URL"
+            } > "$RUNNER_TEMP/dead-lane-escalation.md"
+          fi
+          scripts/ci/pr_sticky_comment.sh mutation "$pr" "$RUNNER_TEMP/dead-lane-escalation.md"
+
+      # Issue #67: a remediation job that dies mid-run must never fail silently —
+      # the escalation contract (label + comment) applies to the failure itself.
+      - name: Escalate on remediation failure
+        # cancelled() as well as failure(): a job killed by its ceiling is not
+        # a failed job, and `failure()` alone let that path end in silence.
+        if: (failure() || cancelled()) && needs.remediate.outputs.pr != ''
+        env:
+          KIND: ${{ steps.classify.outputs.kind }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr edit "${{ needs.remediate.outputs.pr }}" --add-label "needs-human:mutation"
+          if [ "$KIND" = "runner_tool" ]; then
+            {
+              echo "Mutation remediation BLOCKED by an INFRASTRUCTURE failure — the runner's Codex install, not the diff."
+              echo ""
+              echo "Codex could not start its execution tool (\`failed to spawn code-mode host\`): the agent"
+              echo "ran no command, so **no survivor was classified** — none is non-killable or equivalent."
+              echo "The runner needs \`codex-code-mode-host\` next to \`codex\`: docs/agentic-ci.md, Mac mini"
+              echo "runner, operator step 3 (#448). Then re-run: \`gh run rerun ${RUN_URL##*/} --failed\`"
+              echo ""
+              echo "Run: $RUN_URL"
+            } > "$RUNNER_TEMP/failure-escalation.md"
+          else
+            {
+              echo "Mutation remediation run FAILED before completing its escalation path. Human review required: $RUN_URL"
+            } > "$RUNNER_TEMP/failure-escalation.md"
+          fi
+          scripts/ci/pr_sticky_comment.sh mutation "${{ needs.remediate.outputs.pr }}" "$RUNNER_TEMP/failure-escalation.md"
+
+  # #1254: the push lane, as `codex-push` in pr-pipeline.yml. A fresh hosted
+  # runner that never ran the agent's tests or the code under test: helpers
+  # from the default branch (this workflow's own tree, never the PR's), the
+  # round's base checked out, the handed-over commit verified, and only then
+  # the `lovspor-ci-push` token minted, or the PAT taken as the fallback.
+  remediate-push:
+    needs: [remediate, remediate-verify]
+    if: needs.remediate-verify.result == 'success' && needs.remediate-verify.outputs.commit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      STICKY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BEFORE_SHA: ${{ needs.remediate.outputs.before_sha }}
+      COMMIT_SHA: ${{ needs.remediate-verify.outputs.commit_sha }}
+    steps:
+      - name: Check out the push helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check out the round's base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.remediate.outputs.before_sha }}
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: remediation-commit-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/agent-commit
+
+      - name: Verify the commit before any credential exists
+        id: verify
+        env:
+          MESSAGE: "test: kill mutation survivors for PR #${{ needs.remediate.outputs.pr }} [agent:${{ needs.remediate.outputs.author || 'codex' }}-mutation]"
+        run: |
+          if [ -x scripts/ci/verify_agent_commit.sh ]; then
+            verify="$PWD/scripts/ci/verify_agent_commit.sh"
+          else
+            echo "::error::scripts/ci/verify_agent_commit.sh is missing; an unverified commit is never pushed"
+            exit 1
+          fi
+          cd subject
+          "$verify" "$RUNNER_TEMP/agent-commit/agent-commit.bundle" "$BEFORE_SHA" "$COMMIT_SHA" remediation codex-ci "$MESSAGE"
+
+      # As on codex-push: minted after the verification, revoked by the push
+      # step as it ends and again by the action's post step at the job end.
+      - name: Mint the push token
+        id: mint
+        if: vars.LOVSPOR_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOVSPOR_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOVSPOR_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the verified commit
+        id: push
+        env:
+          PUSH_TOKEN: ${{ steps.mint.outputs.token || secrets.LOVSPOR_CI_PUSH_TOKEN }}
+          PUSH_IDENTITY: ${{ steps.mint.outputs.token != '' && 'app' || 'pat' }}
+        run: |
+          # #1254: the credential lives in this step's environment only, never
+          # in .git/config, and an App token is revoked when the step ends.
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN:-}" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [ "${PUSH_IDENTITY:-}" = "app" ]; then
+            trap 'curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer ${PUSH_TOKEN:-}" "${GITHUB_API_URL:-https://api.github.com}/installation/token" || echo "::warning::the push token was not revoked here; the job end revokes it, and it lapses within an hour"' EXIT
+          fi
+          # Issue #67: the branch can advance during a long Codex run. A rejected
+          # push for a superseded head is benign — the new head's own pipeline
+          # owns mutation now. Any other push failure is a real error. A GitHub
+          # server error is retried first, bounded (#782, #805).
+          if [ -x scripts/ci/push_with_retry.sh ]; then
+            push=("$PWD/scripts/ci/push_with_retry.sh" origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")
+          else
+            push=(git push origin "$COMMIT_SHA:refs/heads/$HEAD_BRANCH")
+          fi
+          cd subject
+          if ! "${push[@]}"; then
+            git fetch -q origin "$HEAD_BRANCH"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then
+              echo "branch advanced past $HEAD_SHA while remediating — abandoning superseded result"
+              exit 0
+            fi
+            exit 1
+          fi
+          # Progress, not an escalation: no label is applied and no human acts on
+          # it, so it belongs in the run summary rather than in a PR comment that
+          # mails the author on every remediation cycle.
+          echo "Mutation gate failed; remediation cycle $(( ${{ needs.remediate.outputs.count }} + 1 ))/2 pushed test-only changes; pipeline rerunning." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Escalate — the verified cycle could not be pushed
+        if: failure() || cancelled()
+        env:
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          MINT_OUTCOME: ${{ steps.mint.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr edit "${{ needs.remediate.outputs.pr }}" --add-label "needs-human:mutation"
+          {
+            if [ "${VERIFY_OUTCOME:-}" = "failure" ]; then
+              echo "Mutation remediation BLOCKED: the handed-over commit failed verification, so no"
+              echo "credential was minted and nothing was pushed. The run log names the check."
+            elif [ "${MINT_OUTCOME:-}" = "failure" ]; then
+              echo "Mutation remediation BLOCKED: the lovspor-ci-push App could not mint a push"
+              echo "token (docs/ci-push-app.md: key rotation, rollback to the PAT)."
+            else
+              echo "Mutation remediation BLOCKED: the push job failed or was cancelled before it pushed."
+            fi
+            echo "Human review required. Commit: artifact \`remediation-commit-$HEAD_SHA\`. Run: $RUN_URL"
+          } > "$RUNNER_TEMP/push-escalation.md"
+          scripts/ci/pr_sticky_comment.sh mutation "${{ needs.remediate.outputs.pr }}" "$RUNNER_TEMP/push-escalation.md"
