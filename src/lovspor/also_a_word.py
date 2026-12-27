@@ -1,4 +1,4 @@
-"""Abbreviations of acts that ordinary Norwegian has for something else.
+"""Names of acts that ordinary Norwegian has for something else.
 
 ``inkl.`` is inkassoloven and "including", ``mfl.`` markedsføringsloven and "and others", and
 ``fjell.`` is fjellova, or the mountains at the end of a sentence. Where only the ordinary
@@ -11,15 +11,13 @@ import re
 from lovspor.act_date import DATED
 from lovspor.marked_text import PART, WORD
 
-ALSO_A_WORD = frozenset(
-    {"asal.", "dal.", "fjell.", "hol.", "hul.", "inkl.", "mfl.", "sel.", "sjøl."}
-)
+ALSO_A_WORD = frozenset({"fat", "fjell", "hol", "inkl", "mfl", "sel", "trafikkregler"})
 """A count decides what is here. Of the 212 abbreviations that acts of December 2026 have for
-their own, these stand in the running text of the corpus in another sense: with their dot away
-from a ``§`` or, the second number, without it as a word in lower case. ``inkl`` 73 and 2,
-``mfl`` 16 and 0, ``sel`` 5 and 78, ``hol`` 5 and 1, ``fjell`` 2 and 27, ``asal`` 0 and 7,
-``hul`` 0 and 3, ``dal`` 0 and 2, ``sjøl`` 0 and 1. In formulas and addresses stand ``depl``,
-``hgl`` and ``bal``."""
+their own, five stand in the running text of the corpus with their dot in another sense, away
+from a ``§``: ``inkl.`` 73 times, ``mfl.`` 16, ``sel.`` and ``hol.`` 5, ``fjell.`` 2. ``asal``,
+``dal``, ``hul`` and ``sjøl`` are words too, but never stand there with a dot. Of the eleven
+slugs that are one word and do not end like the name of an act, two are ordinary words of that
+text: ``fat``, 63 times, and ``trafikkregler``, 6."""
 
 _AND_OTHERS = re.compile(
     rf"(?P<before>(?:\d[a-z]?|\b[a-hj-zæøå]|\b{PART}"

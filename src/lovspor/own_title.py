@@ -14,7 +14,12 @@ from lovspor.headings import RUNNING_SECTION_ID
 from lovspor.marked_text import SLUG_CHARACTER
 from lovspor.slug_index import SlugIndex
 
-_PLAIN = {0: " ", 1: " ", 2: " ", 3: " ", 0x2010: "-", 0x2011: "-", 0xAD: None}
+_WITHOUT_A_WIDTH = (0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)
+"""The soft hyphen, and what a web page has between two characters."""
+_PLAIN = {
+    **{0: " ", 1: " ", 2: " ", 3: " ", 0x2010: "-", 0x2011: "-"},
+    **dict.fromkeys(_WITHOUT_A_WIDTH),
+}
 """Hyphens a word processor writes: ``5\u201112`` is ``5-12``, not § 5."""
 
 _SLUG = re.compile(rf"{SLUG_CHARACTER}+", re.IGNORECASE)

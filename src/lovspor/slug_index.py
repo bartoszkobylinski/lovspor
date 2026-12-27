@@ -32,7 +32,7 @@ from itertools import chain, pairwise
 from typing import NamedTuple
 
 from lovspor.errors import AmbiguousSlugError, CorpusNotFoundError
-from lovspor.marked_text import NAME, SLUG_CHARACTER
+from lovspor.marked_text import NAME, SLUG_CHARACTER, title_words
 from lovspor.rendering.frontmatter import read_frontmatter
 from lovspor.storage.manifest import ManifestRecord
 
@@ -71,6 +71,8 @@ _TWO_CUT_SHORT = re.compile(r"(?<![\w.-])([^\W\d_]{2,}\.|(?!for\b)[^\W\d_]{3,}) 
 the ``f.`` is "and the following", and ``for skl.`` is not ``forskl.``."""
 _BEHIND_A_DOT = r"(?:(?<![^\W\d_]\.)|(?<=\bjf\.)|(?<=\bjfr\.)|(?<=\bcf\.)|(?<=\biht\.))"
 """``mil.strl.`` is another abbreviation than ``strl.``, and ``jf.strl.`` is not."""
+_NAME_BEHIND_A_TITLE = re.compile(r"(?:\s*[(\[][^()\[\]]*[)\]])+\W*$")
+"""``Lov om arv (arveloven)``."""
 _SEVERAL_CLAIM_IT = (
     "a slug several current documents claim; search_laws lists them with their doc_id"
 )
@@ -110,8 +112,24 @@ class SlugIndex(dict[str, SlugEntry]):
 
     @cached_property
     def _titles(self) -> Counter[str | None]:
-        every = [*self.values(), *chain.from_iterable(self.ambiguous.values())]
-        return Counter(record.title for _doc_id, record in every)
+        return Counter(record.title for _doc_id, record in self._every())
+
+    def _every(self) -> Iterator[SlugEntry]:
+        return chain(self.values(), *self.ambiguous.values())
+
+    def another_is_called(self, title: list[str], slug: str) -> bool:
+        """Whether the words of a ``title`` are the whole one of another act, and not of ``slug``.
+        The name in brackets behind it is no part of a title."""
+        called = self._acts_by_title.get(" ".join(title), [])
+        return bool(called) and slug not in called
+
+    @cached_property
+    def _acts_by_title(self) -> dict[str, list[str | None]]:
+        acts: dict[str, list[str | None]] = {}
+        for _doc_id, record in self._every():
+            title = _NAME_BEHIND_A_TITLE.sub("", record.title or "")
+            acts.setdefault(" ".join(title_words(title)), []).append(record.slug)
+        return acts
 
     def owners_of(self, abbreviation: str, slugs: list[str]) -> list[str]:
         """Those of ``slugs``, which end in ``abbreviation``, whose act has it as its own.

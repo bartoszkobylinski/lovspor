@@ -34,21 +34,32 @@ from lovspor.marked_text import (
 )
 
 _ORDINAL = (
-    r"(?:første|fyrste|andre|anna|annen|annet|tredje|fjerde|femte|sjette"
-    r"|(?:sju|syv|ått|ni|ti)[ea]nde|siste)"
+    r"(?:første|fyrste|andre|anna|annen|annet|tredje|fjerde|femte|sjette|ellevte|tolvte|siste"
+    r"|(?:sju|syv|ått|ni|ti|trett|fjort|femt|sekst|sytt|søtt|att|nitt|tju)[ea]nde)"
 )
 _LETTER = r"\(?[a-zæøå]\b\)?"
-_PARTS = (
-    rf"(?:[^\w«»\"“”{ACT}{SECTION}]*(?:(?:og|eller|til|samt|inkl{WORD}\.|jfr?\.?|i)\s+)?"
-    rf"(?:(?:bokstav\w*|litra)\s+{_LETTER}(?:(?:,|\s(?:og|eller|til|samt))\s{_LETTER})*"
-    rf"|{PART}|(?:{_ORDINAL}|nr|\d{{1,3}}|[ivx]{{2,}}|[a-hj-zæøå](?!-\w\w))\b"
-    r"|\([a-zæøå]\)|i\.f\b\.?)\)?)*+"
+_A_PART = (
+    rf"(?:(?:bokstav\w*|litra)\s+{_LETTER}(?:(?:,|\s(?:og|eller|til|samt))\s{_LETTER})*|{PART}"
+    rf"|(?:{_ORDINAL}|nr|\d{{1,3}}|[ivx]{{2,}}"
+    r"|(?!(?-i:[A-ZÆØÅ])\s?\d)[a-hj-zæøå](?!-(?:\d|\w\w)))\b"
+    r"|\([a-zæøå]\)|i\.f\b\.?)\)?"
 )
 """``første ledd``, ``bokstav a og i``, ``(1)``, ``i.f.``: what may follow the number of a ``§``.
-An ``i`` is a letter only behind another or behind ``bokstav``."""
-_PLACE = (
-    r"(?:kap(?:itt?el)?|del|avdeling|avsnitt|vedlegg)\b\.?\s*(?:\d+\s?[a-z]?|[ivx]+|[a-z])\b\.?"
+An ``i`` is a letter only behind another or behind ``bokstav``, and ``G-1/98`` is a circular."""
+_NO_WORD_HERE = rf"[^\w«»\"“”{ACT}{SECTION}]"
+_WITHIN = rf"(?:(?!;|[.:?!]\s+(?-i:[A-ZÆØÅ])){_NO_WORD_HERE})*"
+"""The signs within one reference. ``§ 1. Annet ledd i ACT`` is two sentences."""
+_PARTS = (
+    rf"(?:{_WITHIN}(?:inkl{WORD}\.\s+)?{_A_PART}"
+    rf"(?:{_WITHIN}(?:(?:og|eller|til|samt|i|inkl{WORD}\.)\s+)?{_A_PART})*+)?+"
 )
+"""The parts right behind a ``§``. A word that joins stands between two of them: in ``avtalen § 1,
+jf. nr. 3 i ACT`` and ``avtalen § 1 samt nr. 3 i ACT`` it begins another reference."""
+_PLACE = (
+    r"(?:kap(?:itt?el)?|del|avdeling|avsnitt)\b\.?\s*"
+    r"(?:\d+(?:\s?[a-hj-z])?|[ivx]+|[a-z])\b"
+)
+"""``kapittel 2 a``, ``del I``. Not an appendix, which has a ``§`` 1 of its own."""
 
 _BLANK = rf"\s{IN}«»\"“”„'`\u2018\u2019"
 """Quotes part no more than blanks do."""
@@ -56,21 +67,28 @@ _OPENED = rf"(?:[{_BLANK}]|[(\[](?:\s*[)\]])?)"
 _WITH_THE_ACT = rf"(?:[(\[][\s,]*[)\]]|\b(?:{_PLACE}|nye?\b))"
 """What may stand between ``ACT`` and its ``§``: a place in it, and the brackets of a date that
 is gone. Not an open one: ``ACT (§ 1 i avtalen)``."""
+_IN_A_PLACE = rf"(?:\b(?-i:i)\s+)?\b{_PLACE}"
+_WITH_THE_SECTION = rf"(?:[{_BLANK}]|[(\[]\s*(?:{_IN_A_PLACE}\s*)?[)\]]|{_IN_A_PLACE})"
+"""And between the ``§`` and the ``i`` before its act. Not an open bracket here either: ``avtalen
+§ 1 (i ACT er det annerledes)``."""
 _PREPOSITION = r"\b(?:i|in|of|av)\s+(?:(?:den|det|the)\s+)?(?:(?:nye|norske|gjeldende)\s+)?"
+_THE_ACT = rf"{ACT}(?!\s+(?:sin|si|sitt|sine)\s+\w)"
+"""Not in ``§ 1 i ACT sin forskrift``."""
 _RIGHT_AT_IT = re.compile(
     rf"{ACT}(?:{_WITH_THE_ACT}|[{_BLANK}])*+{SECTION}"
-    rf"|{SECTION}{_PARTS}{_OPENED}*+{_PREPOSITION}{_OPENED}*{ACT}",
+    # A capital begins a sentence: "§ 1 I ACT er det annerledes".
+    rf"|{SECTION}{_PARTS}{_WITH_THE_SECTION}*+(?-i:(?=[a-z])){_PREPOSITION}{_OPENED}*{_THE_ACT}",
     re.IGNORECASE,
 )
-_RIGHT_BEHIND_IT = re.compile(rf"{SECTION}{_PARTS}{_OPENED}*{ACT}", re.IGNORECASE)
+_RIGHT_BEHIND_IT = re.compile(rf"{SECTION}{_PARTS}{_OPENED}*{_THE_ACT}", re.IGNORECASE)
 
 _GOES_ON = (
-    r"(?:særlig|herunder|bl\.?\s?a\b\.?|blant\s+annet|f\.?\s?eks\b\.?|nemlig"
-    r"|nærmere\s+bestemt|dvs\b\.?|se|jfr?\b\.?)"
+    r"(?:særl[ie]g|herunder|bl\.?\s?a\b\.?|blant\s+annet|mellom\s+anna|f\.?\s?eks\b\.?"
+    r"|til\s+dømes|neml[ie]g|(?:nærmere|nærare)\s+bestemt|dvs\b\.?|se|sjå|see|jamfør|jfr?\b\.?)"
 )
 _CITING = (
-    r"(?:etter|iht|i|av|til|med|medhold|henhold|ifølge|hjemmel|rettsgrunnlag|kilde|slug"
-    r"|gjelder)"
+    r"(?:etter|iht|i|av|til|med|medhold|henhold|samsvar|ifølgj?e|hjemmel|heimel|rettsgrunnlag"
+    r"|kilde|slug|gjelder|under|per|(?:pursuant|according)\s+to)"
 )
 """Words that speak of citing and name nothing that has a ``§``. One that is missing costs a
 refusal, so only those that are written often are here."""
@@ -79,9 +97,15 @@ _FROM_THE_ACT = re.compile(
     r"(?![\w-])",
     re.IGNORECASE,
 )
-_TO_THE_ACT = re.compile(rf"{_PREPOSITION}(?={_OPENED}*$)", re.IGNORECASE)
+_TO_THE_ACT = re.compile(
+    rf"{_PREPOSITION}(?={_OPENED}*$)|(?<![\w-])(?:i\s+)?{_PLACE}(?![\w-])", re.IGNORECASE
+)
 _ELSEWHERE = re.compile(rf"(?<![\w-])(?:{_PLACE}|{_GOES_ON}|{_CITING})(?![\w-])", re.IGNORECASE)
-_PARTS_FIRST = re.compile(rf"^{_PARTS}", re.IGNORECASE)
+_PARTS_FIRST = re.compile(
+    rf"^(?:{_NO_WORD_HERE}*(?:(?:og|eller|til|samt|i|inkl{WORD}\.|jfr?\.?)\s+)?{_A_PART})*+",
+    re.IGNORECASE,
+)
+"""``§ 1, jf. annet ledd`` names nothing else."""
 _SIGNS = rf"{_BLANK}()\[\],:|\u2013\u2014\-"
 _LOOSELY = re.compile(rf"{ACT}[{_SIGNS};/]*{SECTION}|{SECTION}[{_SIGNS}]*{ACT}")
 """``ACT, § 1``, once all that may stand between the two is gone."""
@@ -93,11 +117,13 @@ _LEFT = re.compile(rf"\w(?:[^,;:()\[\]«»\"“”{ACT}{SECTION}]*\w)?")
 
 _ACT_WORD = re.compile(
     rf"(?P<name>.*[^\W_]\.?-?{KIND_OF_ACT}|{KIND_OF_ACT}-.+|(?:nl|sf)-\d+-\d+)"
-    r"(?:en|et|a)?s?(?:-.+)?\.?",
+    r"(?:en|et|a)?s?(?P<rest>-.+)?\.?",
     re.IGNORECASE,
 )
 """``ekteskapslovens``, ``ekteskapsloven-ekt``, ``forskrift-om-skifte``, ``strl.-forskriften``: a
 word that names an act whether the corpus has it or not, unlike ``lovens`` alone."""
+_WHAT_IT_HAS = re.compile(rf"(?<=s)\s+(?!(?:{_PLACE}|nye?)\b)[^\W\d_]{{2,}}", re.IGNORECASE)
+"""``skattelovens forskrift`` is another text, ``skattelovens kapittel 5`` a place in the act."""
 _BEHIND = rf"{SECTION}{_PARTS}{NO_WORD}(?:{_PREPOSITION}{OPENING})?"
 _WORD_BESIDE = re.compile(
     rf"(?<!{SLUG_CHARACTER})({NAME.pattern})(?={NO_WORD}{SECTION})|{_BEHIND}"
@@ -124,11 +150,19 @@ class CitedAct(NamedTuple):
     def is_law(self) -> bool:
         return self.doc_id.startswith("nl-")
 
-    def is_called(self, word: str, known: Container[str]) -> bool:
-        """Whether ``word`` is its name in another form, ``skattelovens`` for skatteloven-sktl,
-        and none of the ``known`` ones, each of which means its own act."""
-        own, said = map(_ACT_WORD.fullmatch, (self.slug, word.lower()))
-        return bool(own and said and own["name"] == said["name"]) and word.lower() not in known
+    def with_its_name_marked(self, text: str, known: Container[str]) -> str:
+        """``text`` with one sign for its name in another form, ``skattelovens`` for
+        skatteloven-sktl, if that is none of the ``known`` ones, each of which means its own act.
+        """
+        own = _ACT_WORD.fullmatch(self.slug)
+
+        def marked(word: re.Match[str]) -> str:
+            said = _ACT_WORD.fullmatch(word[0].lower())
+            same = own and said and own["name"] == said["name"] and not said["rest"]
+            is_another = word[0].lower() in known or _WHAT_IT_HAS.match(text, word.end())
+            return ACT if same and not is_another else word[0]
+
+        return NAME.sub(marked, text)
 
 
 def names_an_act_alone(word: str) -> bool:
@@ -233,7 +267,11 @@ def _name_beside(marked: str) -> slice | None:
     words = _WORD_BESIDE.finditer(marked)
     names = (word for word in words if names_an_act_alone(word[word.lastindex or 0]))
     first = next(chain(names, _TITLE_BESIDE.finditer(marked)), None)
-    return slice(*first.span(first.lastindex or 0)) if first else None
+    if first is None:
+        return None
+    start, end = first.span(first.lastindex or 0)
+    more = _WHAT_IT_HAS.match(marked, end)
+    return slice(start, more.end() if more else end)
 
 
 def as_said(words: str) -> str:

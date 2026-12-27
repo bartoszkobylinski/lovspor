@@ -584,3 +584,15 @@ def test_slug_token_preserves_boundary_alphabet_on_each_side(
     # Both boundaries use _SLUG_CHARACTER, rather than regex word boundaries.
     assert _slug_token_in_citation("lov", adjacent + "lov") is expected
     assert _slug_token_in_citation("lov", "lov" + adjacent) is expected
+
+
+def test_the_titles_are_those_of_every_act_though_several_claim_one_slug() -> None:
+    titles = ["Lov om havner (havneloven)", "Lov om havner og kaier", "Lov om havner", "Lov om ro"]
+    slugs = ["havneloven", "kailoven", "to-lover", "to-lover"]
+    index = index_of(*((slug, title, "") for slug, title in zip(slugs, titles, strict=True)))
+
+    assert [index.shares_its_title(slug) for slug in ("havneloven", "kailoven")] == [False, False]
+    assert index.another_is_called(["lov", "om", "ro"], "kailoven")
+    assert index.another_is_called(["lov", "om", "havner"], "kailoven")
+    assert not index.another_is_called(["lov", "om", "havner"], "havneloven")
+    assert not index.another_is_called(["lov", "om", "havner", "og"], "havneloven")

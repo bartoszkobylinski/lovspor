@@ -40,6 +40,10 @@ TITLE = (
 """How a title begins: ``Lov om``, ``den nye loven om``, ``lov nr. 47 om``, ``Forskrift til``,
 ``Forskrift (ordensregler) for``."""
 _TITLE_GOES_ON = re.compile(_OF_WHAT, re.IGNORECASE)
+AND_MORE = r"\bm\.?\s?[mv]\b"
+"""``mv.``, ``m.m.``"""
+MORE_AT_THE_END = rf"(?:\W*{AND_MORE})+\.?"
+_KIND_OR_END = re.compile(rf"^(lov|forskr)(?:en|a|ift(?:en|a)?)?\b|{MORE_AT_THE_END}$")
 
 _LAST_CHANGE = re.compile(
     rf",?\s*(?:som\s+)?(?:sist\s+)?\bendret\s+(?:ved\s+)?(?:{DATED.pattern}),?", DATED.flags
@@ -49,6 +53,7 @@ _MARKUP = re.compile(r"\[([^\[\]]*)\]\([^()]*\)|\[\^\w+\]|</?[^\W\d_][^<>]*>|[*_
 """``[name](target)``, which leaves the name, the mark of a footnote, ``<i>`` and ``**``."""
 _NO_QUOTE = re.compile(r"(?<=\s)[«»\"“”„'`\u2018\u2019](?=\s)")
 """``Lover » ACT » § 1``: between two blanks it is a sign like ``|``."""
+_QUOTED = re.compile(r"(?<!\w)[«“„\"'\u2018](?P<said>[^«»“”„\"'\u2018\u2019]*)[»”“\"'\u2019](?!\w)")
 
 
 def without_dates(text: str, own: ActDate | None = None) -> str:
@@ -75,5 +80,29 @@ def without_dates(text: str, own: ActDate | None = None) -> str:
     return DATED.sub(kind, text)
 
 
+def title_words(title: str) -> list[str]:
+    """The words of a title. ``Loven om arv m.m.`` has the same as ``Lov om arv``."""
+    return re.findall(r"[^\W_]+", _KIND_OR_END.sub(r"\1", title.lower()))
+
+
 def without_markup(text: str) -> str:
-    return _NO_QUOTE.sub("|", _MARKUP.sub(r"\1", text))
+    """``text`` without what marks it up. The name of a link stands in quotes if it has more than
+    one word: ``[Håndbok til ACT](target) § 1``."""
+
+    def name(marked: re.Match[str]) -> str:
+        said = marked[1] or ""
+        return f"«{said}»" if " " in said else said
+
+    return _NO_QUOTE.sub("|", _MARKUP.sub(name, text))
+
+
+def with_quotes_parted(marked: str) -> str:
+    """``«Håndbok til ACT»| § 1``: where the name of another text ends in the one of the act, a
+    sign behind the quote parts the act from the ``§``."""
+
+    def parted(quoted: re.Match[str]) -> str:
+        said = quoted["said"].rstrip()
+        is_another = said.endswith(ACT) and re.search(r"\w", said)
+        return f"{quoted[0]}|" if is_another else quoted[0]
+
+    return _QUOTED.sub(parted, marked)

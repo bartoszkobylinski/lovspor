@@ -665,10 +665,10 @@ class CorpusReader:
     def validate_citation(self, citation: str) -> dict[str, Any]:
         """Verify that a citation string actually resolves in the corpus.
 
-        Permissive parser: extracts ``§ N-M`` and slug components from
-        anywhere in the input — citation order is not pinned because
-        AI prompts produce many forms (``§ 5-12 skatteloven``,
-        ``skatteloven § 5-12``, ``§ 5-12 i skatteloven``, etc.).
+        One act and one ``§``, in any order, since AI prompts produce many
+        forms (``§ 5-12 skatteloven``, ``skatteloven § 5-12``, ``§ 5-12 i
+        skatteloven``). The ``§`` is confirmed only as one of that act, and
+        not if it can be one of another text that is named (docs/mcp.md).
 
         Act match is exact, never fuzzy: a canonical slug token, else an
         exact short name — the kortform without Lovdata's abbreviation

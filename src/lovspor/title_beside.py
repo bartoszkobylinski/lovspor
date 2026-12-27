@@ -5,10 +5,20 @@ i arveloven`` begin the title of another one, which has a ``§`` 1 too.
 """
 
 import re
+from collections.abc import Callable
 from itertools import takewhile
 
-from lovspor.marked_text import ACT, GONE, NO_WORD, SECTION, TITLE
-from lovspor.slug_index import abbreviation_in
+from lovspor.marked_text import (
+    ACT,
+    AND_MORE,
+    GONE,
+    MORE_AT_THE_END,
+    NO_WORD,
+    SECTION,
+    TITLE,
+    title_words,
+)
+from lovspor.slug_index import SlugIndex, abbreviation_in
 from lovspor.whose_section import CitedAct, as_said, is_at_the_section
 
 _SIGNS = rf"[^\w()\[\]{ACT}{SECTION}]*"
@@ -16,10 +26,7 @@ _CHANGE = r"lov\s+om\s+(?:[^\W\d_]+\s+){0,3}(?:endring|ikraft|opphev|unntak)[^\W
 """A law about another law, which its title names: ``lov om visse endringer i arveloven``."""
 _LEAST_OF_A_TITLE = 3
 """Words that tell it: ``Lov om arv``."""
-_AND_MORE = r"\bm\.?\s?[mv]\b"
-"""``mv.``, ``m.m.``"""
-_MORE_AT_THE_END = rf"(?:\W*{_AND_MORE})+\.?"
-_A_TITLE_ENDS = re.compile(r"\W*(?:[()\[\];]|$)")
+_A_TITLE_ENDS = re.compile(r"\W*(?:[()\[\]]|$)")
 """Not at ``Lov om arv og avgift``, nor at ``Lov om arv, gaver og avgift``."""
 _PLAIN = rf"[^;()\[\]{ACT}{SECTION}]"
 _IN_BRACKETS = rf"[(\[](?:{_PLAIN}|[(\[]{_PLAIN}*[)\]])*[)\]]"
@@ -31,8 +38,14 @@ _ONE_NAME = re.compile(
 )
 """``lov 14. juni 2019 nr. 21 om arv (arveloven)``, ``Lov om arv (arveloven)``, ``arveloven
 (heretter arvel.)``. What the title says counts for nothing if the date is the one of the act."""
-_ITS_ABBREVIATION = rf"(?<=[(\[ ]){{0}}(?=[)\]])|(?<={ACT} [\u2013\u2014-] ){{0}}(?![\w-])"
-"""``arbeidsmiljøloven (aml)``, ``Arbeidsmiljøloven \u2013 aml``: it needs no dot there."""
+_ITS_ABBREVIATION = (
+    rf"(?<=[(\[ ]){{0}}\.?(?=[)\]])|(?<={ACT} [\u2013\u2014-] ){{0}}(?![\w-])"
+    rf"|(?<=\bi ){{0}}(?= [(\[]{ACT}[)\]])"
+)
+"""``arbeidsmiljøloven (aml)``, ``Arbeidsmiljøloven \u2013 aml``, ``§ 1 i aml (arbeidsmiljøloven)``:
+it needs no dot there."""
+_BEFORE_THE_SECTION = rf"(?<![\w.-]){{0}}\.?(?=\s*{SECTION}[^{SECTION}]*{ACT})"
+"""``aml § 1 (arbeidsmiljøloven)``: it names nothing else, but alone it does not tell the act."""
 _POWER_TO_REGULATE = re.compile(
     r"\b(?:gis?|gje|fastset(?:tes?|je)|vedtas?"
     r"|(?:kongen|[^\W\d_]+(?:mentet|oratet))\s+(?:gir|gjev|fastset(?:ter)?))"
@@ -45,7 +58,7 @@ Not ``I tillegg gir forskrift til ACT § 1``, where the regulation gives somethi
 
 _ABOUT_THE_ACT = (
     rf"lov(?:en)?\s+om\b"
-    rf"(?=(?:[^;:,.()\[\]{ACT}{SECTION}]|,\s+og\b|{_AND_MORE}\.)*\b(?:i|av|fra|til)\s+{ACT})"
+    rf"(?=(?:[^;:,.()\[\]{ACT}{SECTION}]|,\s+og\b|{AND_MORE}\.)*\b(?:i|av|fra|til)\s+{ACT})"
 )
 _GOES_WITH_THE_ACT = (
     rf"[^\W\d_]+lov(?:en|a)?(?:\s+\d[^;,(){ACT}{SECTION}]{{0,40}}?)?\s+til(?=\s+{ACT})"
@@ -85,42 +98,41 @@ _GOES_ON_TO_IT = re.compile(rf"^(?!.*\b{_VERB}\s).*\w\s+$", re.IGNORECASE)
 regulation, nor ``Forskrift om design må leses i lys av``, which is none."""
 
 
-def with_its_title_marked(marked: str, act: CitedAct) -> str:
+def with_its_title_marked(marked: str, act: CitedAct, state: SlugIndex) -> str:
     """``marked`` without the title of ``act``, and with one sign for it where two of its names
     stand together.
 
     Not so ``forskrift om gebyr (arveloven)``, which gives the law that the regulation is made
-    under, nor any other title that is not the one of the act.
+    under, nor any other title that is not the one of the act. ``state`` knows whether the title,
+    if it is cut short, is the one of another act.
     """
     if short := abbreviation_in(act.slug):
-        its_own = _ITS_ABBREVIATION.format(re.escape(short))
+        its_own, before = (
+            pattern.format(re.escape(short)) for pattern in (_ITS_ABBREVIATION, _BEFORE_THE_SECTION)
+        )
         marked = re.sub(its_own, ACT, marked, flags=re.IGNORECASE)
+        marked = re.sub(before, lambda word: GONE * len(word[0]), marked, flags=re.IGNORECASE)
     runs = re.split(rf"([{ACT}{SECTION}])", marked)
-    if title := _title_words(act.title):
-        runs[::2] = [_without(run, title) for run in runs[::2]]
+    if title := title_words(act.title):
+        runs[::2] = [
+            _without(run, title, lambda words: state.another_is_called(words, act.slug))
+            for run in runs[::2]
+        ]
     return _ONE_NAME.sub(ACT, "".join(runs))
 
 
-def _title_words(title: str) -> list[str]:
-    """The words of a title. ``Loven om arv m.m.`` has the same as ``Lov om arv``."""
-    kind_or_end = rf"^(lov|forskr)\w*|{_MORE_AT_THE_END}$"
-    return re.findall(r"[^\W_]+", re.sub(kind_or_end, r"\1", title.lower()))
-
-
-def _without(run: str, title: list[str]) -> str:
+def _without(run: str, title: list[str], is_anothers: Callable[[list[str]], bool]) -> str:
     """``run`` without the first words of ``title`` and as many of the next as follow, if that is
-    where a title ends."""
+    where a title ends and not the whole one of another act."""
     words = [*re.finditer(r"[^\W_]+", run)]
     for at, first in enumerate(words):
         if not first[0].lower().startswith(title[0]):
             continue
-        said = _title_words(" ".join(word[0] for word in words[at : at + len(title)]))
+        said = title_words(" ".join(word[0] for word in words[at : at + len(title)]))
         same = len([*takewhile(lambda pair: pair[0] == pair[1], zip(title, said, strict=False))])
-        if same >= _LEAST_OF_A_TITLE:
+        if same >= _LEAST_OF_A_TITLE and not is_anothers(title[:same]):
             start, end = first.start(), words[at + same - 1].end()
-            is_open = run.count("(", start, end) > run.count(")", start, end)
-            rest = run[end:].removeprefix(")" if is_open else "")
-            rest = re.sub(rf"^{_MORE_AT_THE_END}", "", rest, flags=re.IGNORECASE)
+            rest = re.sub(rf"^{MORE_AT_THE_END}", "", run[end:], flags=re.IGNORECASE)
             if _A_TITLE_ENDS.match(rest):
                 run = run[:start] + GONE * (len(run) - len(rest) - start) + rest
     return run

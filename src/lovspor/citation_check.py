@@ -20,7 +20,6 @@ from lovspor.marked_text import (
     ACT,
     EDGES,
     IN,
-    NAME,
     NO_WORD,
     OPENING,
     PART,
@@ -28,6 +27,7 @@ from lovspor.marked_text import (
     SLUG_CHARACTER,
     TITLE,
     WORD,
+    with_quotes_parted,
     without_dates,
     without_markup,
 )
@@ -74,27 +74,40 @@ _AND_ITS_REGULATION = re.compile(
 _FORMER = (
     r"(?:gamle|gammel|gamal|gml\.|tidligere(?:\s+gjeldende)?|tidlegare(?:\s+gjeldande)?"
     r"|tidl\.|forrige|førre|opphevede|opphevet|oppheva|daværende|dåverande|eldre"
-    r"|(?:da|den\s?gangs?)\s?gjeldende|(?:då|den\s?gongs?)\s?gjeldande)"
+    r"|(?:da|den\s?gangs?)\s?gjeldende|(?:då|den\s?gongs?)\s?gjeldande"
+    r"|old|former|previous|earlier|repealed)"
 )
 _DRAFT = r"(?:(?:(?:lov)?(?:forslag|utkast)|framlegg)(?:et)?)"
 _FOREIGN = (
     r"(?:(?:dansk|svensk|finsk|islandsk|færøysk|tysk|østerriksk|sveitsisk|fransk|belgisk"
     r"|nederlandsk|britisk|engelsk|skotsk|irsk|amerikansk|spansk|italiensk|polsk|estisk|latvisk"
-    r"|litauisk|russisk)e?)"
+    r"|litauisk|russisk)e?|danish|swedish|finnish|icelandic|faroese|german|british|english"
+    r"|american|french)"
 )
-_OTHERWISE = rf"(?<![\w-])({_FORMER}|{_DRAFT}\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?|{_FOREIGN})\s+"
-"""What makes the name that follows the one of a former act, of a draft or of a foreign act."""
+_ABROAD = (
+    r"(?:danmark|sverige|finland|island|færøyene|tyskland|storbritannia|england|usa|denmark|sweden"
+    r"|iceland|germany|uk)"
+)
+_SIGNS = rf"[^\w,;:.!?{ACT}{SECTION}]"
+_OTHERWISE = (
+    rf"(?<![\w-])({_FORMER}|{_DRAFT}\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?|{_FOREIGN}"
+    rf"|(?<=\bden\s)(?!norske)[^\W\d_]+ske){_SIGNS}+(?:norske?{_SIGNS}+)?"
+)
+"""What makes the name that follows the one of a former act, of a draft or of a foreign act. The
+countries are a list, but for ``den ungarske arveloven``."""
 _IS_OTHERWISE = (
     r"(?:(?:nå|no|er|ble|vart|blei|den|det)\s+)*"
     rf"({_FORMER}|{_DRAFT}|{_FOREIGN})(?:\s+lov|\s+(?:i|fra|frå|ved)\b[^,;()\[\]{ACT}{SECTION}]*)?"
 )
 _ANOTHER_OF_THE_NAME = re.compile(
     rf"{_OTHERWISE}{ACT}|{ACT}[^\w{SECTION}]*(?:som\s+{_IS_OTHERWISE}\s*(?:$|[^\w\s])"
-    rf"|[(\[,\u2013\u2014-]\s*{_IS_OTHERWISE}\s*(?:$|[)\],;\u2013\u2014-]))",
+    rf"|[(\[,\u2013\u2014-]\s*{_IS_OTHERWISE}\s*(?:$|[)\],;\u2013\u2014-])"
+    rf"|(?:{SECTION}[^,;()\[\]{ACT}{SECTION}]*)?"
+    rf"[(\[]\s*(?:den\s+({_FORMER})|({_FOREIGN})(?:\s+(?:lov|rett))?|({_ABROAD}))\s*[)\]])",
     re.IGNORECASE,
 )
-"""``den gamle ACT § 1``, ``ACT (opphevet) § 1`` and ``ACT som nå er opphevet § 1``, but not
-``ACT (opphevet § 1)``."""
+"""``den gamle ACT § 1``, ``ACT (opphevet) § 1``, ``ACT som nå er opphevet § 1`` and ``ACT § 1
+(den gamle)``, but not ``ACT (opphevet § 1)`` or ``ACT § 1 (opphevet)``."""
 
 _THE_LAW = re.compile(r"lov(?:en|a)s?", re.IGNORECASE)
 _THE_REGULATION = re.compile(r"(?:forskrift(?:en|a)|reglementet|instruksen)s?", re.IGNORECASE)
@@ -108,6 +121,8 @@ _IN_FRONT = re.compile(
 """Where ``lov 20. mai 2005 nr. 28`` names the act of the citation: before a title or a name."""
 _SECTION_BEHIND = re.compile(rf"(?:\s+om\s[^(),\d{ACT}{SECTION}]*)?\s*{SECTION}")
 """And right before the ``§``, which is then one of the act of that date."""
+_RIGHT_BEHIND_THE_SECTION = re.compile(rf"{ACT}[^\w{SECTION}]*{SECTION}\s*[(\[]?\s*$")
+"""``ACT § 1 (1902)``, ``ACT § 1 av 1902``: a year before the act is the one of an earlier act."""
 _A_TEXT_BEFORE = re.compile(rf"(?!.*(?:{TITLE}|[{ACT}{SECTION}]))\W*[^\W\d_]", re.IGNORECASE)
 """``Vedtak av 3. mars 2015 § 1, ACT``: so has a decision its date."""
 _NAME_BEHIND = re.compile(
@@ -381,12 +396,19 @@ def _unclear(text: str, act: CitedAct, names: CitedNames, resolve: Lookup) -> st
             return None
         return without_markup(_CITED_SECTION.sub("", section["heading"] or "", count=1))
 
-    is_sure = not {name for name, acts in names.acts.items() if act.slug in acts} <= ALSO_A_WORD
-    why = why_another(_undated(text, act, names), act, heading, is_sure)
+    why = why_another(_undated(text, act, names), act, heading, _is_sure(text, act, names))
     if why is None:
         return None
     meant = f'if § {number} of {act.slug!r} is meant, cite "{act.slug} § {number}"'
     return f"ambiguous citation: {why}; {meant}"
+
+
+def _is_sure(text: str, act: CitedAct, names: CitedNames) -> bool:
+    """Whether the act stands at the ``§`` by a name that is no ordinary word."""
+    acts = {name: acts for name, acts in names.acts.items() if name.rstrip(".") not in ALSO_A_WORD}
+    if len(acts) == len(names.acts):
+        return True
+    return is_at_the_section(_undated(text, act, names._replace(acts=acts)))
 
 
 def _marked(text: str, slug: str, names: CitedNames) -> str:
@@ -400,10 +422,8 @@ def _undated(text: str, act: CitedAct, names: CitedNames) -> str:
     undated, _refusal = _without_own_date(without_dates(marked, act_date(act.doc_id)), act)
     # "forvaltningslovens" is the act that has "forvaltningsloven" for its slug, if there is one.
     if act.slug.rpartition("-")[0] not in names.state:
-        undated = NAME.sub(
-            lambda word: ACT if act.is_called(word[0], names.acts) else word[0], undated
-        )
-    return with_its_title_marked(undated, act)
+        undated = act.with_its_name_marked(undated, names.acts)
+    return with_quotes_parted(with_its_title_marked(undated, act, names.state))
 
 
 def _other_kind(beside: list[str], act: CitedAct) -> str | None:
@@ -503,6 +523,8 @@ def _without_own_date(rest: str, act: CitedAct) -> tuple[str, str | None]:
 
 def _is_of_the_act(rest: str, date: re.Match[str], own: ActDate) -> bool:
     start, kind = date.start(), date["kind"]
+    if _RIGHT_BEHIND_THE_SECTION.search(rest, 0, start) and _is_older(date, own):
+        return True
     if kind is None and re.search(ACT_NUMBER, date["said"], re.IGNORECASE):
         title = _TITLE_BEFORE.search(rest, 0, start)
         start, kind = (title.start(), title[1]) if title else (start, None)
@@ -517,6 +539,11 @@ def _is_of_the_act(rest: str, date: re.Match[str], own: ActDate) -> bool:
         return True
     same_kind = date_said(date["said"], kind).is_law == own.is_law
     return same_kind and _NAME_BEHIND.match(rest, date.end()) is not None
+
+
+def _is_older(date: re.Match[str], own: ActDate) -> bool:
+    said = date_said(date["said"]).year
+    return said is not None and own.year is not None and said < own.year
 
 
 def _read_provision(
