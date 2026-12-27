@@ -309,10 +309,7 @@
    "waiting_since": "2026-12-27T12:34:09Z"
   }
  ],
- "lease": {
-  "expires": "2026-12-27T13:11:25Z",
-  "holder": "runner-142460c36372"
- },
+ "lease": null,
  "log": [
   "2026-12-22T17:18:45Z #1407 authorised under auth-96a4ac48a1f0 at ce9a00ac",
   "2026-12-22T17:18:45Z #1408 authorised under auth-96a4ac48a1f0 at c39f740f",
