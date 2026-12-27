@@ -971,5 +971,36 @@ class TestCli:
         assert mt.main(argv) == 3
         assert mt.main(["--api", "http://127.0.0.1:9", "--repo", "o/r", "status"]) == 2
 
+    @pytest.mark.parametrize(
+        ("env", "api", "gh", "token"),
+        [
+            ("", mt.API, "echo from-gh", "from-gh"),
+            ("", mt.API + "/", "echo from-gh", "from-gh"),
+            ("given", mt.API, "echo from-gh", "given"),
+            ("", mt.API, "echo half; exit 1", None),
+            ("", mt.API, "exit 0", None),
+            ("", mt.API, None, None),
+            ("", "https://ghe.example.com", "echo from-gh", None),
+            ("given", "http://127.0.0.1:9", "echo from-gh", "given"),
+        ],
+    )
+    def test_the_token_comes_from_the_environment_or_gh(
+        self,
+        env: str,
+        api: str,
+        gh: str | None,
+        token: str | None,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        if gh is not None:
+            fake = tmp_path / "gh"
+            check = '[ "$*" = "auth token --hostname github.com" ] || exit 9'
+            fake.write_text(f"#!/bin/sh\n{check}\n{gh}\n")
+            fake.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        monkeypatch.setenv("GH_TOKEN", env)
+        assert mt._token(api) == token
+
     def test_the_script_is_executable(self) -> None:
         assert SCRIPT.stat().st_mode & 0o111
