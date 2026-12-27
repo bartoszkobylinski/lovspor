@@ -975,6 +975,8 @@ Match is **case-insensitive, whitespace-tolerant, and typography-tolerant**: cur
 
 Two texts hold a power without its caret, and there only what they hold is verified. A version read with `recorded_at` from before the corpus was rendered again with renderer 10 says `10-2` for 10⁻². And in a few regulations the source itself has lost the raise in some places, joined (`1 × 109 KDE`) or with a space (`1 × 10 6`), or marks an exponent as a note (`1 av 10[^6]`): the corpus repeats what the source says.
 
+**Table cells that span rows.** Markdown has no such cell. The corpus writes its text in every row it covers, and from the second row on behind a ditto mark: `| Snus | 〃 Til sammen 500 gram |` is the one limit that snus shares with the goods in the rows above it, not a limit of its own. No source document holds the sign `〃` itself. A version read with `recorded_at` from before the corpus was rendered again with renderer 11 has the text in the first row only, and the other values of the rows below it stand too far to the left.
+
 **Sample call:** `verify_quote(slug="skatteloven-sktl", section_id="5-12", quote="Skattefradraget gis for sparing til bolig")`
 
 **Sample output (verified):**

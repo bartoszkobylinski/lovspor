@@ -77,8 +77,12 @@ Check B — CONTENT COVERAGE (the load-bearing check)
 
     Structural counters, also renderer-independent: count of "§" in the
     XML body text vs in the Markdown, count of XML ``<tr>`` elements vs
-    Markdown table data rows, and count of raised characters after a digit
-    vs those the Markdown still shows raised. The last one flags: joined,
+    Markdown table data rows, table cells that do not stand in the row and
+    column the source gives them, and count of raised characters after a digit
+    vs those the Markdown still shows raised. The last two flag. The words of a
+    row moved one column to the left are all there, so no coverage sees it; the
+    place of each cell comes from this file's own reading of the HTML table model
+    (:func:`_source_rows`). And joined,
     ``10<sup>-2</sup>`` is ``10-2``, which neither coverage can see. It
     counts an exponent and a note mark alike, so it does not see one
     written as the other (``10[^9]``), and it leaves out a raise that a
@@ -127,6 +131,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 from io import BytesIO
+from itertools import zip_longest
 from pathlib import Path
 
 from lxml import etree
@@ -265,6 +270,10 @@ FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 # so on both sides: the formulas of the source hold carets of their own ("L^{2}").
 RAISED_AFTER_LETTER_RE = re.compile(r"(?<=[^\W\d_])\^(?:\{([^{}]*)\})?")
 RETRIEVED_AT_RE = re.compile(r'^retrieved_at:\s*"([^"]+)"', re.MULTILINE)
+# Written before the text of a table cell that the source has once, in a row above.
+REPEATED_CELL_MARK = "〃"
+MD_REPEATED_CELL_RE = re.compile(r"〃 (?:[^|\\\n]|\\.)*")
+MD_CELL_END_RE = re.compile(r"(?<!\\)\|")
 # A Markdown table data row: starts with |, and is not the |---|---| rule.
 MD_TABLE_ROW_RE = re.compile(r"^\s*\|(?!\s*:?-+:?\s*\|).*\|\s*$", re.MULTILINE)
 
@@ -531,16 +540,95 @@ def _md_body(md_text: str) -> str:
         for the same reason, which is what a nested list sharing its parent's
         line ("9. 1. ") needs.
       * ATX heading marks and blockquote marks, for the same reason.
+      * a table cell written again in a row it covers: the source has it once.
 
     Escapes are undone last, so an escaped ``1\\.`` is not mistaken for a
     synthesized list marker while the markers are being removed.
     """
     body = FRONTMATTER_RE.sub("", md_text, count=1)
+    body = MD_REPEATED_CELL_RE.sub("", body)
     body = MD_LINK_DEST_RE.sub("]", body)
     body = body.replace("<br>", " ")
     body = MD_LIST_MARKER_RE.sub(r"\1", body)
     body = MD_BLOCK_MARK_RE.sub("", body)
     return MD_ESCAPE_ANY_RE.sub(r"\1", body)
+
+
+# --------------------------------------------------------------------------
+# tables: does each cell stand where the source puts it?
+# --------------------------------------------------------------------------
+
+
+def _source_tables(main: etree._Element) -> list[list[list[str]]]:
+    """The rows of every table that has a cell, the header row first."""
+    tables = [_source_rows(table) for table in main.iter("table")]
+    return [rows for rows in tables if any(rows)]
+
+
+def _source_rows(table: etree._Element) -> list[list[str]]:
+    """The text of each row, column by column, as the HTML table model places it.
+
+    Empty where a wide cell covers a column after its first; marked where a cell
+    covers a row after its first. A table without a header row gets an empty one,
+    as Markdown must have it.
+    """
+    head = table.find(".//thead//tr")
+    first: list[list[str]] = [[]] if head is None else []
+    rest: list[list[str]] = []
+    for group in dict.fromkeys(row.getparent() for row in table.iter("tr")):
+        rows = group.findall("tr")
+        for row, cells in zip(rows, _placed(rows), strict=True):
+            (first if row is head else rest).append(cells)
+    return first + rest
+
+
+def _placed(rows: list[etree._Element]) -> list[list[str]]:
+    grid: list[dict[int, str]] = [{} for _ in rows]
+    for index, row in enumerate(rows):
+        for cell in row.iterchildren("td", "th"):
+            column = next(at for at in range(len(grid[index]) + 1) if at not in grid[index])
+            text = _all_text(cell).strip()
+            for below in range(min(_span(cell, "rowspan") or len(rows), len(rows) - index)):
+                for right in range(_span(cell, "colspan") or 1):
+                    mark = REPEATED_CELL_MARK if below and text else ""
+                    grid[index + below][column + right] = (
+                        "" if right else mark + _alnum_stream(text)
+                    )
+    return [[cells.get(at, "") for at in range(max(cells, default=-1) + 1)] for cells in grid]
+
+
+def _span(cell: etree._Element, name: str) -> int:
+    raw = cell.get(name, "1")
+    return int(raw) if raw.isdecimal() else 1
+
+
+def _shown_tables(md_text: str) -> list[list[list[str]]]:
+    """The rows of every table the Markdown shows, without the rule under the header."""
+    tables: list[list[list[str]]] = [[]]
+    for line in FRONTMATTER_RE.sub("", md_text, count=1).splitlines():
+        # The table of a list item can start on the line of the item's mark.
+        shown = MD_LIST_MARKER_RE.sub("", MD_BLOCK_MARK_RE.sub("", line)).strip()
+        if shown.startswith("|"):
+            tables[-1].append([_shown_cell(cell) for cell in MD_CELL_END_RE.split(shown)[1:-1]])
+        elif tables[-1]:
+            tables.append([])
+    return [rows[:1] + rows[2:] for rows in tables if rows]
+
+
+def _shown_cell(cell: str) -> str:
+    text = _alnum_stream(MD_LINK_DEST_RE.sub("]", cell).replace("<br>", " "))
+    return REPEATED_CELL_MARK + text if REPEATED_CELL_MARK in cell else text
+
+
+def _cells_out_of_place(source: list[list[list[str]]], shown: list[list[list[str]]]) -> int:
+    """How many cells the Markdown shows with another text than the source has there."""
+    pairs = (
+        pair
+        for source_rows, shown_rows in zip(source, shown, strict=False)
+        for row in zip_longest(source_rows, shown_rows, fillvalue=[])
+        for pair in zip_longest(*row, fillvalue="")
+    )
+    return sum(expected != found for expected, found in pairs)
 
 
 # --------------------------------------------------------------------------
@@ -569,6 +657,9 @@ class DocResult:
     md_section_marks: int | None = None
     xml_table_rows: int | None = None
     md_table_rows: int | None = None
+    xml_tables: int | None = None
+    md_tables: int | None = None
+    cells_out_of_place: int | None = None
     xml_raises: int | None = None
     md_raises: int | None = None
     missing_sample: list[str] = field(default_factory=list)
@@ -654,6 +745,7 @@ def audit_one(  # noqa: PLR0912, PLR0915
         _elide_dropped_heading_marks(main_adj)
         xml_text_adj = _all_text(main_adj)
         xml_tr = len(main_adj.findall(".//tr"))
+        xml_tables = _source_tables(main_adj)
     except (ParseError, etree.XMLSyntaxError) as exc:
         res.status = "UNKNOWN"
         res.error = f"xml parse failed: {type(exc).__name__}: {exc}"
@@ -676,6 +768,9 @@ def audit_one(  # noqa: PLR0912, PLR0915
     res.md_section_marks = md_body.count("§")
     res.xml_table_rows = xml_tr
     res.md_table_rows = len(MD_TABLE_ROW_RE.findall(md_body))
+    md_tables = _shown_tables(md_text)
+    res.xml_tables, res.md_tables = len(xml_tables), len(md_tables)
+    res.cells_out_of_place = _cells_out_of_place(xml_tables, md_tables)
     res.xml_raises = _expected_raises(main_adj, xml_text_adj)
     res.md_raises = len(SHOWN_RAISE_RE.findall(md_body))
     res.missing_sample = _missing_words(adj_counts, md_counts)
@@ -697,6 +792,10 @@ def audit_one(  # noqa: PLR0912, PLR0915
         res.reasons.append(f"char_coverage<{char_threshold}")
     if res.coverage_adjusted < coverage_threshold:
         res.reasons.append(f"token_coverage<{coverage_threshold}")
+    if res.md_tables != res.xml_tables:
+        res.reasons.append(f"tables {res.md_tables}!={res.xml_tables}")
+    elif res.cells_out_of_place:
+        res.reasons.append(f"cells_out_of_place={res.cells_out_of_place}")
     if res.md_raises != res.xml_raises:
         res.reasons.append(f"raises_after_digit {res.md_raises}!={res.xml_raises}")
 
