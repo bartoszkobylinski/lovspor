@@ -103,6 +103,22 @@ powers of ten (`1 av 10` with 6, `≤ 10` with 5). They keep the reference the s
 gives them, `mg/dm[^2]`: nothing in its markup tells them from the real note marks
 beside them (`15 mg/l N[^3]`).
 
+**Also corrected 2026-12-23:** a table cell that spans rows was written in its first
+row only, and the values of the rows below moved one or more columns to the left. In
+3,553 rows of 127 tables, in 47 regulations, a value stood in another column than in
+the source: the 2026 rates for contributions to folketrygden showed 4,7 under the
+category whose rate is 26,3. The audit compared the words of a document, not where
+they stand, and found nothing. Renderer 11 writes such a cell in every row it covers,
+from the second row on behind a ditto mark (`〃 4,1231`,
+`src/lovspor/rendering/table_layout.py`). The audit now lays the source's tables out in
+its own way and compares the letters and figures of every cell with those the Markdown
+shows in that place.
+
+Two rows say what the source's own layout says and hardly means: in Tabell 1 of
+forskrift 19. desember 2024 nr. 3395 the text of no. 10 also covers the first row of no. 11,
+and that of no. 12 the first row of no. 13. The text of no. 11 and no. 13 stands in the row
+below.
+
 Cost of class 3, measured against the class-1–2 tree: **217 documents change
 bytes**, 0 documents lose token coverage, 22 gain it. Classes 1–2 rewrote far
 more (222 751 articles in 3 514 documents, 184 344 list items in 3 478).
