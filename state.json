@@ -298,7 +298,7 @@
    "outages": 0,
    "pr": 1435,
    "refreshed_from": [],
-   "refreshes": 0,
+   "refreshes": 1,
    "status": "queued",
    "verified_heads": [],
    "waiting_head": null,
@@ -407,6 +407,7 @@
   "2026-12-27T11:12:10Z #1424 authorised under auth-082e34ff54a3 at 1cb6f272",
   "2026-12-27T11:12:42Z #1424 acting: merge",
   "2026-12-27T11:12:54Z #1424 merged: every required check and ready passed on 1cb6f272; merged 1cb6f272 as e8d88a4d69d7e566135bbc11607c9d5f3f63ec97",
-  "2026-12-27T11:39:05Z #1435 authorised under auth-ec1832416f28 at ee26f52b"
+  "2026-12-27T11:39:05Z #1435 authorised under auth-ec1832416f28 at ee26f52b",
+  "2026-12-27T12:32:43Z #1435 acting: refresh"
  ]
 }
