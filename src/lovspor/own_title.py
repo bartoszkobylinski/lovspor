@@ -22,9 +22,15 @@ _PLAIN = {
 }
 """Hyphens a word processor writes: ``5\u201112`` is ``5-12``, not § 5."""
 
-_LINE = re.compile(r"\n\s*(?:\n\s*|(?=[A-ZÆØÅ§]|[*\u2022\u2013-]\s))")
-"""Where a line begins anew: behind an empty one, with a capital, a ``§`` or the mark of a list.
-Before a small letter the one above goes on."""
+_LINE = re.compile(
+    r"(?P<goes_on>\b(?i:i(?!\s*\n\s*\n)|in|of|av|til|om|for|etter|den|det|the|nye?|gamle|gammel"
+    r"|gjeldende|[^\W\d_]+ske|og|eller|jfr?\.?)\s*\n)"
+    r"|\n\s*(?:\n\s*|(?=[^\w§\n]*[A-ZÆØÅ§]|[*\u2022\u2013-]\s))"
+)
+"""Where a line begins anew: behind an empty one, with a capital or a ``§``, whatever signs stand
+before it, or with the mark of a list. Before a small letter the one above goes on. So does one
+that ends in a word that calls for the next: ``§ 1 i``, ``den gamle``. Before an empty line the
+``i`` is the letter of the number."""
 
 _SLUG = re.compile(rf"{SLUG_CHARACTER}+", re.IGNORECASE)
 _BETWEEN = " ,:;([\u2013\u2014-"
@@ -51,8 +57,8 @@ class _Name(NamedTuple):
 def plain(text: str) -> str:
     """``text`` on one line, with one kind of blank and one kind of hyphen. Between two lines
     stands a ``|``, like the one between the cells of a table."""
-    lines = _LINE.split(text.translate(_PLAIN))
-    return " | ".join(" ".join(line.split()) for line in lines)
+    lines = _LINE.sub(lambda line: line["goes_on"] or " | ", text.translate(_PLAIN))
+    return " ".join(lines.split())
 
 
 def joined_with_titles(text: str, states: Sequence[Collection[str]]) -> tuple[str, dict[str, str]]:

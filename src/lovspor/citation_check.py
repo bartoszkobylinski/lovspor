@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection
 from itertools import chain
 from typing import Any, NamedTuple
 
-from lovspor.act_address import with_addresses_read
+from lovspor.act_address import has_an_address, with_addresses_read
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.also_a_word import ALSO_A_WORD, with_words_marked
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
@@ -93,7 +93,7 @@ _SIGNS = r"[\s«»\"“”„'`\u2018\u2019)\]]"
 """Not one that parts them: ``Vedtaket ble opphevet (forvaltningsloven § 35)``."""
 _OTHERWISE = (
     rf"(?<![\w-])({_FORMER}|{_DRAFT}\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?|{_FOREIGN}"
-    rf"|(?<=\bden\s)(?!norske)[^\W\d_]+ske){_SIGNS}+(?:norske?{_SIGNS}+)?"
+    rf"|(?<=\bden\s)(?!norske)[^\W\d_]+ske){_SIGNS}+(?:(?:norske?|loven){_SIGNS}+)?"
 )
 """What makes the name that follows the one of a former act, of a draft or of a foreign act. The
 countries are a list, but for ``den ungarske arveloven``."""
@@ -105,8 +105,8 @@ _ANOTHER_OF_THE_NAME = re.compile(
     rf"{_OTHERWISE}{ACT}|{ACT}[^\w{SECTION}]*(?:som\s+{_IS_OTHERWISE}\s*(?:$|[^\w\s])"
     rf"|[(\[,\u2013\u2014-]\s*{_IS_OTHERWISE}\s*(?:$|[)\],;\u2013\u2014-])"
     rf"|(?:{SECTION}[^,;()\[\]{ACT}{SECTION}]*)?"
-    rf"[(\[]\s*(?:den\s+({_FORMER})(?:\s+loven)?|({_FORMER})\s+lov"
-    rf"|(?:den\s+)?({_FOREIGN})(?:\s+(?:lov(?:en)?|rett))?|({_ABROAD}))\s*[)\]])",
+    rf"[(\[]\s*(?:den\s+({_FORMER})(?:\s+(?:loven|{ACT}))?|({_FORMER})\s+(?:lov|{ACT})"
+    rf"|(?:den\s+)?({_FOREIGN})(?:\s+(?:lov(?:en)?|rett|{ACT}))?|({_ABROAD}))\s*[)\]])",
     re.IGNORECASE,
 )
 """``den gamle ACT § 1``, ``ACT (opphevet) § 1``, ``ACT som nå er opphevet § 1``, ``ACT § 1 (den
@@ -279,7 +279,9 @@ def read_citation(
     if act is None:
         return CitationRead(section_ids=tuple(sections[:1]), refusal=refusal)
     rest, refusal = _without_own_date(_mark_sections(marked), act)
-    refusal = refusal or _another_of_the_name(_undated(text, act, names), act, entry_of)
+    if refusal is None:
+        undated, linked = _undated(text, act, names), has_an_address(cited.citation)
+        refusal = _another_of_the_name(undated, act, entry_of, linked)
     if refusal is not None:
         return CitationRead(slug=act.slug, refusal=refusal)
     read = _read_provision(act.slug, sections, rest, cited.names)
@@ -463,10 +465,14 @@ def _another_act_before(marked: str, act: CitedAct) -> str | None:
     )
 
 
-def _another_of_the_name(marked: str, act: CitedAct, entry_of: EntryOf) -> str | None:
-    """Why ``den gamle arveloven § 5`` is no ``§`` of the act that has the name."""
+def _another_of_the_name(marked: str, act: CitedAct, entry_of: EntryOf, linked: bool) -> str | None:
+    """Why ``den gamle arveloven § 5`` is no ``§`` of the act that has the name.
+
+    ``den gamle arveloven`` may stand beside ``arveloven § 5``, but not beside no more than the
+    address of the act.
+    """
     found = _ANOTHER_OF_THE_NAME.search(marked)
-    if found is None or has_the_section(_ANOTHER_OF_THE_NAME.sub(";", marked)):
+    if found is None or (not linked and has_the_section(_ANOTHER_OF_THE_NAME.sub(";", marked))):
         return None
     said = next(filter(None, found.groups()))
     is_the_former = re.fullmatch(_FORMER, said, re.IGNORECASE) and _lost_its_name(act, entry_of)

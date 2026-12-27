@@ -180,6 +180,10 @@ def _refused(slug: str | None, reason: str, section_id: str | None = None) -> di
         ("§ 216 i i straffeprosessloven", "straffeprosessloven-strpl", "216 i", None),
         ("§ 216 i (straffeprosessloven)", "straffeprosessloven-strpl", "216 i", None),
         ("straffeprosessloven § 216 i", "straffeprosessloven-strpl", "216 i", None),
+        ("| § 216 i | Straffeprosessloven |", "straffeprosessloven-strpl", "216 i", None),
+        # A paragraph does not end in a preposition, and a line can.
+        ("§ 216 i\n\nStraffeprosessloven", "straffeprosessloven-strpl", "216 i", None),
+        ("§ 216 i \n \n straffeprosessloven", "straffeprosessloven-strpl", "216 i", None),
         ("§ 14 i politiloven", "politiloven-politil", "14 i", None),
     ],
 )
@@ -292,6 +296,22 @@ def test_an_i_that_can_be_either_is_refused_when_the_act_has_both(
         f"text does not say which is meant; {ONE_AT_A_TIME}",
         "216",
     )
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "§ 216 i straffeprosessloven",
+        "§ 216 i <i>straffeprosessloven</i>",
+        "§ 216 i\nStraffeprosessloven",
+        "§ 216 i\n**Straffeprosessloven**",
+    ],
+)
+def test_an_i_before_the_act_is_the_preposition_though_the_act_has_both(
+    reader: CorpusReader, citation: str
+) -> None:
+    result = reader.validate_citation(citation)
+    assert (result["valid"], result["section_id"]) == (True, "216")
 
 
 def test_a_section_with_the_letter_i_does_not_stand_in_for_the_one_without(
@@ -971,6 +991,7 @@ RIGHT_AT_IT = [
     "§ 5 i gjeldende arveloven",
     "§ 5 i Lov om arv (arveloven)",
     "§ 5 «Regel» i arveloven",
+    "§ 5 \u201cRegel\u201d i arveloven",
     "§ 5 (regel) i arveloven",
     # A place in the act parts them no more behind the § than before it.
     "§ 5 i kapittel 2 i arveloven",
@@ -992,7 +1013,14 @@ RIGHT_AT_IT = [
     "avtalen* og arveloven* § 5",
     "«Den nye arveloven» § 5",
     "<b> arveloven </b> § 5",
+    "§ 5 i <i>arveloven</i>",
     "§ 5 i\n*arveloven*",
+    # A line does not end in a word that calls for the next one.
+    "§ 5 i\nArveloven",
+    "§ 5 av\n\nArveloven",
+    "§ 5 første ledd i\nArveloven",
+    "§ 5 av\nArveloven",
+    "§ 5 i den nye\nArveloven",
     "§ 5 [første ledd](lov/1) i arveloven",
     "[§ 5](lov/1) [første ledd](lov/1) i [arveloven](lov/1)",
     "[lov 14. juni 2019 nr. 21](lov/1) om arv, dødsboskifte og pliktdel (arveloven) § 5",
@@ -1001,8 +1029,19 @@ RIGHT_AT_IT = [
     # The address of the act names it, and can name its § too.
     "[§ 5](https://lovspor.no/lov/arveloven/)",
     "[§ 5](https://lovspor.no/lov/arveloven/paragraf/5/)",
+    "[§ 5](https://lovspor.no/lov/arveloven/) i arveloven",
+    "[§ 5 i arveloven](https://lovspor.no/lov/arveloven/)",
+    "arveloven [§ 5](https://lovspor.no/lov/arveloven/#paragraf-5)",
     "[loven](https://lovspor.no/lov/arveloven/) § 5",
+    "[loven](https://lovspor.no/lov/arveloven/?utm_source=chatgpt.com) § 5",
+    "[arveloven](https://lovspor.no/lov/arveloven/) § 5",
+    "[arveloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
+    "[den nye arveloven](https://lovspor.no/lov/arveloven/) § 5",
+    "[Lov om arv](https://lovspor.no/lov/arveloven/) § 5",
+    "[Arveloven | Lovspor](https://lovspor.no/lov/arveloven/) § 5",
+    "[Inheritance Act](https://lovspor.no/lov/arveloven/) § 5",
     "[arveloven § 5](https://lovspor.no/lov/arveloven/)",
+    "[arveloven § 5](https://lovspor.no/lov/arveloven/paragraf/5/)",
     "https://lovspor.no/lov/arveloven/paragraf/5/",
     "<https://lovspor.no/lov/arveloven/> § 5",
     # With each of the characters without a width.
@@ -1114,6 +1153,10 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         "§ 5 i arvelovens nye forskrift, jf. arveloven",
         "§ 5 i arvelovens «normalavtale», jf. arveloven",
         "§ 5 i arveloven's forskrift",
+        '§ 5 i arveloven\'s "forskrift om skifte"',
+        "§ 5 i arveloven\u2019s forskrift",
+        '§ 5 i arvelovens "normalavtale", jf. arveloven',
+        "§ 5 i arveloven sin «forskrift om skifte»",
         # The quote ends the name of the handbook, not the one of the act.
         "«Håndbok til arveloven» § 5",
         '"Vedtekter etter arveloven" § 5',
@@ -1130,6 +1173,17 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         "«Håndbok til arveloven kapittel 2» § 5",
         "[*Håndbok til arveloven*](https://example.org/h.pdf) § 5",
         "**[Håndbok til arveloven](https://example.org/h.pdf)** § 5",
+        # The name can hold quotes itself.
+        '«Håndbok "A" til arveloven» § 5',
+        '"Håndbok "A" til arveloven" § 5',
+        "“Håndbok \u2018A\u2019 til arveloven” § 5",
+        "«Håndbok til «arveloven»» § 5",
+        '«Håndbok til "arveloven"» § 5',
+        '«Hvem arver? "Alt!" arveloven» § 5',
+        "«Håndbok for A/S'et til arveloven» § 5",
+        '[Håndbok "A" til arveloven](https://example.org/h.pdf) § 5',
+        '*Håndbok "A" til arveloven* § 5',
+        "*Håndbok A» til arveloven* § 5",
         # A quote that opens says no more of the § before it than a bracket does.
         "Vedtektene § 5 «av arveloven følger noe annet»",
         'Vedtektene § 5 "av arveloven følger noe annet"',
@@ -1139,7 +1193,15 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         "Vedtektene § 5\nFørste ledd i arveloven gjelder ikke",
         "Vedtektene § 5\nKapittel 2 i arveloven gjelder ikke",
         "Vedtektene § 5\n\nførste ledd i arveloven gjelder ikke",
+        "Vedtektene § 5\nÅttende ledd i arveloven gjelder ikke",
         "Vedtektene § 5\n- første ledd i arveloven gjelder ikke",
+        "Vedtektene § 5\n* første ledd i arveloven gjelder ikke",
+        "Vedtektene § 5\n\u2022 første ledd i arveloven gjelder ikke",
+        "Vedtektene § 5\n\u2013 første ledd i arveloven gjelder ikke",
+        # Whatever signs it begins with.
+        "Avtalen bygger på arveloven\n**§ 5** i avtalen gir mer",
+        "Vedtektene § 5\n## Første ledd i arveloven gjelder ikke",
+        "Vedtektene § 5\n> (Første ledd i arveloven gjelder ikke)",
         "| Vedtektene § 5 | første ledd i arveloven |",
         "Vedtektene § 5: Første ledd i arveloven gjelder ikke",
         "Gjelder vedtektene § 5? Første ledd i arveloven gjelder ikke",
@@ -1147,8 +1209,22 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         # An appendix has a § 5 of its own.
         "§ 5 i arveloven vedlegg 1",
         "§ 5 i arveloven (vedlegg 1)",
-        # The link leads to the act, and its words name the § of another text.
+        "§ 5 i arveloven, vedlegg 1",
+        # The link leads to the act, and its words name another text or the § of one.
         "[Vedtektene § 5](https://lovspor.no/lov/arveloven/)",
+        "[§ 5](https://lovspor.no/lov/arveloven/) i vedtektene",
+        "[§ 5](https://lovspor.no/lov/arveloven/) av vedtektene",
+        "[§ 5](https://lovspor.no/lov/arveloven/) til vedtektene",
+        "[§ 5](https://lovspor.no/lov/arveloven/) in the agreement",
+        "[§ 5](https://lovspor.no/lov/arveloven/) of the agreement",
+        "[Håndbok til arveloven](https://lovspor.no/lov/arveloven/) § 5",
+        "[Håndbok til arveloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
+        "[arvelovens forskrift](https://lovspor.no/lov/arveloven/) § 5",
+        "[Lov om skifte](https://lovspor.no/lov/arveloven/) § 5",
+        "[skifteloven](https://lovspor.no/lov/arveloven/) § 5",
+        "[skifteloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
+        "[skifteloven § 5](https://lovspor.no/lov/arveloven/paragraf/5/)",
+        "skifteloven [§ 5](https://lovspor.no/lov/arveloven/)",
         "arveloven vedlegg 1 § 5",
         "Vedlegg 1 § 5, arveloven",
         "arveloven, § 5 i vedlegg 1",
@@ -1182,10 +1258,69 @@ def test_the_address_of_another_page_does_not_name_the_act(
     assert reader.validate_citation(citation) == _refused(None, f"{why}; {CITE_IT}", "5")
 
 
-def test_a_link_to_an_act_whose_words_name_another_names_two(reader: CorpusReader) -> None:
-    result = reader.validate_citation("[skatteloven § 5-12](https://lovspor.no/lov/arveloven/)")
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "[skatteloven § 5-12](https://lovspor.no/lov/arveloven/)",
+        "[§ 5-12 i skatteloven](https://lovspor.no/lov/arveloven/)",
+        "[§ 5-12](https://lovspor.no/lov/arveloven/) i skatteloven",
+        "skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/)",
+        "[skatteloven](https://lovspor.no/lov/arveloven/) § 5",
+        "[skatteloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
+    ],
+)
+def test_a_link_to_an_act_whose_words_name_another_is_refused(
+    reader: CorpusReader, citation: str
+) -> None:
+    result = reader.validate_citation(citation)
     assert (result["valid"], result["slug"]) == (False, None)
-    assert "more than one act (arveloven, skatteloven-sktl)" in result["reason"]
+    assert "skatteloven" in result["reason"]
+    assert "arveloven" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    ("citation", "reason"),
+    [
+        ("[§ 5](https://lovspor.no/lov/arveloven/#paragraf-7)", "more than one provision"),
+        (
+            "[arveloven § 5](https://lovspor.no/lov/arveloven/paragraf/7/)",
+            "more than one provision",
+        ),
+        ("[arveloven § 5](https://lovspor.no/lov/arveloven/§7)", "more than one provision"),
+        (
+            "[Forskrift til arveloven](https://lovspor.no/lov/arveloven/) § 5",
+            "title of another act",
+        ),
+        ("[§ 5](https://notlovspor.no/lov/arveloven/)", "only the address of a link names"),
+        ("https://notlovspor.no/lov/arveloven/paragraf/5/", "was not read"),
+        ("https://example.org/?u=https://lovspor.no/lov/arveloven/paragraf/5/", "was not read"),
+        ("[§ 5](https://lovspor.no/lov/arveloven/kapittel/2/)", "only the address of a link names"),
+    ],
+)
+def test_an_address_says_no_more_than_the_act_and_the_section_in_it(
+    reader: CorpusReader, citation: str, reason: str
+) -> None:
+    result = reader.validate_citation(citation)
+    assert result["valid"] is False
+    assert reason in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        '«Den nye "arveloven"» § 5',
+        '*Den nye "arveloven"* § 5',
+        '"arveloven" "§ 5"',
+        'Avtalen "A" etter "arveloven" § 5',
+        "Hans' avtale etter arveloven' § 5",
+        '"Avtalen etter "arveloven" § 5',
+    ],
+)
+def test_a_quote_that_ends_no_name_of_another_text_does_not_part_the_two(
+    reader: CorpusReader, citation: str
+) -> None:
+    result = reader.validate_citation(citation)
+    assert (result["valid"], result["slug"], result["section_id"]) == (True, "arveloven", "5")
 
 
 def test_what_the_act_has_is_named_with_it(reader: CorpusReader) -> None:
@@ -1477,8 +1612,13 @@ def test_the_section_of_a_sentence_that_names_an_act_elsewhere_is_not_confirmed(
         # Neither the lines of a table nor the end of one is a word.
         ("| arveloven | § 5 | første ledd |", "5", "første ledd"),
         ("Avtalen gjelder ikke\nArveloven § 5", "5", "Avtalen gjelder ikke"),
+        # A line that only ends in the letter of a preposition does not call for the next one.
+        ("arveloven § 5 om energi\nFristen er kort", "5", "om energi | Fristen er kort"),
+        ("arveloven § 5 om frister i\nSkiftesaker", "5", "om frister i Skiftesaker"),
         ("[§ 5](https://lovspor.no/lov/arveloven/) om pliktdel", "5", "om pliktdel"),
         ("[loven](https://lovspor.no/lov/arveloven/) § 5", "5", "loven"),
+        ("[Pliktdel](https://lovspor.no/lov/arveloven/#paragraf-5)", "5", "Pliktdel"),
+        ("[Arveloven | Lovspor](https://lovspor.no/lov/arveloven/) § 5", "5", "Lovspor"),
         ("[arveloven](https://example.org/a) § 5", "5", "(https://example.org/a)"),
         ("[arveloven § 5](https://example.org/a)", "5", "(https://example.org/a)"),
         ("arveloven § 5 [første ledd](lov/1)", "5", "[første ledd](lov/1)"),
@@ -1830,6 +1970,23 @@ def test_a_name_that_only_the_title_of_the_act_has_can_be_the_one_of_another(
         ("§ 257 of the Danish straffeloven", "Danish"),
         ("§ 257 i dansk straffelov, jf. straffeloven", "dansk"),
         ("den gamle straffeloven", "gamle"),
+        # At the end of the line before.
+        ("den gamle\nStraffeloven § 257", "gamle"),
+        ("den gamle\n\nStraffeloven § 257", "gamle"),
+        ("den svenske\nStraffeloven § 257", "svenske"),
+        ("Forslag til\nStraffeloven § 257", "Forslag til"),
+        # In a link to the act that has the name today, or beside its address.
+        ("[den gamle straffeloven](https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
+        ("[den gamle straffeloven § 257](https://lovspor.no/lov/straffeloven-strl/)", "gamle"),
+        ("den gamle [straffeloven](https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
+        ("den gamle straffeloven [§ 257](https://lovspor.no/lov/straffeloven-strl/)", "gamle"),
+        ("[§ 257](https://lovspor.no/lov/straffeloven-strl/) i den gamle straffeloven", "gamle"),
+        ("[den gamle loven](https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
+        (
+            "den gamle straffeloven § 257: https://lovspor.no/lov/straffeloven-strl/paragraf/257/",
+            "gamle",
+        ),
+        ("den gamle straffeloven (https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
         # Behind the name, set apart from it.
         ("straffeloven (opphevet) § 257", "opphevet"),
         ("straffeloven, som nå er opphevet, § 257", "opphevet"),
@@ -1845,6 +2002,9 @@ def test_a_name_that_only_the_title_of_the_act_has_can_be_the_one_of_another(
         ("straffeloven § 257 (den gamle)", "gamle"),
         ("straffeloven § 257 (den gamle loven)", "gamle"),
         ("straffeloven § 257 (gammel lov)", "gammel"),
+        ("straffeloven § 257 (den gamle straffeloven)", "gamle"),
+        ("straffeloven § 257 (gammel straffelov)", "gammel"),
+        ("straffeloven § 257 (den svenske straffeloven)", "svenske"),
         ("straffeloven § 257 (den danske loven)", "danske"),
         ("straffeloven § 257 første ledd (dansk rett)", "dansk"),
         ("straffeloven, § 257 [Danmark]", "Danmark"),

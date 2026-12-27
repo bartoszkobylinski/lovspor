@@ -26,7 +26,7 @@ NAME = re.compile(rf"{SLUG_CHARACTER}+(?:\.(?:-{SLUG_CHARACTER}+)?)?", re.IGNORE
 """One word that may name an act: ``arveloven``, ``strl.``, ``strl.-forskriften``."""
 
 NO_WORD = rf"(?:[^\w{ACT}{SECTION}]|_)*"
-OPENING = r"[\[`'«\"“”„\u2018\u2019*_]*"
+OPENING = r"(?:[\[`'«\"“”„\u2018\u2019*_]|<[a-z][^<>]*>)*"
 PART = r"(?:pkt\.|(?:ledd|punktum|punkt|pkt|setning|strekpunkt|avsnitt)\b)"
 
 OF_TODAY = r"(?:(?:den|det|the)\s+)?(?:(?:nye|norske|gjeldende)\s+)?"
@@ -62,7 +62,9 @@ _MARKUP = re.compile(r"\[\^\w+\]|</?[^\W\d_][^<>]*>|[*_`¹²³]+")
 _BEGINS_WITH_THE_ACT = re.compile(rf"\W*{OF_TODAY}{ACT}", re.IGNORECASE)
 _NO_QUOTE = re.compile(r"(?<=\s)[«»\"“”„'`\u2018\u2019](?=\s)")
 """``Lover » ACT » § 1``: between two blanks it is a sign like ``|``."""
-_QUOTED = re.compile(r"(?<!\w)[«“„\"'\u2018](?P<said>[^«»“”„\"'\u2018\u2019]*)[»”“\"'\u2019](?!\w)")
+_QUOTE = re.compile(rf"(?P<opens>(?<![\w{ACT}{SECTION}])[«“„\"'\u2018](?=\S))|[»”“\"'\u2019](?!\w)")
+"""One that opens has no word before it and no blank behind it. An apostrophe is neither."""
+_QUOTE_SIGN = re.compile(r"[«»“”„\"'\u2018\u2019]")
 
 
 def without_dates(text: str, own: ActDate | None = None) -> str:
@@ -100,7 +102,7 @@ def without_markup(text: str) -> str:
 
     def name(marked: re.Match[str]) -> str:
         said = marked["said"]
-        return f"«{said}»" if _is_anothers(said) else said
+        return f"«{_QUOTE_SIGN.sub('', said)}»" if _is_anothers(said) else said
 
     for apart in _SET_APART:
         text = apart.sub(name, text)
@@ -109,12 +111,18 @@ def without_markup(text: str) -> str:
 
 def with_quotes_parted(marked: str) -> str:
     """``«Håndbok til ACT»| § 1``: a sign behind the name of another text that holds the one of
-    the act parts the act from the ``§``."""
-    return _QUOTED.sub(
-        lambda quoted: f"{quoted[0]}|" if _is_anothers(quoted["said"]) else quoted[0], marked
-    )
+    the act parts the act from the ``§``. The name can hold quotes: ``«Håndbok "A" til ACT»``."""
+    opened: list[int] = []
+    pieces, read_to = [], 0
+    for quote in _QUOTE.finditer(marked):
+        if quote["opens"]:
+            opened.append(quote.end())
+        elif opened and _is_anothers(marked[opened.pop() : quote.start()]):
+            pieces.append(marked[read_to : quote.end()])
+            read_to = quote.end()
+    return "|".join([*pieces, marked[read_to:]])
 
 
 def _is_anothers(name: str) -> bool:
     """Whether ``name``, set apart from the rest, is the one of another text about the act."""
-    return ACT in name and _BEGINS_WITH_THE_ACT.match(name) is None
+    return ACT in name and _BEGINS_WITH_THE_ACT.match(_QUOTE_SIGN.sub("", name)) is None

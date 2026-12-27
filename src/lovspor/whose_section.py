@@ -77,7 +77,7 @@ _WITH_THE_SECTION = (
 """And between the ``§`` and the ``i`` before its act: no bracket and no quote that is still open,
 ``avtalen § 1 (i ACT er det annerledes)``. The one of a heading that is gone is closed."""
 _PREPOSITION = rf"\b(?:i|in|of|av)\s+{OF_TODAY}"
-_THE_ACT = rf"{ACT}(?!['\u2019]?s\s+\w|\s+(?:sin|si|sitt|sine)\s+\w|[\s,(]+vedlegg\b)"
+_THE_ACT = rf"{ACT}(?!(?:['\u2019]?s|\s+(?:sin|si|sitt|sine))\s+[«\"“„'\u2018]?\w|[\s,(]+vedlegg\b)"
 """Not in ``§ 1 i ACT sin forskrift``, ``§ 1 i aml.s forskrift`` or ``§ 1 i ACT vedlegg 1``."""
 _RIGHT_AT_IT = re.compile(
     rf"{ACT}(?:{_WITH_THE_ACT}|[{_BLANK}])*+{SECTION}"
