@@ -294,7 +294,7 @@
    "errors": 0,
    "fallback_label": false,
    "merged_as": null,
-   "note": "behind main at ee26f52b: refresh; refreshed from ee26f52b",
+   "note": "test (3.12) not completed on a853d480",
    "outages": 0,
    "pr": 1435,
    "refreshed_from": [
@@ -302,9 +302,11 @@
    ],
    "refreshes": 1,
    "status": "validating",
-   "verified_heads": [],
-   "waiting_head": "ee26f52bdfa33919a407bbdca193465d1b3d3b51",
-   "waiting_since": "2026-12-27T12:32:52Z"
+   "verified_heads": [
+    "a853d480683d1a3c2073d70d56c8a105913605b1"
+   ],
+   "waiting_head": "a853d480683d1a3c2073d70d56c8a105913605b1",
+   "waiting_since": "2026-12-27T12:34:09Z"
   }
  ],
  "lease": {
@@ -411,6 +413,7 @@
   "2026-12-27T11:12:54Z #1424 merged: every required check and ready passed on 1cb6f272; merged 1cb6f272 as e8d88a4d69d7e566135bbc11607c9d5f3f63ec97",
   "2026-12-27T11:39:05Z #1435 authorised under auth-ec1832416f28 at ee26f52b",
   "2026-12-27T12:32:43Z #1435 acting: refresh",
-  "2026-12-27T12:32:52Z #1435 validating: behind main at ee26f52b: refresh; refreshed from ee26f52b"
+  "2026-12-27T12:32:52Z #1435 validating: behind main at ee26f52b: refresh; refreshed from ee26f52b",
+  "2026-12-27T12:34:09Z #1435 validating: test (3.12) not completed on a853d480"
  ]
 }
