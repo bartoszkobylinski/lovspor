@@ -372,6 +372,7 @@
   "2026-12-26T21:22:54Z #1422 validating: test (3.12) not completed on 3a2be82c",
   "2026-12-26T21:24:07Z #1422 acting: merge",
   "2026-12-26T21:24:18Z #1422 merged: every required check and ready passed on 3a2be82c; merged 3a2be82c as beb0c77059497abb341c513f7aa51f14b5ff741c",
-  "2026-12-27T11:12:10Z #1424 authorised under auth-082e34ff54a3 at 1cb6f272"
+  "2026-12-27T11:12:10Z #1424 authorised under auth-082e34ff54a3 at 1cb6f272",
+  "2026-12-27T11:12:42Z #1424 acting: merge"
  ]
 }
