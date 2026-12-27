@@ -1044,6 +1044,11 @@ RIGHT_AT_IT = [
     "[arveloven § 5](https://lovspor.no/lov/arveloven/paragraf/5/)",
     "https://lovspor.no/lov/arveloven/paragraf/5/",
     "<https://lovspor.no/lov/arveloven/> § 5",
+    "arveloven § 5 ([lovspor.no](https://lovspor.no/lov/arveloven/paragraf/5/?utm_source=openai))",
+    "[lovspor.no/lov/arveloven/paragraf/5](https://lovspor.no/lov/arveloven/paragraf/5/)",
+    "[§ 5](https://lovspor.no/lov/arveloven/) (arveloven)",
+    '<a href="https://lovspor.no/lov/arveloven/paragraf/5/">§ 5</a>',
+    "<a href=https://lovspor.no/lov/arveloven/>arveloven</a> § 5",
     # With each of the characters without a width.
     "arve\xadlo\ufeffven\u200b §\u20605",
     "ar\u200cve\u200dloven § 5",
@@ -1161,6 +1166,7 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         "«Håndbok til arveloven» § 5",
         '"Vedtekter etter arveloven" § 5',
         "'Håndbok til arveloven' § 5",
+        "„Håndbok til arveloven“ § 5",
         "[Håndbok til arveloven](https://example.org/h.pdf) § 5",
         "''Håndbok til arveloven'' § 5",
         # So does what sets a title apart in Markdown and HTML.
@@ -1217,6 +1223,10 @@ def test_a_second_reference_can_be_to_another_text_than_the_first(
         "[§ 5](https://lovspor.no/lov/arveloven/) til vedtektene",
         "[§ 5](https://lovspor.no/lov/arveloven/) in the agreement",
         "[§ 5](https://lovspor.no/lov/arveloven/) of the agreement",
+        "[§ 5](https://lovspor.no/lov/arveloven/) første ledd i vedtektene",
+        "[§ 5](https://lovspor.no/lov/arveloven/) (1) nr. 2, i vedtektene",
+        '<a href="https://lovspor.no/lov/arveloven/">§ 5</a> i vedtektene',
+        '<a href="https://lovspor.no/lov/arveloven/paragraf/5/">skifteloven</a>',
         "[Håndbok til arveloven](https://lovspor.no/lov/arveloven/) § 5",
         "[Håndbok til arveloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
         "[arvelovens forskrift](https://lovspor.no/lov/arveloven/) § 5",
@@ -1264,9 +1274,14 @@ def test_the_address_of_another_page_does_not_name_the_act(
         "[skatteloven § 5-12](https://lovspor.no/lov/arveloven/)",
         "[§ 5-12 i skatteloven](https://lovspor.no/lov/arveloven/)",
         "[§ 5-12](https://lovspor.no/lov/arveloven/) i skatteloven",
+        "[§ 5-12](https://lovspor.no/lov/arveloven/) første ledd i skatteloven",
+        "[§ 5-12](https://lovspor.no/lov/arveloven/) (skatteloven)",
+        '<a href="https://lovspor.no/lov/arveloven/paragraf/5/">skatteloven</a>',
         "skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/)",
         "[skatteloven](https://lovspor.no/lov/arveloven/) § 5",
         "[skatteloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
+        "[lovspor.no/lov/skatteloven-sktl/](https://lovspor.no/lov/arveloven/) § 5",
+        "[ skatteloven ](https://lovspor.no/lov/arveloven/) § 5",
     ],
 )
 def test_a_link_to_an_act_whose_words_name_another_is_refused(
@@ -1618,6 +1633,9 @@ def test_the_section_of_a_sentence_that_names_an_act_elsewhere_is_not_confirmed(
         ("[§ 5](https://lovspor.no/lov/arveloven/) om pliktdel", "5", "om pliktdel"),
         ("[loven](https://lovspor.no/lov/arveloven/) § 5", "5", "loven"),
         ("[Pliktdel](https://lovspor.no/lov/arveloven/#paragraf-5)", "5", "Pliktdel"),
+        # An address with a § is a whole citation.
+        ("[Vedtektene § 5](https://lovspor.no/lov/arveloven/paragraf/5/)", "5", "Vedtektene"),
+        ("[§ 5](https://lovspor.no/lov/arveloven/paragraf/5/) i avtalen", "5", "i avtalen"),
         ("[Arveloven | Lovspor](https://lovspor.no/lov/arveloven/) § 5", "5", "Lovspor"),
         ("[arveloven](https://example.org/a) § 5", "5", "(https://example.org/a)"),
         ("[arveloven § 5](https://example.org/a)", "5", "(https://example.org/a)"),
@@ -1978,6 +1996,10 @@ def test_a_name_that_only_the_title_of_the_act_has_can_be_the_one_of_another(
         # In a link to the act that has the name today, or beside its address.
         ("[den gamle straffeloven](https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
         ("[den gamle straffeloven § 257](https://lovspor.no/lov/straffeloven-strl/)", "gamle"),
+        (
+            "<a href=https://lovspor.no/lov/straffeloven-strl/>den gamle straffeloven § 257</a>",
+            "gamle",
+        ),
         ("den gamle [straffeloven](https://lovspor.no/lov/straffeloven-strl/) § 257", "gamle"),
         ("den gamle straffeloven [§ 257](https://lovspor.no/lov/straffeloven-strl/)", "gamle"),
         ("[§ 257](https://lovspor.no/lov/straffeloven-strl/) i den gamle straffeloven", "gamle"),

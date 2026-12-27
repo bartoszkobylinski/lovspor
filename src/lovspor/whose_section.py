@@ -51,7 +51,7 @@ _NO_WORD_HERE = rf"[^\w«»\"“”{ACT}{SECTION}]"
 _WITHIN = rf"(?:(?![;|]|[.:?!]\s+(?-i:[A-ZÆØÅ])){_NO_WORD_HERE})*"
 """The signs within one reference. ``§ 1. Annet ledd i ACT`` is two sentences, and a ``|`` stands
 between two lines or two cells of a table."""
-_PARTS = (
+PARTS = (
     rf"(?:{_WITHIN}(?:inkl{WORD}\.\s+)?{_A_PART}"
     rf"(?:{_WITHIN}(?:(?:og|eller|til|samt|i|inkl{WORD}\.)\s+)?{_A_PART})*+)?+"
 )
@@ -82,10 +82,10 @@ _THE_ACT = rf"{ACT}(?!(?:['\u2019]?s|\s+(?:sin|si|sitt|sine))\s+[«\"“„'\u20
 _RIGHT_AT_IT = re.compile(
     rf"{ACT}(?:{_WITH_THE_ACT}|[{_BLANK}])*+{SECTION}"
     # A capital begins a sentence: "§ 1 I ACT er det annerledes".
-    rf"|{SECTION}{_PARTS}{_WITH_THE_SECTION}*+(?-i:(?=[a-z])){_PREPOSITION}{_OPENED}*{_THE_ACT}",
+    rf"|{SECTION}{PARTS}{_WITH_THE_SECTION}*+(?-i:(?=[a-z])){_PREPOSITION}{_OPENED}*{_THE_ACT}",
     re.IGNORECASE,
 )
-_RIGHT_BEHIND_IT = re.compile(rf"{SECTION}{_PARTS}{_OPENED}*{_THE_ACT}", re.IGNORECASE)
+_RIGHT_BEHIND_IT = re.compile(rf"{SECTION}{PARTS}{_OPENED}*{_THE_ACT}", re.IGNORECASE)
 
 _GOES_ON = (
     r"(?:særl[ie]g|herunder|bl\.?\s?a\b\.?|blant\s+annet|mellom\s+anna|f\.?\s?eks\b\.?"
@@ -136,7 +136,7 @@ _WHAT_IT_HAS = re.compile(
 )
 """``skattelovens nye forskrift`` is another text, ``skattelovens kapittel 5`` a place in the
 act."""
-_BEHIND = rf"{SECTION}{_PARTS}{NO_WORD}(?:{_PREPOSITION}{OPENING})?"
+_BEHIND = rf"{SECTION}{PARTS}{NO_WORD}(?:{_PREPOSITION}{OPENING})?"
 _WORD_BESIDE = re.compile(
     rf"(?<!{SLUG_CHARACTER})({NAME.pattern})(?={NO_WORD}{SECTION})|{_BEHIND}"
     rf"(?:{SLUG_CHARACTER}+-\s+(?:og|eller)\s+)?({NAME.pattern})",
@@ -217,7 +217,7 @@ def _without_heading(marked: str, heading: str) -> str:
     if not words:
         return marked
     signs = re.escape(re.split(r"[^\W_]", heading.strip())[-1])  # Of "Virkeområde mv.", the dot.
-    behind = rf"{SECTION}(?:{_PARTS})?{NO_WORD}"
+    behind = rf"{SECTION}(?:{PARTS})?{NO_WORD}"
     away = rf"(?:\A(?=[^{SECTION}(\[]*{ACT})|{ACT}(?=[^{ACT}{SECTION}]*\Z))"
     beside = rf"{away}[^{ACT}{SECTION}]*?"
 
