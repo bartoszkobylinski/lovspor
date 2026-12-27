@@ -193,7 +193,7 @@ def test_cross_reference_validates_against_the_state_not_head(
     reader: CorpusReader,
 ) -> None:
     # testloven § 9-9 exists at state 1 but was renamed to § 9-8 by HEAD.
-    # A leak to the current index would flag the historical ref invalid.
+    # A leak to the current index would leave the historical ref unconfirmed.
     historical = reader.at_state("2026-05-05").get_section("grunnloven-grl", "1-1")
     current = reader.get_section("grunnloven-grl", "1-1")
 
@@ -201,7 +201,7 @@ def test_cross_reference_validates_against_the_state_not_head(
     current_ref = current["cross_references"][0]
     assert historical_ref["target_slug"] == "testloven"
     assert historical_ref["valid"] is True
-    assert current_ref["valid"] is False
+    assert current_ref["valid"] is None
 
 
 # ---------- outcome taxonomy ----------
@@ -265,6 +265,90 @@ def test_citation_valid_in_state_where_section_existed(reader: CorpusReader) -> 
     assert verdict["section_id"] == "9-9"
     current = reader.validate_citation("testloven § 9-9")
     assert current["valid"] is False
+
+
+def test_dated_citation_reports_the_words_it_did_not_check(
+    reader: CorpusReader,
+    corpus: tuple[Path, str, str],
+) -> None:
+    _, sha1, _ = corpus
+
+    verdict = reader.at_state("2026-05-05").validate_citation("§ 9-9 første ledd i testloven")
+
+    assert verdict == {
+        "valid": True,
+        "slug": "testloven",
+        "section_id": "9-9",
+        "heading": "§ 9-9. Regel",
+        "reason": None,
+        "not_checked": "første ledd",
+        "recorded_at": "2026-05-05",
+        "corpus_commit": sha1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("citation", "why"),
+    [
+        ("testloven § 9-9 og § 999-1", "more than one provision"),
+        ("testloven § 9-9 grunnloven-grl", "more than one act (grunnloven-grl, testloven)"),
+        ("testloven kapittel 9", "'kapittel 9' was not read"),
+        ("testloven § 9-9 " + "x" * 100_000, "100016 characters long and at most 1000"),
+    ],
+)
+def test_dated_citation_refuses_what_the_live_one_refuses(
+    reader: CorpusReader, citation: str, why: str
+) -> None:
+    dated = reader.at_state("2026-05-05").validate_citation(citation)
+    live = reader.validate_citation(citation)
+
+    assert dated["valid"] is False
+    assert why in dated["reason"]
+    assert dated.items() >= live.items()
+    assert dated["recorded_at"] == "2026-05-05"
+
+
+def _reader_of(repo: Path, acts: dict[str, dict[str, list[str]]]) -> CorpusReader:
+    """A corpus of one commit: ``{doc_id: {slug: [section ids]}}``."""
+    (repo / "lover").mkdir(parents=True)
+    _run_git(repo, "init", "-b", "main")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    _run_git(repo, "config", "user.name", "Test")
+    _run_git(repo, "config", "commit.gpgsign", "false")
+    records = {}
+    for doc_id, act in acts.items():
+        [(slug, ids)] = act.items()
+        body = "".join(f"### § {section_id}. Regel\n\nTekst.\n\n" for section_id in ids)
+        (repo / "lover" / f"{slug}.md").write_text(_doc(slug, body), "utf-8")
+        records[doc_id] = _record(slug, "hash")
+    (repo / "manifest.json").write_text(_manifest(records), "utf-8")
+    _commit_all(repo, "sync", "2026-05-01T12:00:00Z")
+    return CorpusReader(repo)
+
+
+def test_dated_citation_reads_an_i_before_the_act_like_the_live_one(tmp_path: Path) -> None:
+    """The letter counts only where the act has no § 14."""
+    acts = {"doc-a": {"testloven": ["14", "14 i"]}, "doc-b": {"nyloven": ["14 i"]}}
+    state = _reader_of(tmp_path / "corpus", acts).at_state("2026-05-05")
+
+    answers = [state.validate_citation(f"§ 14 i {slug}") for slug in ("testloven", "nyloven")]
+
+    assert [(answer["valid"], answer["heading"]) for answer in answers] == [
+        (True, "§ 14. Regel"),
+        (True, "§ 14 i. Regel"),
+    ]
+
+
+def test_dated_citation_with_the_date_of_another_act_is_refused(tmp_path: Path) -> None:
+    acts = {"nl-20050520-028": {"straffeloven-strl": ["257"]}}
+    state = _reader_of(tmp_path / "corpus", acts).at_state("2026-05-05")
+
+    own = state.validate_citation("straffeloven av 20. mai 2005 nr. 28 § 257")
+    other = state.validate_citation("straffeloven av 22. mai 1902 nr. 10 § 257")
+
+    assert (own["valid"], own["section_id"], "not_checked" in own) == (True, "257", False)
+    assert (other["valid"], other["slug"]) == (False, "straffeloven-strl")
+    assert other["reason"].startswith("the citation says '22. mai 1902 nr. 10', but")
 
 
 # ---------- verify_quote against a state ----------
@@ -630,6 +714,23 @@ def test_validate_citation_resolves_through_the_same_lineage(
     assert verdict["slug"] == "testloven"
     assert verdict["section_id"] == "9-9"
     assert verdict["mapped_from_slug"] == "testloven-tl"
+    assert "not_checked" not in verdict
+
+
+def test_a_mapped_citation_reports_the_words_it_did_not_check(
+    corpus_with_rename: tuple[Path, str, str, str],
+) -> None:
+    repo, _, _, _ = corpus_with_rename
+
+    verdict = (
+        CorpusReader(repo)
+        .at_state("2026-05-05")
+        .validate_citation("testloven-tl § 9-9 bokstav a nr. 2")
+    )
+
+    assert (verdict["valid"], verdict["slug"]) == (True, "testloven")
+    assert verdict["mapped_from_slug"] == "testloven-tl"
+    assert verdict["not_checked"] == "bokstav a nr. 2"
 
 
 def test_citation_lineage_never_overrides_the_state_namespace(
@@ -794,14 +895,14 @@ def test_parse_recorded_at_evaluates_today_in_utc(
     assert seen == [UTC]
 
 
-def test_citation_core_prefers_the_longest_matching_slug() -> None:
+def test_citation_core_prefers_the_act_beside_the_section() -> None:
     def resolve(_slug: str, section_id: str) -> tuple[str, dict[str, object], None]:
         return section_id, {"heading": "h"}, None
 
     verdict = _citation_verdict("a-lov lov § 1", {"a-lov", "lov"}, resolve)
 
-    # "lov" wins a plain lexicographic max; the longest token must win.
-    assert verdict["slug"] == "a-lov"
+    # Neither the longest slug nor the first: § 1 is cited of "lov".
+    assert (verdict["slug"], verdict["not_checked"]) == ("lov", "a-lov")
 
 
 def test_citation_core_keeps_an_empty_injected_reason_empty() -> None:
