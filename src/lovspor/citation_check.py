@@ -207,6 +207,9 @@ _TORN_APART = re.compile(rf"\[((?:[^\[\]{ACT}{SECTION}]*[{ACT}{SECTION}][^\[\]]*
 _ONE_AT_A_TIME = "check one act and one § at a time"
 _SEVERAL_ACTS = f"ambiguous citation: it names more than one act ({{}}); {_ONE_AT_A_TIME}"
 _SEVERAL_PROVISIONS = f"the citation names more than one provision; {_ONE_AT_A_TIME}"
+_OTHER_THAN_THE_LINK = (
+    f"the link and the words beside it do not name the same § of the same act; {_ONE_AT_A_TIME}"
+)
 
 
 class CitedText(NamedTuple):
@@ -284,7 +287,7 @@ def _said_by_all(reads: list[CitationRead]) -> CitationRead:
     """The one act and ``§`` of several readings, with the words that each of them left over."""
     first = reads[0]
     if len({(read.slug, canonical_section_id(read.section_id or "")) for read in reads}) > 1:
-        return CitationRead(slug=first.slug, refusal=_SEVERAL_PROVISIONS)
+        return CitationRead(slug=first.slug, refusal=_OTHER_THAN_THE_LINK)
     left = [words for read in reads for words in read.not_checked.split("; ")]
     # The words of the link are left over in both readings, and the second can go on behind them.
     left = [

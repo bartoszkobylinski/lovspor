@@ -1300,9 +1300,14 @@ def test_a_link_to_an_act_whose_words_name_another_is_refused(
 
 
 def test_a_link_and_the_words_behind_it_have_to_say_the_same_section(reader: CorpusReader) -> None:
-    several = "the citation names more than one provision; check one act and one § at a time"
+    differ = (
+        "the link and the words beside it do not name the same § of the same act; "
+        "check one act and one § at a time"
+    )
     link = "[§ 5](https://lovspor.no/lov/arveloven/)"
-    assert reader.validate_citation(f"{link} a") == _refused("arveloven", several)
+    assert reader.validate_citation(f"{link} a") == _refused("arveloven", differ)
+    unknown = "skatteloven [§ 5-12](https://lovspor.no/lov/ukjent/)"
+    assert reader.validate_citation(unknown) == _refused("skatteloven-sktl", differ)
 
     act = "https://lovspor.no/lov/straffeprosessloven-strpl/"
     confirmed = reader.validate_citation(f"[§ 216 i]({act}paragraf/216i/)")
@@ -1338,7 +1343,7 @@ def test_a_link_and_the_words_behind_it_have_to_say_the_same_section(reader: Cor
             "names more than one act",
         ),
         ("[§ 5](https://lovspor.no/lov/arveloven/) flg.", "more than one provision"),
-        ("[§ 5](https://lovspor.no/lov/arveloven/) a", "more than one provision"),
+        ("[§ 5](https://lovspor.no/lov/arveloven/) a", "do not name the same §"),
         ("[Lov om skatt [skatteloven]](https://lovspor.no/lov/arveloven/) § 5", "Lov om skatt"),
         (
             "[Stortingets forretningsorden](https://lovspor.no/lov/arveloven/) § 5",
