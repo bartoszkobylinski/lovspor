@@ -1278,6 +1278,12 @@ def test_the_address_of_another_page_does_not_name_the_act(
         "[§ 5-12](https://lovspor.no/lov/arveloven/) (skatteloven)",
         '<a href="https://lovspor.no/lov/arveloven/paragraf/5/">skatteloven</a>',
         "skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/)",
+        # It stands on the other side of the link than the act, or behind other signs.
+        "skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/) arveloven",
+        "Etter skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/), arveloven",
+        "skatteloven [§ 5-12](https://lovspor.no/lov/arveloven/) (arveloven)",
+        "[§ 5-12](https://lovspor.no/lov/arveloven/) første ledd <i>i skatteloven</i>",
+        '<a href="https://lovspor.no/lov/arveloven/"><b>§ 5-12</b></a> første ledd i skatteloven',
         "[skatteloven](https://lovspor.no/lov/arveloven/) § 5",
         "[skatteloven](https://lovspor.no/lov/arveloven/paragraf/5/)",
         "[lovspor.no/lov/skatteloven-sktl/](https://lovspor.no/lov/arveloven/) § 5",
@@ -1293,6 +1299,19 @@ def test_a_link_to_an_act_whose_words_name_another_is_refused(
     assert "arveloven" in result["reason"]
 
 
+def test_a_link_and_the_words_behind_it_have_to_say_the_same_section(reader: CorpusReader) -> None:
+    several = "the citation names more than one provision; check one act and one § at a time"
+    link = "[§ 5](https://lovspor.no/lov/arveloven/)"
+    assert reader.validate_citation(f"{link} a") == _refused("arveloven", several)
+
+    act = "https://lovspor.no/lov/straffeprosessloven-strpl/"
+    confirmed = reader.validate_citation(f"[§ 216 i]({act}paragraf/216i/)")
+    assert (confirmed["valid"], confirmed["section_id"]) == (True, "216 i")
+    unclear = reader.validate_citation(f"[§ 216]({act}paragraf/216/) i praksis")
+    assert unclear["valid"] is False
+    assert "has both § 216 and § 216 i" in unclear["reason"]
+
+
 @pytest.mark.parametrize(
     ("citation", "reason"),
     [
@@ -1305,6 +1324,29 @@ def test_a_link_to_an_act_whose_words_name_another_is_refused(
         (
             "[Forskrift til arveloven](https://lovspor.no/lov/arveloven/) § 5",
             "title of another act",
+        ),
+        (
+            "Forskrift til arveloven [§ 5](https://lovspor.no/lov/arveloven/) (arveloven)",
+            "title of another act",
+        ),
+        (
+            "Forskriften [§ 5](https://lovspor.no/lov/arveloven/), arveloven",
+            "'Forskriften' stands beside",
+        ),
+        (
+            "[§ 5](https://lovspor.no/lov/arveloven/) Stortingets forretningsorden",
+            "names more than one act",
+        ),
+        ("[§ 5](https://lovspor.no/lov/arveloven/) flg.", "more than one provision"),
+        ("[§ 5](https://lovspor.no/lov/arveloven/) a", "more than one provision"),
+        ("[Lov om skatt [skatteloven]](https://lovspor.no/lov/arveloven/) § 5", "Lov om skatt"),
+        (
+            "[Stortingets forretningsorden](https://lovspor.no/lov/arveloven/) § 5",
+            "stortingets-forretningsorden",
+        ),
+        (
+            "[§ 5](https://lovspor.no/lov/arveloven/) (stortingets-forretningsorden)",
+            "stortingets-forretningsorden",
         ),
         ("[§ 5](https://notlovspor.no/lov/arveloven/)", "only the address of a link names"),
         ("https://notlovspor.no/lov/arveloven/paragraf/5/", "was not read"),
@@ -1617,6 +1659,7 @@ def test_the_section_of_a_sentence_that_names_an_act_elsewhere_is_not_confirmed(
         ("forslag til endring av arveloven § 5", "5", "forslag til endring"),
         ("den tidligere omtalte arveloven § 5", "5", "den tidligere omtalte"),
         ("arveloven § 5, jf. den gamle arveloven", "5", "den gamle"),
+        ("Unntak, arveloven § 5, Unntak gjelder ikke", "5", "Unntak; Unntak gjelder ikke"),
         ("arveloven § 5, jf. dansk arvelov", "5", "dansk arvelov"),
         ("arveloven § 5 i arve- og skiftesaker", "5", "i arve- og skiftesaker"),
         ("arveloven § 5 (sørge-for-ansvaret)", "5", "(sørge-for-ansvaret)"),
@@ -1632,9 +1675,32 @@ def test_the_section_of_a_sentence_that_names_an_act_elsewhere_is_not_confirmed(
         ("arveloven § 5 om frister i\nSkiftesaker", "5", "om frister i Skiftesaker"),
         ("[§ 5](https://lovspor.no/lov/arveloven/) om pliktdel", "5", "om pliktdel"),
         ("[loven](https://lovspor.no/lov/arveloven/) § 5", "5", "loven"),
+        ("[Se loven](https://lovspor.no/lov/arveloven/) § 5", "5", "loven"),
+        ("[Les mer.](https://lovspor.no/lov/arveloven/) § 5", "5", "Les mer."),
+        ("[Pliktdel mv.](https://lovspor.no/lov/arveloven/paragraf/5/)", "5", "Pliktdel mv."),
+        ("[[1]](https://lovspor.no/lov/arveloven/paragraf/5/)", "5", "[1]"),
+        ("[§ 5 nr. 2](https://lovspor.no/lov/arveloven/)", "5", "nr. 2"),
+        ("[§ 5 andre ledd.](https://lovspor.no/lov/arveloven/)", "5", "andre ledd."),
+        ("Håndboken, [§ 5](https://lovspor.no/lov/arveloven/) (arveloven)", "5", "Håndboken"),
+        (
+            "Unntak [§ 5](https://lovspor.no/lov/arveloven/) gir ikke Unntak",
+            "5",
+            "Unntak; gir ikke Unntak",
+        ),
+        (
+            "Avtalen gir [§ 5](https://lovspor.no/lov/arveloven/) første ledd ikke",
+            "5",
+            "Avtalen gir; første ledd ikke",
+        ),
+        (
+            "Avtalen gir [§ 5 første ledd](https://lovspor.no/lov/arveloven/) ikke",
+            "5",
+            "Avtalen gir; første ledd ikke",
+        ),
         ("[Pliktdel](https://lovspor.no/lov/arveloven/#paragraf-5)", "5", "Pliktdel"),
         # An address with a § is a whole citation.
         ("[Vedtektene § 5](https://lovspor.no/lov/arveloven/paragraf/5/)", "5", "Vedtektene"),
+        ("arveloven § 5 [[1]](https://lovspor.no/lov/arveloven/paragraf/5/)", "5", "[1]"),
         ("[§ 5](https://lovspor.no/lov/arveloven/paragraf/5/) i avtalen", "5", "i avtalen"),
         ("[Arveloven | Lovspor](https://lovspor.no/lov/arveloven/) § 5", "5", "Lovspor"),
         ("[arveloven](https://example.org/a) § 5", "5", "(https://example.org/a)"),

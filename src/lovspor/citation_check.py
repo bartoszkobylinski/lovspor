@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection
 from itertools import chain
 from typing import Any, NamedTuple
 
-from lovspor.act_address import has_an_address, with_addresses_read
+from lovspor.act_address import AGAIN, has_an_address, with_addresses_read
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.also_a_word import ALSO_A_WORD, with_words_marked
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
@@ -248,7 +248,7 @@ def spelled(citation: str, *states: Collection[str]) -> CitedText:
     """
     if len(citation) > MAX_CITATION_CHARS:
         return CitedText(citation, "", {})
-    text, names = joined_with_titles(plain(with_addresses_read(citation)), states)
+    text, names = joined_with_titles(plain(with_addresses_read(citation, states)), states)
     slugs = [*chain.from_iterable(states)]
     words = list(_WORD_OF_A_NAME.finditer(text))
     for last in reversed(range(len(words))):
@@ -272,6 +272,33 @@ def read_citation(
     refusal = _unreadable(cited)
     if refusal is not None:
         return CitationRead(refusal=refusal)
+    reads: list[CitationRead] = []
+    for text in cited.text.split(AGAIN):
+        reads.append(_read_once(cited._replace(text=text), names, entry_of, resolve))
+        if reads[-1].refusal is not None:
+            return reads[-1]
+    return reads[0] if len(reads) == 1 else _said_by_all(reads)
+
+
+def _said_by_all(reads: list[CitationRead]) -> CitationRead:
+    """The one act and ``§`` of several readings, with the words that each of them left over."""
+    first = reads[0]
+    if len({(read.slug, canonical_section_id(read.section_id or "")) for read in reads}) > 1:
+        return CitationRead(slug=first.slug, refusal=_SEVERAL_PROVISIONS)
+    left = [words for read in reads for words in read.not_checked.split("; ")]
+    # The words of the link are left over in both readings, and the second can go on behind them.
+    left = [
+        words
+        for at, words in enumerate(left)
+        if words and not any(later.startswith(words) for later in left[at + 1 :])
+    ]
+    rival = next((read.rival for read in reads if read.rival is not None), None)
+    return first._replace(not_checked="; ".join(left), rival=rival)
+
+
+def _read_once(
+    cited: CitedText, names: CitedNames, entry_of: EntryOf, resolve: Lookup
+) -> CitationRead:
     text = _DASHED_NUMBER.sub(lambda number: re.sub(r"[\u2013\u2212]", "-", number[0]), cited.text)
     act, refusal = _cited_act(text, names, entry_of)
     marked = _mark_act(text, act and act.slug, names)
