@@ -971,5 +971,80 @@ class TestCli:
         assert mt.main(argv) == 3
         assert mt.main(["--api", "http://127.0.0.1:9", "--repo", "o/r", "status"]) == 2
 
+    @pytest.mark.parametrize(
+        ("env", "api", "gh", "token"),
+        [
+            ("", mt.API, "echo from-gh", "from-gh"),
+            ("", mt.API + "/", "echo from-gh", "from-gh"),
+            ("given", mt.API, "echo from-gh", "given"),
+            ("", mt.API, "echo half; exit 1", None),
+            ("", mt.API, "exit 0", None),
+            ("", mt.API, None, None),
+            ("", "https://ghe.example.com", "echo from-gh", None),
+            ("given", "http://127.0.0.1:9", "echo from-gh", "given"),
+        ],
+    )
+    def test_the_token_comes_from_the_environment_or_gh(
+        self,
+        env: str,
+        api: str,
+        gh: str | None,
+        token: str | None,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        if gh is not None:
+            fake = tmp_path / "gh"
+            check = '[ "$*" = "auth token --hostname github.com" ] || exit 9'
+            fake.write_text(f"#!/bin/sh\n{check}\n{gh}\n")
+            fake.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        monkeypatch.setenv("GH_TOKEN", env)
+        assert mt._token(api) == token
+
+    @pytest.mark.parametrize(
+        ("api", "env", "expected", "invoked"),
+        [
+            (mt.API, None, "from-gh", True),
+            (mt.API, "explicit", "explicit", False),
+            ("https://ghe.example.com", None, None, False),
+        ],
+    )
+    def test_main_passes_selected_token_to_command(
+        self,
+        api: str,
+        env: str | None,
+        expected: str | None,
+        invoked: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        marker = tmp_path / "invoked"
+        fake = tmp_path / "gh"
+        fake.write_text(f"#!/bin/sh\ntouch '{marker}'\necho '  from-gh  '\n")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+        if env is None:
+            monkeypatch.delenv("GH_TOKEN", raising=False)
+        else:
+            monkeypatch.setenv("GH_TOKEN", env)
+        received: list[Any] = []
+        monkeypatch.setitem(mt.COMMANDS, "status", lambda gh, args: received.append(gh) or 0)
+
+        assert mt.main(["--api", api, "--repo", "o/r", "status"]) == 0
+        assert len(received) == 1
+        assert received[0].api == api
+        assert received[0].token == expected
+        assert marker.exists() is invoked
+
+    def test_gh_token_timeout_returns_no_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+
+        def timeout(*args: Any, **kwargs: Any) -> Any:
+            raise mt.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+        monkeypatch.setattr(mt.subprocess, "run", timeout)
+        assert mt._token(mt.API) is None
+
     def test_the_script_is_executable(self) -> None:
         assert SCRIPT.stat().st_mode & 0o111
