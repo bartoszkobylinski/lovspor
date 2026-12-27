@@ -132,7 +132,9 @@ def _without(run: str, title: list[str], is_anothers: Callable[[list[str]], bool
         same = len([*takewhile(lambda pair: pair[0] == pair[1], zip(title, said, strict=False))])
         if same >= _LEAST_OF_A_TITLE and not is_anothers(title[:same]):
             start, end = first.start(), words[at + same - 1].end()
-            rest = re.sub(rf"^{MORE_AT_THE_END}", "", run[end:], flags=re.IGNORECASE)
+            is_open = run.count("(", start, end) > run.count(")", start, end)
+            rest = run[end:].removeprefix(")" if is_open else "")
+            rest = re.sub(rf"^{MORE_AT_THE_END}", "", rest, flags=re.IGNORECASE)
             if _A_TITLE_ENDS.match(rest):
                 run = run[:start] + GONE * (len(run) - len(rest) - start) + rest
     return run

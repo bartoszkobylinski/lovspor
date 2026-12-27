@@ -20,7 +20,7 @@ GONE = "\n"
 """For each letter that is taken out, so that the others keep their places. A citation has one
 line."""
 
-EDGES = " ,;:?!«»\"'`“”\u2018\u2019\u2013\u2014-"
+EDGES = " ,;:?!|«»\"'`“”\u2018\u2019\u2013\u2014*_#>-"
 SLUG_CHARACTER = r"[a-z0-9æøåäöü-]"
 NAME = re.compile(rf"{SLUG_CHARACTER}+(?:\.(?:-{SLUG_CHARACTER}+)?)?", re.IGNORECASE)
 """One word that may name an act: ``arveloven``, ``strl.``, ``strl.-forskriften``."""
@@ -29,6 +29,8 @@ NO_WORD = rf"(?:[^\w{ACT}{SECTION}]|_)*"
 OPENING = r"[\[`'«\"“”„\u2018\u2019*_]*"
 PART = r"(?:pkt\.|(?:ledd|punktum|punkt|pkt|setning|strekpunkt|avsnitt)\b)"
 
+OF_TODAY = r"(?:(?:den|det|the)\s+)?(?:(?:nye|norske|gjeldende)\s+)?"
+"""What may stand before the name of an act that is no other one: ``den nye ACT``."""
 KIND_OF_ACT = r"(?:lov|forskr(?:ift)?|reglement|instruks)"
 _OF_WHAT = r"\s+(?:om|um|som|til|for|angående|vedrørende)\b"
 _NUMBERED = r"(?:\s+(?:nr\.?\s*)?\d[\d./-]*)*"
@@ -49,8 +51,15 @@ _LAST_CHANGE = re.compile(
     rf",?\s*(?:som\s+)?(?:sist\s+)?\bendret\s+(?:ved\s+)?(?:{DATED.pattern}),?", DATED.flags
 )
 """``ACT, sist endret ved lov 17. juni 2016 nr. 71, § 1``: the date of no other source."""
-_MARKUP = re.compile(r"\[([^\[\]]*)\]\([^()]*\)|\[\^\w+\]|</?[^\W\d_][^<>]*>|[*_`¹²³]+")
-"""``[name](target)``, which leaves the name, the mark of a footnote, ``<i>`` and ``**``."""
+_SET_APART = (
+    re.compile(r"\[(?P<said>[^\[\]]*)\]\([^()]*\)"),
+    re.compile(r"<(?P<tag>[a-z]\w*)\b[^<>]*>(?P<said>[^<>]*)</(?P=tag)>", re.IGNORECASE),
+    re.compile(r"(?P<sign>[*_`])(?P<said>[^*_`]+)(?P=sign)"),
+)
+"""``[name](address)``, ``<i>name</i>``, ``*name*``: what markup sets apart is one name."""
+_MARKUP = re.compile(r"\[\^\w+\]|</?[^\W\d_][^<>]*>|[*_`¹²³]+")
+"""The mark of a footnote, and what is left of ``<i>`` and ``**``."""
+_BEGINS_WITH_THE_ACT = re.compile(rf"\W*{OF_TODAY}{ACT}", re.IGNORECASE)
 _NO_QUOTE = re.compile(r"(?<=\s)[«»\"“”„'`\u2018\u2019](?=\s)")
 """``Lover » ACT » § 1``: between two blanks it is a sign like ``|``."""
 _QUOTED = re.compile(r"(?<!\w)[«“„\"'\u2018](?P<said>[^«»“”„\"'\u2018\u2019]*)[»”“\"'\u2019](?!\w)")
@@ -86,23 +95,26 @@ def title_words(title: str) -> list[str]:
 
 
 def without_markup(text: str) -> str:
-    """``text`` without what marks it up. The name of a link stands in quotes if it has more than
-    one word: ``[Håndbok til ACT](target) § 1``."""
+    """``text`` without what marks it up. A name of another text that it sets apart stands in
+    quotes: ``[Håndbok til ACT](address) § 1``, ``*Håndbok til ACT* § 1``."""
 
     def name(marked: re.Match[str]) -> str:
-        said = marked[1] or ""
-        return f"«{said}»" if " " in said else said
+        said = marked["said"]
+        return f"«{said}»" if _is_anothers(said) else said
 
-    return _NO_QUOTE.sub("|", _MARKUP.sub(name, text))
+    for apart in _SET_APART:
+        text = apart.sub(name, text)
+    return _NO_QUOTE.sub("|", _MARKUP.sub("", text))
 
 
 def with_quotes_parted(marked: str) -> str:
-    """``«Håndbok til ACT»| § 1``: where the name of another text ends in the one of the act, a
-    sign behind the quote parts the act from the ``§``."""
+    """``«Håndbok til ACT»| § 1``: a sign behind the name of another text that holds the one of
+    the act parts the act from the ``§``."""
+    return _QUOTED.sub(
+        lambda quoted: f"{quoted[0]}|" if _is_anothers(quoted["said"]) else quoted[0], marked
+    )
 
-    def parted(quoted: re.Match[str]) -> str:
-        said = quoted["said"].rstrip()
-        is_another = said.endswith(ACT) and re.search(r"\w", said)
-        return f"{quoted[0]}|" if is_another else quoted[0]
 
-    return _QUOTED.sub(parted, marked)
+def _is_anothers(name: str) -> bool:
+    """Whether ``name``, set apart from the rest, is the one of another text about the act."""
+    return ACT in name and _BEGINS_WITH_THE_ACT.match(name) is None

@@ -25,6 +25,7 @@ from lovspor.marked_text import (
     KIND_OF_ACT,
     NAME,
     NO_WORD,
+    OF_TODAY,
     OPENING,
     PART,
     SECTION,
@@ -47,8 +48,9 @@ _A_PART = (
 """``første ledd``, ``bokstav a og i``, ``(1)``, ``i.f.``: what may follow the number of a ``§``.
 An ``i`` is a letter only behind another or behind ``bokstav``, and ``G-1/98`` is a circular."""
 _NO_WORD_HERE = rf"[^\w«»\"“”{ACT}{SECTION}]"
-_WITHIN = rf"(?:(?!;|[.:?!]\s+(?-i:[A-ZÆØÅ])){_NO_WORD_HERE})*"
-"""The signs within one reference. ``§ 1. Annet ledd i ACT`` is two sentences."""
+_WITHIN = rf"(?:(?![;|]|[.:?!]\s+(?-i:[A-ZÆØÅ])){_NO_WORD_HERE})*"
+"""The signs within one reference. ``§ 1. Annet ledd i ACT`` is two sentences, and a ``|`` stands
+between two lines or two cells of a table."""
 _PARTS = (
     rf"(?:{_WITHIN}(?:inkl{WORD}\.\s+)?{_A_PART}"
     rf"(?:{_WITHIN}(?:(?:og|eller|til|samt|i|inkl{WORD}\.)\s+)?{_A_PART})*+)?+"
@@ -68,12 +70,15 @@ _WITH_THE_ACT = rf"(?:[(\[][\s,]*[)\]]|\b(?:{_PLACE}|nye?\b))"
 """What may stand between ``ACT`` and its ``§``: a place in it, and the brackets of a date that
 is gone. Not an open one: ``ACT (§ 1 i avtalen)``."""
 _IN_A_PLACE = rf"(?:\b(?-i:i)\s+)?\b{_PLACE}"
-_WITH_THE_SECTION = rf"(?:[{_BLANK}]|[(\[]\s*(?:{_IN_A_PLACE}\s*)?[)\]]|{_IN_A_PLACE})"
-"""And between the ``§`` and the ``i`` before its act. Not an open bracket here either: ``avtalen
-§ 1 (i ACT er det annerledes)``."""
-_PREPOSITION = r"\b(?:i|in|of|av)\s+(?:(?:den|det|the)\s+)?(?:(?:nye|norske|gjeldende)\s+)?"
-_THE_ACT = rf"{ACT}(?!\s+(?:sin|si|sitt|sine)\s+\w)"
-"""Not in ``§ 1 i ACT sin forskrift``."""
+_WITH_THE_SECTION = (
+    rf"(?:[\s{IN}»”\u2019]|[\"'`](?!\w)|[«“„\u2018]\s*[»”“\u2019]"
+    rf"|[(\[]\s*(?:{_IN_A_PLACE}\s*)?[)\]]|{_IN_A_PLACE})"
+)
+"""And between the ``§`` and the ``i`` before its act: no bracket and no quote that is still open,
+``avtalen § 1 (i ACT er det annerledes)``. The one of a heading that is gone is closed."""
+_PREPOSITION = rf"\b(?:i|in|of|av)\s+{OF_TODAY}"
+_THE_ACT = rf"{ACT}(?!['\u2019]?s\s+\w|\s+(?:sin|si|sitt|sine)\s+\w|[\s,(]+vedlegg\b)"
+"""Not in ``§ 1 i ACT sin forskrift``, ``§ 1 i aml.s forskrift`` or ``§ 1 i ACT vedlegg 1``."""
 _RIGHT_AT_IT = re.compile(
     rf"{ACT}(?:{_WITH_THE_ACT}|[{_BLANK}])*+{SECTION}"
     # A capital begins a sentence: "§ 1 I ACT er det annerledes".
@@ -106,13 +111,17 @@ _PARTS_FIRST = re.compile(
     re.IGNORECASE,
 )
 """``§ 1, jf. annet ledd`` names nothing else."""
-_SIGNS = rf"{_BLANK}()\[\],:|\u2013\u2014\-"
-_LOOSELY = re.compile(rf"{ACT}[{_SIGNS};/]*{SECTION}|{SECTION}[{_SIGNS}]*{ACT}")
+_PARTING = r".!?\u2026&+"
+"""Signs that end a sentence, leave something out or join two things. Any other goes on from the
+act to the ``§``: ``ACT > kapittel 2 > § 1``."""
+_LOOSELY = re.compile(
+    rf"{ACT}[^\w{_PARTING}{ACT}{SECTION}]*{SECTION}|{SECTION}[^\w{_PARTING};/{ACT}{SECTION}]*{ACT}"
+)
 """``ACT, § 1``, once all that may stand between the two is gone."""
+_OTHER_SIGN = re.compile(rf"[{_PARTING};/]")
 _BETWEEN_THEM = re.compile(
     rf"(?<={ACT})[^{ACT}{SECTION}]*(?={SECTION})|(?<={SECTION})[^{ACT}{SECTION}]*(?={ACT})"
 )
-_OTHER_SIGN = re.compile(rf"[^{_SIGNS}]")
 _LEFT = re.compile(rf"\w(?:[^,;:()\[\]«»\"“”{ACT}{SECTION}]*\w)?")
 
 _ACT_WORD = re.compile(
@@ -122,8 +131,11 @@ _ACT_WORD = re.compile(
 )
 """``ekteskapslovens``, ``ekteskapsloven-ekt``, ``forskrift-om-skifte``, ``strl.-forskriften``: a
 word that names an act whether the corpus has it or not, unlike ``lovens`` alone."""
-_WHAT_IT_HAS = re.compile(rf"(?<=s)\s+(?!(?:{_PLACE}|nye?)\b)[^\W\d_]{{2,}}", re.IGNORECASE)
-"""``skattelovens forskrift`` is another text, ``skattelovens kapittel 5`` a place in the act."""
+_WHAT_IT_HAS = re.compile(
+    rf"(?<=s)\s+(?:nye?\s+)?[«\"“„'\u2018]?(?!(?:{_PLACE}|nye?)\b)[^\W\d_]{{2,}}", re.IGNORECASE
+)
+"""``skattelovens nye forskrift`` is another text, ``skattelovens kapittel 5`` a place in the
+act."""
 _BEHIND = rf"{SECTION}{_PARTS}{NO_WORD}(?:{_PREPOSITION}{OPENING})?"
 _WORD_BESIDE = re.compile(
     rf"(?<!{SLUG_CHARACTER})({NAME.pattern})(?={NO_WORD}{SECTION})|{_BEHIND}"
@@ -202,6 +214,8 @@ def _without_heading(marked: str, heading: str) -> str:
     away from it, ``Formål, ACT``. In ``Vedtekter § 1``, ``§ 1 i vedtekter`` and ``Vedtekter
     (ACT)`` it can be the name of another text."""
     words = NO_WORD.join(re.findall(r"[^\W_]+", heading))
+    if not words:
+        return marked
     signs = re.escape(re.split(r"[^\W_]", heading.strip())[-1])  # Of "Virkeområde mv.", the dot.
     behind = rf"{SECTION}(?:{_PARTS})?{NO_WORD}"
     away = rf"(?:\A(?=[^{SECTION}(\[]*{ACT})|{ACT}(?=[^{ACT}{SECTION}]*\Z))"
@@ -217,6 +231,8 @@ def _without_heading(marked: str, heading: str) -> str:
 
 def _why(rest: str, marked: str, act: CitedAct, is_sure: bool) -> str | None:
     """``rest`` is ``marked`` without the words that are left out, of which each keeps its place."""
+    if ACT not in rest:
+        return f"only the address of a link names {act.slug!r}"
     if at := _name_beside(rest):
         name = as_said(marked[at])
         return f"the § can be one of {name!r}, and the slug {act.slug!r} does not carry that name"

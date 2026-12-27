@@ -22,6 +22,10 @@ _PLAIN = {
 }
 """Hyphens a word processor writes: ``5\u201112`` is ``5-12``, not § 5."""
 
+_LINE = re.compile(r"\n\s*(?:\n\s*|(?=[A-ZÆØÅ§]|[*\u2022\u2013-]\s))")
+"""Where a line begins anew: behind an empty one, with a capital, a ``§`` or the mark of a list.
+Before a small letter the one above goes on."""
+
 _SLUG = re.compile(rf"{SLUG_CHARACTER}+", re.IGNORECASE)
 _BETWEEN = " ,:;([\u2013\u2014-"
 """The signs that may stand between the two. A full stop can be the last letter of a title."""
@@ -45,8 +49,10 @@ class _Name(NamedTuple):
 
 
 def plain(text: str) -> str:
-    """``text`` on one line, with one kind of blank and one kind of hyphen."""
-    return " ".join(text.translate(_PLAIN).split())
+    """``text`` on one line, with one kind of blank and one kind of hyphen. Between two lines
+    stands a ``|``, like the one between the cells of a table."""
+    lines = _LINE.split(text.translate(_PLAIN))
+    return " | ".join(" ".join(line.split()) for line in lines)
 
 
 def joined_with_titles(text: str, states: Sequence[Collection[str]]) -> tuple[str, dict[str, str]]:

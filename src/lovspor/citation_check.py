@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection
 from itertools import chain
 from typing import Any, NamedTuple
 
+from lovspor.act_address import with_addresses_read
 from lovspor.act_date import ACT_NUMBER, DATED, ActDate, act_date, date_said
 from lovspor.also_a_word import ALSO_A_WORD, with_words_marked
 from lovspor.headings import RUNNING_SECTION_ID, canonical_section_id
@@ -88,7 +89,8 @@ _ABROAD = (
     r"(?:danmark|sverige|finland|island|færøyene|tyskland|storbritannia|england|usa|denmark|sweden"
     r"|iceland|germany|uk)"
 )
-_SIGNS = rf"[^\w,;:.!?{ACT}{SECTION}]"
+_SIGNS = r"[\s«»\"“”„'`\u2018\u2019)\]]"
+"""Not one that parts them: ``Vedtaket ble opphevet (forvaltningsloven § 35)``."""
 _OTHERWISE = (
     rf"(?<![\w-])({_FORMER}|{_DRAFT}\s+til(?:\s+(?:en\s+)?ny(?:e|tt)?)?|{_FOREIGN}"
     rf"|(?<=\bden\s)(?!norske)[^\W\d_]+ske){_SIGNS}+(?:norske?{_SIGNS}+)?"
@@ -103,11 +105,13 @@ _ANOTHER_OF_THE_NAME = re.compile(
     rf"{_OTHERWISE}{ACT}|{ACT}[^\w{SECTION}]*(?:som\s+{_IS_OTHERWISE}\s*(?:$|[^\w\s])"
     rf"|[(\[,\u2013\u2014-]\s*{_IS_OTHERWISE}\s*(?:$|[)\],;\u2013\u2014-])"
     rf"|(?:{SECTION}[^,;()\[\]{ACT}{SECTION}]*)?"
-    rf"[(\[]\s*(?:den\s+({_FORMER})|({_FOREIGN})(?:\s+(?:lov|rett))?|({_ABROAD}))\s*[)\]])",
+    rf"[(\[]\s*(?:den\s+({_FORMER})(?:\s+loven)?|({_FORMER})\s+lov"
+    rf"|(?:den\s+)?({_FOREIGN})(?:\s+(?:lov(?:en)?|rett))?|({_ABROAD}))\s*[)\]])",
     re.IGNORECASE,
 )
-"""``den gamle ACT § 1``, ``ACT (opphevet) § 1``, ``ACT som nå er opphevet § 1`` and ``ACT § 1
-(den gamle)``, but not ``ACT (opphevet § 1)`` or ``ACT § 1 (opphevet)``."""
+"""``den gamle ACT § 1``, ``ACT (opphevet) § 1``, ``ACT som nå er opphevet § 1``, ``ACT § 1 (den
+gamle)`` and ``ACT § 1 (gammel lov)``, but not ``ACT (opphevet § 1)`` or ``ACT § 1 (opphevet)``,
+which can be said of the ``§``."""
 
 _THE_LAW = re.compile(r"lov(?:en|a)s?", re.IGNORECASE)
 _THE_REGULATION = re.compile(r"(?:forskrift(?:en|a)|reglementet|instruksen)s?", re.IGNORECASE)
@@ -183,7 +187,7 @@ _SECOND_PROVISION = re.compile(
 
 _PROVISION_WITHOUT_SIGN = re.compile(
     rf"""{ACT}.*{_NUMBER}                    # ACT nr. 5
-         |{_NUMBER}+[\s.,:)]*(?:{IN}i\s+)?{ACT}  # 5 i ACT
+         |{_NUMBER}+[\s.,:)|]*(?:{IN}i\s+)?{ACT}  # 5 i ACT
          |{_NUMBER}{{1,3}}\s?[a-z]?-\d         # 5-12
          |\b(?:{_CHAPTER}|paragraf|(?:ledd|punktum)(?:et)?\b|bokstav(?:en)?\b
               |(?:section|sec|chapter|article)s?\b)""",
@@ -196,6 +200,9 @@ _JOINING_WORD = re.compile(
 )
 """What only joins an act and a ``§``, an empty word included: nothing to report. The
 ``i`` does so only right before the act (:data:`_LAST_I`)."""
+
+_TORN_APART = re.compile(rf"\[((?:[^\[\]{ACT}{SECTION}]*[{ACT}{SECTION}][^\[\]]*)?)\]")
+"""Brackets around the act or its ``§``, which are the name of a link: its address is left."""
 
 _ONE_AT_A_TIME = "check one act and one § at a time"
 _SEVERAL_ACTS = f"ambiguous citation: it names more than one act ({{}}); {_ONE_AT_A_TIME}"
@@ -241,7 +248,7 @@ def spelled(citation: str, *states: Collection[str]) -> CitedText:
     """
     if len(citation) > MAX_CITATION_CHARS:
         return CitedText(citation, "", {})
-    text, names = joined_with_titles(plain(citation), states)
+    text, names = joined_with_titles(plain(with_addresses_read(citation)), states)
     slugs = [*chain.from_iterable(states)]
     words = list(_WORD_OF_A_NAME.finditer(text))
     for last in reversed(range(len(words))):
@@ -581,7 +588,7 @@ def _words_left(rest: str) -> str:
 
     Signs alone are no words: ``## Arveloven § 5``.
     """
-    pieces = re.split(rf"([{ACT}{SECTION}])", rest)
+    pieces = re.split(rf"([{ACT}{SECTION}])", _TORN_APART.sub(r"\1 ", rest))
     marks = [*pieces[1::2], ""]
     runs = [_trimmed(run, mark == ACT) for run, mark in zip(pieces[::2], marks, strict=True)]
     return "; ".join(run for run in runs if re.search(r"[^\W_]|§", run))
