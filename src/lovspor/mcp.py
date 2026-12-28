@@ -51,9 +51,9 @@ import subprocess
 import sys
 import threading
 import unicodedata
-from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Self, TypedDict, final
 
@@ -72,7 +72,26 @@ from lovspor.access import (
     self_service_limits_from_env,
 )
 from lovspor.attestation import compute_attestation, corpus_present
+from lovspor.citation_check import CitedText, look_up, no_act_reason, read_citation, spelled
 from lovspor.corpus_scope import CORPUS_SCOPE_NOTE as CORPUS_SCOPE_NOTE  # noqa: PLC0414
+from lovspor.cross_references import (
+    KnownActs,
+    Verdict,
+    linked_reference,
+    loose_reference,
+    loose_signs,
+    reference_marks,
+    window_of,
+)
+from lovspor.dated_identity import (
+    DatedAct,
+    act_named,
+    is_text_of,
+    renderer_on,
+    version_in_state,
+    walked,
+    with_identity_notice,
+)
 from lovspor.embeddings import (
     EmbeddingConfig,
     EmbeddingFile,
@@ -83,19 +102,19 @@ from lovspor.embeddings import (
     read_embeddings,
     space_id_of,
 )
+from lovspor.embeddings.coverage import coverage_notice
 from lovspor.embeddings.query import QueryEmbedder
 
 # Explicit re-exports: ``CorpusNotFoundError`` moved to ``lovspor.errors`` so
 # ``lovspor.snapshot`` and ``lovspor.slug_index`` can raise its subclass
 # (#243) without importing this module; its importers keep this name.
 from lovspor.errors import AmbiguousSlugError as AmbiguousSlugError  # noqa: PLC0414
-from lovspor.errors import ConfigError, CorpusStateError, LovsporError
+from lovspor.errors import ConfigError, CorpusStateError, EmbeddingUnavailableError, LovsporError
 from lovspor.errors import CorpusNotFoundError as CorpusNotFoundError  # noqa: PLC0414
 from lovspor.headings import (
     ANY_HEADING,
     BLOCK_ID_PREFIX,
     SECTION_HEADING,
-    SECTION_ID,
     block_id,
     canonical_section_id,
     is_block_id,
@@ -107,10 +126,20 @@ from lovspor.mcp_annotations import tool_annotations
 from lovspor.mcp_contract import ContractServer
 from lovspor.note_scope import section_label
 from lovspor.quota import LimitsSource, QuotaEnforcer, QuotaExceededError
+from lovspor.quote_match import NOTE_MARK, quote_refusal
+from lovspor.rendering.superscript import canonical_superscripts
 from lovspor.section_inventory import available_ids_message
 from lovspor.section_inventory import natural_section_key as _natural_section_key
 from lovspor.settings import load_env
-from lovspor.slug_index import SlugEntry, SlugIndex, build_slug_index, cited_acts, short_name_entry
+from lovspor.slug_index import (
+    CitedNames,
+    SlugEntry,
+    SlugIndex,
+    build_slug_index,
+    names_in,
+    names_then,
+    short_name_entry,
+)
 from lovspor.snapshot import (
     CorpusSnapshot,
     CorpusStateRef,
@@ -129,14 +158,9 @@ from lovspor.temporal_events import (
     derive_served_layer,
 )
 from lovspor.temporal_gate import served_reconciliation
-from lovspor.timetravel import (
-    RevisionNotFoundError,
-    RevisionResult,
-    _iter_follow_log,
-    get_law_at_revision,
-    resolve_law_at_revision,
-)
+from lovspor.timetravel import RevisionResult, get_law_at_revision, resolve_law_at_revision
 from lovspor.usage_metrics import UsageRecorder
+from lovspor.version_comparison import Version, diff_lines, with_comparison
 from lovspor.workos_auth import (
     CompositeVerifier,
     WorkOSTokenVerifier,
@@ -152,42 +176,6 @@ Adjustable later if production cadence changes — keep documented in
 docs/mcp.md if changed."""
 
 _GIT_HEAD_FIELDS = 3  # sha + ISO date + subject from the --format string
-
-_CITATION_SECTION_ID = re.compile(rf"§\s*({SECTION_ID.pattern})")
-"""Matcher for the ``§ <id>`` part of a citation string, built on the SAME
-grammar the heading parsers use (:data:`lovspor.headings.SECTION_ID`).
-
-Allows whitespace between ``§`` and the id; matches anywhere in the
-input. Citations occur in many forms in real AI prompts —
-``§ 5-12 skatteloven``, ``skatteloven § 5-12``, ``§ 5-12 i skatteloven``,
-``§5-12``, etc. — so the parser doesn't pin a fixed order; it extracts
-each component independently from wherever it appears.
-
-The previous private pattern (``[\\d-]+[a-z]?``) was NARROWER than the
-section grammar, and the gap was not a miss but a mis-hit: ``§ 9 a``
-truncated to ``9`` and ``§ 17aa`` to ``17a``, so the validator could
-confirm a DIFFERENT section than the one cited — an anti-hallucination
-guard hallucinating. Sharing the grammar removes the divergence; what
-the heading parsers can address, the citation parser can extract.
-
-The shared grammar is anchored-use-only because of its spaced-letter
-suffix (``§ 8-7 a``): unanchored, ``§ 12 i skatteloven`` reads as id
-``12 i``. Here that ambiguity is resolved against the cited act itself
-— see ``_resolve_cited_section`` — instead of by truncating the
-pattern, because the corpus really does contain both readings
-(15 sections carry a genuine `` i`` suffix)."""
-
-_CITATION_PROSE_TAIL = re.compile(r"\s+i$")
-"""The one spaced-letter tail that is also a Norwegian preposition.
-
-``§ 12 i skatteloven`` means "§ 12 OF the tax act" — but ``§ 33 i``
-is also a real section id shape (15 in the corpus). The tail is
-therefore dropped only AFTER the full id failed to resolve in the
-cited act (``_resolve_cited_section``); every other letter tail
-(``§ 9 a``) fails closed rather than validating the shorter
-neighbour. ``i`` is the only single-letter Norwegian word that
-plausibly follows a section number in a citation, so the special
-case stays exactly this narrow."""
 
 _SLUG_CHARACTER = re.compile(r"[a-z0-9æøåäöü-]")
 """Single character that could be part of a lovspor-rendered slug.
@@ -271,21 +259,6 @@ _MIN_SUGGESTION_TOKEN_CHARS = 4
 Norwegian filler words (``i``, ``jf``, ``og``, ``av``) are slug-shaped
 but would only produce noise matches."""
 
-_CROSS_REF_SECTION = re.compile(r"§\s*(\d+(?:-[\da-z]+)?)")
-"""Detect ``§ N-M`` (or just ``§ N``) section references inside a
-section body for cross-reference extraction. Captures the bare
-section_id (no ``§`` prefix). Permissive about whitespace between
-``§`` and the id, covering all section_id shapes the renderer
-produces: plain integer, chapter-section, trailing letter."""
-
-_CROSS_REF_CONTEXT_CHARS = 80
-"""Characters of context on each side of a ``§`` match to scan for
-slug tokens during cross-reference resolution. 80 chars typically
-captures a cue word (``i``, ``jf.``, ``iht.``) plus the slug
-token; longer windows risk picking up an unrelated slug from the
-previous sentence and false-positively classifying a same-act
-ref as cross-act."""
-
 _SLUG_TOKEN_PATTERN = re.compile(r"[a-z0-9æøåäöü-]+")
 """Tokenize text by sequences of slug-class characters.
 
@@ -323,8 +296,9 @@ class CorpusAmbiguousSectionError(LovsporError):
     """
 
 
-_LOOKS_LIKE_SECTION_HEADING = re.compile(r"^#{2,6} § ")
-"""Looser than :data:`_SECTION_HEADING`, and deliberately so.
+_LOOKS_LIKE_SECTION_HEADING = re.compile(r"^#{2,6} (?:\[?§ |\d+(?:-\d+)*[a-z]\. )")
+"""Looser than :data:`_SECTION_HEADING`, and deliberately so: the number may
+stand in a link (``### [§ 6-13](…). Opphold``) or without its sign (``### 14c. Forbud``).
 
 A line that looks like a section heading but does not parse means this
 act's section index is incomplete. That fact has to reach the cross-
@@ -605,15 +579,13 @@ class CorpusReader:
         most recent ``## Kapittel N. ...`` heading so the AI has
         structural context.
 
-        ``cross_references`` lists every ``§ N-M`` pattern detected
-        in the body, deduplicated by target, with each entry already
-        validated against the manifest. Each entry is
-        ``{text, target_slug, target_section_id, valid, reason}``;
-        ``target_slug`` defaults to the current act when no other
-        slug appears within ``±_CROSS_REF_CONTEXT_CHARS`` of the
-        match. The field is empty when the body has no ``§``
-        patterns. See ``_extract_cross_references`` for the parser
-        contract and its deliberate MVP limitations.
+        ``cross_references`` lists the links to a section and every
+        other ``§ N-M`` in the body, deduplicated by target, each
+        already looked up: a link in the act it names, a ``§``
+        without a link in the act near it, else in this one. Each entry is
+        ``{text, target_slug, target_section_id, valid, reason}``.
+        See ``_extract_cross_references`` for the contract and its
+        limitations.
 
         Raises ``CorpusNotFoundError`` if the slug is unknown OR the
         section is absent — the error message lists the act's
@@ -636,10 +608,10 @@ class CorpusReader:
         # parse above — seed the cache so same-act cross-refs don't
         # re-parse the body.
         self._remember_section_ids(record.slug or "", set(by_id), epoch)
-        cross_references = _cross_references_for(
+        cross_references = _extract_cross_references(
             section["body"],
             record.slug or "",
-            set(self._load_slug_index()),
+            KnownActs(self._load_slug_index()),
             self._section_index_for,
         )
         return _section_result(record.slug, section_id, section, cross_references)
@@ -695,10 +667,10 @@ class CorpusReader:
     def validate_citation(self, citation: str) -> dict[str, Any]:
         """Verify that a citation string actually resolves in the corpus.
 
-        Permissive parser: extracts ``§ N-M`` and slug components from
-        anywhere in the input — citation order is not pinned because
-        AI prompts produce many forms (``§ 5-12 skatteloven``,
-        ``skatteloven § 5-12``, ``§ 5-12 i skatteloven``, etc.).
+        One act and one ``§``, in any order, since AI prompts produce many
+        forms (``§ 5-12 skatteloven``, ``skatteloven § 5-12``, ``§ 5-12 i
+        skatteloven``). The ``§`` is confirmed only as one of that act, and
+        not if it can be one of another text that is named (docs/mcp.md).
 
         Act match is exact, never fuzzy: a canonical slug token, else an
         exact short name — the kortform without Lovdata's abbreviation
@@ -712,48 +684,44 @@ class CorpusReader:
         ``§ 5-12``) — flagged invalid with a reason. Unparseable
         citations likewise return invalid + reason.
 
+        One act and one ``§`` are checked (``lovspor.citation_check``). A
+        second provision, a range, a chapter, an act on each side of the
+        ``§`` or the date of another act is refused: validating one end
+        of a range as if it were the citation would confirm something
+        the caller never cited. A valid citation with words that nothing
+        looked up (``første ledd``) carries them in ``not_checked``.
+
         The section id is read at its LONGEST and resolved against the
         cited act (``_resolve_cited_section``): an id the act does not
         contain fails closed instead of being truncated to a shorter
-        neighbour that happens to exist. ``§§`` range citations are
-        refused outright — the grammar does not model ranges, and
-        validating one endpoint of a range as if it were the citation
-        would confirm something the caller never cited.
+        neighbour that happens to exist. In ``§ 28 i ACT`` the ``i`` is
+        the preposition, unless the act has a § 28 i and no § 28.
         """
-        # Slug matching is token-based and longest-wins; the reasoning
-        # lives on ``_citation_verdict`` and ``_slug_token_in_citation``.
         index = self._load_slug_index()
         return _citation_verdict(citation, index, self._resolve_cited_section, index.ambiguous)
 
     def _resolve_cited_section(
-        self,
-        slug: str,
-        section_id: str,
+        self, slug: str, *section_ids: str
     ) -> tuple[str, dict[str, Any] | None, str | None]:
         """Resolve a citation-extracted id against the cited act itself.
 
-        The extracted candidate is the LONGEST read of the citation
-        (``§ 12 i skatteloven`` extracts ``12 i``), because the corpus
-        contains genuine `` i``-suffixed sections and truncating up front
-        would validate a different section than the one cited. Order:
-
-        1. The full candidate resolves — done. ``§ 33 i`` finds § 33 i.
-        2. It does not, and its tail is the preposition ``i`` — retry
-           without the tail: ``§ 12 i skatteloven`` falls back to § 12.
-        3. Any other unresolved candidate fails closed with get_section's
-           available-sections message. ``§ 9 a`` in an act with only a
-           § 9 is NOT reduced to § 9 — citing a section that does not
-           exist must say so, never confirm a shorter neighbour.
+        The ids are tried in the order the citation gives them: 12
+        before 12 i for ``§ 12 i skatteloven``, only 33 i for
+        ``skatteloven § 33 i``. When the act has none of them the
+        citation fails closed with get_section's available-sections
+        message for the first. ``§ 9 a`` in an act with only a § 9 is NOT
+        reduced to § 9 — citing a section that does not exist must say
+        so, never confirm a shorter neighbour.
 
         A duplicate id (``CorpusAmbiguousSectionError`` — the act really
         has several sections sharing it) is invalid-with-reason, not an
         exception: ``validate_citation`` promises a result dict, and the
         citation names a real id without singling out one section, the
-        same failure class as a ``§``-only citation. No tail strip on
-        that path — the id exists; re-reading it would change what the
+        same failure class as a ``§``-only citation. The next id is not
+        tried then — the first one exists; another would change what the
         caller cited.
         """
-        return _resolve_cited_section_with(self.get_section, slug, section_id)
+        return _resolve_cited_section_with(self.get_section, slug, *section_ids)
 
     def get_law_history(self, slug: str) -> dict[str, Any]:
         """Return the parsed ``history/<slug>.json`` for ``slug``."""
@@ -812,12 +780,7 @@ class CorpusReader:
         per-commit state cache makes the repeat visits cheap.
         """
         ref = self._head_ref()
-        return _SnapshotState(
-            self._state_data(ref),
-            None,
-            lambda slug: None,
-            lambda: list(self._load_slug_index()),
-        )
+        return _SnapshotState(self._state_data(ref), None, self._load_slug_index)
 
     def get_temporal_events(
         self,
@@ -842,12 +805,7 @@ class CorpusReader:
         """
         target = _parse_recorded_at(recorded_at)
         ref = resolve_corpus_state(self.corpus_path, target)
-        return _SnapshotState(
-            self._state_data(ref),
-            target,
-            lambda slug: self._lineage_path_at(slug, target),
-            lambda: list(self._load_slug_index()),
-        )
+        return _SnapshotState(self._state_data(ref), target, self._load_slug_index)
 
     def _state_data(self, ref: CorpusStateRef) -> "_SnapshotData":
         """Per-commit caches, shared by every view resolving to ``ref``."""
@@ -859,25 +817,9 @@ class CorpusReader:
                 self._snapshot_states.put(ref.sha, data, STATE_OVERHEAD_BYTES)
         return data
 
-    def _lineage_path_at(self, slug: str, target: date) -> str | None:
-        """Path the CURRENT ``slug``'s document had at UTC end-of-day
-        ``target``, walking its rename lineage (``git log --follow``).
-
-        Feeds the ADR-0011 point 5 rename mapping: a caller holding
-        today's slug can reach the document's state-``target`` record
-        when the lineage is unambiguous. ``None`` when no current doc
-        carries the slug or its lineage does not reach the date — the
-        state view turns that into a historical negative, never a guess.
-        """
-        entry = self._load_slug_index().resolve(slug)
-        if entry is None:
-            return None
-        rel = self._safe_relative(entry[1].markdown_path)
-        cutoff = datetime.combine(target, time.max).replace(tzinfo=UTC)
-        for rev in _iter_follow_log(self.corpus_path, rel):
-            if rev.commit_date <= cutoff:
-                return rev.path
-        return None
+    def _snapshot_on(self, day: date) -> CorpusSnapshot:
+        """The corpus state of ``day``, from the cache the ``recorded_at`` views share."""
+        return self._state_data(resolve_corpus_state(self.corpus_path, day)).snapshot
 
     def get_law_at(self, slug: str, target_date: str) -> str:
         """Return the rendered Markdown of ``slug`` as the corpus held it
@@ -899,10 +841,11 @@ class CorpusReader:
         — never the "did not exist in the corpus" claim (ADR-0003).
 
         Walks ``git log --follow`` on the manifest's current
-        ``markdown_path`` to find the latest commit ≤ end-of-day on
-        ``target_date`` that touched the file (or its predecessor
-        through the Sprint-4 slug-rename migration), then ``git show``s
-        the blob at that revision. The Markdown returned starts with
+        ``markdown_path`` to the latest commit ≤ end-of-day on
+        ``target_date`` and reads the file there. That text is served
+        only as the act asked for; when it is another act's, or there is
+        none, the act is looked up by its id in that day's manifest
+        (``lovspor.dated_identity``). The Markdown returned starts with
         the YAML frontmatter as it was at that revision (``retrieved_at``,
         ``xml_hash``, ``eu_basis``-or-absent, etc.), so consumers can
         distinguish "rendered from the same XML" vs "an actual content
@@ -916,18 +859,12 @@ class CorpusReader:
                 f"(today is {today.isoformat()}); "
                 f"use get_law for the current version",
             )
-        record = self._find_current_by_slug(slug)
-        try:
-            return get_law_at_revision(
-                self.corpus_path,
-                self._safe_relative(record.markdown_path),
-                target,
-            )
-        except RevisionNotFoundError as exc:
-            raise CorpusNotFoundError(
-                f"law {slug!r} did not exist in the corpus on {target.isoformat()}; "
-                f"call get_law_history({slug!r}) to see when it first appeared",
-            ) from exc
+        doc_id, record = self._find_current_entry(slug)
+        act = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), target)
+        text = walked(lambda: get_law_at_revision(self.corpus_path, act.path, act.day))
+        if text is not None and is_text_of(act.doc_id, text):
+            return text
+        return version_in_state(act, self._snapshot_on).content
 
     @staticmethod
     def _parse_diff_date(field: str, value: str) -> date:
@@ -941,16 +878,12 @@ class CorpusReader:
             )
         return parsed
 
-    def _resolve_diff_side(self, slug: str, rel: str, target: date) -> RevisionResult:
-        """Resolve one diff endpoint, translating a missing revision into the
-        same user-facing ``CorpusNotFoundError`` that ``get_law_at`` raises."""
-        try:
-            return resolve_law_at_revision(self.corpus_path, rel, target)
-        except RevisionNotFoundError as exc:
-            raise CorpusNotFoundError(
-                f"law {slug!r} did not exist in the corpus on {target.isoformat()}; "
-                f"call get_law_history({slug!r}) to see when it first appeared",
-            ) from exc
+    def _resolve_diff_side(self, act: DatedAct) -> RevisionResult:
+        """One diff endpoint: the version ``get_law_at`` serves, or its refusal."""
+        found = walked(lambda: resolve_law_at_revision(self.corpus_path, act.path, act.day))
+        if found is not None and is_text_of(act.doc_id, found.content):
+            return found
+        return version_in_state(act, self._snapshot_on)
 
     def diff_law_versions(
         self,
@@ -960,34 +893,37 @@ class CorpusReader:
     ) -> dict[str, Any]:
         """Diff a law between the versions current on ``date_a`` and ``date_b``.
 
-        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC,
-        rename-following resolution as ``get_law_at``. Each date is mapped to
+        Both are ISO ``YYYY-MM-DD`` strings with the same end-of-day UTC
+        resolution, by the act's id, as ``get_law_at``. Each date is mapped to
         the latest commit on or before it; ``resolved_commit_a`` /
         ``resolved_commit_b`` report which two commits were actually compared
         (a date rarely coincides with the day the law changed). ``date_a`` is
         the "before" side — passing a later ``date_a`` yields a reverse diff.
 
-        Compares rendered Markdown section-by-section (frontmatter stripped, so
-        ``retrieved_at`` / hash churn never shows). Each changed / added /
+        Compares rendered Markdown section-by-section. Each changed / added /
         removed ``§`` section carries a stdlib unified diff of its heading and
-        body. Sections identical on both dates are omitted.
+        body. Sections identical on both dates are omitted. ``comparison``
+        (``lovspor.version_comparison``) says what kind of difference it is
+        and covers the header and the text no section holds; when only the
+        rendering differs, no section is listed.
 
         The response carries ADR-0002 temporal markers (``temporal_basis``,
         ``cutoff_timezone``, ``legal_validity_determined``) stating that both
         sides are corpus states, not legally-in-force reconstructions.
 
-        Raises ``CorpusNotFoundError`` for an unknown slug or a date before the
-        law first appeared; ``ValueError`` for a non-ISO or future date.
+        Raises ``CorpusNotFoundError`` for an unknown slug or a date on which the
+        corpus did not hold the act; ``ValueError`` for a non-ISO or future date.
         """
         parsed_a = self._parse_diff_date("date_a", date_a)
         parsed_b = self._parse_diff_date("date_b", date_b)
-        record = self._find_current_by_slug(slug)
-        rel = self._safe_relative(record.markdown_path)
-        rev_a = self._resolve_diff_side(slug, rel, parsed_a)
-        rev_b = self._resolve_diff_side(slug, rel, parsed_b)
+        doc_id, record = self._find_current_entry(slug)
+        act_a = DatedAct(slug, doc_id, self._safe_relative(record.markdown_path), parsed_a)
+        act_b = replace(act_a, day=parsed_b)
+        rev_a, rev_b = self._resolve_diff_side(act_a), self._resolve_diff_side(act_b)
         sections_a = _parse_sections(_strip_frontmatter_and_h1(rev_a.content))
         sections_b = _parse_sections(_strip_frontmatter_and_h1(rev_b.content))
-        diff = _diff_section_maps(sections_a, sections_b)
+        version_a = Version(rev_a.content, renderer_on(act_a, self._snapshot_on))
+        version_b = Version(rev_b.content, renderer_on(act_b, self._snapshot_on))
         return {
             "slug": record.slug,
             "date_a": parsed_a.isoformat(),
@@ -1001,8 +937,7 @@ class CorpusReader:
             "temporal_basis": "corpus_history",
             "cutoff_timezone": "UTC",
             "legal_validity_determined": False,
-            "summary": diff["summary"],
-            "sections": diff["sections"],
+            **with_comparison(_diff_section_maps(sections_a, sections_b), version_a, version_b),
         }
 
     @staticmethod
@@ -1316,7 +1251,7 @@ class CorpusReader:
             self._raise_for_empty_embedding_index()
 
         allowed_slugs = self._dataset_slugs(dataset)
-        coverage = self._coverage_notice()
+        coverage = coverage_notice(self._excluded_bins, self.manifest, index.unique_slugs)
         # Skip the (network) query-embedding call entirely when the
         # dataset filter cannot match any indexed row.
         if allowed_slugs is not None and allowed_slugs.isdisjoint(index.unique_slugs):
@@ -1509,10 +1444,11 @@ class CorpusReader:
         Anti-hallucination guard for the AI: before claiming *"§ 5-12
         of Skatteloven says X"*, call this with the verbatim text of
         X. Returns ``{verified, slug, section_id, reason}``. ``verified``
-        is true only when the quote, after case, whitespace and
-        typographic-punctuation normalization (see
-        ``_normalize_for_quote_match``), appears as a substring of
-        the section body.
+        is true only when the quote stands in the section as a reader
+        sees it (heading included, Markdown left out), with whole words
+        and numbers at both ends. ``quote_match`` holds that rule;
+        ``_normalize_for_quote_match`` folds case, whitespace and
+        typographic punctuation for it.
 
         ``occurrence`` disambiguates the rare act where one id names
         more than one ``§`` — same one-based semantics as
@@ -1523,7 +1459,7 @@ class CorpusReader:
         quietly picked one occurrence (or matched the quote against
         all of them) would convert ambiguity into exactly the
         hallucination it exists to catch. With an occurrence set, the
-        quote is checked against that occurrence's body ONLY — a quote
+        quote is checked against that occurrence's text ONLY — a quote
         that lives in the other duplicate returns ``verified=false``.
 
         Catches the most common citation hallucination — the AI quotes
@@ -1641,57 +1577,6 @@ class CorpusReader:
             self._excluded_bins = excluded
             return self._embedding_index
 
-    def _coverage_notice(self) -> str | None:
-        """Describe documents left out of the index, or ``None`` if none were.
-
-        Exclusions are reported in-band rather than only to stderr. A search
-        that quietly covers less of the corpus than the caller believes is the
-        failure this whole identity mechanism exists to prevent, and a stderr
-        line inside a stdio subprocess is not a signal any MCP client sees.
-        """
-        excluded = getattr(self, "_excluded_bins", None)
-        if not excluded:
-            return None
-        # Each reason carries its own remedy. A blanket "run sync" would be
-        # wrong for the unknown-space case, which sync deliberately leaves
-        # alone, and pointing an operator at an action that cannot fix the
-        # state is worse than saying nothing.
-        reasons = {
-            "missing": (
-                "have no embedding sidecar yet — 'lovspor sync' with the configured "
-                "provider embeds them"
-            ),
-            "unknown_dataset": (
-                "belong to a dataset this build does not recognise — the corpus may have "
-                "been written by a newer lovspor; upgrade it"
-            ),
-            "unsafe_path": "resolve to a path outside the corpus and were not read",
-            "unknown_space": (
-                "have no recorded embedding space — written keyless or by an embedder "
-                "that declared no identity; a keyed 'lovspor sync' stamps the ones "
-                "whose content is stale, and deliberately leaves up-to-date records "
-                "excluded (absent identity alone is never staleness)"
-            ),
-            "different_space": (
-                "were built by a different embedding model — 'lovspor sync' with the "
-                "configured provider re-embeds them"
-            ),
-            "corrupt": "could not be read — 'lovspor sync' regenerates them",
-            "wrong_dimension": (
-                "have a different vector dimension — 'lovspor sync' regenerates them"
-            ),
-        }
-        parts = [
-            f"{count} document(s) {reasons[reason]}"
-            for reason, count in sorted(excluded.items())
-            if reason in reasons
-        ]
-        return (
-            "coverage is incomplete — these results do not cover the whole corpus: "
-            + "; ".join(parts)
-            + "."
-        )
-
     def _resolve_current(self, slug: str) -> tuple[ManifestRecord, int]:
         """Resolve a slug to a current record, paired with its own generation.
 
@@ -1806,14 +1691,16 @@ class CorpusReader:
         self._remember_body(slug, body, epoch)
         return body
 
-    def _read_stripped_body(self, record: ManifestRecord) -> str:
+    def _read_text(self, record: ManifestRecord) -> str | None:
+        """The Markdown file of ``record``; ``None`` if it is missing or outside the corpus."""
         try:
             path = self._safe_join(record.markdown_path)
         except CorpusNotFoundError:
-            return ""
-        if not path.exists():
-            return ""
-        return _strip_frontmatter_and_h1(path.read_text(encoding="utf-8"))
+            return None
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def _read_stripped_body(self, record: ManifestRecord) -> str:
+        return _strip_frontmatter_and_h1(self._read_text(record) or "")
 
     def _load_body_index(self) -> dict[str, str]:
         """Lazy-build the slug -> body-text dict for ``search_body``.
@@ -1840,14 +1727,9 @@ class CorpusReader:
                 return self._body_index
             index: dict[str, str] = {}
             for slug, (_doc_id, record) in slug_index.items():
-                try:
-                    path = self._safe_join(record.markdown_path)
-                except CorpusNotFoundError:
-                    continue
-                if not path.exists():
-                    continue
-                raw = path.read_text(encoding="utf-8")
-                index[slug] = _strip_frontmatter_and_h1(raw)
+                raw = self._read_text(record)
+                if raw is not None:
+                    index[slug] = _strip_frontmatter_and_h1(raw)
             self._body_index = index
             return self._body_index
 
@@ -1980,7 +1862,7 @@ class CorpusReader:
         with self._lock:
             if self._slug_index is not None:
                 return self._slug_index
-            self._slug_index = build_slug_index(self.manifest.documents)
+            self._slug_index = build_slug_index(self.manifest.documents, self._read_text)
             return self._slug_index
 
     def _find_current_by_slug(self, slug: str) -> ManifestRecord:
@@ -2091,6 +1973,10 @@ def _slug_token_in_citation(slug: str, citation_lower: str) -> bool:
     ``finditer`` pass, overlapping ones included: a manual ``find`` loop
     with a broken advance repeats forever, a mutation-gate timeout (#674).
     """
+    # Asked for every act of the corpus: a pattern is worth compiling only
+    # for a slug that is there at all.
+    if slug not in citation_lower:
+        return False
     for match in re.finditer(f"(?={re.escape(slug)})", citation_lower):
         idx = match.start()
         before_ok = idx == 0 or not _SLUG_CHARACTER.match(citation_lower[idx - 1])
@@ -2356,15 +2242,7 @@ def _section_unified_diff(
     side (added / removed) diffs against the empty document."""
     before_text = _section_text(before) if before is not None else ""
     after_text = _section_text(after) if after is not None else ""
-    return "\n".join(
-        difflib.unified_diff(
-            before_text.splitlines(),
-            after_text.splitlines(),
-            fromfile="before",
-            tofile="after",
-            lineterm="",
-        ),
-    )
+    return "\n".join(diff_lines(before_text.splitlines(), after_text.splitlines()))
 
 
 def _strip_frontmatter_and_h1(text: str) -> str:
@@ -2590,12 +2468,8 @@ def _compute_match_owner_starts(
 
 
 def _verdict(
-    section_id: str,
-    target_slug: str,
-    index: SectionIndex,
-    *,
-    known: bool,
-) -> tuple[bool | None, str | None]:
+    section_id: str, target_slug: str, index_for: Callable[[str], SectionIndex]
+) -> Verdict:
     """Decide whether a reference is valid, invalid, or unverifiable.
 
     ``None`` is not a third flavour of failure — it is the honest answer
@@ -2609,8 +2483,7 @@ def _verdict(
     visible to whoever reads the result; a wrong ``valid: false`` reads as
     a verified denial and is acted on as one.
     """
-    if not known:
-        return False, f"slug {target_slug!r} unknown"
+    index = index_for(target_slug)
     if section_id in index.ids:
         return True, None
     if not index.complete:
@@ -2625,86 +2498,71 @@ def _verdict(
 def _extract_cross_references(
     body: str,
     current_slug: str,
-    known_slugs: set[str],
+    known_slugs: KnownActs,
     section_index: Callable[[str], SectionIndex],
 ) -> list[dict[str, Any]]:
-    """Extract validated cross-references from a section body.
+    """Extract validated cross-references from a section body, in text order.
 
-    Walks the body for ``§ N-M`` patterns. For each match, scans a
-    ``±_CROSS_REF_CONTEXT_CHARS`` window for slug tokens; if a token
-    matches a current manifest slug different from ``current_slug``,
-    the reference is treated as cross-act. Otherwise it is treated
-    as a same-act reference (validated against ``current_slug``'s
-    section set).
+    A link to a section (``[§ 5-2](lov/1969-06-13-26/§5-2)``) is the
+    reference: its target names the act and the section, whatever the
+    link's text or the words around it say (#1034).
 
-    ``known_slugs`` is the full set of current manifest slugs (cheap
-    — no body parsing). ``section_index`` resolves one slug to its
-    section-id set lazily, so only acts actually referenced get
-    parsed, and carries whether that set is complete.
+    For any other ``§`` the words decide. Directly beside it they may
+    call it an earlier number or name another act
+    (``lovspor.act_beside``); then it is looked up only where a link on
+    that name points. Otherwise a current slug within ``±CONTEXT_CHARS``
+    makes the reference cross-act, and without one it is same-act. That
+    is a guess, so it can confirm a section but never deny one.
 
-    Output is deduplicated by ``(target_slug, target_section_id)``
-    so a section that mentions ``§ 5-12`` three times produces one
-    entry. The first occurrence's verbatim ``text`` is kept.
+    ``known_slugs`` holds the current slugs and the documents behind
+    them (cheap — no body parsing). ``section_index`` resolves one slug
+    to its section-id set lazily, so only acts actually referenced get
+    parsed, and carries whether that set is complete. Both belong to the
+    SAME state the section came from, never a mix (ADR-0011 point 5).
 
-    Output entries: ``text`` (verbatim ``§ N-M`` substring as it
-    appears in the body), ``target_slug`` (resolved act, defaults
-    to ``current_slug`` when no other slug appears in the window),
-    ``target_section_id`` (the parsed id), ``valid`` (``True`` the
-    target section exists, ``False`` it provably does not, ``None``
-    the target act's index is incomplete so neither can be shown),
-    ``reason`` (null when valid; otherwise human-readable).
+    Output is deduplicated by target, so a section that mentions
+    ``§ 5-12`` three times produces one entry. The first occurrence's
+    verbatim ``text`` is kept.
 
-    Limitations (deliberate MVP scope, deferred to a possible
-    follow-up):
+    Output entries: ``text`` (the link's text, or the ``§ N-M``
+    substring, as it appears in the body), ``target_slug`` (``None``
+    when the act cannot be told or is not current in this state),
+    ``target_section_id``, ``valid`` (``True`` the target section
+    exists, ``False`` a link names a section its act does not have,
+    ``None`` neither can be shown), ``reason`` (null when valid;
+    otherwise human-readable).
 
-    - References by descriptive name (``i lov om X`` without a
-      canonical slug) are silently treated as same-act and may
-      false-positive validate against the current act.
+    Limitations:
+
+    - Without a link, an act named further away than directly beside the
+      ``§`` is not seen, and the current act may confirm the section.
     - Chapter / part references (``kapittel 4``, ``del III``)
-      are not extracted.
-    - Paragraph qualifiers (``første ledd``) are stripped — only
-      the section_id is reported. A consumer that needs to verify
-      a paragraph-level quote falls back to ``verify_quote``.
+      are not extracted, nor is the ``§`` of another act in the text of
+      a link (``[forskrift etter jordlova § 11](forskrift/…)``).
+    - Paragraph qualifiers (``første ledd``) are not checked — only
+      the section_id is. A consumer that needs to verify a
+      paragraph-level quote falls back to ``verify_quote``.
     """
-    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: dict[tuple[str | None, ...], dict[str, Any]] = {}
+    judge = functools.partial(_verdict, index_for=functools.cache(section_index))
     body_lower = body.lower()
-    matches = list(_CROSS_REF_SECTION.finditer(body))
-    owner_starts = _compute_match_owner_starts(body_lower, matches, known_slugs)
-    for idx, match in enumerate(matches):
-        section_id = match.group(1)
-        # Bound the slug-resolution window by the surrounding ``§``
-        # matches so adjacent refs do not share context. Without this
-        # bound, ``"jf. § 5-13. Likevel kan det iht. § 9-3 i annen-
-        # lov"`` would resolve § 5-13 to ``annen-lov`` (which sits
-        # in § 9-3's clause) and falsely classify a same-act ref as
-        # cross-act. ``owner_starts`` further trims the AFTER-window
-        # when the next ``§`` has a slug owner that precedes it
-        # (slug-before-§ pattern, e.g. ``"annen-lov § 9-3"``);
-        # without that trim, the slug owner of the next ``§`` would
-        # leak backward into the current ``§``'s window.
-        prev_end = matches[idx - 1].end() if idx > 0 else 0
-        next_start = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
-        if idx in owner_starts:
-            next_start = min(next_start, owner_starts[idx])
-        start = max(prev_end, match.start() - _CROSS_REF_CONTEXT_CHARS)
-        end = min(next_start, match.end() + _CROSS_REF_CONTEXT_CHARS)
-        target_slug = _resolve_slug_in_window(
-            body_lower[start:end],
-            current_slug,
-            known_slugs,
-        )
-        known = target_slug in known_slugs
-        index = section_index(target_slug) if known else SectionIndex(ids=set(), complete=True)
-        valid, reason = _verdict(section_id, target_slug, index, known=known)
-        key = (target_slug, section_id)
-        if key not in seen:
-            seen[key] = {
-                "text": match.group(0),
-                "target_slug": target_slug,
-                "target_section_id": section_id,
-                "valid": valid,
-                "reason": reason,
-            }
+    marks = reference_marks(body)
+    owner_starts = _compute_match_owner_starts(body_lower, marks, known_slugs)
+    slug_in = functools.partial(
+        _resolve_slug_in_window, current_slug=current_slug, known_slugs=known_slugs
+    )
+    signs = loose_signs(marks, known_slugs, known_slugs.act(current_slug), slug_in)
+    for idx, mark in enumerate(marks):
+        if mark["section"]:
+            reference = linked_reference(mark, known_slugs, known_slugs.act(current_slug), judge)
+        elif idx in signs:
+            window = window_of(body_lower, marks, idx, owner_starts)
+            reference = loose_reference(signs[idx], signs[idx].slug or slug_in(window), judge)
+        else:
+            continue
+        # The reason keeps apart the references whose act is not known.
+        key = (reference["target_slug"], reference["target_section_id"], reference["reason"])
+        seen.setdefault(key, reference)
     return list(seen.values())
 
 
@@ -2795,20 +2653,6 @@ def _section_result(
     }
 
 
-def _cross_references_for(
-    section_body: str,
-    slug: str,
-    known_slugs: set[str],
-    section_index_for: Callable[[str], SectionIndex],
-) -> list[dict[str, Any]]:
-    """Cross-references of one section, validated against the SAME state
-    the section came from — the caller supplies that state's slug set and
-    section indexes, never a mix (ADR-0011 point 5)."""
-    if not _CROSS_REF_SECTION.search(section_body):
-        return []
-    return _extract_cross_references(section_body, slug, known_slugs, section_index_for)
-
-
 def _section_index_from_body(body: str) -> SectionIndex:
     """Parse one act's body into its ``SectionIndex``.
 
@@ -2859,78 +2703,61 @@ def _citation_invalid(
     }
 
 
-def _no_act_reason(citation: str, section_id: str | None, slugs: Collection[str]) -> str:
-    """Why a citation naming no act is invalid: unparseable, or a § without its act."""
-    hint = _citation_hint_from(slugs, citation.lower())
-    if section_id is None:
-        return f"could not parse citation {citation!r}: no § id and no known slug found{hint}"
-    return (
-        f"ambiguous citation: § {section_id} found but no act "
-        f"identifier; many acts have a section by that id{hint}"
-    )
-
-
 def _citation_verdict(
     citation: str,
     slugs: Collection[str],
-    resolve: Callable[[str, str], tuple[str, dict[str, Any] | None, str | None]],
+    resolve: Callable[..., tuple[str, dict[str, Any] | None, str | None]],
     claimed: Collection[str] = (),
 ) -> dict[str, Any]:
-    """The whole ``validate_citation`` algorithm against one state: its slug
-    namespace, its cited-section resolution, its slugs several records claim."""
-    if "§§" in citation:
-        return _citation_invalid(
-            "range citations (§§) are not supported; cite a single § section instead",
+    """``validate_citation`` against one state; ``claimed`` are the slugs several records claim."""
+    cited = spelled(citation, slugs, claimed)
+    names = names_in(slugs, cited.text.lower(), _slug_token_in_citation, claimed)
+    return _verdict_on(cited, names, slugs, resolve)
+
+
+def _verdict_on(
+    cited: CitedText,
+    names: CitedNames,
+    slugs: Collection[str],
+    resolve: Callable[..., tuple[str, dict[str, Any] | None, str | None]],
+) -> dict[str, Any]:
+    """The verdict on a citation, by what its names mean.
+
+    A namespace that is a slug index also says which date, number and title an act has.
+    ``not_checked`` is there only when words were left that nothing looked up.
+    """
+    entry_of = slugs.get if isinstance(slugs, Mapping) else lambda _slug: None
+    read = read_citation(cited, names, entry_of, resolve)
+    if read.slug is None:
+        said = cited.citation
+        why = read.refusal or (
+            no_act_reason(said, read.section_id) + _citation_hint_from(slugs, said.lower())
         )
-    section_match = _CITATION_SECTION_ID.search(citation)
-    section_id = section_match.group(1) if section_match else None
-    citation_lower = citation.lower()
-    candidates, ambiguity = cited_acts(slugs, citation_lower, _slug_token_in_citation, claimed)
-    matched_slug = max(candidates, key=len) if candidates else None
-    if matched_slug is None:
-        why = ambiguity or _no_act_reason(citation, section_id, slugs)
-        return _citation_invalid(why, section_id=section_id)
-    if section_id is None:
-        return {
-            "valid": True,
-            "slug": matched_slug,
-            "section_id": None,
-            "heading": None,
-            "reason": None,
-        }
-    resolved_id, section, reason = resolve(matched_slug, section_id)
-    if section is None:
-        return _citation_invalid(reason or "", slug=matched_slug, section_id=resolved_id)
-    return {
-        "valid": True,
-        "slug": matched_slug,
-        "section_id": resolved_id,
-        "heading": section["heading"],
-        "reason": None,
-    }
+        return _citation_invalid(why, section_id=read.section_id)
+    if read.refusal is not None:
+        return _citation_invalid(read.refusal, slug=read.slug)
+    section_id, heading, reason = look_up(read, resolve)
+    if reason is not None:
+        return _citation_invalid(reason, slug=read.slug, section_id=section_id)
+    valid = {"valid": True, "slug": read.slug, "section_id": section_id, "heading": heading}
+    not_checked = {"not_checked": read.not_checked} if read.not_checked else {}
+    return {**valid, "reason": None, **not_checked}
 
 
 def _resolve_cited_section_with(
-    get_section: Callable[[str, str], dict[str, Any]],
-    slug: str,
-    section_id: str,
+    get_section: Callable[[str, str], dict[str, Any]], slug: str, *section_ids: str
 ) -> tuple[str, dict[str, Any] | None, str | None]:
     """Resolve a citation-extracted id via one state's ``get_section`` — the
     live ``_resolve_cited_section`` contract, parameterized on the lookup."""
-    try:
-        return section_id, get_section(slug, section_id), None
-    except CorpusAmbiguousSectionError as exc:
-        return section_id, None, str(exc)
-    except CorpusNotFoundError as exc:
-        stripped = _CITATION_PROSE_TAIL.sub("", section_id)
-        if stripped == section_id:
-            return section_id, None, str(exc)
+    failures = []
+    for section_id in section_ids:
         try:
-            return stripped, get_section(slug, stripped), None
-        except CorpusAmbiguousSectionError as ambiguous:
-            return stripped, None, str(ambiguous)
-        except CorpusNotFoundError:
-            return stripped, None, str(exc)
+            return section_id, get_section(slug, section_id), None
+        except CorpusAmbiguousSectionError as exc:
+            return section_id, None, str(exc)
+        except CorpusNotFoundError as exc:
+            failures.append(str(exc))
+    return section_ids[0], None, failures[0]
 
 
 class _QuoteQuery(NamedTuple):
@@ -2970,21 +2797,8 @@ def _quote_verdict(
     except (CorpusAmbiguousSectionError, CorpusNotFoundError) as exc:
         return _quote_result(False, query.slug, section_id, str(exc))
     slug = section["slug"]  # canonical: the query may name the act by a short name (#585)
-    section_normalized = _normalize_for_quote_match(section["body"])
-    quote_normalized = _normalize_for_quote_match(query.quote)
-    if quote_normalized in section_normalized:
-        return _quote_result(True, slug, section_id, None)
-    return _quote_result(False, slug, section_id, _quote_not_found(slug, section_id))
-
-
-def _quote_not_found(slug: str, section_id: str) -> str:
-    return (
-        f"quote not found in § {section_id} of {slug!r} after case, "
-        f"whitespace and typographic-punctuation normalization. The quote "
-        f"may be from a different section, paraphrased rather than "
-        f"verbatim, or hallucinated. "
-        f"Call get_section({slug!r}, {section_id!r}) to read the actual text."
-    )
+    refusal = quote_refusal(query.quote, section, _normalize_for_quote_match)
+    return _quote_result(refusal is None, slug, section_id, refusal)
 
 
 def _iter_search_docs(
@@ -3065,27 +2879,11 @@ rewrite between the corpus and what the AI pastes back; an honest
 quote must not fail verification over typography. ``§`` and digits
 are deliberately NOT in this table."""
 
-_FOOTNOTE_REFERENCE_RE = re.compile(r"\[\^[^\]\s]{1,16}\]")
-"""A rendered footnote marker (``[^1]``), dropped before quote matching.
-
-The marker is the renderer's own annotation, not words of the statute: it sits
-mid-sentence, flush against the word it annotates, and no one quoting the law
-reproduces it. Leaving it in makes an honest quote fail — the state this guard
-must never reach, because a guard that rejects real text teaches the AI to stop
-calling it. Verified on the live corpus before renderer 5: the faithful quote of
-``§ 8`` in ``lov-om-omordning-af-det-civile-embedsverk`` came back
-``verified: false`` while only the marker-carrying variant passed.
-
-Dropped rather than folded to a space: the marker interrupts the sentence
-without being a word boundary of it, so removing it rejoins the text exactly as
-the statute reads. Bounded and whitespace-free so the pattern cannot swallow a
-span of real legal text between two unrelated brackets."""
-
 _FOOTNOTE_MARKER_OPENER = "[^"
 """Cheap precondition for the marker-tolerant scan: no ``[^`` in a body means
 no marker can be interrupting a phrase in it."""
 
-_OPTIONAL_FOOTNOTE_REFERENCE = f"(?:{_FOOTNOTE_REFERENCE_RE.pattern})?"
+_OPTIONAL_FOOTNOTE_REFERENCE = f"(?:{NOTE_MARK.pattern})?"
 
 _MAX_MARKER_TOLERANT_QUERY = 2000
 """Above this many characters a query is matched literally, as before.
@@ -3118,13 +2916,12 @@ def _marker_tolerant_query(needle: str) -> re.Pattern[str]:
 
 
 def _normalize_for_quote_match(text: str) -> str:
-    """Normalize text for ``verify_quote`` substring matching.
+    """Bring text into the one form in which ``verify_quote`` compares it.
 
-    Applies Unicode NFKC, folds typographic quotes/dashes to ASCII
-    (``_QUOTE_FOLD_TABLE``), lowercases, and collapses every
-    whitespace run (spaces, tabs, newlines, NBSP) to a single space.
-    This rejects the false-negative classes that would otherwise
-    plague legitimate quotes:
+    Writes superscripts as the corpus does, so that ``10⁹`` meets ``10^9`` and
+    never ``109``, then applies Unicode NFKC, folds typographic quotes/dashes
+    to ASCII (``_QUOTE_FOLD_TABLE``), lowercases, and collapses every whitespace
+    run to a single space. This avoids the false negatives of honest quotes:
 
     - Case differences between AI-generated text and source text
       (Norwegian legal text uses sentence case; AIs sometimes
@@ -3139,8 +2936,8 @@ def _normalize_for_quote_match(text: str) -> str:
     are semantically significant in Norwegian legal text (``§`` is
     not the same as ``$``, ``§ 5-12`` is not the same as ``§ 512``).
     """
-    folded = unicodedata.normalize("NFKC", text).translate(_QUOTE_FOLD_TABLE)
-    folded = _FOOTNOTE_REFERENCE_RE.sub("", folded)
+    folded = unicodedata.normalize("NFKC", canonical_superscripts(text))
+    folded = NOTE_MARK.sub("", folded.translate(_QUOTE_FOLD_TABLE))
     return " ".join(folded.lower().split())
 
 
@@ -3205,7 +3002,7 @@ def _build_embedder() -> EmbeddingModel | None:
             timeout_seconds=_MCP_EMBED_TIMEOUT_SECONDS,
             max_retries=_MCP_EMBED_MAX_RETRIES,
         )
-    except ConfigError as exc:
+    except (ConfigError, EmbeddingUnavailableError) as exc:
         print(
             f"lovspor mcp: embedding provider not configured: {exc} "
             "semantic_search will be disabled; the other twenty tools work normally.",
@@ -3610,15 +3407,7 @@ def _served_layer_for(data: "_SnapshotData", record: ManifestRecord) -> ServedTe
     with data.temporal_lock:
         cached = data.temporal_layers.get(record.markdown_path)
         if cached is None:
-            raw = data.snapshot.read_text(record.markdown_path)
-            if raw is None:
-                raise StateIntegrityError(
-                    f"corpus state {data.ref.sha} is inconsistent: its manifest "
-                    f"lists {record.slug!r} as current but {record.markdown_path!r} "
-                    f"is not in the commit's tree — repository damage, not "
-                    f"historical absence",
-                )
-            cached = derive_served_layer(raw, record.slug)
+            cached = derive_served_layer(data.snapshot.text_of(record), record.slug)
             data.temporal_layers[record.markdown_path] = cached
     return cached
 
@@ -3659,17 +3448,16 @@ class _SnapshotState:
         self,
         data: _SnapshotData,
         recorded_at: date | None,
-        lineage_path: Callable[[str], str | None],
-        current_slugs: Callable[[], list[str]],
+        today: Callable[[], SlugIndex],
     ) -> None:
         """``recorded_at`` is the caller's requested date, stamped into
         every answer; ``None`` marks the pinned-HEAD view ``at_head_state``
         builds for live ``get_temporal_events`` — same snapshot closure,
-        no transaction-time date to echo."""
+        no transaction-time date to echo. ``today`` reads the live slug
+        index: which act a caller's name means now."""
         self._data = data
         self._recorded_at = recorded_at
-        self._lineage_path = lineage_path
-        self._current_slugs = current_slugs
+        self._today = today
 
     @property
     def corpus_commit(self) -> str:
@@ -3701,12 +3489,11 @@ class _SnapshotState:
         """Resolve a caller-supplied slug within this state's namespace.
 
         The state's own namespace is authoritative (ADR-0011 point 5). A
-        current slug absent at this date MAY additionally map through
-        unambiguous document lineage to the slug it carried then; the
-        second element is then the caller's slug, so the response reports
-        the mapping it applied. An unmappable or ambiguous name is a
-        historical negative — never a silent fallback to today's
-        namespace.
+        current slug absent at this date MAY additionally map to the slug
+        its act carried then; the second element is then the caller's
+        slug, so the response reports the mapping it applied. An
+        unmappable or ambiguous name is a historical negative — never a
+        silent fallback to today's namespace.
         """
         index = self._slug_index()
         entry, mapped = index.resolve(slug), None
@@ -3714,28 +3501,32 @@ class _SnapshotState:
             entry, mapped = short_name_entry(index, slug), slug
         if entry is not None:
             return entry[1], mapped
-        record = self._record_via_lineage(slug)
+        record = self._record_of_todays_act(slug)
         if record is None:
             raise self._unknown_slug_error(slug)
         return record, slug
 
-    def _record_via_lineage(self, slug: str) -> ManifestRecord | None:
-        """The state's record for a CURRENT slug, via rename lineage.
+    def _record_of_todays_act(self, slug: str) -> ManifestRecord | None:
+        """This state's record of the act that holds ``slug`` today, found by its id.
 
-        The lineage gives the path the document had at the requested
-        date; that path is matched back against this state's own
-        manifest. Exactly one match is a mapping; zero or several is
-        ``None`` — ambiguity never resolves to a guess.
+        By id, never by following the file back: git joins a new file to an
+        older act's with similar text. The pinned-HEAD view maps nothing.
         """
-        path = self._lineage_path(slug)
-        if path is None:
+        if self._recorded_at is None:
             return None
-        matches = [
-            record
-            for _doc_id, record in self._slug_index().values()
-            if record.markdown_path == path
-        ]
-        return matches[0] if len(matches) == 1 else None
+        today = self._today()
+        holder = today.resolve(slug) or short_name_entry(today, slug)
+        if holder is None:
+            return None
+        entries = self._slug_index().values()
+        return next((record for doc_id, record in entries if doc_id == holder[0]), None)
+
+    def _identified(
+        self, result: dict[str, Any], record: ManifestRecord, name: str
+    ) -> dict[str, Any]:
+        """``result``, with a notice when ``name`` means another act today than ``record``."""
+        meant = None if self._recorded_at is None else act_named(self._today(), name)
+        return with_identity_notice(result, self._slug_index().get(record.slug or ""), meant)
 
     def _body_for_slug(self, slug: str) -> str | None:
         """Stripped body of one act at this state; ``None`` when the
@@ -3749,19 +3540,9 @@ class _SnapshotState:
         bodies = self._data.bodies
         if slug not in bodies:
             entry = self._slug_index().get(slug)
-            bodies[slug] = None if entry is None else self._read_record_body(entry[1])
+            text = None if entry is None else self._data.snapshot.text_of(entry[1])
+            bodies[slug] = None if text is None else _strip_frontmatter_and_h1(text)
         return bodies[slug]
-
-    def _read_record_body(self, record: ManifestRecord) -> str:
-        text = self._data.snapshot.read_text(record.markdown_path)
-        if text is None:
-            raise StateIntegrityError(
-                f"corpus state {self.corpus_commit} is inconsistent: its "
-                f"manifest lists {record.slug!r} as current but "
-                f"{record.markdown_path!r} is not in the commit's tree — "
-                f"repository damage, not historical absence",
-            )
-        return _strip_frontmatter_and_h1(text)
 
     def _section_index_for(self, slug: str) -> SectionIndex:
         indexes = self._data.section_indexes
@@ -3826,7 +3607,7 @@ class _SnapshotState:
         result.update(compose_temporal_events(_served_layer_for(self._data, record), request))
         repo = self._data.snapshot.repo_path
         result["reconciliation"] = served_reconciliation(repo, self._data.ref)
-        return self._stamp(result, record.xml_hash)
+        return self._identified(self._stamp(result, record.xml_hash), record, slug)
 
     def _stamp(self, result: dict[str, Any], xml_hash: str | None) -> dict[str, Any]:
         """Attach the ADR-0011 evidence fields: the requested date, the
@@ -3852,63 +3633,43 @@ class _SnapshotState:
         record, mapped_from = self._resolve_slug(slug)
         body = self._body_for_slug(record.slug or "") or ""
         section, _by_id = _section_from_body(record.slug or "", body, section_id, occurrence)
-        cross_references = _cross_references_for(
+        cross_references = _extract_cross_references(
             section["body"],
             record.slug or "",
-            set(self._slug_index()),
+            KnownActs(self._slug_index()),
             self._section_index_for,
         )
         result = _section_result(record.slug, section_id, section, cross_references)
         if mapped_from is not None:
             result["mapped_from_slug"] = mapped_from
-        return self._stamp(result, record.xml_hash)
+        return self._identified(self._stamp(result, record.xml_hash), record, slug)
 
     def validate_citation(self, citation: str) -> dict[str, Any]:
         """``validate_citation`` against this state's slug namespace and
         sections. ``valid`` means "resolved in the corpus state at the
         requested date" — a corpus statement, not legal validity.
 
-        A citation written with a document's CURRENT slug resolves
-        through the same unambiguous lineage mapping as ``get_section``
-        and ``verify_quote`` — the three guards must agree about one
-        document at one date. The verdict then reports the slug as it
-        stood at the date, plus ``mapped_from_slug``.
+        A name of today is mapped as in ``get_section`` and ``verify_quote``: the
+        verdict reports the slug as it stood at the date, plus ``mapped_from_slug``.
         """
-        aliases = self._lineage_aliases_in(citation.lower())
-        namespace = set(self._slug_index()) | set(aliases)
-        claimed = self._slug_index().ambiguous
-        verdict = _citation_verdict(citation, namespace, self._resolve_cited, claimed)
-        matched = verdict["slug"]
-        if matched in aliases:
-            verdict["mapped_from_slug"] = matched
-            verdict["slug"] = aliases[matched].slug
-        return self._stamp(verdict, None)
-
-    def _lineage_aliases_in(self, citation_lower: str) -> dict[str, ManifestRecord]:
-        """Current slugs cited in the text that lineage-map into this state.
-
-        Only slugs actually token-present in the citation are considered,
-        and the (costly) follow-log walk runs only for those absent from
-        the state's own namespace — zero or one slug for any real
-        citation. Ambiguous or unreachable lineage is simply not an
-        alias, so the citation stays a historical negative.
-        """
-        state = self._slug_index()
-        aliases: dict[str, ManifestRecord] = {}
-        for slug in self._current_slugs():
-            if slug in state or not _slug_token_in_citation(slug, citation_lower):
-                continue
-            record = self._record_via_lineage(slug)
-            if record is not None:
-                aliases[slug] = record
-        return aliases
-
-    def _resolve_cited(
-        self,
-        slug: str,
-        section_id: str,
-    ) -> tuple[str, dict[str, Any] | None, str | None]:
-        return _resolve_cited_section_with(self.get_section, slug, section_id)
+        state, today = self._slug_index(), self._today()
+        cited = spelled(citation, state, state.ambiguous, today, today.ambiguous)
+        names = names_then(state, today, cited.text.lower(), _slug_token_in_citation)
+        verdict = _verdict_on(
+            cited,
+            names,
+            {**state, **{now: state[then] for now, then in names.then.items()}},
+            lambda slug, *section_ids: _resolve_cited_section_with(
+                self.get_section, names.then.get(slug, slug), *section_ids
+            ),
+        )
+        act = verdict["slug"]
+        if act is None:
+            return self._stamp(verdict, None)
+        name = names.name_of(act)
+        if act in names.then:
+            verdict |= {"slug": names.then[act], "mapped_from_slug": name}
+        return self._identified(self._stamp(verdict, None), state[verdict["slug"]][1], name)
 
     def verify_quote(
         self,
@@ -3926,10 +3687,9 @@ class _SnapshotState:
         )
         try:
             record, _mapped = self._resolve_slug(slug)
-            xml_hash: str | None = record.xml_hash
         except CorpusNotFoundError:
-            xml_hash = None
-        return self._stamp(verdict, xml_hash)
+            return self._stamp(verdict, None)
+        return self._identified(self._stamp(verdict, record.xml_hash), record, slug)
 
     def search_body(
         self,
@@ -3941,11 +3701,8 @@ class _SnapshotState:
         envelope — so even an empty result set carries the evidence
         stamp a bare list cannot."""
         load = functools.cache(self._search_bodies)
-        docs = _iter_search_docs(
-            self._data.snapshot.manifest.documents,
-            self._slug_index(),
-            lambda slug: load().get(slug),
-        )
+        index = self._slug_index()
+        docs = _iter_search_docs(dict(index.values()), index, lambda slug: load().get(slug))
         hits = _search_body_hits(query, docs, dataset, limit)
         recorded_at = self._recorded_at
         assert recorded_at is not None  # noqa: S101 — only at_state views serve the primitives

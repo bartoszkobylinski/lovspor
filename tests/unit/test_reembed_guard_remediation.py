@@ -10,6 +10,7 @@ from lovspor.errors import MassReembedError
 from lovspor.storage.manifest import Manifest
 from lovspor.sync.orchestrator import _ChangePlan, _docs_to_embed, _guard_change_reembed, _write_one
 from lovspor.sync.reembed_guard import guard_mass_reembed
+from lovspor.sync.vector_supply import VectorSupply
 from tests.unit.test_embedding_input_staleness import _prior, _selection, _settings
 from tests.unit.test_sync_change_reembed_guard import _OBSERVED, _doc
 
@@ -35,14 +36,16 @@ def test_change_refusal_explains_upstream_drift_and_remedy(tmp_path: Path) -> No
     settings = _settings(tmp_path, reembed_guard_max_tokens=1)
     doc = _doc(0)
     plan = _ChangePlan([doc.doc_id], [], [], {doc.doc_id: doc}, _prior(0), _OBSERVED)
-    with pytest.raises(MassReembedError) as refused:
-        _guard_change_reembed(settings, plan, allow=False)
-    message = str(refused.value)
-    assert message.startswith("the change-driven re-embed exceeds the mass-re-embed guard: ")
+    vectors = VectorSupply()
+    _guard_change_reembed(settings, plan, vectors, allow=False)
+    [message] = vectors.refusals
+    assert message.startswith(
+        "MassReembedError: the change-driven re-embed exceeds the mass-re-embed guard: "
+    )
     assert message.endswith(
-        "So many changed documents usually means the upstream format or the "
-        "renderer changed, not the law (#679: an ELI row in every header). Check the "
-        "hashes before paying; if the re-embed is intended, "
+        "Much law can change at once, as on 1 January and 1 July; otherwise the "
+        "upstream format or the renderer changed (#679: an ELI row in every header). Check "
+        "which before paying; if the re-embed is intended, "
         "it is an owner decision: the scheduled workflow never overrides this guard, and "
         "the only override is a local 'lovspor sync --allow-mass-reembed' (or raised "
         "LOVSPOR_REEMBED_GUARD_MAX_FRACTION / LOVSPOR_REEMBED_GUARD_MAX_TOKENS), which runs "

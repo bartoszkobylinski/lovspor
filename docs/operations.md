@@ -35,14 +35,52 @@ unexpectedly large scope **fails closed** with a message naming the counts and t
 threshold that fired. Ordinary daily repairs pass automatically; a corpus-wide
 selection (unannotated corpus, deliberate pipeline change, mass field-stripping)
 requires the deliberate `lovspor sync --allow-mass-reembed`. The scheduled workflow
-never passes the override, so a tripped guard fails the job before any spend.
+never passes the override, so a tripped guard refuses the purchase before any spend.
+
+**A refusal holds back the vectors, never the law** (ADR-0004, ADR-0006 §5). When
+the guard refuses, or the embedding service fails or answers with something that
+is not vectors, the sync writes, commits and pushes the text as a run without a
+key does. See [A refused embedding purchase](#a-refused-embedding-purchase). On
+2026-11-14 a refused purchase of vectors for 57 changed documents kept
+everything that changed that night and the next three unpublished.
 
 The same guard and thresholds cover the change path (#790): before the first
 provider call, the Sprint 9 backfill's included, a keyed sync renders every new, changed (byte-identical re-renders
-excluded) and renamed document and sizes the run's embedding workload. When every
-document hashes as changed — as on 2026-10-20/21, when Lovdata added an ELI row to
-every header (#679) — the sync refuses with nothing written and no commit, instead
-of re-embedding the corpus. The token count is the tokenizer's count of the
+excluded) and renamed document and sizes the run's embedding workload.
+
+**A change of the source format stops the run with nothing written**, with or without a
+key and whatever the vectors cost (`sync/source_change.py`). It is not a change of the
+law: on 2026-10-20/21 Lovdata added an ELI row to every header and all documents hashed
+as changed (#679), and publishing that would have recorded thousands of changes nobody
+made. The run stops when, since the last published state,
+
+- more than 2 % of all current documents changed and kept the words of their text and their
+  ministry (`SAME_TEXT_SHARE`): a row added to every header, a field that is renamed or
+  written in another way; an address change counts as such a change, or
+- more than a third of the laws or a tenth of the regulations got other words in the text
+  (`NEW_TEXT_SHARE`), or
+- more than a third of one dataset got another ministry and kept the words of the text
+  (`NEW_MINISTRY_SHARE`): a renamed ministry changes all its acts at once, up to 791 of
+  5,347 regulations.
+
+New documents, and documents whose source is unchanged and only their rendering is new,
+count towards none. Of the 155 nights published until 2026-12-23 one would have stopped:
+2026-09-09, when 321 documents (5.5 %) kept their words; the next highest night had 92.
+Most texts changed on 2026-06-20, in 125 of 776 laws (16 %), and on 2026-07-01, in 100 of
+5,155 regulations (1.9 %); the acts known in December 2026 to come into force on 1 January
+2027 amend 116 of 782 laws and 166 of 5,347 regulations. In all those nights six documents
+got another ministry and kept their words.
+
+The shares are measured against the last published state, so missed nights add up, and after
+a week or more without a sync ordinary changes can pass the 2 % as well: the nights of 27
+October to 6 November 2026 in one run would have, with 121 documents against a limit of 117.
+If such a state is to be published all the same, the override is `lovspor sync
+--allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for. To
+approve a purchase and nothing else, raise the two limits of the cost guard for that one
+run instead. What is not bought in 45 minutes waits for the next run, which needs the raised
+limits again if the rest is still above the ordinary ones.
+
+The token count is the tokenizer's count of the
 inputs to be sent, an estimate: a retried request can be billed again. The
 override does not make a corpus-wide re-embed fit the sync job: one ran past the
 120-minute `timeout-minutes` twice, and the paid vectors were lost with the
@@ -78,8 +116,8 @@ and is paid and counted in full. A document failing (2) is only known once its
 paid rows are back: it re-pays its carried inputs and is quantized from the
 floats of all its inputs, as a rebuild is. That re-pay is spent from what the
 guard's token ceiling leaves after the counted workload, and refused before it is
-sent if it does not fit (`MassReembedError`, nothing committed); the operator
-override lifts that limit too. So the guard's pre-spend count is a lower bound of
+sent if it does not fit; that document is then published without vectors, and the
+operator override lifts that limit too. So the guard's pre-spend count is a lower bound of
 the run's spend, and the ceiling is still never exceeded. With
 `LOVSPOR_EMBEDDING_CACHE_DIR` set, a cached document entry (only a full re-embed
 writes one) still costs nothing. The change path reads only the runner's local
@@ -102,13 +140,58 @@ have a finite positive scale, a ±127 row and `127 * scale <= 1`, which is
 consistent with that provenance but does not prove it. Second, a vector depends on its text alone, not on the
 request it was batched in.
 
-A run that fails mid-embed commits nothing: each sidecar is staged and renamed,
-so none is ever half-written, and HEAD is unchanged. Files it already wrote stay
-in the corpus worktree, and the next run refuses with `CorpusStateError` until
+A run that dies mid-embed (killed, disk full) commits nothing: each sidecar is
+staged and renamed, so none is ever half-written, and HEAD is unchanged. Files it
+already wrote stay in the corpus worktree, and the next run refuses with
+`CorpusStateError` until
 the operator inspects `git -C <corpus> status` and, if it is that residue, runs
 `git -C <corpus> reset --hard && git -C <corpus> clean -fd`. The retry then
 writes the same bytes as an uninterrupted run. The scheduled workflow clones the
-corpus fresh, so it never meets residue.
+corpus fresh, so it never meets residue. A failing or slow service does not kill a run:
+it only costs the vectors (below).
+
+#### A refused embedding purchase
+
+The nightly workflow files the issue **Semantic search is waiting for vectors** when a
+sync published text without vectors of it, and adds a comment on every later night
+the wait lasts. The issue gives the number of documents and the reason. Until the vectors
+are made:
+
+- the text, history, search by words and every other tool are current;
+- `semantic_search` ranks a changed document by the vectors of its earlier text, cannot
+  reach a new one or one that moved to another address, and says both in `notice`;
+- the document's manifest record carries `embedding_hash: null`, so the next keyed run
+  selects it as an ordinary repair. The older sidecar keeps the stamps it was written with.
+
+What to do depends on the reason:
+
+- `HTTPStatusError`, `ConnectError`, `ReadTimeout` and other errors of the connection,
+  `EmbeddingUnavailableError` (the tokenizer's vocabulary could not be downloaded, or the run
+  had bought vectors for 45 minutes): the service failed or is slow. The run ends the repair
+  of earlier nights when three documents could not be asked for, or at the first answer that
+  is the same for all of them (a wrong key, an empty account). It tries tonight's documents
+  in the same way, unless the vocabulary is missing or the 45 minutes are over; it begins no
+  document after them. The next sync that reaches the service
+  makes the vectors up, as long as the guard allows what they then cost; a document that is
+  named every night needs a look, because its own request may be the reason. The service's
+  message is in the run log and not in the issue, because it can quote the key. A run with
+  `--allow-mass-reembed` has no limit of time.
+- `HTTPStatusError` 400, 413 or 422 and `EmbeddingResponseError` *for a named document*: the
+  service turned down that document, or answered it with something that is not vectors. The
+  others still get theirs. After ten such documents the run ends the repair of earlier
+  nights, and after ten more it buys nothing for tonight's. A document named every night
+  needs a look: it will not repair itself.
+- `MassReembedError`: the purchase is larger than the guard allows. A wave of new law or a
+  new renderer version explains it; otherwise find out what changed before paying. The
+  override is above. Changes of later nights still get their vectors while the large
+  repair waits. With a named document, only the re-pay of that one did not fit in what the
+  guard had left; the next run tries it again.
+- `EmbeddingBudgetError`: `LOVSPOR_EMBEDDING_TOKEN_BUDGET` is used up; the next run goes on.
+- *no embedding provider is configured*: the key is missing. Restore the secret.
+
+The repair pays for the sections whose words changed. The others are carried from the
+older sidecar, which is proven against the text it was made from: the Markdown at the commit
+that last wrote it.
 
 `lovspor annotate-input-identity` is the one-time metadata migration for an
 existing fully-embedded corpus: manifest-only, keyless, idempotent, and
@@ -152,6 +235,11 @@ repair for a corpus whose embeddings were written before a section-parser fix. F
 uv run lovspor repair-embeddings          # flags docs, commits the manifest (no API cost)
 OPENAI_API_KEY=sk-... uv run lovspor sync  # Sprint 9 backfill re-embeds exactly the flagged docs
 ```
+
+If that sync may not buy the vectors, because the guard refuses the purchase or the
+service fails, the flags are published with the rest: the flagged acts then wait for
+vectors ([above](#a-refused-embedding-purchase)), `semantic_search` still searches the
+rows they have, and a later keyed sync finds them flagged.
 
 It is idempotent — a no-op with no commit once every embedding matches its sections. When last run (2026-07-07) the affected set was ~2,333 acts (~$0.57 one-time at `text-embedding-3-large` pricing); that backfill has since completed. The churn is `.bin` rewrites only, markdown is untouched.
 
@@ -279,7 +367,7 @@ The `LOVSPOR_OUTPUT_REPO_PATH` must point at a clone of [`lovverk`](https://gith
 OPENAI_API_KEY=sk-...        # also accepts OPENAI_APIKEY for legacy configs
 ```
 
-Required for `lovspor sync` to write per-section embedding `.bin` files (Sprint 9), and for the MCP `semantic_search` tool to embed user queries at runtime. Without a key the engine still produces Markdown and runs the rest of the sync pipeline normally — the only casualty is that `.bin` files for documents added or changed in this run will not be written, and the next sync with a key set picks them up via the Sprint 9 backfill migration. The post-sync `lovspor audit` step reports each added document left without a sidecar as `missing_embedding` and fails, so a cleared or mistyped secret no longer passes as a green run (#344). Missing key in the MCP server disables only `semantic_search` and leaves the other seventeen tools working normally. Cost is fractions of a cent per query and ~$5-15/year for the production sync cadence — see [`docs/embeddings.md`](embeddings.md) for the model choice rationale.
+Required for `lovspor sync` to write per-section embedding `.bin` files (Sprint 9), and for the MCP `semantic_search` tool to embed user queries at runtime. Without a key the engine still produces Markdown and runs the rest of the sync pipeline normally — the only casualty is that `.bin` files for documents added or changed in this run will not be written, and the next sync with a key set picks them up via the Sprint 9 backfill migration. A run that has lost its key reports the documents that wait, and the workflow files an issue the same night (#344); `lovspor audit` names each added document left without a sidecar as `waiting_embedding`, which does not hold back the law. Missing key in the MCP server disables only `semantic_search` and leaves the other seventeen tools working normally. Cost is fractions of a cent per query and ~$5-15/year for the production sync cadence — see [`docs/embeddings.md`](embeddings.md) for the model choice rationale.
 
 ## Load-testing the hosted endpoint (issue #480)
 
@@ -403,7 +491,7 @@ uv run lovspor release migrate --rollback        # back to the pre-envelope Cadd
 uv run lovspor release migrate --rollback --offline  # the same, dialling nothing: files back, unit restarted
 uv run lovspor release migrate --retire          # list the pre-envelope paths; removes nothing
 uv run lovspor release migrate --retire --yes    # remove them; no way back after
-uv run lovspor publish-check <envelope>          # the final check: both trees, cross-tree, ids
+uv run lovspor publish-check <envelope>          # the final check: both trees, cross-tree, ids, every page against its text
 uv run lovspor publish-check <envelope> --previous <live envelope>  # + no URL the live release served would 404 (docs/url-contract.md)
 ```
 
@@ -1136,14 +1224,117 @@ point of it: only that one kind is safe to fix by deleting.
 
 **A corrupted line anywhere else** — the audit names the line numbers and says
 `Do not truncate` — is not a crash. An interrupted append can only ever damage the last line, so damage
-elsewhere means the storage itself is failing. Restore from backup and check
-the disk; `repair` refuses this case for you, but the judgement is still
-yours.
+elsewhere means the storage itself is failing. Restore from the second copy
+(next section) and check the disk; `repair` refuses this case for you, but the
+judgement is still yours.
 
 While the log cannot be read to the end, blob findings are suppressed rather
 than reported — every blob the unread lines account for would otherwise show
 up as an orphan, burying the real defect under invented ones. Re-run the audit
 after recovery to get the full picture.
+
+## Observatory: a second copy of the evidence
+
+A past state of a website cannot be fetched again, so this archive may be the only place
+that holds it. ADR-0010 makes backup and retention an operational duty. The copy belongs on
+another disk, best in another place. Every copy goes into a **new folder**: a copy made over
+an older one can replace good bytes with damaged ones.
+
+```bash
+ORIGINAL="/absolute/path/of/the/archive"
+COPY="/absolute/path/on/another/disk/observatory-copy-2"
+
+mkdir "${COPY:?}" && cp -RLp "${ORIGINAL:?}/." "${COPY:?}/" &&
+  df "${ORIGINAL:?}" "${COPY:?}" &&
+  diff -rq "${ORIGINAL:?}" "${COPY:?}" &&
+  LOVSPOR_OBSERVATORY_ROOT="${COPY:?}" uv run lovspor observatory verify
+```
+
+The copy is good when all of this holds: `df` names two disks (`disk3s1` and `disk3s5` are
+two parts of one), `cp` and `diff` say nothing, `artifacts checked` is not 0, and the last
+line is `snapshot ok`. In any other case keep every older copy. `diff -rq` between the
+original and an older copy then names the pages that differ or are gone.
+
+- **Make it while no sweep runs.** If one did, `diff` names the files that changed meanwhile.
+  Make another copy.
+- **A page that no record mentions** is left by an interrupted write (see the section above).
+  One is harmless, but it goes into every copy, and `verify` counts it each time: with no
+  other line before `snapshot NOT ok`, and none from `diff`, the copy is as good as the
+  original. If the number has grown by more, the log has lost its newest records.
+- **What `verify` reads** is the log and the stored pages, each page against the hash in its
+  record. It does not read the registry (`sources.json`) or the other logs, and it cannot
+  show that nobody changed a record. Documents received through innsyn have a workspace of
+  their own (`LOVSPOR_INNSYN_DIR`), which is not part of this copy.
+- **The disk** needs a file system that keeps the attributes of a file, such as APFS. On
+  exFAT macOS puts a `._` file beside each page, and `verify` counts each of them.
+- **A removal has to reach every copy.** A copy made before a page was removed under a
+  tombstone still holds that page. Make a new copy after a removal and delete the older
+  ones. Every copy holds the same personal data as the original and needs the same
+  protection, an encrypted disk included.
+- **A copy nobody has read back is not a backup.** Run the last command again from time to
+  time, and note the date and the number.
+
+**Before an older copy is deleted**, compare it with the new one. An archive that lost its
+newest records and their pages holds together by itself, so `verify` does not see the loss.
+The logs only grow: each has to begin with what the older one holds.
+
+```bash
+OLDER="/absolute/path/on/another/disk/observatory-copy-1"
+
+(cd "${OLDER:?}" && find -L . -name "*.jsonl") | while IFS= read -r log; do
+  head -c "$(($(wc -c < "${OLDER:?}/$log")))" "${COPY:?}/$log" | cmp -s - "${OLDER:?}/$log" ||
+    echo "records are missing or changed: ${log#./}"
+done
+(cd "${OLDER:?}" && find -L . -type f) | while IFS= read -r file; do
+  [ -f "${COPY:?}/$file" ] || echo "only in the older copy: ${file#./}"
+done
+diff "${OLDER:?}/sources.json" "${COPY:?}/sources.json"
+```
+
+The older copy may go when the new one is good and you can explain every line that this
+prints. Pages removed under a tombstone since then are only in the older one, and the
+registry changes in place. Records do not go missing.
+
+**To restore**, make a copy of the copy with the first block: `ORIGINAL` is the good copy, and
+`COPY` a new folder where the archive is to live. Keep the damaged archive: what was recorded
+since the copy was made is only there. Four things from that time have to be brought over
+before a job runs on the new folder.
+
+1. **Removed pages.** Without their tombstones, the next sweep stores them again. The lines
+   are in the damaged log, with the records of pages that were first stored after the copy:
+
+   ```bash
+   DAMAGED="/absolute/path/of/the/damaged/archive"
+
+   gone=$(grep -a '"kind":"tombstone"' "${DAMAGED:?}/observations.jsonl" |
+     grep -ao '"sha256":"[0-9a-f]*"')
+   tail -c "+$(($(wc -c < "${COPY:?}/observations.jsonl") + 1))" \
+     "${DAMAGED:?}/observations.jsonl" |
+     grep -aF "${gone:?the damaged log names no removal}" >> "${COPY:?}/observations.jsonl"
+   ```
+
+   A log that lost its newest lines may have lost a removal too: compare with your own record
+   of removals.
+   If `verify` then counts `tombstoned blobs still on disk`, delete the page that each of
+   these tombstones names, `blobs/<first two characters of its sha256>/<sha256>`.
+2. **Changes of the registry.** Make each of them again with the command that made it. Until
+   then, a source whose clearance was withdrawn is active.
+
+   ```bash
+   diff "${COPY:?}/sources.json" "${DAMAGED:?}/sources.json"
+   ```
+3. **Corrections.** Run `reattribute` again with the same decision file.
+4. **Decisions of the review.** Without the newest, an earlier `approve` counts again although
+   a later `reject` took it back:
+
+   ```bash
+   tail -c "+$(($(wc -c < "${COPY:?}/promotions.jsonl") + 1))" \
+     "${DAMAGED:?}/promotions.jsonl" >> "${COPY:?}/promotions.jsonl"
+   ```
+
+When `verify` has passed, name the new folder wherever `LOVSPOR_OBSERVATORY_ROOT` is set: in
+the shell, in `.env`, and in the installed plist of the nightly job, which has a value of its
+own. The agent keeps the old value until it is loaded anew (see "Installing the job").
 
 ## Observatory: correcting a misattributed record (ADR-0015)
 
@@ -2441,6 +2632,14 @@ launchctl list | grep lovspor          # confirm it is registered
 launchctl start no.lovspor.observatory.nightly   # one manual run, to prove the wiring
 ```
 
+launchd reads the plist when the agent is loaded, and an agent that is loaded already keeps
+its old values. So after a change of the installed plist, while no sweep runs:
+
+```bash
+launchctl unload ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
+launchctl load ~/Library/LaunchAgents/no.lovspor.observatory.nightly.plist
+```
+
 `RunAtLoad` is true, guarded (issue #356): the job runs whenever the agent loads — at
 login, and at `launchctl load`/`bootstrap` — with `--catch-up`, which exits 0 without
 sweeping when a sweep started in the last 24 hours (`catch-up skipped: a sweep started
@@ -2742,8 +2941,9 @@ The workflow:
    written in the same run. (Production ran keyless from Sprint 9
    until 2026-06-10 — every sync silently skipped embeddings and
    `semantic_search` had no data to search. If the secret is ever
-   removed, syncs keep working but embeddings stop updating until
-   the next keyed run triggers the backfill migration.)
+   removed, syncs keep working, embeddings stop updating until the
+   next keyed run triggers the backfill migration, and each night says
+   so in the issue *Semantic search is waiting for vectors*.)
 6. Pushes corpus changes only if HEAD is ahead of `origin/main`.
 
 A separate `seal` job then signs the published head as an SSH-signed tag, and a run can be required to start from a sealed head: see [`publication-seal.md`](publication-seal.md).

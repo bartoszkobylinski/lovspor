@@ -31,7 +31,12 @@ _EMBEDDINGS_SUBDIR = "embeddings"
 _DATASET_SUBDIRS = ("lover", "forskrifter")
 
 ADVISORY_KINDS = frozenset(
-    {"unparsed_section_heading", "unsupported_section_range", "malformed_language"},
+    {
+        "unparsed_section_heading",
+        "unsupported_section_range",
+        "malformed_language",
+        "waiting_embedding",
+    },
 )
 """Findings that are registered follow-up work, not corpus corruption.
 
@@ -41,10 +46,13 @@ would keep that gate permanently red, and a gate that is always red is one
 nobody reads: exactly how the 48 orphans of 2026-05/07 stayed invisible.
 ``unsupported_section_range`` is the same category: a genuine ``§§ 6-8``
 range heading is valid law the grammar does not model yet, not a corpus
-that contradicts its manifest. Every kind NOT in this set is an INTEGRITY
-finding — the corpus contradicts its own manifest — and blocks by default.
-Unknown kinds therefore classify as integrity: a new check someone forgets
-to register here fails closed instead of passing silently."""
+that contradicts its manifest. ``waiting_embedding`` is a gap the manifest
+declares: the law was published on a night its vectors could not be bought
+(ADR-0006 §5), and holding it back would let an optional index stop the
+corpus. The sync files an issue the same night. Every kind NOT in this set is
+an INTEGRITY finding — the corpus contradicts its own manifest — and blocks by
+default. Unknown kinds therefore classify as integrity: a new check someone
+forgets to register here fails closed instead of passing silently."""
 
 INTEGRITY_KINDS = frozenset(
     {
@@ -456,11 +464,15 @@ def _missing_embedding_findings(
 ) -> list[AuditFinding]:
     """Current acts with no sidecar, in a corpus that otherwise carries them.
 
-    A sync with a missing or empty ``OPENAI_API_KEY`` writes the Markdown and
-    silently skips every ``.bin`` (#344) — production ran that way from Sprint 9
-    to 2026-06-10. The corpus counts as embedded once any current act owns its
-    sidecar: a corpus built keyless on purpose has none, and must stay clean.
-    An act whose Markdown is absent is already a ``missing_document``.
+    A record that claims vectors the disk does not hold contradicts the disk.
+    One that says it has none was published without them, because no provider
+    answered or the cost guard refused the purchase: the text stands, and
+    semantic search cannot reach it until a later sync makes the vectors.
+    Production ran that way unseen from Sprint 9 to 2026-06-10 (#344), so the
+    gap is named here every night it lasts. The corpus counts as embedded once
+    any current act owns its sidecar: a corpus built keyless on purpose has
+    none, and must stay clean. An act whose Markdown is absent is already a
+    ``missing_document``.
     """
     owned = _owned_sidecars(corpus_root, manifest)
     present = _embeddings_on_disk(corpus_root)
@@ -468,13 +480,13 @@ def _missing_embedding_findings(
         return []
     return [
         AuditFinding(
-            kind="missing_embedding",
+            kind="missing_embedding" if record.embedding_hash else "waiting_embedding",
             path=path,
             doc_id=doc_id,
             detail="current act has no embedding sidecar; semantic_search cannot reach it",
         )
         for path, doc_id in sorted(owned.items())
-        if path not in present and manifest.documents[doc_id].markdown_path in on_disk
+        if path not in present and (record := manifest.documents[doc_id]).markdown_path in on_disk
     ]
 
 

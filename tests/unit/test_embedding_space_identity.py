@@ -471,6 +471,30 @@ def test_a_matching_identity_is_searchable(tmp_path: Path) -> None:
     assert result["notice"] is None
 
 
+def test_a_document_ranked_by_vectors_of_an_earlier_text_is_named(tmp_path: Path) -> None:
+    """Its law was published on a night the vectors were refused: still found, never silently."""
+    _seed_corpus(tmp_path, dim=4)
+    manifest = read_manifest(tmp_path / "manifest.json")
+    waiting = manifest.documents["nl-1"].model_copy(update={"embedding_hash": None})
+    write_manifest(
+        Manifest(generated_at=datetime.now(UTC), documents={"nl-1": waiting}),
+        tmp_path / "manifest.json",
+    )
+    reader = CorpusReader(tmp_path, embedder=_FakeEmbedder())
+
+    result = reader.semantic_search("formal")
+
+    assert [hit["slug"] for hit in result["results"]] == ["testloven"]
+    assert result["notice"] == (
+        "1 document(s) are ranked by vectors of an earlier text: a provision changed since then "
+        "can be missing here or ranked by its old wording. get_section and search_body read the "
+        "current text."
+    )
+
+    _seed_corpus(tmp_path, dim=4)
+    assert reader.semantic_search("formal")["notice"] is None
+
+
 def test_a_different_identity_at_the_same_dimension_is_refused(tmp_path: Path) -> None:
     """Both sides are 4-dimensional, so every shape check passes."""
     _seed_corpus(tmp_path, dim=4, descriptor=_OTHER_DESCRIPTOR)

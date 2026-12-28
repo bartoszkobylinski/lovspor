@@ -23,9 +23,8 @@ Recognized syntax (documented contract, see TOOLING.md):
 
 The spaced-letter/preposition ambiguity (``§ 12 i skatteloven`` reads
 as id ``12 i``) is deliberately preserved at extraction time: the
-resolver applies exactly the production ``validate_citation`` fallback
-(longest read first, then the `` i`` tail strip), so extractor and MCP
-agree on what was cited.
+resolver asks ``validate_citation`` for the longest read first and,
+when the act has no such section, for the id without the `` i``.
 """
 
 import re

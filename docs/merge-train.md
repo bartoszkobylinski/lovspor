@@ -145,7 +145,6 @@ ended without merging.
 ## Commands
 
 ```bash
-export GH_TOKEN="$(gh auth token)"
 # the owner said "merge #1401, #1402 and #1403 when ready"
 uv run python scripts/ops/merge_train.py enqueue --pr 1401 1402 1403
 # keep the owner's words outside the repository, if needed
@@ -157,6 +156,10 @@ uv run python scripts/ops/merge_train.py run --dry-run  # decide and report, tou
 uv run python scripts/ops/merge_train.py status         # read-only
 uv run python scripts/ops/merge_train.py revoke --pr 1402 --reason 'owner withdrew'
 ```
+
+The token: the script asks `gh auth token` itself, so do not export `GH_TOKEN` first.
+A `GH_TOKEN` that is set wins. With `--api` other than `https://api.github.com` only
+`GH_TOKEN` is used.
 
 Exit codes: 0 done, 2 GitHub error, 3 another runner holds the lease.
 

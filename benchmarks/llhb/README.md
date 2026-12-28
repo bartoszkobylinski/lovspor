@@ -19,6 +19,15 @@ site builder reads that manifest and the files it names, and nothing else
 under `results/`; a new or re-scored report changes nothing on the site
 until the manifest changes in a reviewed PR.
 
+**There is no manifest at present, so the site shows no benchmark.** The one of
+2026-10-07 was withdrawn (#1421): `llhb-score-v2` marks a refusal that names a
+made-up section ("Jeg kan ikke bekrefte at bioteknologiloven har en § 2-13a") as
+an invented citation, and ties a section that exists to the act name nearest to
+it. Under the labels it was given, the table was untrue, in places against
+lovspor. The reports under `results/` are unchanged. A new manifest may name only
+reports of a scorer that was cleared by reading its marks
+(`_CLEARED_SCORERS` in `tests/unit/test_site_benchmark.py`; at present none).
+
 ## What LLHB is not
 
 LLHB is conceptually separate from the persona-driven eval suite in `evals/`:

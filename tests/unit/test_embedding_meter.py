@@ -261,7 +261,7 @@ def test_request_plan_without_optional_planner(texts: list[str]) -> None:
     assert metered.plan_requests(texts) == [(0, len(texts))]
 
 
-def test_budget_error_explains_cache_recovery() -> None:
+def test_budget_error_explains_what_is_kept_and_what_waits() -> None:
     provider = _Provider()
     metered = MeteredEmbedder(provider, budget=1, every=25)
     with pytest.raises(EmbeddingBudgetError) as caught:
@@ -270,8 +270,8 @@ def test_budget_error_explains_cache_recovery() -> None:
         "embedding token budget reached: 0 estimated tokens in completed calls, "
         "the next call needs 2, budget 1 (LOVSPOR_EMBEDDING_TOKEN_BUDGET). "
         "It was not sent. The estimate excludes retried and failed attempts, "
-        "which may also be billed. With LOVSPOR_EMBEDDING_CACHE_DIR set, a rerun "
-        "resumes from what was paid; without it, this run's vectors are lost."
+        "which may also be billed. Documents already paid for keep their vectors; "
+        "the text of the others is published without them, and a later run makes them up."
     )
     assert provider.requests == 0
 

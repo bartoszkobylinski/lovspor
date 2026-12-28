@@ -20,9 +20,10 @@ as several requests. Counts move only when a call returns vectors. The HTTP
 attempts inside a call are invisible here: a retried attempt (429, 5xx,
 transport error) and a failed call may have been billed and are not counted.
 So the budget is a ceiling on estimated tokens of completed calls, not a
-monetary cap (#790 audit, S6; attempt accounting: #835). With the cache on,
-what a stopped run paid for is kept and a rerun resumes; with it off, a
-stopped run keeps nothing.
+monetary cap (#790 audit, S6; attempt accounting: #835). A refusal here does
+not end the run: the text is published, what was paid for is kept, and a later
+run makes up the rest (:mod:`lovspor.sync.vector_supply`). A run that is killed
+keeps what it paid for only with the cache on.
 """
 
 import os
@@ -103,9 +104,9 @@ class MeteredEmbedder:
             f"embedding token budget reached: {self.meter.tokens} estimated tokens in "
             f"completed calls, the next call needs {tokens}, budget {self._budget} "
             f"({BUDGET_VARIABLE}). It was not sent. The estimate excludes retried and "
-            "failed attempts, which may also be billed. With LOVSPOR_EMBEDDING_CACHE_DIR "
-            "set, a rerun resumes from what was paid; without it, this run's vectors are "
-            "lost.",
+            "failed attempts, which may also be billed. Documents already paid for keep "
+            "their vectors; the text of the others is published without them, and a later "
+            "run makes them up.",
         )
 
 
