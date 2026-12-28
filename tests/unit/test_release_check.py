@@ -182,6 +182,24 @@ class TestTwoTrees:
             check_envelope(envelope)
         assert str(caught.value) == f"{FACTS} carries no corpus_commit"
 
+    def test_a_corpus_page_that_shows_other_words_than_its_text_is_named_under_the_corpus(
+        self, envelope: Path
+    ) -> None:
+        """``check_envelope`` delegates to ``check_release`` for the corpus tree (#241), so
+        the text/page check it gained must surface here too, with the ``corpus/:`` prefix
+        the ``except PublishError`` wrapping adds — not just on the bare-tree call site."""
+        twin = envelope / "corpus/lov/testloven/index.json"
+        data = _json(twin)
+        assert "Loven gjelder." in data["text"]
+        data["text"] = data["text"].replace("Loven gjelder.", "Loven gjelder ikke.")
+        _rewrite(twin, data)
+
+        with pytest.raises(EnvelopeError) as caught:
+            check_envelope(envelope)
+        assert str(caught.value) == (
+            "corpus/: lov/testloven/index.html shows 'gjelder.' where the text says 'gjelder ikke.'"
+        )
+
 
 class TestCrossTreeAssertions:
     def test_the_site_must_describe_the_corpus_beside_it(self, envelope: Path) -> None:

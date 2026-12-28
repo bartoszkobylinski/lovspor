@@ -49,6 +49,18 @@ For every page at path `P`:
 - The twin at `P` + `index.json` has `canonical_url` equal to that same string, and its
   `representation_hash` equals the SHA-256 of the page's bytes. `publish-check` verifies the
   hash on every release.
+- The page shows what the Markdown in the twin's `text` says: the same words in the same order,
+  the same headings, paragraphs, quotations, list items (number and depth), table cells and
+  line breaks in them.
+  `publish-check` reads both apart from the code that made the page and refuses the release on
+  the first difference, for example
+  `lov/x/index.html shows '[li:0:1.] tre' where the text says '[li:0:3.] tre'`: the third item
+  of a list would be shown as the first one. A sign in brackets is named like the HTML element;
+  the number behind `li`, `p`, `table` and `blockquote` says in how many items it stands, and a
+  `>` before that number stands for each quotation around it. The live release stays as it is.
+  If the page is wrong, the repair belongs in `src/lovspor/publish/html.py`; if the page is
+  right, in the comparison, `src/lovspor/publish/shown.py`; and if the Markdown itself is not
+  what the law says, in the renderer of the corpus.
 - **A page and its twin share one fate.** Both are live, both answer 410, or both answer 301:
   `P` moves to `T` exactly when `P/index.json` moves to `T/index.json`.
 
