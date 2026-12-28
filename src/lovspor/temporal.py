@@ -38,14 +38,13 @@ from lxml import etree
 from pydantic import BaseModel, model_validator
 
 from lovspor.errors import TemporalDerivationError
+from lovspor.note_scope import DOCUMENT_LEVEL, headings_by_line, relabelled
 from lovspor.parsing.xml_normalizer import safe_parser
 from lovspor.rendering.markdown_renderer import NOT_IN_FORCE_CLASSES
 
 _ELIDED_SOURCE_CLASSES = NOT_IN_FORCE_CLASSES
 """The renderer's elision universe, shared by name — see
 :func:`count_source_amendment_notes`."""
-
-_DOCUMENT_LEVEL = "(document)"
 
 _LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 _SCOPE_WORDS = (
@@ -141,8 +140,8 @@ change to how events are derived from a body or evaluated against a date.
 Attestations (ADR-0012 point 2c) key on ``(corpus_commit, this constant)``
 — a behaviour change without a bump silently reuses attestations recorded
 for different behaviour, which is a named defect class.
-``TemporalLayer.schema_version`` is the OUTPUT FORMAT version and expressly
-does not identify behaviour; the two move independently."""
+``TemporalLayer.schema_version`` is the OUTPUT FORMAT version and not behaviour,
+and the heading an event is served under is a later rule (``lovspor.note_scope``)."""
 
 
 class MarkerClass(StrEnum):
@@ -414,7 +413,7 @@ def derive_temporal_layer(
             ) from exc
         events.extend(note_events)
         problems.extend(_problems_from_note(line_no, provision, note, note_events))
-    problems.extend(_duplicate_problems(events))
+    problems.extend(duplicate_problems(events))
 
     fatal = {TemporalProblemKind.UNRECOGNISED_MARKER}
     first_fatal = next((problem for problem in problems if problem.kind in fatal), None)
@@ -501,7 +500,7 @@ def extract_never_in_force(markdown: str) -> list[NeverInForceMarker]:
     ``extract_events``.
     """
     markers: list[NeverInForceMarker] = []
-    provision = _DOCUMENT_LEVEL
+    provision = DOCUMENT_LEVEL
     for line_no, line in enumerate(markdown.splitlines(), start=1):
         provision = _track_provision(line, provision)
         if line.startswith(">"):
@@ -520,18 +519,20 @@ def build_notice(
 ) -> TemporalNotice | None:
     """The not-in-force notice for one served document, or None.
 
-    ``default_provision`` labels events found in a heading-less fragment
-    (a single section body served without its heading).
+    Everything in it is labelled with the nearest heading above it;
+    ``default_provision`` is the label where there is none (a single
+    section body served without its heading).
     """
-    events = [
-        _relabel(event, default_provision)
-        for event in extract_events(markdown)
-        if _notice_worthy(event, evaluation_date)
-    ]
-    never = [_relabel(marker, default_provision) for marker in extract_never_in_force(markdown)]
+    events = [event for event in extract_events(markdown) if _notice_worthy(event, evaluation_date)]
+    never = extract_never_in_force(markdown)
     if not events and not never:
         return None
-    return TemporalNotice(evaluation_date=evaluation_date, events=events, never_in_force=never)
+    headings = headings_by_line(markdown, default_provision or DOCUMENT_LEVEL)
+    return TemporalNotice(
+        evaluation_date=evaluation_date,
+        events=relabelled(events, headings),
+        never_in_force=relabelled(never, headings),
+    )
 
 
 def render_notice(notice: TemporalNotice) -> str:
@@ -567,12 +568,6 @@ def _notice_worthy(event: AmendmentEvent, evaluation_date: date) -> bool:
     if event.announced:
         return True
     return in_force_at(event, evaluation_date) is InForceStatus.NOT_IN_FORCE
-
-
-def _relabel[T: (AmendmentEvent, NeverInForceMarker)](model: T, provision: str | None) -> T:
-    if provision is None or model.provision != _DOCUMENT_LEVEL:
-        return model
-    return model.model_copy(update={"provision": provision})
 
 
 def _event_line(event: AmendmentEvent, evaluation_date: date) -> str:
@@ -611,7 +606,7 @@ def _track_provision(line: str, current: str) -> str:
 def _collect_notes(lines: list[str]) -> list[tuple[int, str, str]]:
     """(line_no, provision, note text) for every amendment note block."""
     found: list[tuple[int, str, str]] = []
-    provision = _DOCUMENT_LEVEL
+    provision = DOCUMENT_LEVEL
     skip_until = 0
     for i, raw_line in enumerate(lines):
         if i < skip_until:
@@ -854,7 +849,8 @@ def _problems_from_note(
     return problems
 
 
-def _duplicate_problems(events: list[AmendmentEvent]) -> list[TemporalProblem]:
+def duplicate_problems(events: list[AmendmentEvent]) -> list[TemporalProblem]:
+    """One problem for every event that repeats an earlier one under the same label."""
     seen: set[tuple[str, str, date | None, Kind]] = set()
     problems: list[TemporalProblem] = []
     for event in events:
