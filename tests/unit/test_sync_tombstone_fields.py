@@ -27,6 +27,7 @@ DROPPED = frozenset(
         "embedding_space_id",
         "embedding_input_hash",
         "embedding_sidecar_sha256",
+        "commencement_source",
         "renderer_version",
     }
 )
@@ -51,6 +52,7 @@ def _fully_populated() -> ManifestRecord:
         embedding_space_id="b" * 32,
         embedding_input_hash="c" * 64,
         embedding_sidecar_sha256="d" * 64,
+        commencement_source="2027-01-01, Kongen bestemmer",
         renderer_version=5,
         removed_reason=None,
     )

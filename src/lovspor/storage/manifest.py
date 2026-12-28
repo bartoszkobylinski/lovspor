@@ -95,6 +95,15 @@ class ManifestRecord(BaseModel):
     byte-identically, and an older writer that drops it on rewrite only makes
     the sidecar unknown.
 
+    ``commencement_source`` is what the source says about the act's start: the
+    words of the header field ``dateInForce`` ("I kraft fra"), blanks collapsed
+    and nothing else changed, such as ``2027-01-01, Kongen bestemmer``. The front
+    matter keeps only a leading date, so words without one are lost there. An
+    empty text means the source has no such field. ``None`` means the record was
+    written by an engine before the field; the key is then left out of the JSON,
+    and the next sync adds it from the same version of the source. Nobody has
+    read the words here: they are not a date and not a status.
+
     ``renderer_version`` records the ``RENDERER_VERSION`` that produced the
     Markdown. Change detection keys on the *upstream XML* hash, so a renderer
     fix leaves the record ``unchanged`` and never reaches it; sync compares this
@@ -139,6 +148,7 @@ class ManifestRecord(BaseModel):
     embedding_space_id: str | None = None
     embedding_input_hash: str | None = None
     embedding_sidecar_sha256: str | None = Field(default=None, exclude_if=_absent)
+    commencement_source: str | None = Field(default=None, exclude_if=_absent)
     renderer_version: int | None = None
     removed_reason: str | None = None
 

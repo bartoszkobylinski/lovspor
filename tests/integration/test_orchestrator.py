@@ -42,6 +42,7 @@ from lovspor.embeddings.store import (
 from lovspor.errors import ConfigError, RenderError
 from lovspor.history import Lineage
 from lovspor.parsing.xml_normalizer import hash_normalized_xml
+from lovspor.rendering.document import extract_xml_metadata
 from lovspor.rendering.markdown_renderer import RENDERER_VERSION
 from lovspor.settings import Settings
 from lovspor.sources.lovdata import DEFAULT_BASE_URL
@@ -373,6 +374,9 @@ def _seed_collision_manifest(
                 if fresh_embeddings
                 else None
             ),
+            # Every sync writes the source's words about the start, and a manifest
+            # without them is completed: a commit these tests are not about.
+            commencement_source=extract_xml_metadata(xml_by_doc_id[doc_id])["commencement_source"],
             renderer_version=renderer_version,
         )
 

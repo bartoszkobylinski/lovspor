@@ -159,6 +159,23 @@ their own contract.
 - The JSON `temporal` block carries `date_in_force` and `last_change_in_force` as the source
   states them for the current text, with the fixed note "Current corpus state; not an
   applicability-at-date determination."
+- These dates are those of the act as a whole, on the page and in the twin of a single
+  provision too. § 13 b of `trygderettsloven` starts on 2027-01-01, and its twin has the
+  `1967-01-01` of the act. Every twin says whose they are in `commencement_about`, which is
+  always `act_as_a_whole`. On the page of a provision the rows are called "I kraft (loven som
+  helhet)" and "Siste endring i kraft (loven som helhet)", or "(forskriften som helhet)".
+- The block also carries `commencement_source`, the source's own words about the start of the
+  act, such as `Kongen bestemmer` or `2027-01-01, Kongen bestemmer`. The page shows them in the
+  row "I kraft". `date_in_force` is only the leading date of these words, and it is `null` when
+  they begin with anything else. `""` means that the source states no start. The key is absent
+  when the manifest of the corpus commit does not hold the words, and the row then shows
+  `date_in_force`.
+- The words are about the act as a whole too. In a few acts they also name a provision that
+  started on another day (`2001-03-01, 2001-07-01 (§ 8-1)`). Nothing on the site says whether
+  an act or a provision is valid law.
+- The site quotes the words and does not say whether the act has started. A page is built once
+  and read for weeks, and the answer can change on any day. The MCP server evaluates the words
+  on the day of the question (`act_commencement` in [`docs/mcp.md`](mcp.md)).
 
 ## 6. Official identifiers
 

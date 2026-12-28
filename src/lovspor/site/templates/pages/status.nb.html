@@ -18,7 +18,7 @@
 
 <h3 id="coverage-scope">Omfang, kilde og lisens</h3>
 <ul>
-  <li>Jurisdiksjon: Norge, gjeldende nasjonalt regelverk fra Lovdatas åpne data (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), lisensiert under <span data-literal>NLOD 2.0</span>; hver fil har lisensen i sin egen front matter.</li>
+  <li>Jurisdiksjon: Norge, det nasjonale regelverket i Lovdatas åpne data, også det som er vedtatt og ikke har trådt i kraft ennå (<code>gjeldende-lover</code>, <code>gjeldende-sentrale-forskrifter</code>), lisensiert under <span data-literal>NLOD 2.0</span>; hver fil har lisensen i sin egen front matter.</li>
   <li>Lover (<code>lover/</code>): {{ fact("corpus.coverage.lover.current", kind="corpus") }} gjeldende dokumenter. Sentrale forskrifter (<code>forskrifter/</code>): {{ fact("corpus.coverage.forskrifter.current", kind="corpus") }} gjeldende dokumenter.</li>
   <li>Telleenhet: én gjeldende post i korpusmanifestet. En språkutgave er en egen post — Grunnloven på bokmål og på nynorsk telles to ganger. Poster merket som fjernet (tombstones) telles ikke.</li>
   <li>Utgivelsen tallene hører til, er korpus-commiten over, med manifestets sjekksum over som integritetsbevis.</li>
@@ -45,7 +45,7 @@
 </ul>
 
 <h3 id="coverage-removed">Fjernet og opphevet regelverk</h3>
-<p>Når et dokument forsvinner fra Lovdatas datasett over gjeldende regelverk, markeres det som fjernet ved neste synkronisering: posten blir stående i manifestet merket <code>removed</code>, og teksten går ut av det gjeldende korpuset. I denne utgivelsen er {{ fact("corpus.coverage.lover.removed", kind="corpus") }} lover og {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} sentrale forskrifter merket som fjernet.</p>
+<p>Når et dokument forsvinner fra Lovdatas datasett, markeres det som fjernet ved neste synkronisering: posten blir stående i manifestet merket <code>removed</code>, og teksten går ut av det gjeldende korpuset. I denne utgivelsen er {{ fact("corpus.coverage.lover.removed", kind="corpus") }} lover og {{ fact("corpus.coverage.forskrifter.removed", kind="corpus") }} sentrale forskrifter merket som fjernet.</p>
 <ul>
   <li>At et dokument forsvinner fra datasettet, er ikke bevis for at det er opphevet. Korpuset registrerer bare at kilden ikke lenger har det; det skiller ikke en opphevelse fra annen fjerning.</li>
   <li>Et dokument merket som fjernet finnes ikke på sin slug i det gjeldende korpuset. Den tidligere teksten blir værende i lovverks git-historikk og kan leses med <code>recorded_at</code> satt til en dato da dokumentet var gjeldende.</li>

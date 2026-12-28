@@ -96,6 +96,7 @@ from lovspor.sync.change_detector import (
     force_rerender_changeset,
     stale_render_changeset,
 )
+from lovspor.sync.commencement_source import with_commencement_source
 from lovspor.sync.delta_embed import (
     PriorVectors,
     carrying_older_rows,
@@ -196,6 +197,7 @@ class _UpstreamDoc:
     slug: str
     title: str
     eu_basis: tuple[str, ...]
+    commencement_source: str | None = None
     retrieved_at: datetime | None = None
     prior_vectors: PriorVectors | None = field(default=None, compare=False, repr=False)
     prior_record: ManifestRecord | None = field(default=None, compare=False, repr=False)
@@ -250,6 +252,8 @@ def run_sync(  # noqa: PLR0912, PLR0915
     on disk is not rewritten and no commit is created — the sync is a
     true no-op at the filesystem and git layers. This is the contract
     the scheduled workflow relies on to detect 'nothing to do' runs.
+    The one exception is a manifest whose records lack
+    ``commencement_source``: it is completed and committed, once.
 
     ``force_rerender`` re-renders every current document even though its XML
     hash is unchanged, so a renderer fix reaches files the change detector
@@ -344,18 +348,17 @@ def run_sync(  # noqa: PLR0912, PLR0915
         upstream = _guard_change_reembed(settings, plan, vectors, allow=allow_mass_reembed)
     _guard_mass_removal(changes.removed, prior, settings.max_removal_ratio)
     prior = _make_up_vectors(settings, prior, vectors, allow=allow_mass_reembed)
+    on_disk, prior = prior.documents, with_commencement_source(prior, upstream)
+    completed = prior.documents != on_disk
 
-    if not (changes.new or changes.changed or changes.removed or renamed):
+    if not (changes.new or changes.changed or changes.removed or renamed or completed):
         # A no-op run still ensures the CURRENT head is attested under the
         # CURRENT parser version: a TEMPORAL_PARSER_VERSION bump must earn
         # a fresh attestation even on a night the law did not change, and
         # the bootstrap head is covered the first time this runs
         # (ADR-0012 point 2a; review of PR #227, blocker 2).
         _ensure_head_attested(
-            settings.lovverk_repo_path,
-            upstream,
-            prior.documents,
-            datetime.now(UTC),
+            settings.lovverk_repo_path, upstream, prior.documents, datetime.now(UTC)
         )
         return SyncReport(
             new_count=0,
@@ -609,7 +612,7 @@ def run_sync(  # noqa: PLR0912, PLR0915
     # no action but does mutate a record). Without this, a force-rerender whose
     # output is unchanged everywhere would still rewrite the manifest — its
     # generated_at ticks every run — and commit an empty no-op.
-    if actions or new_records != prior.documents:
+    if actions or new_records != on_disk:
         _commit_with_history(
             settings,
             repo=settings.lovverk_repo_path,
@@ -942,20 +945,16 @@ def _index_tarball(tar_path: Path, dataset: str) -> list[_UpstreamDoc]:
     for member in iter_tarball_xml(tar_path):
         doc_id = Path(member.name).stem
         metadata = extract_xml_metadata(member.content)
-        base_slug = derive_slug(
-            metadata["short_title"],
-            metadata["title"],
-            doc_id,
-        )
         docs.append(
             _UpstreamDoc(
                 doc_id=doc_id,
                 source_dataset=dataset,
                 xml_bytes=member.content,
                 xml_hash=hash_normalized_xml(member.content),
-                slug=base_slug,
+                slug=derive_slug(metadata["short_title"], metadata["title"], doc_id),
                 title=metadata["title"],
                 eu_basis=tuple(metadata["eu_basis"]),
+                commencement_source=metadata["commencement_source"],
             ),
         )
     return docs
@@ -982,11 +981,7 @@ def _write_one(
     Markdown back from disk and computes embeddings without
     re-rendering.
     """
-    path = document_path(
-        settings.lovverk_repo_path,
-        upstream.source_dataset,
-        upstream.slug,
-    )
+    path = document_path(settings.lovverk_repo_path, upstream.source_dataset, upstream.slug)
     rendered = render_full_document(upstream.xml_bytes, _frontmatter_context(upstream, now))
     write_document(path, rendered)
 
@@ -1023,6 +1018,7 @@ def _write_one(
         slug=upstream.slug,
         title=upstream.title,
         eu_basis=list(upstream.eu_basis),
+        commencement_source=upstream.commencement_source,
         # A sidecar was written iff an embedder ran; record which content
         # it was built from. No embedder (keyless sync) -> None -> the doc
         # reads stale until the next keyed sync re-embeds it.
@@ -1284,7 +1280,8 @@ def _tombstone(old: ManifestRecord, reason: str | None = None) -> ManifestRecord
     Keeps ``doc_type``, ``xml_hash``, ``markdown_path``, ``source_dataset``, ``last_seen``,
     ``slug``, ``title``. Drops to ``None`` ``total_changes``, ``last_changed``, ``eu_basis``,
     ``embedding_hash``, ``embedding_space``, ``embedding_space_id``, ``embedding_input_hash``,
-    ``embedding_sidecar_sha256``, ``renderer_version``: the audit trail is ``history/<slug>.json``.
+    ``embedding_sidecar_sha256``, ``commencement_source``, ``renderer_version``: the audit trail
+    is ``history/<slug>.json``.
 
     ``reason`` is ``None`` for an ordinary removal (the doc left the upstream
     dataset) and set when the corpus withheld a doc upstream still lists — see

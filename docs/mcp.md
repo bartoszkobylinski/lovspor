@@ -279,6 +279,115 @@ All twenty-one are read-only. None mutate the corpus or trigger a sync. Twenty a
 
 Types are strict JSON types: `"5"` is not an integer, `1` is not a boolean, and the string `"null"` sent for an optional argument is refused rather than read as JSON `null`. The one coercion kept is JSON Schema's own: `5.0` is an integer. A refused call never reaches the tool body, nor the hosted quota and usage accounting wrapped around it — the same as a call pydantic refused before.
 
+### The start of an act: `act_commencement`
+
+The corpus also holds acts that have been passed and have not started. The source says in
+the header of an act when it starts ("I kraft fra"), in words: a date, several dates,
+`Kongen bestemmer`, a budget year. The manifest keeps the words (`commencement_source`,
+see [`data-model.md`](data-model.md)). The server reads them and holds them against
+today's date on the Norwegian calendar.
+
+`get_section`, `verify_quote` and `validate_citation` carry the result as one object. From
+`get_section("forvaltningsloven", "1")` on 2026-12-24:
+
+```json
+{
+  "act_commencement": {
+    "about": {
+      "subject": "act_as_a_whole",
+      "does_not_determine": [
+        "provision_commencement",
+        "legal_validity",
+        "provision_in_corpus",
+        "citation_validity",
+        "applicability"
+      ]
+    },
+    "source_text": "Kongen bestemmer",
+    "commencement_status": "not_in_effect",
+    "status_reason": ["left_open_by_source"],
+    "dates": [],
+    "evaluation_date": "2026-12-24"
+  }
+}
+```
+
+**What it is about.** For an act, `commencement_status` and `status_reason` answer whether
+the start that the source states has been reached on the evaluation day, and nothing else
+(ADR-0012 point 4). `about` says so in fixed words that a program can compare, and it is the
+same in every answer. Its `subject` is the act as a whole. `does_not_determine` lists the
+questions that lie close to the start of an act and that `act_commencement` does not answer.
+It limits this object, and not the answer around it:
+
+| Question | What answers it |
+|---|---|
+| Has the act as a whole started? | `commencement_status`, for the day in `evaluation_date`. In a hit it is the day of the answer |
+| Has one provision started? (`provision_commencement`) | The notes of the source, where it has one about the provision. They stand in the text. What a **law** changes and is not in force stands also, with few exceptions, in the `temporal_notice` of `get_section` and at the end of `get_law`, and `get_temporal_events` with `valid_at` gives each event that it reads a `commencement_status` of its own. For what a **regulation** changes, `temporal_notice` is nearly always `null`; see `get_section` below. `validate_citation` and `verify_quote` repeat none of it |
+| Is the act, or a provision in it, valid law? (`legal_validity`) | No tool determines it |
+| Is a provision in the corpus? (`provision_in_corpus`) | `list_sections` names each `§` that the server finds in the act, and `get_section` serves its text |
+| Is a citation right? (`citation_validity`) | `valid` of `validate_citation`: it leads to one act and, if it names a `§`, to one `§` in it. What nothing looked up is in `not_checked` |
+| Does the act apply to a case? (`applicability`) | No tool determines it |
+
+So `valid: true` beside `in_effect` says two things: the corpus has the `§` that the citation
+names, and the act that holds it has started. The provision can start later than its act, and
+it can be repealed while the act stays. § 13 b of `trygderettsloven` starts on 2027-01-01 in an
+act that started in 1967. On 2026-12-28 its citation is valid and the act is `in_effect`; ask
+`get_section` to learn that the provision has not started. `valid: false` does not say that the
+corpus lacks the provision. A citation is refused too when it names two of them, or a number
+that the act has twice (`betalingssystemloven § 6-2`); `reason` says why. The list can get more
+words later: look up the one you need and ignore the others.
+
+| `commencement_status` | The start that the source states |
+|---|---|
+| `in_effect` | every date has been reached |
+| `partly_in_effect` | a part has been reached and a part has not |
+| `not_in_effect` | no part has been reached |
+| `indeterminate` | the words support no answer |
+
+`status_reason` is `null` for `in_effect`. Otherwise it is a list of one reason, or of the
+first two together:
+
+| Reason | The source |
+|---|---|
+| `date_ahead` | states a date that has not come |
+| `left_open_by_source` | leaves the start or a part of it open: `Kongen bestemmer`, `Ikkje i kraft` |
+| `stated_in_words` | states the start in other words: `Budsjettåret 2026` |
+| `stated_period_ended` | states a period, and its last day has passed |
+| `not_recorded` | states no start (`source_text` is then `""`) |
+
+- `source_text` is what the source says, word for word. A few times it names a provision that
+  started on another day (`2001-03-01, 2001-07-01 (§ 8-1)`); such words are not evaluated.
+- `dates` are the start dates in it, in the order of the source. A period gives its first
+  day. The list is empty when the words were not read.
+- `evaluation_date` is the day of the answer. When a date comes, the answer changes on that
+  day, without a sync.
+
+Only ISO dates, periods between two of them, and the phrases that leave the start open are
+read. No date is guessed from other words, so quote `source_text` instead. The status words
+are those of `get_temporal_events`. There a `commencement_status` is that of one entry, an
+amendment or a provision that the entry names itself, and it has neither `about` nor
+`commencement_about`. An act can start in parts, so it has `partly_in_effect` as one more
+word, and its reasons are a list.
+
+- **A whole act.** `get_law` puts a **Commencement notice** in front of the text; see below.
+- **A hit** of `search_laws`, `search_body`, `semantic_search` or `list_recent_changes`
+  carries the status without the object, as `commencement_status`, and beside it
+  `commencement_about`, which is always `act_as_a_whole`. A hit of `semantic_search` names a
+  section, and the status is that of the act and not of the section. `list_sections` returns
+  bare rows and has no place for it.
+- **With `recorded_at`** the object holds `about`, the `source_text` and the `dates` of that state.
+  Nothing is evaluated (ADR-0011 point 7), so a hit of `search_body` carries nothing.
+- **When the keys are missing**, nothing is known. The manifest was written by an engine
+  before the words were kept, or the answer leads to no single act. Every answer is then the
+  same as before the keys existed. A local regulation never has them.
+- **No other tool evaluates the start of an act.** The text of `get_law_at` has no notice,
+  `search_eu_implementations` lists acts without a status, and an error that lists the
+  sections of an act does not say whether the act has started. `date_in_force`, in the front
+  matter of a text and in the `metadata_changes` of `diff_law_versions`, is the date that the
+  source's words begin with, and it is about the act as a whole too.
+- **An older corpus** does not know a date that was decided later. `corpus_status` says how
+  old it is.
+
 ### `get_law(slug)`
 
 Return the full Markdown of a Norwegian law or regulation.
@@ -304,10 +413,22 @@ The source marks the following as announced amendments or provisions not in forc
 - § 42: never brought into force — «1 Andre ledd andre punktum er ikke satt i kraft (i kraft fra den tid Kongen bestemmer).»
 ```
 
-The block is absent when nothing in the act is marked not in force. Text listed in it is
-**not part of the law in force** — do not present it as such (ADR-0009 §3b).
-`get_section` carries the same information as a structured `temporal_notice` field; see
-below.
+The block is absent when the server reads no such mark. It reads the changes that laws make,
+and nearly none of those that regulations make. Text listed in it is **not part of the law in
+force** — do not present it as such (ADR-0009 §3b). `get_section` carries the same
+information as a structured `temporal_notice` field; see below.
+
+**Commencement notice.** When the act has not started, or has started only in part, a block
+quotation stands between the front matter and the text. The same holds when the source
+states the start in words that are not evaluated, or when a period it states has ended. It
+quotes the source. From `get_law("forvaltningsloven")` on 2026-12-24:
+
+```markdown
+> **Commencement notice (evaluated 2026-12-24): the start that the source states has not been reached.** The source says («I kraft fra»): «Kongen bestemmer». Status: `not_in_effect` (`left_open_by_source`). The status is about the start of the act as a whole. It does not say whether a single provision has started, whether the act or a provision has been repealed or is valid, or whether the act applies to a case.
+```
+
+There is no block when every stated date has been reached, and none when the source states
+no start. The words are those of [`act_commencement`](#the-start-of-an-act-act_commencement).
 
 **Sample call:** `get_law("skatteloven-sktl")`
 
@@ -321,7 +442,7 @@ type: lov
 title: Lov om skatt av formue og inntekt (skatteloven)
 short_title: Skatteloven (sktl)
 ministry: ["Finansdepartementet"]
-date_in_force: "1999-03-26"
+date_in_force: "2000-01-01"
 last_updated: "2024-12-20"
 source_provider: Lovdata
 source_license: NLOD 2.0
@@ -366,15 +487,48 @@ Return a single ``§`` section of an act — the surgical alternative to `get_la
       "reason": null
     }
   ],
-  "temporal_notice": null
+  "temporal_notice": null,
+  "act_commencement": {
+    "about": {
+      "subject": "act_as_a_whole",
+      "does_not_determine": [
+        "provision_commencement",
+        "legal_validity",
+        "provision_in_corpus",
+        "citation_validity",
+        "applicability"
+      ]
+    },
+    "source_text": "2000-01-01",
+    "commencement_status": "in_effect",
+    "status_reason": null,
+    "dates": ["2000-01-01"],
+    "evaluation_date": "2026-12-24"
+  }
 }
 ```
 
-The `temporal_notice` field (ADR-0009 T0) is **always present** and usually `null` — absence of a notice is itself a statement, so the key never
-disappears. It is non-null when the source marks something in *this* section as not in
-force at the evaluation date: an announced amendment, a commencement date that has not
-arrived, a delegated commencement with no date at all (`pending_indeterminate`), or a
-provision never brought into force.
+`act_commencement` says whether the act as a whole has started, and nothing about this
+section; see [The start of an act](#the-start-of-an-act-act_commencement). `temporal_notice`
+is about what the source marks in this one section. A `null` there says nothing about the
+start of the act.
+
+The `temporal_notice` field (ADR-0009 T0) is **always present** and usually `null`. It is
+non-null when the source marks something in *this* section as not in force at the evaluation
+date: an announced amendment, a commencement date that has not arrived, a delegated
+commencement with no date at all (`pending_indeterminate`), or a provision never brought
+into force.
+
+**What `null` does not say.** It says that the server read no such mark, and not that the
+section is in force. The notice reads the changes that laws make. One that a regulation makes
+is read only where the source names the regulation without a link, which is rare: on
+2026-12-28, 757 sections of regulations announce a change that has not started and have
+`null`, and 8 have a notice. § 2 a of `forskrift-om-bruk-av-bilbelte-mv` is a heading and one
+note: "Tilføyes ved forskrift 3 nov 2026 nr. 2260 (i kraft 1 jan 2027)". Its
+`temporal_notice` is `null`, its citation is valid, and its act, of 1979, is `in_effect`. A
+few notes in laws are not read either: § 24 of `advokatloven` says "Ikke i kraft (i kraft fra
+den tid Kongen bestemmer)" and has `null`. So read the notes in `body` before you say that a
+section is in force.
 
 **Sample non-null notice** — a real response, `get_section(slug="advokatloven", section_id="73")`
 against `lovverk 24ce112aa`, evaluated 2026-08-18:
@@ -804,6 +958,9 @@ List current laws ordered by most recent change first.
 - **`since`** *(optional)* — ISO date `YYYY-MM-DD`. Only includes laws whose last change is on or after this date.
 - **`limit`** *(default 20)* — max results. Must be non-negative.
 
+Each row also carries `commencement_status` and `commencement_about` when the manifest holds
+the source's words. See [The start of an act](#the-start-of-an-act-act_commencement).
+
 **Sample call:** `list_recent_changes(dataset="lover", since="2026-04-01", limit=3)`
 
 **Sample output:**
@@ -856,6 +1013,10 @@ Search the **full Markdown body** of every current law for a substring (case-ins
 ```
 
 Sorted by `match_count` descending, then by `slug` for stable ordering. The snippet is a ~100-char window around the **first** match (whitespace collapsed, leading/trailing `...` if not at the document boundaries).
+
+Each hit also carries `commencement_status` and `commencement_about` when the manifest holds
+the source's words. They speak of the act as a whole. See [The start of an
+act](#the-start-of-an-act-act_commencement).
 
 **Footnote markers do not break the match.** The corpus reads `fra det tidspunktet[^1] Kongen bestemmer`; searching for that phrase without the marker still finds it. The snippet comes back as the corpus stores it, marker included. Above 2,000 characters the query is matched literally instead, so a marker inside a pasted-paragraph query does break it — that cap bounds the regex compile cost a caller can drive.
 
@@ -931,7 +1092,11 @@ Top-K cosine semantic search over per-section embeddings. Use when the user's qu
 }
 ```
 
-Score is cosine similarity in `[-1, 1]`; useful matches are usually `> 0.4`. `citation_hint` is a paste-ready `§ <id> <slug>` string for quoting next to a claim. `heading` and `snippet` are the section's **actual corpus text** (first ~200 chars of the body), so every hit is self-grounding; `last_changed` is the act's last content change, for currency caveats. Null `heading`/`snippet` mean the hit could not be grounded without guessing: either the embedding `.bin` references a section that no longer exists in the rendered Markdown (corpus drift), or the act has more than one `§` under that id — the hit then carries `ambiguous_section: true` with `occurrence: null`, because the vector store cannot know which occurrence it matched. Verify such hits via `get_section` before trusting them; for the ambiguous case, follow the occurrence-recovery flow under `verify_quote`. Each result row also always carries `occurrence` and `ambiguous_section` — the samples above omit them (and any other null-valued optional field) for brevity, not because they are absent from real responses.
+Each hit also carries `commencement_status` and `commencement_about` when the manifest holds
+the source's words. They speak of the act as a whole, and not of the section that the hit names.
+See [The start of an act](#the-start-of-an-act-act_commencement).
+
+Score is cosine similarity in `[-1, 1]`; useful matches are usually `> 0.4`. `citation_hint` is a paste-ready `§ <id> <slug>` string for quoting next to a claim; for an act that has not started and has the name of an older one the string gives its year after the slug (see `validate_citation`). `heading` and `snippet` are the section's **actual corpus text** (first ~200 chars of the body), so every hit is self-grounding; `last_changed` is the act's last content change, for currency caveats. Null `heading`/`snippet` mean the hit could not be grounded without guessing: either the embedding `.bin` references a section that no longer exists in the rendered Markdown (corpus drift), or the act has more than one `§` under that id — the hit then carries `ambiguous_section: true` with `occurrence: null`, because the vector store cannot know which occurrence it matched. Verify such hits via `get_section` before trusting them; for the ambiguous case, follow the occurrence-recovery flow under `verify_quote`. Each result row also always carries `occurrence` and `ambiguous_section` — the samples above omit them (and any other null-valued optional field) for brevity, not because they are absent from real responses.
 
 **Sample output (no strong match):**
 
@@ -1027,6 +1192,88 @@ Of several acts, the one right at the `§` is checked, whether it is written as 
 
 Act match is **exact, never fuzzy**. A canonical slug token resolves; so does an act's exact **short name** when it names one act (#585): the kortform without Lovdata's abbreviation (`"skatteloven § 5-12"` resolves to `skatteloven-sktl`) or the abbreviation written with its dot (`"tvl. § 1-1"`). An abbreviation is the one of the act that has it in its short title behind its name (`Arbeidsmiljøloven – aml`): `"aml. § 14-9"` is answered for that act, though the slugs of five regulations under it end in `aml` too, and one that only such titles mention names nothing (`"offanskl. § 5"`). `"mil. strl. § 5"` and `"mil strl. § 5"` are refused, since `milstrl.` is the abbreviation of another act than `strl.` is. If several acts have it (`"grl. § 100"`, the two texts of the Constitution), or if it is a word in the title of another act (`sel`), it means the one that is also named in full: `"selskapsloven (sel.) § 1-1"`. A slug that is a short name of another act too means the other act only right beside a name of that one: `"forvaltningsloven (fvl.) § 1"` and `"forvaltningsloven-fvl (forvaltningsloven) § 1"` are the act of 1967, `"forvaltningsloven § 1, jf. forvaltningsloven-fvl"` is the one of 2025. Each name means the same throughout a citation, with `recorded_at` and without. A kortform of one word must end like the name of an act (`-loven`, `-forskriften`, `-reglementet`, `-instruksen`) or leave off only a number (`tolltariffen` for `tolltariffen-2026`): `REACH`, `brexit` and the genitive `straffelovens` name nothing. In a citation a kortform of several words counts as people write it (`"plan- og bygningsloven § 1-1"`, `"Stortingets forretningsorden § 5"`), unless it holds a preposition. `"se loven § 5"` is no `SE-loven`. A number or a word that ends a sentence is no abbreviation, though a slug may end in it (`"naturmangfoldloven § 17a."`, `"§ 2 om jordbruksvarer."`), unless Lovdata abbreviates an act so (`"fjell."`). The response's `slug` is always the canonical slug it resolved to. A short name several acts carry is refused with them listed (`ambiguous citation: 'satsforskriften' names 7 acts: …; cite the canonical slug`) — but not when it is itself the slug of one of them: `forvaltningsloven` is the slug of the act of 2025, which has not started, and `forvaltningsloven-fvl` that of the act of 1967, which has (#1397). A near miss (`"skattelov"`) never matches: the `reason` then appends an advisory `did you mean skatteloven-sktl?` hint (the same hint appears in `get_law`/`get_section` unknown-slug errors) and AI consumers should confirm via `search_laws`. The same short-name rule applies to the `slug` parameter of `get_law`, `get_section`, `verify_quote` and the other slug-taking tools.
 
+**`valid: true` says that the citation exists, not that the act or the provision has
+started.** An answer whose `slug` names an act also carries `act_commencement` when the
+manifest holds the source's words. It is about the act as a whole. The table in
+[The start of an act](#the-start-of-an-act-act_commencement) tells the questions apart.
+
+**A name that a new act has taken over (#1397).** A new act often carries the name of the
+act it will replace. The bare name is its slug from the day it is passed, before it has
+started: `forvaltningsloven` is the act of 2025, and `forvaltningsloven-fvl` is the act of
+1967. In a citation the bare name means the act that has started, and the answer names the
+other act in `act_with_same_name`. From `validate_citation("forvaltningsloven § 13 b")` on
+2026-12-24:
+
+```json
+{
+  "valid": true,
+  "slug": "forvaltningsloven-fvl",
+  "section_id": "13 b",
+  "heading": "§ 13 b. (begrensninger av taushetsplikten ut fra private eller offentlige interesser).",
+  "reason": null,
+  "act_commencement": {
+    "about": {
+      "subject": "act_as_a_whole",
+      "does_not_determine": [
+        "provision_commencement",
+        "legal_validity",
+        "provision_in_corpus",
+        "citation_validity",
+        "applicability"
+      ]
+    },
+    "source_text": "1970-01-01",
+    "commencement_status": "in_effect",
+    "status_reason": null,
+    "dates": ["1970-01-01"],
+    "evaluation_date": "2026-12-24"
+  },
+  "act_with_same_name": {
+    "slug": "forvaltningsloven",
+    "doc_id": "nl-20250620-081",
+    "cite_as": "forvaltningsloven av 2025",
+    "commencement_status": "not_in_effect",
+    "commencement_about": "act_as_a_whole"
+  }
+}
+```
+
+`cite_as` is how a citation names that other act. `citation_hint` of `semantic_search`
+names the one that has not started in the same way (`"§ 13 forvaltningsloven av 2025"`).
+
+Two acts share a name only when all of this holds:
+
+- the citation names the slug of an act whose `commencement_status` is `not_in_effect`;
+- exactly one act that has started, at least in part, has the same short name;
+- the titles of both acts end with that name in brackets, as in "Lov om barn og foreldre
+  (barnelova)";
+- the two acts are not of the same year.
+
+The citation then means the act that has not started only when it says so. The words beside
+the name decide, up to the next `§`; where the name stands more than once, those beside the
+first. Of these words the first that belong to one of the two acts count:
+
+- `ny` or `nye` right before the name (the act that has not started);
+- the year of an act, also as a part of its id or date, unless a word like `endret` stands
+  before it. In `forvaltningsloven av 2025`, right after the name, it counts even then;
+- the title of an act from "om" on, if the two titles differ.
+
+Without such words the id of an act, as in `forvaltningsloven § 13 (LOV-2025-06-20-81)`,
+says which one is meant: its date does, and the number behind the date is not compared. A year
+behind the `§` (`forvaltningsloven § 13 (2025)`), a short date (`20.06.25`) or the number of
+the act alone does not.
+
+The answer names the other act in either case. Only a citation that holds the slug of the
+older act (`forvaltningsloven-fvl`) or its abbreviation (`inkl.`) is read there and names no
+other.
+
+With `recorded_at` nothing is evaluated, so a name is read as the slug it was on that day.
+A `slug` parameter is an address and never leads to another act:
+`get_section("forvaltningsloven", "13")` serves the act of 2025, and its `act_commencement`
+says that this act has not started. The `cross_references` of `get_section` are not read this
+way either: where the text of an act says `forvaltningsloven § 13`, `target_slug` is the act
+of 2025.
+
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — validate against the corpus
 state at UTC end-of-day on that date. `valid` then means *"resolved in the corpus state at
 that date"* — a statement about what the corpus recorded, never that the citation was
@@ -1091,6 +1338,11 @@ Two texts hold a power without its caret, and there only what they hold is verif
 Catches the most common citation hallucination: AI quotes words that are NOT in the section it cites (often pulled from a different section, paraphrased from memory, or invented). Does NOT catch faithful paraphrases — for those fall back to `get_section` and quote the original Norwegian.
 
 An empty quote, or one without any letter or digit (`.`, `-`), returns `verified=false` with a clear reason. Unknown slug or section returns `verified=false` with the `get_section` error message in `reason` (which already lists available sections).
+
+An answer about a known act also carries `act_commencement` when the manifest holds the
+source's words, whether the quote was verified or not. With `recorded_at`, an answer about an
+act that is asked for by its slug of today, and had another on that day, carries it only when
+the quote was compared with a section. See [The start of an act](#the-start-of-an-act-act_commencement).
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — verify against the corpus
 state at UTC end-of-day on that date. `verified` then means *"this wording appeared in the
@@ -1262,6 +1514,10 @@ Search the corpus for laws whose slug or title contains `query` (case-insensitiv
 
 Use `get_law(slug)` to fetch the full text of any result.
 
+Each hit also carries `commencement_status` and `commencement_about` when the manifest holds
+the source's words. They speak of the act as a whole. See [The start of an
+act](#the-start-of-an-act-act_commencement).
+
 With `dataset="lokale-forskrifter"` the search covers **only** the local regulations — see below.
 
 ---
@@ -1346,7 +1602,7 @@ A typical AI-assistant interaction with this server follows the same pattern:
 2. **`search_body("topic")`** — when the topic doesn't appear in any title (e.g., concepts like *"kryptovaluta"*), scan the body text by substring.
 3. **`semantic_search("question phrased naturally")`** — when the user's wording differs from the law's vocabulary (e.g. *"renter rights"* vs *manglende vedlikehold*), substring search misses but cosine-similarity over per-section embeddings finds the right section. Always follow up with `get_section` before quoting — score is similarity, not relevance proof.
 4. **`get_law(slug)`** — pull the full text of the chosen candidate.
-5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every section it refers to, already looked up) so the AI sees broken refs inline.
+5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every section it refers to, already looked up) so the AI sees broken refs inline. Read `act_commencement` before presenting the text as current law: the act may not have started.
 6. **`get_law_history(slug)`** — if the assistant needs to reason about *when the corpus recorded changes* to the law (e.g., "when did the corpus's text of § 5-12 last change?"), it pulls the history and inspects events. History events are corpus-recording dates, not entry-into-force dates (ADR-0002).
 7. **`list_recent_changes(...)`** — for "what's new in the corpus" queries that don't start from a specific law.
 8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote; words of the citation that were not looked up come back in `not_checked`.
@@ -1380,7 +1636,7 @@ The server also runs from a clone of this repo instead of the PyPI release — t
 
 ## Limitations
 
-- **Current laws only, with git-history point-in-time.** The corpus mirrors `gjeldende-lover` and `gjeldende-sentrale-forskrifter` — laws and central regulations as currently in force (no repealed acts). The time-machine tools (`get_law_at`, `list_law_versions`, `diff_law_versions`) reconstruct an act's text as of a past date, but only back to the **earliest corpus revision** — a law's text as of 2018-06-01 predates lovspor's tracking window and is not retrievable. Results are corpus states, not legal-applicability determinations, and the `date_in_force` frontmatter field is descriptive metadata only — it is not used to reconstruct validity history (ADR-0002).
+- **Current laws only, with git-history point-in-time.** The corpus mirrors `gjeldende-lover` and `gjeldende-sentrale-forskrifter` — current laws and central regulations (no repealed acts). They include acts that have been passed and have not started: `act_commencement` says which. The time-machine tools (`get_law_at`, `list_law_versions`, `diff_law_versions`) reconstruct an act's text as of a past date, but only back to the **earliest corpus revision** — a law's text as of 2018-06-01 predates lovspor's tracking window and is not retrievable. Results are corpus states, not legal-applicability determinations, and the `date_in_force` frontmatter field is descriptive metadata only — it is not used to reconstruct validity history (ADR-0002).
 - **Local regulations are partial, observed and opt-in.** Only regulations promoted from the observatory are present (one kommune at first), reachable only by a qualified address or `dataset="lokale-forskrifter"`, and labelled observed-not-asserted. A local regulation absent here may well exist. See [Local regulations](#local-regulations-adr-0016).
 - **Forarbeider are what has been published, nothing more.** The forarbeider tools serve only documents published through `lovspor ops forarbeider-publish`; an empty result never means no forarbeid exists. They are not enacted law. See [Forarbeider](#forarbeider-1311).
 - **`search_laws` matches metadata only.** A law mentioning "klima" in its body but not its title or slug will not be found via `search_laws("klima")` — use `search_body` for that. (The two tools are complementary; `search_laws` is fast, `search_body` is thorough.)

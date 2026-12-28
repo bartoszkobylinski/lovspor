@@ -416,6 +416,7 @@ def test_index_tarball_builds_upstream_docs_from_member_metadata(
             "short_title": "Kort",
             "title": "Full tittel",
             "eu_basis": ["32024R0001"],
+            "commencement_source": "Kongen bestemmer",
         }
 
     def fake_derive(short_title: str, title: str, doc_id: str) -> str:
@@ -442,6 +443,7 @@ def test_index_tarball_builds_upstream_docs_from_member_metadata(
             slug="slug-lov-1",
             title="Full tittel",
             eu_basis=("32024R0001",),
+            commencement_source="Kongen bestemmer",
         )
     ]
     assert extracted == [b"<xml/>"]

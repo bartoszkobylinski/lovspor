@@ -67,7 +67,12 @@ class ProvisionRef(BaseModel):
 
 
 class DocumentPlan(BaseModel):
-    """One current document and the provision surface it may publish."""
+    """One current document and the provision surface it may publish.
+
+    ``commencement_source`` is what the source says about the start of the act, in its own
+    words, from the manifest: ``""`` when it says nothing, ``None`` when the manifest is older
+    than the field. ``date_in_force`` is the leading date of the same words, if there is one.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -83,6 +88,7 @@ class DocumentPlan(BaseModel):
     ref_id: str
     retrieved_at: str
     date_in_force: str | None
+    commencement_source: str | None = None
     last_change_in_force: str | None
     provisions: tuple[ProvisionRef, ...]
     duplicate_pids: dict[str, int]
@@ -187,7 +193,6 @@ def _plan_document(
             f"which cannot be read from the snapshot",
         )
     provisions = _provisions_of(body)
-    counts = Counter(provision.pid for provision in provisions)
     fields = _front_matter_fields(doc_id, body)
     if not fields["ref_id"].startswith(f"{route}/"):
         raise PublishError(
@@ -208,10 +213,16 @@ def _plan_document(
         ref_id=fields["ref_id"],
         retrieved_at=fields["retrieved_at"],
         date_in_force=fields.get("date_in_force"),
+        commencement_source=record.commencement_source,
         last_change_in_force=fields.get("last_change_in_force"),
         provisions=provisions,
-        duplicate_pids={pid: n for pid, n in counts.items() if n > 1},
+        duplicate_pids=_duplicate_pids(provisions),
     )
+
+
+def _duplicate_pids(provisions: tuple[ProvisionRef, ...]) -> dict[str, int]:
+    counts = Counter(provision.pid for provision in provisions)
+    return {pid: n for pid, n in counts.items() if n > 1}
 
 
 def _front_matter_fields(doc_id: str, body: str) -> dict[str, str]:
