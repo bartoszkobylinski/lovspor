@@ -546,7 +546,6 @@
   "holder": "runner-0afc8db1c13e"
  },
  "log": [
-  "2026-12-22T17:47:43Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:48:56Z #1407 acting: merge",
   "2026-12-22T17:49:09Z #1407 merged: every required check and ready passed on 02df42da; merged 02df42da as 25c321052499a6be09509ee39007d18146284a6c",
   "2026-12-22T17:49:21Z #1408 validating: GitHub is computing mergeability",
@@ -745,6 +744,7 @@
   "2026-12-28T19:51:48Z #1440 authorised under auth-e5a8a7aaa5cc at b20ebeae",
   "2026-12-28T19:52:14Z #1440 acting: merge",
   "2026-12-28T19:52:27Z #1440 merged: every required check and ready passed on b20ebeae; merged b20ebeae as 44a5da724eecab4c98b81e6315fb165f3f9f2b70",
-  "2026-12-28T21:05:35Z #1427 authorised under auth-5c821f951e34 at 87b057b3"
+  "2026-12-28T21:05:35Z #1427 authorised under auth-5c821f951e34 at 87b057b3",
+  "2026-12-28T21:05:53Z #1427 acting: merge"
  ]
 }
