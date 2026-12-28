@@ -183,6 +183,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1430": "b5469b17b4be078a9134cb370ce82ed7693b12f9"
+   },
+   "at": "2026-12-28T09:42:24Z",
+   "id": "auth-42fa6c293ea3",
+   "prs": [
+    1430
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -443,11 +457,28 @@
    "verified_heads": [],
    "waiting_head": "634a3f0d3258e8dde881e1052b6a36242d6ee810",
    "waiting_since": "2026-12-28T07:36:38Z"
+  },
+  {
+   "after": null,
+   "approved_head": "b5469b17b4be078a9134cb370ce82ed7693b12f9",
+   "authorisation": "auth-42fa6c293ea3",
+   "authorised_at": "2026-12-28T09:42:24Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1430,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
  "log": [
-  "2026-12-22T17:39:10Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:40:23Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:41:36Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:42:50Z #1407 validating: test (3.12) not completed on 02df42da",
@@ -646,6 +677,7 @@
   "2026-12-28T07:45:10Z #1428 validating: test (3.12) not completed on 634a3f0d",
   "2026-12-28T07:46:24Z #1428 validating: test (3.12) not completed on 634a3f0d",
   "2026-12-28T07:47:36Z #1428 acting: merge",
-  "2026-12-28T07:47:50Z #1428 merged: every required check and ready passed on 634a3f0d; merged 634a3f0d as 3ef0c0925f3ba4477aee9995cd53071a23f1cd62"
+  "2026-12-28T07:47:50Z #1428 merged: every required check and ready passed on 634a3f0d; merged 634a3f0d as 3ef0c0925f3ba4477aee9995cd53071a23f1cd62",
+  "2026-12-28T09:42:26Z #1430 authorised under auth-42fa6c293ea3 at b5469b17"
  ]
 }
