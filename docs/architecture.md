@@ -115,7 +115,8 @@ facade.
 | `sync/orchestrator.py` | **The pipeline.** `run_sync()` composes download→extract→hash→diff→render→embed→commit; handles renames, tombstones, the mass-removal guard, and one-time migrations. | `run_sync()`, `SyncReport` |
 | `sync/change_detector.py` | Pure classifier: upstream hashes vs prior manifest → new/changed/removed/unchanged. | `detect_changes()`, `ChangeSet` |
 | `sync/document_io.py` | Compose renderer + front matter + filesystem IO; dataset↔subdir mapping; write/delete docs; generate `INDEX.md` and, with it, the README status block. | `render_full_document()`, `write_document()`, `generate_index()`, `write_derived_views()` |
-| `sync/reembed_guard.py` | Sizes a run's embedding purchase before the first paid call and refuses a large one. | `enforce_reembed_guard()` |
+| `sync/reembed_guard.py` | Sizes a run's embedding purchase before the first paid call and refuses a large one, unless the owner approved its size. | `enforce_reembed_guard()`, `approve_tokens()` |
+| `sync/purchase_estimate.py` | Measures what the vectors a published corpus waits for would cost, and buys nothing (`lovspor ops embedding-estimate`, `purchase_cli.py`). | `estimate_purchase()` |
 | `sync/source_change.py` | Tells a change of the source format from new law, by the words of the published text, and stops the run on one. | `stop_on_format_change()` |
 | `sync/vector_supply.py` | The run's embedder until the service or the guard refuses it; from then on text is written without vectors, except those that cost nothing, and each such record says so. | `VectorSupply`, `WaitingVectors` |
 | `sync/earlier_text.py` | The text an older sidecar was made from, read from git, so that a repair pays for the changed sections only. | `earlier_text()` |

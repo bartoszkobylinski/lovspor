@@ -65,9 +65,9 @@ class Settings(BaseModel):
     any provider call, and the text is published without the vectors. 0.02 =
     ~122 documents on the 6,129-doc corpus. That is above an ordinary day and
     below a wave of new law (220 changed on 2026-07-01), and below every
-    historical broad-drift incident (797, 2,336, corpus-wide). Raise
-    deliberately via ``LOVSPOR_REEMBED_GUARD_MAX_FRACTION`` or the explicit
-    sync override.
+    historical broad-drift incident (797, 2,336, corpus-wide). An approved
+    purchase sets it to 1 for its run (``approve_tokens``, #923); the variable
+    is ``LOVSPOR_REEMBED_GUARD_MAX_FRACTION``.
     """
     reembed_guard_max_tokens: int = 1_000_000
     """ADR-0006 guard, workload dimension: cap on the selected inputs' total
@@ -75,7 +75,13 @@ class Settings(BaseModel):
     because a handful of very large acts carries real spend — the largest
     single act measures ~0.3M tokens, so a few of them trip this while
     staying far under the count threshold. Full corpus is ~37.9M tokens.
-    Override: ``LOVSPOR_REEMBED_GUARD_MAX_TOKENS`` or the sync flag.
+    An approved purchase takes its place for its run (``approve_tokens``,
+    #923); the variable is ``LOVSPOR_REEMBED_GUARD_MAX_TOKENS``.
+    """
+    embedding_token_budget: int | None = None
+    """The most input tokens one run may send, set with the owner's approval of
+    a purchase (``approve_tokens``, #923). ``LOVSPOR_EMBEDDING_TOKEN_BUDGET``
+    is the same limit from outside; the smaller of the two counts.
     """
     lspe_writer_version: int = 2
     """LSPE format version the sync writer emits (ADR-0005 §3 step 5).

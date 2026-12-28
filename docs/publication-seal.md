@@ -204,7 +204,8 @@ every run of `verify-lovverk-key.yml`, first waits for the owner.
   - A re-run of a scheduled run keeps `event_name == 'schedule'` and passes
     without approval. It runs the same `main` commit as the original run.
   - Re-running only the failed jobs of an approved dispatch does not ask
-    again, because the gate job already succeeded.
+    again, because the gate job already succeeded. An approved purchase
+    of vectors (#923) is therefore valid on the first attempt only.
   - While a dispatch waits for approval, the workflow-level concurrency group
     holds the next scheduled run. Reject a dispatch that is not wanted
     (Actions, the run, "Review deployments", Reject) instead of leaving it.

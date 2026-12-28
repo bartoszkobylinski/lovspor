@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lovspor.embeddings.model import EmbeddingModel, count_input_tokens
+from lovspor.embeddings.model import EmbeddingModel, OpenAIEmbedder, count_input_tokens
 from lovspor.embeddings.provider import DEFAULT_MODEL_NAME, UNKNOWN_SPACE_ID, space_id_of
 from lovspor.errors import ConfigError, EmbeddingBudgetError
 
@@ -103,19 +103,29 @@ class MeteredEmbedder:
         raise EmbeddingBudgetError(
             f"embedding token budget reached: {self.meter.tokens} estimated tokens in "
             f"completed calls, the next call needs {tokens}, budget {self._budget} "
-            f"({BUDGET_VARIABLE}). It was not sent. The estimate excludes retried and "
-            "failed attempts, which may also be billed. Documents already paid for keep "
-            "their vectors; the text of the others is published without them, and a later "
-            "run makes them up.",
+            f"({BUDGET_VARIABLE} or an approved purchase). It was not sent. The estimate "
+            "excludes retried and failed attempts, which may also be billed. Documents already "
+            "paid for keep their vectors; the text of the others is published without them, and "
+            "a later run makes them up.",
         )
 
 
-def with_meter(embedder: EmbeddingModel | None) -> EmbeddingModel | None:
-    """Wrap the sync's adapter with progress and the optional budget."""
+def with_meter(
+    embedder: EmbeddingModel | None, approved: int | None = None
+) -> EmbeddingModel | None:
+    """Wrap the sync's adapter with progress and the optional budget.
+
+    A purchase the owner ``approved`` (#923) limits the run as well: its calls, where the
+    smaller number counts, and at the adapter every attempt. Each of its calls is logged, so
+    that a run that is killed has said what it paid for.
+    """
     if embedder is None:
         return None
-    every = _positive_int(PROGRESS_VARIABLE) or DEFAULT_PROGRESS_EVERY
-    return MeteredEmbedder(embedder, _positive_int(BUDGET_VARIABLE), every)
+    if approved is not None and isinstance(embedder, OpenAIEmbedder):
+        embedder.billable.limit = approved
+    every = _positive_int(PROGRESS_VARIABLE) or (DEFAULT_PROGRESS_EVERY if approved is None else 1)
+    limits = [limit for limit in (approved, _positive_int(BUDGET_VARIABLE)) if limit is not None]
+    return MeteredEmbedder(embedder, min(limits, default=None), every)
 
 
 def _positive_int(variable: str) -> int | None:

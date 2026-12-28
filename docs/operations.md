@@ -14,6 +14,7 @@ uv run lovspor repair-embeddings  # diagnostic: flag under-embedded docs (see Ma
 uv run lovspor annotate-input-identity  # one-time ADR-0006 manifest annotation (see Maintenance)
 uv run lovspor migrate-lspe-v2  # one-time ADR-0005 Stage 2 sidecar cutover (see Maintenance)
 uv run lovspor sync --allow-mass-reembed  # explicit override for a large intended re-embed (see Maintenance)
+uv run lovspor ops embedding-estimate --corpus-path ../lovverk  # what the missing vectors would cost; buys nothing (see Maintenance)
 uv run lovspor fetch-corpus    # clone/update the local lovverk corpus that `lovspor mcp` reads
 uv run lovspor mcp             # serve the corpus to AI assistants over MCP (stdio)
 uv run lovspor mcp-http        # serve the same tools over MCP Streamable HTTP (binds localhost — bearer auth + quotas; TLS terminated upstream, see deploy/digitalocean/)
@@ -34,8 +35,8 @@ the complete repair selection is sized on two dimensions — document count/frac
 unexpectedly large scope **fails closed** with a message naming the counts and the
 threshold that fired. Ordinary daily repairs pass automatically; a corpus-wide
 selection (unannotated corpus, deliberate pipeline change, mass field-stripping)
-requires the deliberate `lovspor sync --allow-mass-reembed`. The scheduled workflow
-never passes the override, so a tripped guard refuses the purchase before any spend.
+requires the owner's approval of its size (*approving a purchase*, below). The scheduled
+workflow approves nothing, so a tripped guard refuses the purchase before any spend.
 
 **A refusal holds back the vectors, never the law** (ADR-0004, ADR-0006 §5). When
 the guard refuses, or the embedding service fails or answers with something that
@@ -75,14 +76,62 @@ The shares are measured against the last published state, so missed nights add u
 a week or more without a sync ordinary changes can pass the 2 % as well: the nights of 27
 October to 6 November 2026 in one run would have, with 121 documents against a limit of 117.
 If such a state is to be published all the same, the override is `lovspor sync
---allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for. To
-approve a purchase and nothing else, raise the two limits of the cost guard for that one
-run instead. What is not bought in 45 minutes waits for the next run, which needs the raised
-limits again if the rest is still above the ordinary ones.
+--allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for.
 
-The token count is the tokenizer's count of the
-inputs to be sent, an estimate: a retried request can be billed again. The
-override does not make a corpus-wide re-embed fit the sync job: one ran past the
+**Approving a purchase** (#923). A purchase the guard refused waits for the owner. What it
+takes is measured on the published corpus, by the code that buys:
+
+```bash
+uv run lovspor ops embedding-estimate --corpus-path <clone of lovverk>
+```
+
+It gives the documents, the input tokens, their price and the command with the number to
+approve. It sends nothing, writes nothing and needs no key. The issue "Semantic search is
+waiting for vectors" carries the same answer from the night that wrote it. The command starts
+the sync workflow by hand, from `main`:
+
+```bash
+gh workflow run sync.yml --repo bartoszkobylinski/lovspor --ref main -f approve_reembed_tokens=<number>
+```
+
+The run waits for the owner in the environment `lovverk-dispatch-approval` and carries the
+number in its name. Then it is audited, attested and sealed like any night, and it publishes
+the law whatever becomes of the purchase. What the number means:
+
+- **It is the most this run sends**, for the waiting documents and for tonight's together.
+  Every attempt counts: a request that gets no answer is sent again, and the service may bill
+  both. One the service never had or turned down does not count. At the list price of $0.13 a
+  million (read on 2026-12-28) the number is a limit in money as well.
+- **It is checked before anything is sent.** The run measures again, the waiting documents and
+  tonight's apart, and does not begin a purchase that has grown past the number.
+- It opens the cost guard and nothing else. The check of the source format stays, and so do the
+  45 minutes: what is not bought in them waits, and a rest above the ordinary limits needs
+  another approval.
+- It holds for one run. The schedule approves nothing, and neither does a second attempt of the
+  same run. What was bought is not selected again, so a number given twice buys nothing the
+  second time.
+- It is the count and 5 %, because sections that are carried must sometimes be paid again
+  (#936, below). In replays of waves of 125 and 285 documents, drawn from the changes of
+  November and December 2026, this covered everything in at least 97 of 100; what it does not
+  cover waits for the next night. After a new renderer version it has not been measured.
+- One approval holds at most 25,000,000 tokens, $3.25, so that a digit too many does not open
+  the whole corpus.
+
+| When it goes wrong | Published | Paid | What to do |
+|---|---|---|---|
+| The purchase has grown past the number | the law | nothing for it | Estimate and approve again |
+| The service fails, is slow, or the number is used up | the law, and the vectors made until then | at most the number | Nothing, if the next night may buy the rest; otherwise estimate and approve again |
+| The run is killed, or fails between the purchase and the push | nothing | at most the number, and lost: the vectors were on the runner only (#802). The last `embedding-spend` line of the log says how much | Find out why first, because another approval pays again. The next night publishes the law and buys no more than on any night |
+| The push went through and the seal did not | the law and the vectors | what was bought, and kept | [`publication-seal.md`](publication-seal.md) |
+| The number is not one, or is above the most | nothing: the run stops before it reads anything | nothing | Start again with the number of the estimate |
+| The run is not wanted | nothing | nothing | Reject it: while it waits it holds up the next night |
+
+A purchase made outside the workflow does not help: the head it leaves has no seal, and the
+next night refuses to start.
+
+The guard's token count is the tokenizer's count of the
+inputs to be sent, an estimate: on an ordinary night a retried request can be
+billed again. The override does not make a corpus-wide re-embed fit the sync job: one ran past the
 120-minute `timeout-minutes` twice, and the paid vectors were lost with the
 workspace.
 
@@ -182,11 +231,12 @@ What to do depends on the reason:
   nights, and after ten more it buys nothing for tonight's. A document named every night
   needs a look: it will not repair itself.
 - `MassReembedError`: the purchase is larger than the guard allows. A wave of new law or a
-  new renderer version explains it; otherwise find out what changed before paying. The
-  override is above. Changes of later nights still get their vectors while the large
-  repair waits. With a named document, only the re-pay of that one did not fit in what the
+  new renderer version explains it; otherwise find out what changed before paying, and then
+  see *approving a purchase* above. Changes of later nights still get their vectors while the
+  large repair waits. With a named document, only the re-pay of that one did not fit in what the
   guard had left; the next run tries it again.
-- `EmbeddingBudgetError`: `LOVSPOR_EMBEDDING_TOKEN_BUDGET` is used up; the next run goes on.
+- `EmbeddingBudgetError`: the approved number, or `LOVSPOR_EMBEDDING_TOKEN_BUDGET`, is used up;
+  a later run goes on.
 - *no embedding provider is configured*: the key is missing. Restore the secret.
 
 The repair pays for the sections whose words changed. The others are carried from the
@@ -273,7 +323,7 @@ count of what was sent, not a bill; a retried request may be billed again.
 directory. Documents and long-document requests that were checkpointed cost
 nothing; the request in flight when the run died is paid again (no response
 means nothing was stored). The ADR-0006 guards still count the whole
-workload, so a resumed mass re-embed still needs `--allow-mass-reembed`.
+workload, so a resumed mass re-embed needs the same approval again.
 
 **A sync stopped with `EmbeddingCacheError`.** An entry failed validation (or
 the store cannot be written). The run did not pay over it. Look before

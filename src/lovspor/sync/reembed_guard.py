@@ -7,6 +7,7 @@ nothing is spent. The token count is the production tokenizer's count of the
 inputs to be sent: an estimate of the request, not a bill.
 """
 
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,18 +29,32 @@ keyed bootstrap, not transformation drift; the token-workload dimension
 still applies at every size, so real spend is never waved through.
 """
 
-_OWNER_DECISION = (
+FLAG_HINT = (
     "it is an owner decision: the scheduled workflow never overrides this guard, and "
-    "the only override is a local 'lovspor sync --allow-mass-reembed'"
+    "the only override is a local 'lovspor sync --allow-mass-reembed', which runs outside "
+    "sync.yml's audit and attestation steps."
 )
-_RUNS_OUTSIDE = ", which runs outside sync.yml's audit and attestation steps (#923)."
+"""For a stop that no size can open."""
 
-FLAG_HINT = f"{_OWNER_DECISION}{_RUNS_OUTSIDE}"
-OVERRIDE_HINT = (
-    f"{_OWNER_DECISION} (or raised LOVSPOR_REEMBED_GUARD_MAX_FRACTION / "
-    f"LOVSPOR_REEMBED_GUARD_MAX_TOKENS){_RUNS_OUTSIDE}"
+OWNER_APPROVES = (
+    'the owner approves its size (docs/operations.md, "Approving a purchase"): \'lovspor ops '
+    "embedding-estimate' gives the price and the number. The schedule never approves one."
 )
-"""For the cost guard, whose limits are settings; a stop without a setting takes the first."""
+"""For a purchase the guard refused (#923)."""
+
+MOST_APPROVED_TOKENS = 25_000_000
+"""The most one approval may hold: $3.25 at the price of December 2026. The whole corpus is
+37.9 million tokens, so a digit too many does not open that. It does not fit into one run
+either (docs/operations.md), and needs a decision of its own."""
+
+
+def number_to_approve(tokens: int) -> int:
+    """``tokens`` and 5 %, for sections that are carried from the older sidecar.
+
+    When a new section is louder than the stored scale they are paid again (#936), and that
+    is known only after the purchase has begun.
+    """
+    return tokens + math.ceil(tokens / 20)
 
 
 @dataclass(frozen=True)
@@ -81,7 +96,7 @@ def guard_mass_reembed(
         noun="document(s) selected for re-embedding",
         title="embedding-input repair scope",
         remedy="If this repair is intended (annotation-less corpus, deliberate "
-        f"pipeline change), {OVERRIDE_HINT}",
+        f"pipeline change), {OWNER_APPROVES}",
     )
     enforce_reembed_guard(scope, prior, settings, allow)
 
@@ -127,6 +142,23 @@ def enforce_reembed_guard(
         )
 
 
+def approve_tokens(settings: Settings, tokens: int | None) -> Settings:
+    """``settings`` with the owner's approval of ``tokens`` input tokens for one run (#923).
+
+    An approval names a size, never "anything". It is the limit, so that a workload which
+    has grown past it is refused like the first, and the budget, because the guard judges
+    tonight's documents and the waiting ones apart.
+    """
+    if tokens is None:
+        return settings
+    limits = {
+        "reembed_guard_max_tokens": tokens,
+        "reembed_guard_max_fraction": 1.0,
+        "embedding_token_budget": tokens,
+    }
+    return settings.model_copy(update=limits)
+
+
 def _thresholds_exceeded(
     scope: ReembedScope, fraction: float, fraction_applies: bool, settings: Settings
 ) -> str:
@@ -148,7 +180,7 @@ def change_scope(documents: int, tokens: int) -> ReembedScope:
         title="the change-driven re-embed",
         remedy="Much law can change at once, as on 1 January and 1 July; otherwise the "
         "upstream format or the renderer changed (#679: an ELI row in every header). Check "
-        f"which before paying; if the re-embed is intended, {OVERRIDE_HINT}",
+        f"which before paying; if the re-embed is intended, {OWNER_APPROVES}",
     )
 
 

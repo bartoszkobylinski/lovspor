@@ -35,6 +35,7 @@ import httpx
 import numpy as np
 import tiktoken
 
+from lovspor.embeddings.billing import BillableTokens
 from lovspor.embeddings.provider import (
     DEFAULT_DIMENSION,
     DEFAULT_MODEL_NAME,
@@ -346,6 +347,7 @@ class OpenAIEmbedder:
             base_url=base_url,
         )
         self._encoding = _resolve_encoding(model_name)
+        self.billable = BillableTokens()
 
     def encode(self, texts: list[str]) -> np.ndarray:
         if not texts:
@@ -425,15 +427,7 @@ class OpenAIEmbedder:
         }
         for attempt in range(1, self._max_retries + 1):
             try:
-                resp = client.post(
-                    self._endpoint,
-                    headers={
-                        "Authorization": f"Bearer {self._api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                )
-                resp.raise_for_status()
+                resp = self._post(client, payload)
             except httpx.TransportError as exc:
                 # Covers both TimeoutException and NetworkError
                 # (ConnectError, ReadError, WriteError, etc.). All
@@ -473,6 +467,25 @@ class OpenAIEmbedder:
         # Unreachable: every loop iteration either returns, raises,
         # or continues; the final iteration raises on attempt == max.
         raise RuntimeError("retry loop exited without returning")  # pragma: no cover
+
+    def _post(self, client: httpx.Client, payload: dict[str, Any]) -> httpx.Response:
+        """One attempt, counted before it is sent (:class:`BillableTokens`)."""
+        tokens = sum(len(self._encoding.encode(text)) for text in payload["input"])
+        self.billable.take(tokens)
+        try:
+            resp = client.post(
+                self._endpoint,
+                headers={
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as failure:
+            self.billable.give_back(tokens, failure)
+            raise
+        return resp
 
     def _read_answer(self, resp: httpx.Response, expected_count: int) -> list[list[float]]:
         """The vectors of a 2xx answer, or one typed refusal when it is not the API's contract.
