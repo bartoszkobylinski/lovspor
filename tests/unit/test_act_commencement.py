@@ -62,6 +62,11 @@ def _dates(words: str) -> list[str]:
             ("indeterminate", [IN_WORDS]),
         ),
         ("Budsjettåret 2026", ("indeterminate", [IN_WORDS]), ("indeterminate", [IN_WORDS])),
+        (  # one date is that of a provision, and the act gets no status from it
+            "2026-03-01, 2027-01-01 (§ 8-1)",
+            ("indeterminate", [IN_WORDS]),
+            ("indeterminate", [IN_WORDS]),
+        ),
         ("", ("indeterminate", [NOT_RECORDED]), ("indeterminate", [NOT_RECORDED])),
     ],
 )
@@ -258,8 +263,9 @@ def test_other_words_are_quoted_and_never_guessed(words: str) -> None:
 
 LAW = '---\nid: "nl-1"\ntitle: "Prøveloven"\n---\n\n# Prøveloven\n\n## § 1. Formål\n\nTekst.\n'
 SCOPE = (
-    "This is about the start of the act as a whole, and says nothing about single provisions, "
-    "repeals, validity or whether the act applies to a case."
+    "The status is about the start of the act as a whole. It does not say whether a single "
+    "provision has started, whether the act or a provision has been repealed or is valid, or "
+    "whether the act applies to a case."
 )
 
 
@@ -292,6 +298,11 @@ def _notice(words: str, day: date = NEW_YEARS_EVE) -> str:
         ),
         (
             "Budsjettåret 2026",
+            "the source states the start in words that are not evaluated",
+            "`indeterminate` (`stated_in_words`)",
+        ),
+        (
+            "2001-03-01, 2001-07-01 (§ 8-1)",
             "the source states the start in words that are not evaluated",
             "`indeterminate` (`stated_in_words`)",
         ),

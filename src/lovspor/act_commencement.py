@@ -6,8 +6,9 @@ dates, ``Kongen bestemmer``, a budget year, a period. The manifest keeps the wor
 
 It answers one question: has the start that the source states been reached on a day the
 caller names? It never says that a provision is valid law. An act whose start has been
-reached can hold provisions that were repealed or that start later, and the words do not
-name them. So every object says what it is about and which questions it leaves open
+reached can hold provisions that were repealed or that start later. The words seldom name
+them, and words that do (``2001-03-01, 2001-07-01 (§ 8-1)``) are quoted and not evaluated.
+So every object says what it is about and which questions it leaves open
 (:class:`CommencementScope`), and the statuses are those of an amendment event
 (``CommencementStatus``, ADR-0012 point 4) and one more, because an act can start in parts.
 
@@ -55,20 +56,19 @@ class ActCommencementReason(StrEnum):
 
 ActAsAWhole = Literal["act_as_a_whole"]
 ACT_AS_A_WHOLE: ActAsAWhole = "act_as_a_whole"
-"""What the words and the status are about. An object says it in ``about``. Where the
-status or the words stand alone, ``commencement_about`` stands beside them."""
+"""What the words, the dates and the status are about. An object says it in ``about``. Where
+one of them stands alone, ``commencement_about`` stands beside it."""
 
 
 class NotDetermined(StrEnum):
     """Questions that lie close to the start of an act and that it does not answer.
 
-    ``valid`` of ``validate_citation`` answers two of them, about the citation and about the
-    provision in the corpus. What the source marks about the start of one provision stands
-    in ``temporal_notice``. No tool determines legal validity or applicability.
+    ``legal_validity`` is that of the act and of each provision in it. No tool determines it,
+    or whether an act applies to a case. ``docs/mcp.md`` says what answers the others.
     """
 
     PROVISION_COMMENCEMENT = "provision_commencement"
-    PROVISION_LEGAL_VALIDITY = "provision_legal_validity"
+    LEGAL_VALIDITY = "legal_validity"
     PROVISION_IN_CORPUS = "provision_in_corpus"
     CITATION_VALIDITY = "citation_validity"
     APPLICABILITY = "applicability"
@@ -255,6 +255,7 @@ def _render_notice(commencement: ActCommencement, headline: str) -> str:
         f"> **Commencement notice (evaluated {commencement.evaluation_date.isoformat()}): "
         f"{headline}.** The source says («I kraft fra»): «{commencement.source_text}». "
         f"Status: `{commencement.commencement_status}` ({reasons}). "
-        "This is about the start of the act as a whole, and says nothing about single "
-        "provisions, repeals, validity or whether the act applies to a case."
+        "The status is about the start of the act as a whole. It does not say whether a "
+        "single provision has started, whether the act or a provision has been repealed or "
+        "is valid, or whether the act applies to a case."
     )

@@ -7,6 +7,8 @@ answers the first one alone. These tests hold the others apart from it, through 
 server and over acts that are invented.
 """
 
+import json
+import re
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -26,6 +28,7 @@ NEW_YEARS_EVE = date(2026, 12, 31)
 STARTED, WAITING = "ordensloven", "proveloven"
 WORDS = {STARTED: "2006-01-01", WAITING: "Kongen bestemmer", "proveforskriften": "2027-01-01"}
 WHOLE = "act_as_a_whole"
+DOCUMENTATION = Path(__file__).parents[2] / "docs" / "mcp.md"
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +123,8 @@ def test_a_provision_that_never_started_stands_in_an_act_that_has(tmp_path: Path
 
 
 def test_no_status_of_an_act_stands_without_its_subject(corpus: Path) -> None:
-    """Whatever tool serves it. A consumer never has to know which tool it was."""
+    """Whatever tool serves it. Without a subject a status is that of the amendment or the
+    provision that an entry of ``get_temporal_events`` names (``test_mcp_temporal_events.py``)."""
     server = build_server(corpus)
     answers = [wire(server, name, wanted).get("structured") for name, wanted in EXISTING_CALLS]
     said = [o for answer in answers for o in _objects(answer) if "commencement_status" in o]
@@ -163,3 +167,18 @@ def test_a_recorded_state_says_what_its_words_are_about_and_gives_no_status(corp
         "source_text": "2006-01-01",
         "dates": ["2006-01-01"],
     }
+
+
+# --- the documentation ---
+
+
+def test_the_documentation_has_the_words_that_the_answers_have() -> None:
+    """In every sample answer, and in the table that says what answers each question."""
+    text = DOCUMENTATION.read_text(encoding="utf-8")
+    samples = re.findall(r"```json\n(.*?)```", text, re.DOTALL)
+    answers = [json.loads(sample) for sample in samples if '"about"' in sample]
+    said = [told["about"] for answer in answers for told in _objects(answer) if "about" in told]
+    table = re.findall(r"^\| [^|]+ \(`([a-z_]+)`\) \|", text, re.MULTILINE)
+
+    assert said == [ABOUT] * 3
+    assert table == ABOUT["does_not_determine"]

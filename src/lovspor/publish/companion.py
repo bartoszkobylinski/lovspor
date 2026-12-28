@@ -122,17 +122,18 @@ def _provenance_block(
 def _temporal_block(plan: DocumentPlan) -> dict[str, object]:
     """``status`` is that of the document in the corpus, not of the act.
 
-    ``commencement_source`` quotes the source and is absent when the manifest is older than
-    the field. Whether the start has been reached depends on the day of the reader. The twin
-    of a provision has the words of its act too, so ``commencement_about`` says whose they are.
+    The dates and the words are those of the act, in the twin of a provision too, which can
+    start later. ``commencement_about`` says so. ``commencement_source`` quotes the source and
+    is absent when the manifest is older than the field. Whether the start has been reached
+    depends on the day of the reader.
     """
     block: dict[str, object] = {
         "status": "current",
         "date_in_force": plan.date_in_force,
         "last_change_in_force": plan.last_change_in_force,
+        "commencement_about": ACT_AS_A_WHOLE,
         "note": _TEMPORAL_NOTE,
     }
     if plan.commencement_source is not None:
         block["commencement_source"] = plan.commencement_source
-        block["commencement_about"] = ACT_AS_A_WHOLE
     return block

@@ -54,6 +54,10 @@ _NLOD_STATEMENT = (
     "Lovspor er ikke offisiell kunngjøringskilde."
 )
 
+_THE_WHOLE_ACT = {"lov": " (loven som helhet)", "forskrift": " (forskriften som helhet)"}
+"""Behind the rows about the start on the page of one provision. The dates are those of its
+act, and the provision can start later: § 13 b of an act of 1967 on 2027-01-01."""
+
 
 class PageProvenance(BaseModel):
     """Build-supplied provenance for one document's pages.
@@ -130,7 +134,7 @@ def provision_page_html(
         _breadcrumb_html(plan),
         render_body_html(section_lines, resolve),
         _neighbours_html(plan, provision),
-        _provenance_html(plan, provenance),
+        _provenance_html(plan, provenance, whose=_THE_WHOLE_ACT[plan.route]),
     ]
     head = PageHead(
         lang=plan.language,
@@ -286,8 +290,8 @@ def _neighbours_html(plan: DocumentPlan, current: ProvisionRef) -> str:
     return f'<nav aria-label="Naboer">{" · ".join(links)}</nav>' if links else ""
 
 
-def _provenance_html(plan: DocumentPlan, provenance: PageProvenance) -> str:
-    rows = _provenance_rows(plan, provenance)
+def _provenance_html(plan: DocumentPlan, provenance: PageProvenance, whose: str = "") -> str:
+    rows = [*_provenance_rows(plan, provenance), *_start_rows(plan, whose)]
     body = "\n".join(
         f"<dt>{html_escape.escape(k)}</dt><dd>{html_escape.escape(v)}</dd>" for k, v in rows
     )
@@ -312,12 +316,13 @@ def _provenance_rows(
     ]
     if provenance.renderer_version is not None:
         rows.append(("Rendererversjon", str(provenance.renderer_version)))
-    # The words, and no judgement of them: a page is built once and read for weeks.
+    return rows
+
+
+def _start_rows(plan: DocumentPlan, whose: str) -> list[tuple[str, str]]:
+    """The words, and no judgement of them: a page is built once and read for weeks."""
     start = plan.commencement_source
     if start is None:  # a manifest older than the words
         start = plan.date_in_force
-    if start:
-        rows.append(("I kraft", start))
-    if plan.last_change_in_force:
-        rows.append(("Siste endring i kraft", plan.last_change_in_force))
-    return rows
+    rows = [("I kraft", start), ("Siste endring i kraft", plan.last_change_in_force)]
+    return [(f"{label}{whose}", value) for label, value in rows if value]

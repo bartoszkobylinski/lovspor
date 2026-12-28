@@ -73,6 +73,12 @@ def _document(plan: DocumentPlan | None = None) -> str:
     return document_page_html(plan or _plan(), BODY_LINES, PROVENANCE, lambda t: None)
 
 
+def _provision(plan: DocumentPlan) -> str:
+    """The page of the first provision."""
+    section = BODY_LINES[4:7]
+    return provision_page_html(plan, plan.provisions[0], PROVENANCE, section, lambda t: None)
+
+
 class TestDocumentPage:
     def test_core_content_is_in_the_initial_html(self) -> None:
         html = _document()
@@ -172,19 +178,36 @@ class TestDocumentPage:
         self, words: str | None, leading_date: str | None, shown: str
     ) -> None:
         plan = _plan(commencement_source=words, date_in_force=leading_date)
-        section = provision_page_html(
-            plan, plan.provisions[0], PROVENANCE, BODY_LINES[4:7], lambda t: None
-        )
 
-        for html in (_document(plan), section):
-            assert f"<dt>I kraft</dt><dd>{shown}</dd>" in html
-            assert html.count("<dt>I kraft</dt>") == 1
+        for html, label in (
+            (_document(plan), "I kraft"),
+            (_provision(plan), "I kraft (loven som helhet)"),
+        ):
+            assert f"<dt>{label}</dt><dd>{shown}</dd>" in html
+            assert html.count("<dt>I kraft") == 1
+
+    @pytest.mark.parametrize(
+        ("route", "whose"), [("lov", "loven som helhet"), ("forskrift", "forskriften som helhet")]
+    )
+    def test_the_page_of_a_provision_says_that_the_dates_are_those_of_the_act(
+        self, route: str, whose: str
+    ) -> None:
+        """§ 13 b of an act of 1967 can start in 2027, and its page has only the act's dates."""
+        plan = _plan(route=route, date_in_force="1967-01-01", last_change_in_force="2026-01-01")
+
+        section, act = _provision(plan), _document(plan)
+
+        assert f"<dt>I kraft ({whose})</dt><dd>1967-01-01</dd>" in section
+        assert f"<dt>Siste endring i kraft ({whose})</dt><dd>2026-01-01</dd>" in section
+        assert "<dt>I kraft</dt><dd>1967-01-01</dd>" in act
+        assert "<dt>Siste endring i kraft</dt><dd>2026-01-01</dd>" in act
+        assert "som helhet" not in act
 
     @pytest.mark.parametrize("words", ["", None])
     def test_a_source_that_states_no_start_gets_no_row(self, words: str | None) -> None:
-        html = _document(_plan(commencement_source=words, date_in_force=None))
+        plan = _plan(commencement_source=words, date_in_force=None)
 
-        assert "<dt>I kraft</dt>" not in html
+        assert "<dt>I kraft" not in _document(plan) + _provision(plan)
 
     def test_no_script_and_no_inline_handlers(self) -> None:
         html = _document()

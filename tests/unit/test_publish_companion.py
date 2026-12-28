@@ -82,7 +82,11 @@ class TestDocumentCompanion:
 
     @pytest.mark.parametrize("words", ["Kongen bestemmer", "2027-01-01", ""])
     def test_the_words_about_the_start_are_quoted_and_not_judged(self, words: str) -> None:
-        """The twin is built once and read for weeks, so it says no status of its own."""
+        """The twin is built once and read for weeks, so it says no status of its own.
+
+        ``commencement_about`` says whose the words and the dates are: a provision can start
+        later than the act whose dates its twin carries.
+        """
         plan = _plan(commencement_source=words)
         context = (plan, plan.provisions[0])
 
@@ -99,9 +103,21 @@ class TestDocumentCompanion:
                 "note": "Current corpus state; not an applicability-at-date determination.",
             }
 
-    def test_a_manifest_without_the_words_leaves_the_key_out(self) -> None:
-        doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)
-        assert not {"commencement_source", "commencement_about"} & set(doc["temporal"])
+    def test_a_manifest_without_the_words_still_says_whose_the_dates_are(self) -> None:
+        plan = _plan(last_change_in_force="2026-01-01")
+        context = (plan, plan.provisions[0])
+
+        for envelope in (
+            document_companion(plan, "Tekst.", PROVENANCE, "d" * 64),
+            provision_companion(context, "Tekst.", PROVENANCE, "d" * 64),
+        ):
+            assert envelope["temporal"] == {
+                "status": "current",
+                "date_in_force": "2025-06-01",
+                "last_change_in_force": "2026-01-01",
+                "commencement_about": "act_as_a_whole",
+                "note": "Current corpus state; not an applicability-at-date determination.",
+            }
 
     def test_no_fabricated_source_url(self) -> None:
         doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)

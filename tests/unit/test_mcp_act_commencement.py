@@ -194,9 +194,9 @@ def test_a_whole_act_opens_with_the_words_of_the_source(corpus: Path) -> None:
         f"{before}"
         "> **Commencement notice (evaluated 2026-12-31): the start that the source states has "
         "not been reached.** The source says («I kraft fra»): «Kongen bestemmer». Status: "
-        "`not_in_effect` (`left_open_by_source`). This is about the start of the act as a "
-        "whole, and says nothing about single provisions, repeals, validity or whether the act "
-        "applies to a case.\n\n"
+        "`not_in_effect` (`left_open_by_source`). The status is about the start of the act as a "
+        "whole. It does not say whether a single provision has started, whether the act or a "
+        "provision has been repealed or is valid, or whether the act applies to a case.\n\n"
         f"{title}{after}"
     )
 

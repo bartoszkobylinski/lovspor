@@ -63,7 +63,7 @@ NLOD = (
     "Lovspor er ikke offisiell kunngjøringskilde."
 )
 
-PROVENANCE_BLOCK = (
+PROVENANCE_START = (
     '<section class="provenance" aria-label="Kildeinformasjon">\n'
     f"<p>{NLOD} "
     '<a href="https://data.norge.no/nlod/no/2.0">Lisenstekst</a>.</p>\n'
@@ -74,9 +74,10 @@ PROVENANCE_BLOCK = (
     f"<dt>Kilderevisjon</dt><dd>{'b' * 12}</dd>\n"
     f"<dt>Innholdshash (XML)</dt><dd>{'a' * 64}</dd>\n"
     "<dt>Rendererversjon</dt><dd>8</dd>\n"
-    "<dt>I kraft</dt><dd>2020-06-01</dd>\n"
-    "</dl>\n"
-    "</section>"
+)
+PROVENANCE_BLOCK = f"{PROVENANCE_START}<dt>I kraft</dt><dd>2020-06-01</dd>\n</dl>\n</section>"
+PROVISION_PROVENANCE_BLOCK = (  # the date is the act's, and the page is about one provision
+    f"{PROVENANCE_START}<dt>I kraft (loven som helhet)</dt><dd>2020-06-01</dd>\n</dl>\n</section>"
 )
 
 
@@ -134,7 +135,7 @@ class TestGoldenPages:
             '<nav aria-label="Del av"><a href="/lov/testloven/">Testloven</a></nav>\n'
             '<h3 id="paragraf-1">§ 1. Formål</h3>\n'
             "<p>Tekst.</p>\n"
-            f"{PROVENANCE_BLOCK}",
+            f"{PROVISION_PROVENANCE_BLOCK}",
         )
         assert (
             provision_page_html(
@@ -177,6 +178,7 @@ class TestGoldenPages:
                 "status": "current",
                 "date_in_force": "2020-06-01",
                 "last_change_in_force": None,
+                "commencement_about": "act_as_a_whole",
                 "note": ("Current corpus state; not an applicability-at-date determination."),
             },
             "links": {"parent": None},

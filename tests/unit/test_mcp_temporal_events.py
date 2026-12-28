@@ -37,6 +37,7 @@ from lovspor.temporal_attestation import (
 )
 from lovspor.temporal_events import derive_served_layer
 from lovspor.temporal_gate import UnattestedGateStateError
+from tests.unit.commencement_support import tell
 from tests.unit.test_mcp_recorded_at import _commit_all, _doc, _manifest, _record, _run_git
 
 
@@ -224,15 +225,20 @@ def test_corrupt_registry_is_a_typed_failure_not_unattested(
 def test_the_status_of_an_amendment_does_not_pass_for_that_of_an_act(
     corpus: tuple[Path, str, str],
 ) -> None:
-    """One key, two subjects: a status of an act has its subject beside it, and this has none."""
+    """One key, two subjects: a status of an act has its subject beside it, and this has none.
+
+    The server knows the words about the start of this act, and no part of the answer has them.
+    """
     repo, _sha1, _sha2 = corpus
+    tell(repo, {"testloven": "2026-05-01"})
 
     answer = _tool_fn(repo)(slug="testloven", valid_at="2026-05-09")
     served = [*answer["events"], *answer["never_in_force"]]
 
     assert served
     assert all("commencement_status" in told for told in served)
-    assert not any({"about", "commencement_about"} & set(told) for told in served)
+    of_an_act = {"about", "commencement_about", "act_commencement"}
+    assert not any(of_an_act & told.keys() for told in [answer, *served])
 
 
 def test_live_horizon_is_the_head_author_date(corpus: tuple[Path, str, str]) -> None:

@@ -13,7 +13,7 @@ ABOUT = {
     "subject": "act_as_a_whole",
     "does_not_determine": [
         "provision_commencement",
-        "provision_legal_validity",
+        "legal_validity",
         "provision_in_corpus",
         "citation_validity",
         "applicability",
