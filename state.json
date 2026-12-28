@@ -211,6 +211,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1427": "87b057b3120d55afaf772c99b373a2f6b45d4ec0"
+   },
+   "at": "2026-12-28T21:05:33Z",
+   "id": "auth-5c821f951e34",
+   "prs": [
+    1427
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -507,11 +521,28 @@
    "verified_heads": [],
    "waiting_head": "b20ebeae2b2959533d4a6d79a15deff2df2dd283",
    "waiting_since": "2026-12-28T19:52:27Z"
+  },
+  {
+   "after": null,
+   "approved_head": "87b057b3120d55afaf772c99b373a2f6b45d4ec0",
+   "authorisation": "auth-5c821f951e34",
+   "authorised_at": "2026-12-28T21:05:33Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1427,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
  "log": [
-  "2026-12-22T17:46:30Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:47:43Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:48:56Z #1407 acting: merge",
   "2026-12-22T17:49:09Z #1407 merged: every required check and ready passed on 02df42da; merged 02df42da as 25c321052499a6be09509ee39007d18146284a6c",
@@ -710,6 +741,7 @@
   "2026-12-28T09:43:05Z #1430 merged: every required check and ready passed on b5469b17; merged b5469b17 as dbbed5387f705b7984b8a8081a2eaef972fb0ff3",
   "2026-12-28T19:51:48Z #1440 authorised under auth-e5a8a7aaa5cc at b20ebeae",
   "2026-12-28T19:52:14Z #1440 acting: merge",
-  "2026-12-28T19:52:27Z #1440 merged: every required check and ready passed on b20ebeae; merged b20ebeae as 44a5da724eecab4c98b81e6315fb165f3f9f2b70"
+  "2026-12-28T19:52:27Z #1440 merged: every required check and ready passed on b20ebeae; merged b20ebeae as 44a5da724eecab4c98b81e6315fb165f3f9f2b70",
+  "2026-12-28T21:05:35Z #1427 authorised under auth-5c821f951e34 at 87b057b3"
  ]
 }
