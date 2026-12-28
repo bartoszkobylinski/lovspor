@@ -1052,12 +1052,28 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return args
 
 
+def _token(api: str) -> str | None:
+    """`GH_TOKEN` when set, else the token `gh` is logged in with, so that no session has
+    to export it. Only for github.com: another --api never receives gh's token."""
+    given = os.environ.get("GH_TOKEN")
+    if given or api.rstrip("/") != API:
+        return given or None
+    try:
+        done = subprocess.run(
+            ["gh", "auth", "token", "--hostname", "github.com"],  # noqa: S607 - gh from PATH
+            capture_output=True, text=True, check=False, timeout=30,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() or None if done.returncode == 0 else None
+
+
 COMMANDS = {"enqueue": enqueue, "revoke": revoke, "status": status, "run": run}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
-    gh = GitHub(args.api, args.repo, os.environ.get("GH_TOKEN") or None)
+    gh = GitHub(args.api, args.repo, _token(args.api))
     if args.command == "run":
         path = args.mirror or MIRRORS / f"{args.repo.replace('/', '__')}.git"
         gh.mirror = ensure_mirror(path, f"https://github.com/{args.repo}.git")

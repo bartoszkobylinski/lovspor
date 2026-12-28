@@ -353,15 +353,15 @@ Return a single ``§`` section of an act — the surgical alternative to `get_la
 {
   "slug": "skatteloven-sktl",
   "section_id": "5-12",
-  "heading": "§ 5-12. Boligsparing for ungdom",
-  "parent_chapter": "Kapittel 5. Alminnelig inntekt og fradragene",
+  "heading": "§ 5-12. Naturalytelse",
+  "parent_chapter": "Kapittel 5. Alminnelig inntekt – bruttoinntekter",
   "layer": "main",
-  "body": "(1) Skattefradraget gis for sparing til bolig...\n\n(2) Fradraget reduseres ved utbetaling...",
+  "body": "(1) Med naturalytelse menes enhver økonomisk fordel som ytes i annet enn kontanter...\n\n(2) Verdien av naturalytelser fastsettes etter [§ 5-3](lov/1999-03-26-14/§5-3)...",
   "cross_references": [
     {
-      "text": "§ 9-3",
+      "text": "§ 5-3",
       "target_slug": "skatteloven-sktl",
-      "target_section_id": "9-3",
+      "target_section_id": "5-3",
       "valid": true,
       "reason": null
     }
@@ -420,11 +420,42 @@ names its own date. With `recorded_at` set (below), `temporal_notice` instead re
 historical corpus state, and `recorded_at` is never used as an evaluation date
 (ADR-0011 point 7).
 
-The `cross_references` field (Sprint 9 PR-B3.5) lists every `§ N-M` reference detected in the body, deduplicated by target, with each entry already validated against the manifest. `target_slug` defaults to the current act when no other slug appears within ~80 chars of the match (a same-act ref); a different slug means the resolver picked it up as a cross-act ref. `valid` is true only when the target section actually exists in the target act, and `reason` carries a short explanation when invalid.
+The `cross_references` field (Sprint 9 PR-B3.5) lists the sections the body refers to, in the order of the text and once per target, each already looked up. There are two kinds:
 
-Use this list to decide whether a referenced section is safe to quote without a follow-up `validate_citation` call. The field is an empty list when the body has no `§` patterns.
+- **A link to a section**, `[§ 5-2](lov/1969-06-13-26/§5-2)`, is checked where it points. Its target names the act and the section, whatever the words around it say (#1034); `text` is the text of the link. The two texts of the Constitution share a date: a link to `lov/1814-05-17` that stands in one of them means that text.
+- **Any other `§`** is left to the words around it. The words directly beside it can say that it is no section of the current act, and then it is not looked up there (see below). Otherwise it is looked up in the act whose slug stands within ~80 characters of it, else in the current act. That is a guess, so it can confirm a section but never deny one. The `§` in the text of a link to a whole act, `[våpenlova § 17](lov/2018-04-20-7)`, is looked up in that act in the same way.
 
-Limitations: descriptive name references (*"i lov om X"* without a canonical slug) silently fall back to same-act and may false-positive validate. Chapter references (`kapittel 4`) and paragraph qualifiers (`første ledd`) are not extracted. `validate_citation` remains the off-ramp for ambiguous cases.
+| `valid` | `target_slug` | What it says |
+| --- | --- | --- |
+| `true` | the act | The act has the section `target_section_id`; `reason` is `null`. |
+| `false` | the act | A link names a section its act does not have. |
+| `null` | the act | The act has a heading the parser cannot read (`### [§ 6-13](…). Opphold utenfor hjemmet`), so a section missing from its list may still exist. |
+| `null` | `null` | A link names an act that cannot be looked up here, for example because it was repealed, any other `§` is not in the act it was looked up in, or it was not looked up at all. `reason` says which. |
+
+The link `[§ 4](lov/1903-06-09-7/§4)` in `skipssikkerhetsloven`, for example, points at an act the corpus does not hold:
+
+```json
+{
+  "text": "§ 4",
+  "target_slug": null,
+  "target_section_id": "4",
+  "valid": null,
+  "reason": "the link names lov/1903-06-09-7, and no current document can be looked up for it in this corpus state, so its sections cannot be checked here"
+}
+```
+
+A `§` that is no link to a section is not looked up, and has both `null`, when the words beside it make it
+
+- **an earlier number**: *"(i kraft 1 jan 2019, tidligere § 32)"*, *"tidligere § 4 og § 5"*, *"tidligere del av § 3-1"*. Today's § 32 is another provision. The reason is `the text calls this an earlier number, not a section of today`.
+- **a section of another act named in words**: *"regnskapsloven § 2-7"*, *"avtaleloven av 31 mai 1918 § 28"*, *"§ 3-6 annet ledd i forskrift om opptak"*, *"forvaltningslovens andre kapittel, «Om ugildhet», § 6"*, and in a regulation *"lovens § 16"*, the law it was made under. The reason quotes the words: `the text names another act beside it, 'regnskapsloven', so it was not looked up`. They are not turned into a slug, since `straffeloven` may be the act of 1902; only an exact slug among them is looked up. One act counts for a whole list (*"§ 3, § 5 og § 7 i lov om X"*).
+
+**A link on that name says which act is meant**, whatever the words are: `§ 11 i [forurensningsloven](lov/1981-03-13-6)` and `[lov 11. juni 1993 nr. 101](lov/1993-06-11-101) om luftfart § 13a-1` are looked up in the act the link points at, and a list that a link begins or ends goes on in the act of that link. If that act is not current here, the answer is `null`.
+
+*"denne loven"*, *"§ 5 i forskriften her"*, *"loven"* in a law, *"forskriften"* in a regulation and the act's own name mean the current act. One `§` can stand twice in the list, as an earlier number and as a section of today. In *"§ 28 i"* right before the act, the `i` is read as the preposition when the act has a § 28.
+
+Use this list to decide whether a referenced section is safe to quote without a follow-up `validate_citation` call. `null` is no denial: find out which act is meant and look the section up there. The field is an empty list when the body refers to no section.
+
+Limitations: a `§` without a link whose act is named further away than directly beside it, or in words that do not look like the name of an act (*"§ 16 i ministerens bekjentgjørelse"*), is looked up in the current act, and may false-positive validate there when that act has a section with the same number. A link is checked where it points also when the text calls it an earlier number (*"tidligere [§ 19](…)"*). In a regulation whose groups of sections bear the numbers of its law (`§ 8-14` above `§ 8-14-1`), a `§ 8-14` that means the law may be confirmed as the regulation's own. Chapter references (`kapittel 4`), and the `§` of another act in the text of a link (`[forskrift etter jordlova § 11](forskrift/…)`), are not extracted; paragraph qualifiers (`første ledd`) are not checked. `validate_citation` remains the off-ramp for ambiguous cases.
 
 If the section is unknown the error message lists the act's available section ids in natural order (so `5-2` < `5-10`, not lexicographic) — the AI can recover without an extra `get_law` call. An act with more than 60 `§` (folketrygdloven has several hundred) lists only the requested chapter's ids, or the chapter numbers when that chapter has none, plus the total and a pointer to `list_sections`: the full inventory cost thousands of tokens per rejected citation. The same message is `validate_citation`'s `reason`.
 
@@ -438,6 +469,43 @@ Cross-references are validated against that state's own indexes, never today's. 
 before the corpus start (2026-04-22) fail with an explicit boundary outcome; future dates
 are refused; an act ingested after the date is a plain not-found *in that state*, with a
 `get_law_history` hint.
+
+**Names under `recorded_at`.** `get_section`, `validate_citation`, `verify_quote` and
+`get_temporal_events` read a name as of that day: the slugs and short names of that state
+come first, and the files of that day say whose abbreviation `aml.` was. A slug or short name
+of today that the state does not know is then looked up by its act's id; if the state holds
+the act, the answer reports what it was called then in
+`slug`, and all but `verify_quote` add the name you passed as `mapped_from_slug`;
+`validate_citation` spells it as in a slug (`plan-og-bygningsloven`). An exact slug, of that
+day or of today, counts before any short name, as it does without a date.
+
+`validate_citation` reads two names of one act as one act, also when one of them is of that
+day and the other of today: `nl-19990326-014 (skatteloven) § 5-12`. A name that means several
+acts today, or an act the state does not hold, is never passed over: either the citation is
+refused, or the name comes back in `not_checked`.
+
+On 2026-04-26, the first day, the corpus had no slugs and named every act by its id, so
+`slug` is that id (`nl-19990326-014`). That state knows no act by name either: in
+`cross_references` a linked reference leads to its act all the same, and a § without a link
+that names another act stays open (`valid: null`).
+
+A name can change hands. `mineralloven` was the act of 2009 until 2026-06-30 and is the act
+of 2025 since. When the act that answered is not the act the current tools serve under the
+same name, the answer says so:
+
+```json
+"identity_notice": {
+  "requested_doc_id": "nl-20250620-107",
+  "served_doc_id": "nl-20090619-101",
+  "served_title": "Lov om erverv og utvinning av mineralressurser (mineralloven)",
+  "reason": "address_held_by_another_act"
+}
+```
+
+`requested_doc_id` is the act the name means today, `served_doc_id` the act the answer is
+about. The key is absent when both are the same act, when the name means no act or several
+today, and always without `recorded_at`. To read one act at a date whoever held its address
+then, use `get_law_at`.
 
 ### `list_sections(slug)`
 
@@ -453,14 +521,14 @@ List an act's table of contents: every `§` section id and heading, in document 
 [
   {
     "section_id": "1-1",
-    "heading": "§ 1-1. Lovens virkeområde",
+    "heading": "§ 1-1. Virkeområde",
     "parent_chapter": "Kapittel 1. Alminnelige bestemmelser",
     "layer": "main"
   },
   {
     "section_id": "5-12",
-    "heading": "§ 5-12. Boligsparing for ungdom",
-    "parent_chapter": "Kapittel 5. Alminnelig inntekt og fradragene",
+    "heading": "§ 5-12. Naturalytelse",
+    "parent_chapter": "Kapittel 5. Alminnelig inntekt – bruttoinntekter",
     "layer": "main"
   }
 ]
@@ -513,7 +581,7 @@ Return the source-derived temporal events of one act — amendments, insertions 
 
 - **`slug`** — the act's slug, same as `get_law`.
 - **`section_id`** (optional) — narrow to events the parser attributed to that provision label: "events attributed to § X", *not* "all temporal events affecting § X". Events at enclosing scopes (chapters, parts) are never expanded into their provisions, and `problems` are never narrowed. An unknown section fails with the act's available ids.
-- **`recorded_at`** (optional, ISO `YYYY-MM-DD`) — derive from the corpus state at UTC end-of-day on that date: the events the corpus *knew* then. The response then also echoes `recorded_at`. This is the one tool where a historical state *is* evaluated — because `valid_at` is a separate, explicit parameter, `recorded_at` never has to double as an evaluation date.
+- **`recorded_at`** (optional, ISO `YYYY-MM-DD`) — derive from the corpus state at UTC end-of-day on that date: the events the corpus *knew* then. The response then also echoes `recorded_at`; names are read as of that day and may add `identity_notice` (see `get_section`). This is the one tool where a historical state *is* evaluated — because `valid_at` is a separate, explicit parameter, `recorded_at` never has to double as an evaluation date.
 - **`valid_at`** (optional, ISO `YYYY-MM-DD`) — evaluate every served event and marker at that date. Each then carries `commencement_status: in_effect | not_in_effect | indeterminate` and a nullable `status_reason` — *did this event take effect by `valid_at`?* For a repeal, `in_effect` means the repeal operates, which entails the provision does not. `indeterminate` is a verdict: the source supports no answer. Future dates are legal (see the horizon below). Both dates may be supplied together; each drives exactly one axis.
 
 **Knowledge horizon (ADR-0012).** Evaluation is bounded by the serving state's knowledge horizon — the author date of its corpus commit (HEAD's for a live call), echoed as `knowledge_horizon` whenever `valid_at` is present. A source-dated event answers for any `valid_at`; an open-ended fact (pending delegated commencement, relative or absent markers, never-in-force statements) evaluated *past* the horizon is `indeterminate` with `status_reason: beyond_knowledge_horizon` — an old state never certifies what was decided after it. Without `valid_at` no evaluation is performed and no clock is consulted.
@@ -608,7 +676,7 @@ Time-machine companion to `get_law`: returns the full Markdown of a law as the c
 
 **Temporal contract (ADR-0002):** the result represents the version available in the Lovspor corpus at the end of the specified UTC date. It does not establish which legal provisions were legally in force on that date. Corpus history starts when Lovspor first recorded the document; earlier states are not retrievable (asking for a date before an act entered the corpus is an error, not an approximation). The `date_in_force` frontmatter field is descriptive metadata and is not used to reconstruct validity history.
 
-- **`slug`** — the act's *current* slug. Even if the kortform was different in the past, you pass today's slug — the corpus's git history is rename-aware and traces predecessors automatically (Sprint-4 slug migration, any subsequent Lovdata kortform change).
+- **`slug`** — the act's *current* slug, at every date. The answer is always about the act that holds it today, found by its id: whatever its file was called on that date (Sprint-4 slug migration, a later Lovdata kortform change, a suffix like `-2` that has gone since), and never the text of another act that held the address before it.
 - **`target_date`** — ISO date `YYYY-MM-DD`. End-of-day UTC semantics: `"2026-04-15"` returns the version current at 23:59:59 UTC on April 15. Future dates are refused with a `ValueError` because they are almost always typos; use `get_law(slug)` for the current version.
 
 Output mirrors `get_law`: YAML frontmatter (as it was at that revision — `retrieved_at`, `xml_hash`, `eu_basis`-or-absent reflect that point in time, not today's manifest) followed by the legal text in Markdown.
@@ -628,7 +696,7 @@ language: "nb"
 ...
 ```
 
-Raises if the slug is unknown or if the act first appeared in the corpus *after* `target_date` — the error message points to `get_law_history` so the AI can find the earliest available date.
+Raises if the slug is unknown or if the corpus did not hold the act on `target_date` — it first appeared later, or was out of the corpus that day. The error message points to `get_law_history` so the AI can find the earliest available date, and when another act held the address then it names that act: `law 'psykisk-helsevernforskriften' did not exist in the corpus on 2026-06-01; call get_law_history('psykisk-helsevernforskriften') to see when it first appeared. Another act held its address that day: sf-20111216-1258 (…)`. A corpus state that lists the act without its text, or a repository git cannot read, is a `StateIntegrityError`, never an absence.
 
 ### `list_law_versions(slug)`
 
@@ -660,28 +728,64 @@ Raises if the slug is unknown or if the corpus pre-dates the Sprint 5 history la
 
 What changed in an act between two dates, section by section. Builds on `get_law_at` + `list_law_versions`: rather than fetching one historical version, it resolves both dates to their commits and compares them. `date_a` is the "before" side (a later `date_a` yields a reverse diff); future dates are refused.
 
-The comparison runs on rendered Markdown with the YAML frontmatter stripped, so metadata-only churn (`retrieved_at`, `xml_hash`) never surfaces as a change. Each added / removed / changed `§` section carries a stdlib unified diff of its heading and body; sections identical on both dates are omitted. `resolved_commit_a` / `resolved_commit_b` report which commits the two dates actually mapped to — a date rarely coincides with the day the law changed.
+`sections` lists every added / removed / changed `§` section with a stdlib unified diff of its heading and body; sections identical on both dates are omitted. `resolved_commit_a` / `resolved_commit_b` report which commits the two dates actually mapped to — a date rarely coincides with the day the law changed.
+
+**Read `comparison` first.** The section list alone does not tell a change of the law from a new rendering, and text that stands in no section is not in it. `comparison` is always present, and its `kind` says what the two versions differ in:
+
+| `kind` | Source document | What differs |
+|---|---|---|
+| `identical` | the same, or not known | nothing |
+| `rendering_only` | the same | only how the corpus renders it, **not the law**: `summary` is 0/0/0, `sections` is empty, and `rendering_differences` says how many sections look different |
+| `metadata_only` | another, or not known | header fields only |
+| `source_changed` | another, or not known | the text, as far as the file shows it |
+
+- `explanation` — the result in one or two sentences, to be read and passed on. It says when `source_changed` comes with nothing listed anywhere, because the source changed in something the corpus does not show, or because the text differs only in where a section stands, the level of a heading or blank lines. It also says when listed differences, added and removed sections included, may come from the rendering and not from the law, and that a `rendering_only` version may show text the other left out.
+- `source_hash_a` / `source_hash_b` — the hash of the source document each version was rendered from; `null` when the file carries none.
+- `renderer_version_a` / `renderer_version_b` — the renderer that wrote each version, from the corpus manifest of that day; recorded since 2026-07-10, `null` before. `renderer_changed` is `null` when either is. With `source_changed` and a `renderer_changed` that is not `false`, `sections` may hold mere rendering differences beside changes of the law, and the answer cannot tell them apart. Older renderers left some headings and text out, so a section listed as added may have been in the law all along. A new rendering seldom falls on a date that `list_law_versions` names. So compare such a date with the day before the next one, and that day with the next date: a rendering that came in between stands in the first answer, and the change of the law in the second.
+- `doc_id_a` / `doc_id_b` — the id each file carries.
+- `metadata_changes` — the header fields that differ, each with `before` and `after`: a `date_in_force` that was `null` and is a date now, a changed `title`, another `ministry`. `null` means that the header says nothing; a field left out, `null` and an empty list count as the same. When the corpus fetched the document is not listed.
+- `text_outside_sections` — the lines no section holds: the title, the chapter headings, and text before the first section or directly under a chapter heading, where annexes and their tables often stand. `lines_removed` and `lines_added` count every such line, blank ones left out. `unified_diff` ends at the last whole line within 20,000 characters, and `truncated: true` says that it does not show all the lines counted. For `rendering_only` it is empty.
+- `rendering_differences` — `null` for every other kind.
 
 The temporal contract of `get_law_at` (ADR-0002) applies to both sides: each resolves to the version available in the Lovspor corpus at the end of the given UTC date, and the diff shows how the corpus record changed — not when the law became legally applicable. The response restates this machine-readably: `temporal_basis` is always `"corpus_history"`, `cutoff_timezone` is always `"UTC"`, and `legal_validity_determined` is always `false`.
 
-**Sample call:** `diff_law_versions("skatteloven-sktl", "2020-01-01", "2024-01-01")`
+**Sample call:** `diff_law_versions("skatteloven-sktl", "2026-08-01", "2026-12-01")`
 
-**Sample output:**
+**Sample output** (the shape; the values are invented):
 
 ```json
 {
   "slug": "skatteloven-sktl",
-  "date_a": "2020-01-01",
-  "date_b": "2024-01-01",
+  "date_a": "2026-08-01",
+  "date_b": "2026-12-01",
   "resolved_commit_a": "57c3052e1b…",
   "resolved_commit_b": "9a1f3c8d04…",
   "temporal_basis": "corpus_history",
   "cutoff_timezone": "UTC",
   "legal_validity_determined": false,
-  "summary": { "sections_added": 1, "sections_removed": 0, "sections_changed": 1 },
+  "comparison": {
+    "kind": "source_changed",
+    "explanation": "The source document changed.",
+    "source_hash_a": "aaaa…",
+    "source_hash_b": "bbbb…",
+    "renderer_version_a": 8,
+    "renderer_version_b": 8,
+    "renderer_changed": false,
+    "doc_id_a": "nl-19990326-014",
+    "doc_id_b": "nl-19990326-014",
+    "metadata_changes": {
+      "last_change_in_force": { "before": "2026-01-01", "after": "2026-10-01" }
+    },
+    "text_outside_sections": {
+      "lines_removed": 0, "lines_added": 0, "unified_diff": "", "truncated": false
+    },
+    "rendering_differences": null
+  },
+  "summary": { "sections_added": 0, "sections_removed": 0, "sections_changed": 1 },
   "sections": [
     {
       "section_id": "5-12",
+      "occurrence": 1,
       "heading": "§ 5-12. Naturalytelser",
       "change_type": "changed",
       "unified_diff": "--- before\n+++ after\n@@ -1,2 +1,2 @@\n § 5-12. Naturalytelser\n-Gammel ordlyd.\n+Ny ordlyd."
@@ -690,7 +794,7 @@ The temporal contract of `get_law_at` (ADR-0002) applies to both sides: each res
 }
 ```
 
-Raises if the slug is unknown or if either date predates the act's first appearance in the corpus (the message points to `get_law_history`).
+Both sides are the same act, the one that holds the slug today, wherever its file stood on each date. The call raises if the slug is unknown or if the corpus did not hold that act on either date, with the message of `get_law_at`; a different act that held the address is named there, never compared.
 
 ### `list_recent_changes(dataset?, since?, limit?)`
 
@@ -772,7 +876,9 @@ used first. The default holds one production state, not two: the hosted unit run
 built plus `git archive`'s own peak in the same cgroup. A state whose bodies exceed the
 budget is still answered — they live for that one call and are then released — so a
 small budget costs a reload per call, never a refusal. Results are identical whether a
-state was cached or not; only the time differs.
+state was cached or not; only the time differs. `diff_law_versions` reads the manifests
+of both its days through this cache on every call, and `get_law_at` reads that of its day
+when git's walk does not end at the act's own text.
 
 **Performance:** the body index is loaded lazily on the first call and stays resident. Measured 2026-07-29 on the renderer-5 corpus (5,913 docs, 113,457,896 characters): **~270 MB peak RSS** — four runs across two machines landed at 247, 271, 278 and 280 MB, so size a droplet from the top of that range, not the bottom. The body strings alone are ~209 MB (`sum(getsizeof)`) plus ~0.8 MB of dict and keys; the rest is the transient load-time peak, which is the part that actually decides whether a small droplet survives the warm-up. Cold load 1.3–1.9 s off a warm page cache. Every call after that is a full scan of that text — ~0.4 s, or ~0.5–0.6 s once the marker-tolerant pass runs over the 18.3% of documents that carry a footnote marker. Server startup stays fast for clients that only query metadata.
 
@@ -840,7 +946,7 @@ When `results` is empty the `notice` says why — the AI is expected to report "
 
 **Requires** an embedding credential — `OPENAI_API_KEY` — in the environment when the MCP server starts. The adapter (OpenAI `text-embedding-3-large`, 3072-dim, the default and currently only supported provider) is built eagerly at startup, so a malformed key fails fast rather than on the first tool call. A missing key, or a misconfigured provider, disables only this one tool with a clear runtime error naming the cause; the other seventeen keep working without any embedding configuration at all.
 
-The provider is selectable via `LOVSPOR_EMBEDDING_*` (see [`docs/embeddings.md`](embeddings.md)). `semantic_search` only searches documents whose recorded **embedding space** matches the configured one: a document embedded by a different model, or one written before the space was recorded, is excluded rather than compared, because comparing vectors across two spaces returns plausible-looking nonsense instead of an error. Exclusions are reported — partial coverage comes back in the `notice` field, and a corpus with no usable document fails with an explanation. A document with no recorded space stays excluded until it is re-embedded through the normal keyed sync lifecycle; in the published corpus every current document has carried the recorded identity since the 2026-08-04 regeneration. See [`docs/embeddings.md`](embeddings.md) for the identity rules, the binary corpus format, and the model choice rationale.
+The provider is selectable via `LOVSPOR_EMBEDDING_*` (see [`docs/embeddings.md`](embeddings.md)). `semantic_search` only searches documents whose recorded **embedding space** matches the configured one: a document embedded by a different model, or one written before the space was recorded, is excluded rather than compared, because comparing vectors across two spaces returns plausible-looking nonsense instead of an error. Exclusions are reported — partial coverage comes back in the `notice` field, and a corpus with no usable document fails with an explanation. The `notice` also counts the documents ranked by vectors of an earlier text: their law was published on a night the new vectors could not be bought, so a provision changed since then can be missing from the results or ranked by its old wording, while `heading` and `snippet` always come from the current text. A document with no recorded space stays excluded until it is re-embedded through the normal keyed sync lifecycle; in the published corpus every current document has carried the recorded identity since the 2026-08-04 regeneration. See [`docs/embeddings.md`](embeddings.md) for the identity rules, the binary corpus format, and the model choice rationale.
 
 **Privacy:** unlike the other seventeen tools, `semantic_search` is **not fully local** — the query text you pass is sent to the OpenAI embeddings API to be embedded (the corpus vectors were computed once at sync time; only your live query leaves the machine, per call). The Norwegian-law corpus is public, but your *question* is not — avoid pasting confidential or client-identifying text into a `semantic_search` query. Every other tool (`get_law`, `get_section`, `search_body`, …) is filesystem-and-git only and never leaves your machine.
 
@@ -852,7 +958,7 @@ If the corpus has no `.bin` files (early bootstrap state) or every `.bin` is fro
 
 Verify that a Norwegian-law citation string actually resolves in the corpus. **Citation-grounding guard** — call this before quoting a citation in a final answer to confirm both the act and the section exist.
 
-- **`citation`** — a free-form citation string. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work.
+- **`citation`** — a free-form citation string of at most 1,000 characters, naming one act and at most one `§`. The parser is permissive about order: `"§ 5-12 skatteloven-sktl"`, `"skatteloven-sktl § 5-12"`, `"§ 5-12 i skatteloven-sktl"`, `"§5-12 skatteloven-sktl"` all work, and `"paragraf 5-12"` is read as `"§ 5-12"`. In `"§ 28 i sivilbeskyttelsesloven"` the `i` right before the act is the preposition: § 28 is checked, and § 28 i only when the act has no § 28. In `"sivilbeskyttelsesloven § 28 i"` it is a letter of the number, and an act without a § 28 i refuses it. A dash in a number (`"§ 14–9"`) is read as § 14-9 when the act has that `§`. An act alone (`"skatteloven-sktl"`) is valid too.
 
 **Sample call:** `validate_citation(citation="§ 5-12 skatteloven-sktl")`
 
@@ -863,10 +969,25 @@ Verify that a Norwegian-law citation string actually resolves in the corpus. **C
   "valid": true,
   "slug": "skatteloven-sktl",
   "section_id": "5-12",
-  "heading": "§ 5-12. Boligsparing for ungdom",
+  "heading": "§ 5-12. Naturalytelse",
   "reason": null
 }
 ```
+
+**Sample output (valid, with words that were not checked — `"skatteloven-sktl § 5-12 første ledd nr. 2"`):**
+
+```json
+{
+  "valid": true,
+  "slug": "skatteloven-sktl",
+  "section_id": "5-12",
+  "heading": "§ 5-12. Naturalytelse",
+  "reason": null,
+  "not_checked": "første ledd nr. 2"
+}
+```
+
+`valid: true` covers the act and the `§`, never more. Words that nothing looked up — `første ledd`, `bokstav i`, `nr. 2`, another act named further away — come back as written in **`not_checked`**; two separate runs of words are joined with `; `, and a new line within one is written as `|`. The key is absent when nothing was left over. Read it before you repeat the citation: `første ledd` was not confirmed (check the wording with `verify_quote`), and `"forskrift etter skatteloven § 5-12"` is answered for `skatteloven` with `not_checked: "forskrift"`.
 
 **Sample output (invalid — slug not in canonical form):**
 
@@ -880,14 +1001,39 @@ Verify that a Norwegian-law citation string actually resolves in the corpus. **C
 }
 ```
 
-The `reason` field is human-readable and the AI can quote it verbatim to explain to the user why the citation couldn't be confirmed. Act match is **exact, never fuzzy**. A canonical slug token resolves; so does an act's exact **short name** when it names one act (#585): the kortform without Lovdata's abbreviation (`"skatteloven § 5-12"` resolves to `skatteloven-sktl`) or the abbreviation written with its dot (`"sktl. § 5-12"`). The response's `slug` is always the canonical slug it resolved to. A short name several acts carry is refused with them listed (`ambiguous citation: 'skatteloven' names 2 acts: …; cite the canonical slug`), and a near miss (`"skattelov"`) never matches: the `reason` then appends an advisory `did you mean skatteloven-sktl?` hint (the same hint appears in `get_law`/`get_section` unknown-slug errors) and AI consumers should confirm via `search_laws`. The same short-name rule applies to the `slug` parameter of `get_law`, `get_section`, `verify_quote` and the other slug-taking tools.
+The `reason` field is human-readable and the AI can quote it verbatim to explain to the user why the citation couldn't be confirmed. Besides an unknown act, a `§` without an act and a `§` the act does not have, these are refused, because a confirmation would cover something that was not looked up:
+
+| Citation | Answer |
+|---|---|
+| a second `§`, a list or a range: `"… § 3-4 og § 3-5"`, `"… § 3-4, 3-5"`, `"… § 3-4 til 3-9"`, `"… § 3-4 flg."`, `"… § 3-4 mfl."`, `"… §§ 3-4 og 3-5"` | check one act and one `§` at a time |
+| a chapter, an article, an appendix or a number without `§`: `"… kapittel 5"`, `"… artikkel 6"`, `"… 3-4"`, and the English `"… section 3-4"` | write the provision as `§` and its number, or cite the act alone |
+| a `§` whose number cannot be read whole: `"… § 5-12ø"` | the same |
+| an `i` before another word than the act, when the act has both numbers: `"sivilbeskyttelsesloven § 28 i dette tilfellet"` | it has both § 28 and § 28 i |
+| two acts, unless one of them alone stands right at the `§`: `"ekteskapsloven § 5, arveloven"`, `"arveloven (husleieloven) § 5"`, `"kjøpsloven, ikke avtaleloven, § 5"`, `"aksje- og allmennaksjeloven § 5-1"`; also when the corpus does not have the other one (`"arveloven § 5, gravferdsloven"`), or only its title is given (`"Lov om ekteskap § 5 i arveloven"`) | both are named; check one at a time |
+| anything else that is named beside an act which does not stand right at the `§`: `"personalhåndboken, arveloven, § 5"`, `"Haagkonvensjonen § 5, arveloven"`, `"arveloven (§ 5 i avtalen)"`, `"§ 5 og arveloven"`, `"§ 5, jf. arveloven"`, `"Vedtak etter arveloven kan påklages etter § 5"` | the `§` can be one of another text. The reason quotes what else the citation says, and gives the citation to send: `"arveloven § 5"` |
+| a word right before the name of an act that makes it the name of a former act, a draft or the act of another country, or behind the `§` such a word in brackets or an earlier year: `"den gamle straffeloven § 257"`, `"eldre arvelov § 5, jf. arveloven"`, `"den svenske avtaleloven § 36"`, `"straffeloven § 257 (den gamle)"`, `"straffeloven § 257 (gammel lov)"`, `"straffeloven § 257 av 1902"`. `(opphevet)` behind the `§` can be said of the `§` alone, and is handed back | the act that has the name, with its date. When a later act has the name for its slug on the day asked about, `gamle` and the like fit the earlier one: `"den gamle forvaltningsloven-fvl § 13"` is confirmed. The countries are a list: of another one `"den ungarske arveloven § 5"` is told, but in `"arveloven § 5 (Ungarn)"` the word is only handed back in `not_checked` |
+| the title of another act that names a law, or several, or a regulation: `"forskrift til skatteloven § 5-12"`, `"Forskrift om endring av designforskriften § 1"`, `"Forskrift om tvangsmulkt etter anskaffelsesloven § 2"`, `"Forskrift om gebyr etter matloven og dyrevelferdsloven § 3"`, `"Lov om ikraftsetting av straffeloven 2005 § 5"`, `"Lov om visse endringer i arveloven § 5"` | the `§` can be the one of the other act; cite that act by its slug or short name, or the one that the title names alone. `"forskrift etter skatteloven § 5-12"`, `"… gitt med hjemmel i skatteloven § 5-12"` and `"kan gi forskrift om … etter skatteloven § 5-12"` are no such titles: there the `§` is the law's |
+| the date or number of another act beside the name or right before the `§`, and, if both are laws or both regulations, right before the name or before the name in brackets: `"straffeloven av 22. mai 1902 nr. 10 § 257"`, `"kjøpsloven (1907) § 3"`, `"arveloven, jf. lov 4. juli 1991 nr. 47 § 5"`, `"med hjemmel i lov 4. juli 2003 nr. 83, ekomloven § 1-4"`, `"lov om elektronisk kommunikasjon av 4. juli 2003 nr. 83 (ekomloven) § 1-4"`. Behind such a title a date counts only with its number: alone it can be the date of a treaty | the act that has the name today, with its own date; a law is told from a regulation of the same date |
+| a word for the other kind of act beside the `§`: `"matloven; den aktuelle forskriften § 11"`, and `loven` when only a regulation is named | the act that was named is a law, or a regulation; check one at a time |
+| an act by its date and number alone: `"lov 17. juni 2005 nr. 62 § 14-9"` | an act is looked up by its slug or short name |
+
+An act stands **right at** its `§` in `"arveloven § 5"`, `"arveloven kapittel 2 § 5"`, `"arbeidsmiljøloven (aml) § 14-9"`, `"§ 5 første ledd i arveloven"` and `"§ 5 i kapittel 2 i arveloven"`, and in `"§ 5 arveloven"` and `"§ 5 (arveloven)"` when nothing is named before the `§`. It is confirmed then, though the citation speaks of other texts elsewhere, and the other words come back in `not_checked`: `"Etter avtalen gjelder arveloven § 5"`. A sign or a new line parts the two, and so do `særlig`, `jf.` and the like: `"arveloven, § 5"`, `"arveloven (§ 5)"`, `"§ 5, arveloven"`, `"Arveloven > Kapittel 2 > § 5"`, `"arveloven, særlig § 5"`. These are confirmed as long as nothing else is named. A line is a new one when it begins with a capital, a `§` or the mark of a list, or stands behind an empty one, unless the one above ends in a word that calls for the next, such as `etter`, `den gamle` or `i`. Before an empty line an `i` is the letter of the `§`. Words that speak of citing (`se`, `etter`, `hjemmel`), a place in the act, its title and the whole heading of the `§` are nothing else: `"Vern mot usaklig oppsigelse, arbeidsmiljøloven, § 15-7"`. A heading right before the `§` is something else, since a text can have that name: `"Forskrift § 7-12, skatteloven"`. So is any other name, since the check has nothing to compare it with: `"Working Environment Act (arbeidsmiljøloven) § 14-9"` is refused, with the citation to send.
+
+What only holds the name of the act is another text: `"§ 5 i arvelovens forskrift"`, `"§ 5 i arvelovens nye forskrift"`, `"arveloven-avtalen § 5"`, `"«Håndbok til arveloven» § 5"`, and the same title as the name of a link, in italics or in bold type. An appendix has a `§ 5` of its own, so `"førerkortforskriften vedlegg 1 § 41"` and `"§ 41 i førerkortforskriften vedlegg 1"` are refused, and `"førerkortforskriften § 41"` is the form to send. Behind the `§` a new reference begins with `jf.` or `samt`, and with a capital behind a full stop or on a new line: in `"avtalen § 5, jf. nr. 3 i arveloven"` and `"avtalen § 5. Første ledd i arveloven"` the `§` is one of the agreement. Behind a part of the `§` such a word only goes on: `"§ 5 første ledd samt nr. 2 i arveloven"`. A name that is an ordinary word too (`inkl.`, `mfl.`, `sel.`, `hol.`, `fjell.`, and the slugs `fat` and `trafikkregler`) never stands right at a `§`: `"mfl. § 25"` is confirmed, `"Hansen mfl. § 5"` is not.
+
+An address of lovspor.no, alone or in a Markdown or HTML link, names its act, and its `§` if it has one: `"[§ 5](https://lovspor.no/lov/arveloven/)"` is § 5 of `arveloven`. The words of the link are read too. A link that is a `§` is read twice, with what stands before it and with what stands behind it, and both have to name the same `§` of the same act. Where the words name another act, or the `§` of another text, the citation is refused: `"[skifteloven](https://lovspor.no/lov/arveloven/) § 5"`, `"[Vedtektene § 5](https://lovspor.no/lov/arveloven/)"`, `"[§ 5](https://lovspor.no/lov/arveloven/) første ledd i skifteloven"`, `"skifteloven [§ 5](https://lovspor.no/lov/arveloven/) (arveloven)"`. Other words leave it to the address, and are handed back. An address that has the `§` itself is a whole citation, and any text beside it that has not the name of an act is only handed back: `"[Vedtektene § 5](https://lovspor.no/lov/arveloven/paragraf/5/)"` is § 5 of `arveloven`, with `Vedtektene` in `not_checked`. Words in such a link that speak against the act itself are refused: `"[den gamle loven](https://lovspor.no/lov/arveloven/paragraf/5/)"`, `"[(opphevet)](https://lovspor.no/lov/arveloven/paragraf/5/)"`, `"[forskriften § 5](https://lovspor.no/lov/arveloven/paragraf/5/)"`. Behind a link that is only a `§`, and whose address has none, `i`, `av` or `til` is taken to lead to the text that the `§` belongs to, also behind `første ledd` and the like: `"[§ 5](https://lovspor.no/lov/arveloven/) første ledd i loven"` is refused. With a `§`, a link to another page does not name the act by its address: `"[§ 5](https://example.org/arveloven/)"` is refused.
+
+Of several acts, the one right at the `§` is checked, whether it is written as a slug, a short name or an abbreviation (`"skatteloven § 5-12, jf. opplæringslova"` and `"§ 5-12 første ledd i skatteloven-sktl, jf. aml."` are answered for `skatteloven-sktl`), and the other one is listed in `not_checked`. The act's own date or number beside its name belongs to the name and is not listed (`"skatteloven av 26. mars 1999 nr. 14"`, `"skatteloven (1999)"`). Neither is the whole title that the corpus has for it, whatever that names: `"Forskrift til designloven § 1 (designforskriften)"` is § 1 of `designforskriften`.
+
+Act match is **exact, never fuzzy**. A canonical slug token resolves; so does an act's exact **short name** when it names one act (#585): the kortform without Lovdata's abbreviation (`"skatteloven § 5-12"` resolves to `skatteloven-sktl`) or the abbreviation written with its dot (`"tvl. § 1-1"`). An abbreviation is the one of the act that has it in its short title behind its name (`Arbeidsmiljøloven – aml`): `"aml. § 14-9"` is answered for that act, though the slugs of five regulations under it end in `aml` too, and one that only such titles mention names nothing (`"offanskl. § 5"`). `"mil. strl. § 5"` and `"mil strl. § 5"` are refused, since `milstrl.` is the abbreviation of another act than `strl.` is. If several acts have it (`"grl. § 100"`, the two texts of the Constitution), or if it is a word in the title of another act (`sel`), it means the one that is also named in full: `"selskapsloven (sel.) § 1-1"`. A slug that is a short name of another act too means the other act only right beside a name of that one: `"forvaltningsloven (fvl.) § 1"` and `"forvaltningsloven-fvl (forvaltningsloven) § 1"` are the act of 1967, `"forvaltningsloven § 1, jf. forvaltningsloven-fvl"` is the one of 2025. Each name means the same throughout a citation, with `recorded_at` and without. A kortform of one word must end like the name of an act (`-loven`, `-forskriften`, `-reglementet`, `-instruksen`) or leave off only a number (`tolltariffen` for `tolltariffen-2026`): `REACH`, `brexit` and the genitive `straffelovens` name nothing. In a citation a kortform of several words counts as people write it (`"plan- og bygningsloven § 1-1"`, `"Stortingets forretningsorden § 5"`), unless it holds a preposition. `"se loven § 5"` is no `SE-loven`. A number or a word that ends a sentence is no abbreviation, though a slug may end in it (`"naturmangfoldloven § 17a."`, `"§ 2 om jordbruksvarer."`), unless Lovdata abbreviates an act so (`"fjell."`). The response's `slug` is always the canonical slug it resolved to. A short name several acts carry is refused with them listed (`ambiguous citation: 'satsforskriften' names 7 acts: …; cite the canonical slug`) — but not when it is itself the slug of one of them: `forvaltningsloven` is the slug of the act of 2025, which has not started, and `forvaltningsloven-fvl` that of the act of 1967, which has (#1397). A near miss (`"skattelov"`) never matches: the `reason` then appends an advisory `did you mean skatteloven-sktl?` hint (the same hint appears in `get_law`/`get_section` unknown-slug errors) and AI consumers should confirm via `search_laws`. The same short-name rule applies to the `slug` parameter of `get_law`, `get_section`, `verify_quote` and the other slug-taking tools.
 
 **`recorded_at`** *(optional, ISO `YYYY-MM-DD`, ADR-0011)* — validate against the corpus
 state at UTC end-of-day on that date. `valid` then means *"resolved in the corpus state at
 that date"* — a statement about what the corpus recorded, never that the citation was
 legally in force then. The response also carries `recorded_at` and `corpus_commit`. An act
 ingested after the date is `valid: false` in that state — a normal historical negative,
-not an error.
+not an error. The cited name is read as of that day: `mapped_from_slug` and
+`identity_notice` mean what they mean for `get_section`, on an invalid verdict too.
 
 ### `verify_quote(slug, section_id, quote, occurrence=None, recorded_at=None)`
 
@@ -901,6 +1047,12 @@ Anti-hallucination guard for verbatim citations. Before answering with text like
 **Ambiguity recovery flow:** `semantic_search` hit with `ambiguous_section: true` → `verify_quote(slug, section_id, quote)` → `verified: false` with the candidate list in `reason` → pick the occurrence (or read them via `get_section(slug, section_id, occurrence=N)`) → `verify_quote(slug, section_id, quote, occurrence=N)` → deterministic verdict.
 
 Match is **case-insensitive, whitespace-tolerant, and typography-tolerant**: curly vs straight quotes, en/em dash vs hyphen, and soft hyphens are folded before matching (Norwegian legal text is sentence case but AIs sometimes capitalize for emphasis; chat clients rewrite quotes and dashes in transit — an honest quote must not fail over typography). Beyond that, punctuation and accents are NOT normalized — `§` is not the same as `$`, and `§ 5-12` is not the same as `§ 512`.
+
+**Superscripts.** The corpus writes a raised character with a caret (`1 x 10^9`, `m^-2`), in braces where its end would not show (`10^{2/3}`); the square and cube of a unit stay joined (`km2`). A raised figure that ends the line after a number is the mark of a note, `20[^2]`, and is not compared, unless the number is ten or a factor (`10^6`, `2 x 7^2`): then it is an exponent. After a unit or a word it keeps the caret, so in a table `5 g/kg^2` can be the limit 5 g/kg with note 2. A quote may use that notation or real superscripts (`10⁹`, `km²`): both are read the same way. After a digit the raise counts: `109` for 10⁹, or `20²` for the limit 20 with note 2, is another number and is not verified. After a letter it does not: `CO2-utslipp` verifies against `CO^2-utslipp`.
+
+Two texts hold a power without its caret, and there only what they hold is verified. A version read with `recorded_at` from before the corpus was rendered again with renderer 10 says `10-2` for 10⁻². And in a few regulations the source itself has lost the raise in some places, joined (`1 × 109 KDE`) or with a space (`1 × 10 6`), or marks an exponent as a note (`1 av 10[^6]`): the corpus repeats what the source says.
+
+**Table cells that span rows.** Markdown has no such cell. The corpus writes its text in every row it covers, and from the second row on behind a ditto mark: `| Snus | 〃 Til sammen 500 gram |` is the one limit that snus shares with the goods in the rows above it, not a limit of its own. No source document holds the sign `〃` itself. A version read with `recorded_at` from before the corpus was rendered again with renderer 11 has the text in the first row only, and the other values of the rows below it stand too far to the left.
 
 **Sample call:** `verify_quote(slug="skatteloven-sktl", section_id="5-12", quote="Skattefradraget gis for sparing til bolig")`
 
@@ -935,7 +1087,8 @@ state at UTC end-of-day on that date. `verified` then means *"this wording appea
 corpus text of that section at that date"* — never that it was the law in force then. The
 response also carries `recorded_at`, `corpus_commit`, and `xml_hash` only when the
 document actually resolved in that state (an unknown slug at that date carries no
-`xml_hash`).
+`xml_hash`). `identity_notice` (see `get_section`) says when the act checked is not the one
+the name means today.
 
 ### `get_eu_basis(slug)`
 
@@ -1183,10 +1336,10 @@ A typical AI-assistant interaction with this server follows the same pattern:
 2. **`search_body("topic")`** — when the topic doesn't appear in any title (e.g., concepts like *"kryptovaluta"*), scan the body text by substring.
 3. **`semantic_search("question phrased naturally")`** — when the user's wording differs from the law's vocabulary (e.g. *"renter rights"* vs *manglende vedlikehold*), substring search misses but cosine-similarity over per-section embeddings finds the right section. Always follow up with `get_section` before quoting — score is similarity, not relevance proof.
 4. **`get_law(slug)`** — pull the full text of the chosen candidate.
-5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every internal `§` ref already validated) so the AI sees broken refs inline.
+5. **`get_section(slug, "N-M")`** — when the user wants ONE paragraph, not the whole act. Surgical, cheaper on context window. Returns the section body plus `cross_references` (every section it refers to, already looked up) so the AI sees broken refs inline.
 6. **`get_law_history(slug)`** — if the assistant needs to reason about *when the corpus recorded changes* to the law (e.g., "when did the corpus's text of § 5-12 last change?"), it pulls the history and inspects events. History events are corpus-recording dates, not entry-into-force dates (ADR-0002).
 7. **`list_recent_changes(...)`** — for "what's new in the corpus" queries that don't start from a specific law.
-8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote.
+8. **`validate_citation(citation)`** — pre-quote guard. Before quoting a citation in a final answer ("per § 5-12 of Skatteloven..."), call this to confirm both the act and the section actually exist in the corpus. Returns a `valid` bool plus a human-readable `reason` field the AI can quote; words of the citation that were not looked up come back in `not_checked`.
 9. **`verify_quote(slug, section_id, quote)`** — anti-hallucination final check. After writing a verbatim quote attributed to a section, call this to confirm the quote actually appears in that section. Catches the most common citation hallucination (AI quotes words that are not in the cited section).
 10. **`get_eu_basis(slug)`** — when the user asks about a Norwegian act's EU origin ("does Personopplysningsloven implement GDPR?"), pull the list of CELEX identifiers the act implements.
 11. **`search_eu_implementations(eu_doc_id)`** — reverse direction: when the user asks which Norwegian laws implement a given EU document ("which Norwegian laws implement GDPR?"), use the CELEX as the lookup key.
@@ -1224,7 +1377,7 @@ The server also runs from a clone of this repo instead of the PyPI release — t
 - **No Stortinget enrichment.** Parliamentary metadata (saker, voteringer, publikasjoner) is not surfaced. See [`docs/decisions.md` §3](decisions.md) for the rationale.
 - **Limited body-level analytics.** `search_body` finds substrings; `semantic_search` (Sprint 9) finds section-level cosine matches; `get_section` retrieves one `§ N-M` and lists its internal cross-references. Cross-act analytics that go beyond per-section retrieval — e.g. "find every act citing Skatteloven", topic clustering across the whole corpus — are not in scope and would need a richer index than the current per-doc binary embedding files.
 - **No paraphrase verification.** `verify_quote` confirms a verbatim string appears in a section; it does NOT verify that a paraphrase faithfully captures legal meaning. For semantic faithfulness the AI consumer must ground in `get_section` and quote the original Norwegian text directly.
-- **`get_section` cross-references resolve canonical slugs only.** Descriptive name references in section bodies (*"i lov om X"* without a canonical slug) silently fall back to same-act in the `cross_references` list and may false-positive validate. `validate_citation` is the off-ramp for ambiguous cases.
+- **`get_section` finds the act of a `§` by a link or a canonical slug only.** A link is checked where it points, but a `§` whose act is named directly beside it by title only (*"i lov om X"* without a link or a canonical slug) is not looked up, and one whose act is named further away falls back to the current act in the `cross_references` list and may false-positive validate there. `validate_citation` is the off-ramp for ambiguous cases.
 - **A removed law keeps its history, but nothing else.** A tombstoned document (manifest `status: "removed"`) keeps its `history/<slug>.json` — that file is the audit trail that the act existed and was removed, and `lovverk` keeps it deliberately (`lovverk` README, *Repository contents*: "History files for repealed documents are deliberately kept"). What it no longer has is Markdown: the rendered text is deleted (checked 2026-08-18 against `lovverk 86dc2dabf` — none of the 47 tombstones has the file named by its `markdown_path`), so a tombstone is not a current, searchable legal document and its text cannot be served. The original commits are in `lovverk`'s git log either way.
 - **Corpus freshness depends on the user.** The server reads whatever is in your local `lovverk` clone. If you don't `git pull`, you'll get stale data. The `corpus_status()` tool flags this (`is_stale: true` past 7 days) and gives the AI a `refresh_command` to suggest, but the server itself never pulls — that's an explicit user action.
 - **Body-text search uses substring matching, not BM25 / stemming.** Sprint 8 PR-A added `search_body` which scans full body text — a law mentioning "klima" only in its body IS findable via `search_body("klima")`. But matching is case-insensitive substring only: `search_body("skattefradrag")` will not find docs that only say "skattefradraget" (no stemming). Word-based / stemmed indexing is a follow-up if real use shows it matters.

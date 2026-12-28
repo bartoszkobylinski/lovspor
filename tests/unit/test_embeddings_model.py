@@ -15,6 +15,7 @@ from lovspor.embeddings.model import (
     EmbeddingModel,
     OpenAIEmbedder,
 )
+from lovspor.errors import EmbeddingResponseError, EmbeddingUnavailableError
 
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
 MAX_INPUT_TOKENS = 8000
@@ -217,6 +218,74 @@ def test_encode_aligns_out_of_order_response_indices(httpx_mock: HTTPXMock) -> N
             ],
             dtype=np.float32,
         ),
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"html": "<title>Bad gateway</title>"},
+        {"json": {"error": "overloaded"}},
+        {"json": ["not", "an", "object"]},
+        {"json": {"data": [{"embedding": [1.0, 0.0, 0.0]}]}},
+        {"json": {"data": [{"index": 0}]}},
+        {"json": {"data": []}},
+        {"json": {"data": [{"index": 0, "embedding": [1.0, 0.0]}]}},
+        {"json": {"data": [{"index": 0, "embedding": [1.0, None, 0.0]}]}},
+        {"text": '{"data": [{"index": 0, "embedding": [1.0, 1e999, 0.0]}]}'},
+        {"json": {"data": [{"index": 0, "embedding": "AAAA"}]}},
+    ],
+    ids=[
+        "not-json",
+        "no-data",
+        "a-list",
+        "no-index",
+        "no-vector",
+        "too-few",
+        "short-vector",
+        "null-in-vector",
+        "infinite",
+        "text-for-vector",
+    ],
+)
+def test_an_answer_outside_the_contract_is_one_typed_refusal(
+    httpx_mock: HTTPXMock, answer: dict[str, object]
+) -> None:
+    """A page from a proxy or a half answer is a refused purchase, not a crash of the caller."""
+    httpx_mock.add_response(url=OPENAI_EMBEDDINGS_URL, **answer)
+
+    with pytest.raises(EmbeddingResponseError):
+        OpenAIEmbedder(api_key="sk-test", dim=3).encode(["first"])
+
+
+def test_a_refused_answer_is_not_quoted(httpx_mock: HTTPXMock) -> None:
+    """The sync repeats the refusal in a public issue, and the answer is the provider's text."""
+    entry = {"index": 0, "embedding": ["sk-abcd****wxyz", 0.0, 0.0]}
+    httpx_mock.add_response(url=OPENAI_EMBEDDINGS_URL, json={"data": [entry]})
+
+    with pytest.raises(EmbeddingResponseError) as refused:
+        OpenAIEmbedder(api_key="sk-test", dim=3).encode(["first"])
+
+    assert str(refused.value) == "OpenAI answered with a body that holds no embeddings (ValueError)"
+
+
+@pytest.mark.parametrize("failure", [OSError("no route"), ValueError("Hash mismatch")])
+def test_a_tokenizer_that_cannot_be_loaded_is_a_typed_refusal(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """Its vocabulary is fetched on first use, so a night without it is a night without vectors."""
+
+    def fail(_name: str) -> None:
+        raise failure
+
+    monkeypatch.setattr(model_module.tiktoken, "encoding_for_model", fail)
+
+    with pytest.raises(EmbeddingUnavailableError) as refused:
+        OpenAIEmbedder(api_key="sk-test")
+
+    kind = type(failure).__name__
+    assert str(refused.value) == (
+        f"the tokenizer vocabulary for {DEFAULT_MODEL_NAME} could not be loaded ({kind})."
     )
 
 

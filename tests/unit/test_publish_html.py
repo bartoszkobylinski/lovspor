@@ -140,6 +140,101 @@ class TestBlocks:
         )
 
 
+class TestListItems:
+    """An item holds what is indented under it, and keeps the number it has in the file."""
+
+    def test_a_list_under_an_item_is_a_list_of_its_own(self) -> None:
+        assert render("1. bilen\n   1. ny\n   2. brukt\n2. båten") == (
+            "<ol>\n<li>bilen\n<ol>\n<li>ny</li>\n<li>brukt</li>\n</ol></li>\n<li>båten</li>\n</ol>"
+        )
+
+    def test_a_dash_list_goes_as_deep_as_the_file(self) -> None:
+        assert render("- a. en\n  - i. to\n    - ti\n- b. tre") == (
+            "<ul>\n<li>a. en\n<ul>\n<li>i. to\n<ul>\n<li>ti</li>\n</ul></li>\n</ul></li>\n"
+            "<li>b. tre</li>\n</ul>"
+        )
+
+    def test_the_item_after_a_nested_block_goes_on_counting(self) -> None:
+        source = "1. en\n2. to\n3. tre:\n\n   Eget avsnitt.\n\n4. fire\n5. fem"
+
+        assert render(source) == (
+            "<ol>\n<li>en</li>\n<li>to</li>\n<li>tre:\n<p>Eget avsnitt.</p></li>\n"
+            "<li>fire</li>\n<li>fem</li>\n</ol>"
+        )
+
+    def test_a_list_that_does_not_begin_with_one_says_so(self) -> None:
+        assert render("4. fire\n5. fem") == '<ol start="4">\n<li>fire</li>\n<li>fem</li>\n</ol>'
+
+    @pytest.mark.parametrize("gap", ["\n", "\n\n"])
+    def test_a_number_out_of_turn_begins_a_new_list(self, gap: str) -> None:
+        assert render(f"1. en{gap}3. tre{gap}1. ny") == (
+            '<ol>\n<li>en</li>\n</ol>\n<ol start="3">\n<li>tre</li>\n</ol>\n'
+            "<ol>\n<li>ny</li>\n</ol>"
+        )
+
+    def test_blank_lines_between_items_do_not_part_them(self) -> None:
+        assert render("- en\n\n- to\n\nEtter.") == (
+            "<ul>\n<li>en</li>\n<li>to</li>\n</ul>\n<p>Etter.</p>"
+        )
+
+    def test_a_line_break_in_an_item_stays_in_the_item(self) -> None:
+        assert render("- første linje\n  andre linje\n- neste") == (
+            "<ul>\n<li>første linje\nandre linje</li>\n<li>neste</li>\n</ul>"
+        )
+
+    def test_a_table_under_an_item_is_a_table(self) -> None:
+        assert render(
+            "1. Avgift:\n\n   | Vekt | Kroner |\n   | --- | --- |\n   | 15 | 2.000 |"
+        ) == (
+            "<ol>\n<li>Avgift:\n<table>\n<thead><tr><th>Vekt</th><th>Kroner</th></tr></thead>\n"
+            "<tbody>\n<tr><td>15</td><td>2.000</td></tr>\n</tbody>\n</table></li>\n</ol>"
+        )
+
+    def test_an_item_may_open_with_another_list_or_a_table(self) -> None:
+        assert render("7. 1. den som handler\n   2. den som yter") == (
+            '<ol start="7">\n<li><ol>\n<li>den som handler</li>\n<li>den som yter</li>\n'
+            "</ol></li>\n</ol>"
+        )
+        assert "<li><table>" in render("- | A |\n  | --- |\n  | en |")
+
+    def test_an_empty_item_takes_nothing_from_its_neighbour(self) -> None:
+        assert render("-\n- to") == "<ul>\n<li></li>\n<li>to</li>\n</ul>"
+
+    def test_a_nested_list_in_a_quotation_keeps_its_depth(self) -> None:
+        assert render("> 1. en\n>    1. to") == (
+            "<blockquote><ol>\n<li>en\n<ol>\n<li>to</li>\n</ol></li>\n</ol></blockquote>"
+        )
+
+    def test_emphasis_that_begins_with_a_blank_is_no_item(self) -> None:
+        assert render("* Til § 4*") == "<p><em> Til § 4</em></p>"
+
+
+class TestTables:
+    def test_a_break_in_a_cell_is_a_break(self) -> None:
+        html = render("| Pensjonsgrunnlag<br>kroner | B |\n| --- | --- |\n| *1<br>2* | <b> |")
+
+        assert "<th>Pensjonsgrunnlag<br>kroner</th>" in html
+        assert "<td><em>1<br>2</em></td><td>&lt;b&gt;</td>" in html
+
+    def test_a_break_is_only_one_in_a_cell(self) -> None:
+        assert render("Tekst<br>mer") == "<p>Tekst&lt;br&gt;mer</p>"
+
+    def test_a_row_of_dashes_is_a_row(self) -> None:
+        html = render("| A | B |\n| --- | --- |\n| - | - |\n| --- | --- |")
+
+        assert "<tr><td>-</td><td>-</td></tr>\n<tr><td>---</td><td>---</td></tr>" in html
+
+    def test_a_table_without_a_heading_gets_none(self) -> None:
+        assert render("|  |  |\n| --- | --- |\n| en | to |") == (
+            "<table>\n<tbody>\n<tr><td>en</td><td>to</td></tr>\n</tbody>\n</table>"
+        )
+
+    def test_an_empty_row_is_a_row(self) -> None:
+        html = render("| A | B |\n| --- | --- |\n|  |  |\n| en | to |")
+
+        assert "<tr><td></td><td></td></tr>\n<tr><td>en</td><td>to</td></tr>" in html
+
+
 class TestAnchorSuppression:
     def test_duplicate_pids_render_without_any_anchor(self) -> None:
         lines = [
@@ -197,6 +292,31 @@ class TestInline:
 
     def test_emphasis_inside_strong_nests_well(self) -> None:
         assert render("**a *b* c**") == ("<p><strong>a <em>b</em> c</strong></p>")
+
+    def test_emphasis_goes_on_across_a_link(self) -> None:
+        assert render("*Til [abortloven § 3](lov/2024-12-20-96/§3) og [x](mangler).*") == (
+            '<p><em>Til <a href="/lov/abortloven/paragraf/3/">abortloven § 3</a> og x.</em></p>'
+        )
+
+    def test_emphasis_goes_on_across_a_line_break(self) -> None:
+        assert render("**Første\nandre** *tredje\nfjerde*") == (
+            "<p><strong>Første\nandre</strong> <em>tredje\nfjerde</em></p>"
+        )
+
+    def test_emphasis_may_stop_inside_a_word(self) -> None:
+        assert render("lakto-*N-*tetraose, *1.*Beskrivelse") == (
+            "<p>lakto-<em>N-</em>tetraose, <em>1.</em>Beskrivelse</p>"
+        )
+
+    def test_a_link_text_may_hold_brackets(self) -> None:
+        assert render("Se [[abortloven] § 3](lov/2024-12-20-96/§3).") == (
+            '<p>Se <a href="/lov/abortloven/paragraf/3/">[abortloven] § 3</a>.</p>'
+        )
+
+    def test_a_link_in_a_link_is_one_link(self) -> None:
+        assert render("[[Kapittel 5](lov/2024-12-20-96/kap5)](lov/2024-12-20-96) om") == (
+            '<p><a href="/lov/abortloven/">Kapittel 5</a> om</p>'
+        )
 
     def test_strong_and_emphasis(self) -> None:
         assert render("**sterk** og *svak*") == ("<p><strong>sterk</strong> og <em>svak</em></p>")

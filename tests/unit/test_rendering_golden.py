@@ -116,6 +116,16 @@ _SURFACE = (
     '<article class="legalP">Amtskasserere'
     '<sup class="footnotereference" data-footnotereferencevalue="1">1</sup>'
     " og Politimestre. Avgift per km<sup>2</sup>.</article>"
+    # Renderer 10: an exponent apart from its base, in running text and alone in
+    # a table cell, where "1 x 109" gave no hint that a power was meant.
+    '<article class="legalP">Aktivitet over 1 x 10<sup>9</sup> Bq, 5 W m<sup>-2</sup>.</article>'
+    '<article class="legalP"><table><tr><td>H-3</td><td>1 x 10<sup>-3</sup></td></tr></table>'
+    "</article>"
+    # Renderer 11: a cell that spans rows is written again in the rows it covers,
+    # behind a ditto mark. Before, "Tillegg" stood in the first column.
+    '<article class="legalP"><table><thead><tr><th>Trygd</th><th>Sats</th></tr></thead>'
+    '<tbody><tr><td rowspan="2">Yrkesskade</td><td>Uten</td></tr>'
+    "<tr><td>Tillegg</td></tr></tbody></table></article>"
     '<div aria-level="7" role="heading">Avsnitt 1<br/>Driftsansvarlige</div>'
     '<p class="leddfortsettelse">►<strong>M7</strong> Endret ved forordning.◄</p>'
     '<article class="futureLegalArticle">Ikke i kraft ennå.</article>'
@@ -146,8 +156,15 @@ _SURFACE = (
 # document digest was re-pinned WITHOUT a version bump: the renderer did not
 # change, the pinned input did. The SURFACE digest is fixture-independent and
 # did not move.
-_PINNED_DOCUMENT = (9, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
-_PINNED_SURFACE = (9, "9c9f0386c30358a682156fc2a7fbb255780191762168b28186b22055f87a5929")
+# Renderer 10 writes an exponent apart from its base. The SURFACE gained the two
+# shapes that show it, so its digest moved for both reasons; the flat-law fixture
+# has no superscript and only its stamp advanced.
+# Renderer 11 writes a table cell that spans rows in each of them. The SURFACE
+# gained such a table and its digest moved with it; without that table it is still
+# the digest of renderer 10. The flat-law fixture has no table and only its stamp
+# advanced.
+_PINNED_DOCUMENT = (11, "af62ee23ce1653b9669e09f4c5ad421809d9289a34e087770fd6d676204aea5d")
+_PINNED_SURFACE = (11, "a8e4987682c79002b6eca6c6aec0ecf53464246258bb916f629507d3f3059dc1")
 
 
 def _digest(text: str) -> str:
@@ -181,6 +198,7 @@ def test_surface_actually_exercises_the_table_paths() -> None:
     assert "###### Vedlegg 1" in md  # heading div nested inside a mixed <article> (PR #126 fix)
     assert "►**M7** Endret ved forordning.◄" in md  # bare <p> with EU markers verbatim
     assert "Ikke i kraft" not in md  # not-in-force elision still applied
+    assert "| 〃 Yrkesskade | Tillegg |" in md  # a row under a cell that spans rows
     # Non-table block children under a paragraph-class article: the shape the
     # table-only branch left fused until renderer 4. Asserted as the ABSENCE of
     # the fusion, because that is what the corpus audit measures.
@@ -208,3 +226,5 @@ def test_surface_actually_exercises_the_table_paths() -> None:
     assert "Amtskasserere[^1] og Politimestre" in md
     assert "Amtskasserere1" not in md
     assert "km2" in md
+    assert "over 1 x 10^9 Bq, 5 W m^-2." in md
+    assert "| H-3 | 1 x 10^-3 |" in md

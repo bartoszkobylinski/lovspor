@@ -7,6 +7,7 @@ import pytest
 from lovspor.errors import MassReembedError
 from lovspor.storage.manifest import read_manifest
 from lovspor.sync.orchestrator import _run_sprint9_embeddings_migration
+from lovspor.sync.vector_supply import VectorSupply
 from tests.unit.test_sync_change_reembed_guard import (
     _OBSERVED,
     _corpus,
@@ -36,7 +37,7 @@ def test_backfill_override_repairs_a_sidecar_above_the_token_budget(
     if not allow:
         with pytest.raises(MassReembedError, match="token workload"):
             _run_sprint9_embeddings_migration(
-                settings, prior, embedder, _OBSERVED, allow_mass_reembed=allow
+                settings, prior, VectorSupply(embedder), _OBSERVED, allow_mass_reembed=allow
             )
         assert embedder.texts == 0
         assert not sidecar.exists()
@@ -44,7 +45,7 @@ def test_backfill_override_repairs_a_sidecar_above_the_token_budget(
         assert _state(repo) == before
     else:
         repaired = _run_sprint9_embeddings_migration(
-            settings, prior, embedder, _OBSERVED, allow_mass_reembed=allow
+            settings, prior, VectorSupply(embedder), _OBSERVED, allow_mass_reembed=allow
         )
         assert embedder.texts == 1
         assert sidecar.read_bytes() == expected_sidecar

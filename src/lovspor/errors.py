@@ -210,6 +210,10 @@ class MassReembedError(LovsporError):
     transformation drift, or mass old-writer field-stripping all land here
     instead of silently spending the embedding budget. When the large repair
     is genuinely intended, re-run with the explicit operator override.
+
+    The sync publishes the text without the refused vectors
+    (``lovspor.sync.vector_supply``). This error ends the run only when the
+    source changed its format and not the law (``lovspor.sync.source_change``).
     """
 
 
@@ -477,18 +481,30 @@ class EmbeddingCacheConflictError(EmbeddingCacheError):
 
 
 class EmbeddingBudgetError(LovsporError):
-    """A keyed sync reached its embedding token budget and stopped (#790).
+    """A keyed sync reached its embedding token budget and buys nothing more (#790).
 
     Raised before the request that would cross ``LOVSPOR_EMBEDDING_TOKEN_BUDGET``
-    is sent, so the budget is a ceiling on spend, not a report after it.
+    is sent, so the budget is a ceiling on spend, not a report after it. The rest
+    of the run is published without vectors.
     """
 
 
-class EmbeddingResponseError(LovsporError):
+class EmbeddingUnavailableError(LovsporError):
+    """The configured embedding adapter cannot start, so nothing can be embedded.
+
+    Its tokenizer reads a vocabulary file that is fetched on first use; without
+    it no request can be sized or sent. A sync publishes the text without
+    vectors, and the MCP server serves every tool but ``semantic_search``.
+    """
+
+
+class EmbeddingResponseError(LovsporError, RuntimeError):
     """The provider answered a paid embedding call with vectors the sidecar cannot hold.
 
-    Wrong shape or non-finite values: the document's sidecar is not written,
-    so no half-valid file is published (#919 changed-fragment path).
+    Not the API's contract, a wrong shape or non-finite values: the document's
+    sidecar is not written, so no half-valid file is published (#919
+    changed-fragment path). Also a ``RuntimeError``, which is what the adapter
+    raised for a broken answer before the failure had a name.
     """
 
 

@@ -43,6 +43,7 @@ from lovspor.embeddings.provider import (
 from lovspor.embeddings.provider import (
     OPENAI_ENDPOINT as _ENDPOINT,
 )
+from lovspor.errors import EmbeddingResponseError, EmbeddingUnavailableError
 
 __all__ = [
     "DEFAULT_DIMENSION",
@@ -116,7 +117,20 @@ def _resolve_encoding(model_name: str) -> tiktoken.Encoding:
     Uncached on purpose: the per-embedder call happens once, and a cache here
     would make the resolution unobservable to anything that swaps the
     tokenizer out from under it.
+
+    Raises:
+        EmbeddingUnavailableError: the vocabulary, fetched on first use, did not
+            arrive (``OSError``) or is not the published one (``ValueError``).
     """
+    try:
+        return _published_encoding(model_name)
+    except (OSError, ValueError) as exc:
+        raise EmbeddingUnavailableError(
+            f"the tokenizer vocabulary for {model_name} could not be loaded ({type(exc).__name__})."
+        ) from exc
+
+
+def _published_encoding(model_name: str) -> tiktoken.Encoding:
     try:
         return tiktoken.encoding_for_model(model_name)
     except KeyError:
@@ -455,10 +469,24 @@ class OpenAIEmbedder:
                 _sleep(wait)
                 continue
             else:
-                return self._extract_aligned_embeddings(resp.json(), len(batch))
+                return self._read_answer(resp, len(batch))
         # Unreachable: every loop iteration either returns, raises,
         # or continues; the final iteration raises on attempt == max.
         raise RuntimeError("retry loop exited without returning")  # pragma: no cover
+
+    def _read_answer(self, resp: httpx.Response, expected_count: int) -> list[list[float]]:
+        """The vectors of a 2xx answer, or one typed refusal when it is not the API's contract.
+
+        The refusal names the kind of defect only: the sync repeats it in a public
+        issue, and the answer itself is the provider's text.
+        """
+        try:
+            entries = self._extract_aligned_embeddings(resp.json(), expected_count)
+            return [_checked_vector(entry, self._dim) for entry in entries]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise EmbeddingResponseError(
+                f"OpenAI answered with a body that holds no embeddings ({type(exc).__name__})"
+            ) from exc
 
     def _extract_aligned_embeddings(
         self,
@@ -472,7 +500,7 @@ class OpenAIEmbedder:
         detect later."""
         entries = body["data"]
         if len(entries) != expected_count:
-            raise RuntimeError(
+            raise EmbeddingResponseError(
                 f"OpenAI returned {len(entries)} embeddings for {expected_count} "
                 f"inputs; input/output count mismatch indicates an API contract "
                 f"violation",
@@ -481,17 +509,33 @@ class OpenAIEmbedder:
         for entry in entries:
             idx = entry["index"]
             if not 0 <= idx < expected_count:
-                raise RuntimeError(
+                raise EmbeddingResponseError(
                     f"OpenAI returned out-of-range index {idx} for batch of {expected_count}",
                 )
             if result[idx] is not None:
-                raise RuntimeError(f"OpenAI returned duplicate embedding for index {idx}")
+                raise EmbeddingResponseError(f"OpenAI returned duplicate embedding for index {idx}")
             result[idx] = entry["embedding"]
         if any(v is None for v in result):
             missing = [i for i, v in enumerate(result) if v is None]
-            raise RuntimeError(f"OpenAI did not return embeddings for indices {missing}")
+            raise EmbeddingResponseError(f"OpenAI did not return embeddings for indices {missing}")
         # mypy can't infer 'no None' from the runtime check above; cast.
         return [v for v in result if v is not None]
+
+
+def _checked_vector(entry: list[float], dim: int) -> list[float]:
+    """``entry`` when it is ``dim`` finite numbers.
+
+    A ``null`` among them becomes NaN, and a sidecar row quantized from NaN is
+    zeros: a vector that looks valid and matches nothing.
+    """
+    vector = np.asarray(entry, dtype=np.float32)
+    if vector.shape != (dim,):
+        raise EmbeddingResponseError(
+            f"OpenAI returned a vector of shape {vector.shape}, not ({dim},)"
+        )
+    if not np.isfinite(vector).all():
+        raise EmbeddingResponseError("OpenAI returned a vector with non-finite values")
+    return entry
 
 
 def _with_api_message(exc: httpx.HTTPStatusError) -> httpx.HTTPStatusError:

@@ -63,11 +63,30 @@
   "wire": {
    "content": [
     {
-     "text": "{\n  \"slug\": \"testloven\",\n  \"date_a\": \"2026-05-05\",\n  \"date_b\": \"2026-05-12\",\n  \"resolved_commit_a\": \"60880f970e504726935836d167408e814b94e009\",\n  \"resolved_commit_b\": \"5ba587c2acae1cea29acb04039d7de0e55f2a4f7\",\n  \"temporal_basis\": \"corpus_history\",\n  \"cutoff_timezone\": \"UTC\",\n  \"legal_validity_determined\": false,\n  \"summary\": {\n    \"sections_added\": 1,\n    \"sections_removed\": 1,\n    \"sections_changed\": 0\n  },\n  \"sections\": [\n    {\n      \"section_id\": \"9-8\",\n      \"occurrence\": 1,\n      \"heading\": \"§ 9-8. Regel\",\n      \"change_type\": \"added\",\n      \"unified_diff\": \"--- before\\n+++ after\\n@@ -0,0 +1,2 @@\\n+§ 9-8. Regel\\n+Testloven v2 tekst.\"\n    },\n    {\n      \"section_id\": \"9-9\",\n      \"occurrence\": 1,\n      \"heading\": \"§ 9-9. Regel\",\n      \"change_type\": \"removed\",\n      \"unified_diff\": \"--- before\\n+++ after\\n@@ -1,2 +0,0 @@\\n-§ 9-9. Regel\\n-Testloven v1 tekst.\"\n    }\n  ]\n}",
+     "text": "{\n  \"slug\": \"testloven\",\n  \"date_a\": \"2026-05-05\",\n  \"date_b\": \"2026-05-12\",\n  \"resolved_commit_a\": \"60880f970e504726935836d167408e814b94e009\",\n  \"resolved_commit_b\": \"5ba587c2acae1cea29acb04039d7de0e55f2a4f7\",\n  \"temporal_basis\": \"corpus_history\",\n  \"cutoff_timezone\": \"UTC\",\n  \"legal_validity_determined\": false,\n  \"comparison\": {\n    \"kind\": \"source_changed\",\n    \"explanation\": \"The text differs; whether the source document does is not recorded. The two versions were not both written by one known renderer, so listed differences, added and removed sections included, may come from the rendering and not from the law.\",\n    \"source_hash_a\": null,\n    \"source_hash_b\": null,\n    \"renderer_version_a\": null,\n    \"renderer_version_b\": null,\n    \"renderer_changed\": null,\n    \"doc_id_a\": null,\n    \"doc_id_b\": null,\n    \"metadata_changes\": {},\n    \"text_outside_sections\": {\n      \"lines_removed\": 0,\n      \"lines_added\": 0,\n      \"unified_diff\": \"\",\n      \"truncated\": false\n    },\n    \"rendering_differences\": null\n  },\n  \"summary\": {\n    \"sections_added\": 1,\n    \"sections_removed\": 1,\n    \"sections_changed\": 0\n  },\n  \"sections\": [\n    {\n      \"section_id\": \"9-8\",\n      \"occurrence\": 1,\n      \"heading\": \"§ 9-8. Regel\",\n      \"change_type\": \"added\",\n      \"unified_diff\": \"--- before\\n+++ after\\n@@ -0,0 +1,2 @@\\n+§ 9-8. Regel\\n+Testloven v2 tekst.\"\n    },\n    {\n      \"section_id\": \"9-9\",\n      \"occurrence\": 1,\n      \"heading\": \"§ 9-9. Regel\",\n      \"change_type\": \"removed\",\n      \"unified_diff\": \"--- before\\n+++ after\\n@@ -1,2 +0,0 @@\\n-§ 9-9. Regel\\n-Testloven v1 tekst.\"\n    }\n  ]\n}",
      "type": "text"
     }
    ],
    "structured": {
+    "comparison": {
+     "doc_id_a": null,
+     "doc_id_b": null,
+     "explanation": "The text differs; whether the source document does is not recorded. The two versions were not both written by one known renderer, so listed differences, added and removed sections included, may come from the rendering and not from the law.",
+     "kind": "source_changed",
+     "metadata_changes": {},
+     "renderer_changed": null,
+     "renderer_version_a": null,
+     "renderer_version_b": null,
+     "rendering_differences": null,
+     "source_hash_a": null,
+     "source_hash_b": null,
+     "text_outside_sections": {
+      "lines_added": 0,
+      "lines_removed": 0,
+      "truncated": false,
+      "unified_diff": ""
+     }
+    },
     "cutoff_timezone": "UTC",
     "date_a": "2026-05-05",
     "date_b": "2026-05-12",
