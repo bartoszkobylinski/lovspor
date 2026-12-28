@@ -234,7 +234,7 @@ def test_a_hit_in_the_new_act_is_cited_by_the_bare_name_from_the_day_it_starts(
 def test_a_citation_with_the_slug_of_the_old_act_is_read_there_and_names_no_other(
     corpus: Path,
 ) -> None:
-    verdict = _validate(corpus, "forvaltningsloven av 2025 (avløser forvaltningsloven-fvl) § 13 b")
+    verdict = _validate(corpus, "forvaltningsloven av 2025 avløser forvaltningsloven-fvl § 13 b")
 
     assert (verdict["valid"], verdict["slug"]) == (True, "forvaltningsloven-fvl")
     assert "act_with_same_name" not in verdict
