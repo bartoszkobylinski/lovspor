@@ -1250,10 +1250,20 @@ class TestVerify:
         assert "snapshot ok" in result.output
 
     def test_an_empty_archive_passes(self, root: Path) -> None:
+        root.mkdir()
+
         result = runner.invoke(app, ["observatory", "verify"])
 
         assert result.exit_code == 0, result.output
         assert "artifacts checked: 0" in result.output
+
+    def test_an_archive_that_is_not_there_does_not_pass(self, root: Path) -> None:
+        """An unmounted disk or a mistyped path read as an archive without a fault."""
+        result = runner.invoke(app, ["observatory", "verify"])
+
+        assert (result.exit_code, result.stdout) == (1, "")
+        assert result.stderr == f"Cannot locate the observatory archive: no folder at {root}\n"
+        assert not root.exists()
 
     def test_an_unfinished_final_write_is_named_and_recoverable(self, root: Path) -> None:
         log = _archive(root)
