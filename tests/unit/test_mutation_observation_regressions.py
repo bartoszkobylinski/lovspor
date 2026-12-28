@@ -148,7 +148,7 @@ def test_historical_section_resolves_central_cross_reference(corpus: Path) -> No
     )
     assert [
         (r["target_slug"], r["target_section_id"], r["valid"]) for r in section["cross_references"]
-    ] == [("ordensloven", "2", True), ("ordensloven", "9", False)]
+    ] == [("ordensloven", "2", True), (None, "9", None)]
 
 
 @pytest.mark.parametrize("value", ["2026-09-01", "nonsense"])

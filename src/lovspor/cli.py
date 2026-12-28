@@ -15,7 +15,6 @@ from lovspor.access import default_credentials_path
 from lovspor.corpus_audit import AuditFinding, AuditReport, audit_published_corpus
 from lovspor.corpus_fetch import default_corpus_path, fetch_corpus, is_corpus
 from lovspor.errors import ConfigError
-from lovspor.github_output import append_step_summary, set_output
 from lovspor.mcp import HttpConfig
 from lovspor.mcp import serve as _mcp_serve
 from lovspor.mcp import serve_http as _mcp_serve_http
@@ -54,7 +53,9 @@ from lovspor.site.probe import (
 from lovspor.site.probe_credential import ProbeTokenFileOption, load_probe_token
 from lovspor.sync.input_annotation import annotate_embedding_input_identity
 from lovspor.sync.lspe_cutover import migrate_lspe_v2
-from lovspor.sync.orchestrator import mark_undersized_embeddings_stale, run_sync
+from lovspor.sync.notices import give_notices
+from lovspor.sync.orchestrator import run_sync
+from lovspor.sync.undersized import mark_undersized_embeddings_stale
 from lovspor.temporal_epoch_cli import temporal_epoch_app
 from lovspor.tokens_cli import CredentialsOption as _CredentialsOption
 from lovspor.tokens_cli import tokens_app
@@ -545,13 +546,11 @@ def sync(
         False,
         "--allow-mass-reembed",
         help=(
-            "Explicitly authorize an embedding workload larger than the "
-            "ADR-0006 mass-re-embed guard allows. Default is fail-closed: a "
-            "keyed sync whose repair selection or changed documents (#790) exceed "
-            "the configured document-fraction or token-workload threshold aborts "
-            "BEFORE any provider call. The scheduled workflow never passes "
-            "this flag; it is a deliberate operator action for intended "
-            "large repairs (unannotated corpus, deliberate pipeline change)."
+            "Authorize an embedding workload of any size, and a change of any share "
+            "of the sources. By default a workload above the ADR-0006 guard is not "
+            "bought: the text is published and the vectors wait. The scheduled "
+            "workflow never passes this flag; it is a deliberate operator action for "
+            "intended large repairs (unannotated corpus, deliberate pipeline change)."
         ),
     ),
 ) -> None:
@@ -567,35 +566,13 @@ def sync(
         force_rerender=force_rerender,
         allow_mass_reembed=allow_mass_reembed,
     )
-    _warn_schema_drift(report.unknown_archive_fields)
+    give_notices(report)
     typer.echo(
         f"Sync complete at {settings.lovverk_repo_path}: "
         f"{report.new_count} new, "
         f"{report.changed_count} changed, "
         f"{report.removed_count} removed, "
         f"{report.unchanged_count} unchanged.",
-    )
-
-
-def _warn_schema_drift(fields: tuple[str, ...]) -> None:
-    """Report unknown upstream fields to the user and the CI runner.
-
-    Non-fatal: the sync already ran. Echoes a warning, and — under GitHub
-    Actions — sets a step output (``schema_drift_fields``) and a job-summary
-    note so the workflow can open an issue. No-op when the schema matched.
-    """
-    if not fields:
-        return
-    joined = ", ".join(fields)
-    typer.echo(
-        f"WARNING: Lovdata /list returned unknown field(s): {joined}. "
-        "Tolerated; update LovdataArchive to model them.",
-        err=True,
-    )
-    set_output("schema_drift_fields", ",".join(fields))
-    append_step_summary(
-        f"### Lovdata schema drift\nUnknown `/list` field(s): `{joined}`. "
-        "Tolerated by the sync; update `LovdataArchive`.",
     )
 
 

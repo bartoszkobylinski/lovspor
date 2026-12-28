@@ -119,10 +119,12 @@ equals the live one is not published again ("already live").
     date from 2026-04-22 to 2026-04-25 resolves to the empty skeleton and is refused with
     "carries no manifest.json; this state predates the manifest and cannot be served".
     From 2026-04-26 a state is served.
-  - `get_law_at` and `diff_law_versions` follow one document (`git log --follow` on its
-    current path). Any date before that document's first commit, including a date before
-    the repository's first commit, is `CorpusNotFoundError` ("did not exist in the corpus
-    on …; call get_law_history"), never `HistoryBoundaryError`.
+  - `get_law_at` and `diff_law_versions` follow one document: `git log --follow` on its
+    current path, and its id in the manifest of that day where the path leads to another
+    document or to none (`lovspor.dated_identity`). Any date on which the corpus did not
+    hold that document, including a date before the repository's first commit, is
+    `CorpusNotFoundError` ("did not exist in the corpus on …; call get_law_history"),
+    never `HistoryBoundaryError`.
   - All three refuse a future date (`ValueError`). A shallow clone raises
     `ShallowHistoryError`, never a not-found.
   The page states this without dates beyond the two facts; history tool semantics are

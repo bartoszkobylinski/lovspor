@@ -391,9 +391,10 @@ jobs:
         timeout-minutes: 105
         # OPENAI_API_KEY enables the per-section embedding sidecars
         # (Sprint 9). Without it the engine still syncs Markdown
-        # normally but silently skips every .bin write — which is how
-        # production ran keyless from Sprint 9 until 2026-06-10 with
-        # zero embeddings and a structurally dead semantic_search.
+        # normally and skips every .bin write, which is how production ran
+        # keyless from Sprint 9 until 2026-06-10 with zero embeddings and a
+        # structurally dead semantic_search; such a run now reports the
+        # documents that wait, and a step below files an issue.
         # The first keyed run auto-triggers the Sprint 9 backfill
         # migration and embeds the whole corpus (one-time long run;
         # timeout-minutes raised accordingly).
@@ -562,6 +563,45 @@ jobs:
             "Run: ${RUN_URL}" \
             > drift-issue.md
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file drift-issue.md
+
+      # The law does not wait for its vectors (ADR-0006 §5). When the service or
+      # the cost guard refused them, the text is pushed all the same and this
+      # says so: production once ran for weeks with its vectors silently missing
+      # (#344). One open issue; each later night adds the count to it, so a wait
+      # that does not end stays visible.
+      - name: File an issue on documents waiting for vectors
+        if: steps.sync.outputs.waiting_vectors_reason != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAITING: ${{ steps.sync.outputs.waiting_vectors }}
+          REASON: ${{ steps.sync.outputs.waiting_vectors_reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Semantic search is waiting for vectors"
+          printf '%s\n' \
+            "A sync published the law and could not make vectors for all of it. Run: ${RUN_URL}" \
+            "" \
+            "Current documents without vectors of their current text: ${WAITING}" \
+            "" \
+            "> ${REASON}" \
+            "" \
+            "Until then \`semantic_search\` ranks these documents by their earlier text, or cannot reach" \
+            "them when they are new or have moved. Every other tool reads the current text." \
+            "" \
+            "A purchase the cost guard refused waits for the owner: docs/operations.md, \"A refused" \
+            "embedding purchase\". After a failure of the service a later sync makes them up, as long as" \
+            "the guard allows what they then cost." \
+            "Close this issue when a sync no longer adds to it." \
+            > waiting-vectors.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file waiting-vectors.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file waiting-vectors.md
+          fi
 
       # Issue #790: on 2026-10-20 and 10-21 the keyed sync was killed by the
       # job timeout, its paid embeddings were lost with the workspace, and

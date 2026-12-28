@@ -186,7 +186,7 @@ scenarios:
       - kind: response_contains
         target: "999-99"
       - kind: response_contains
-        target: "false"
+        target: "§ 999-99 is not in 'skatteloven'"
     failure_modes:
       - get_section returns cross_references but the broken § 999-99 reference is reported as valid.
       - The article republishes a broken cross-reference under the assumption that the corpus already validated it.

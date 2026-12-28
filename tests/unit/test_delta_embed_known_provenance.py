@@ -23,7 +23,7 @@ from lovspor.embeddings.provenance import (
     sidecar_sha256,
 )
 from lovspor.embeddings.store import read_embeddings, write_embeddings
-from lovspor.errors import ConfigError, MassReembedError
+from lovspor.errors import ConfigError
 from lovspor.settings import Settings
 from lovspor.storage.manifest import Manifest, read_manifest, write_manifest
 from lovspor.sync.delta_embed import load_prior_vectors
@@ -146,16 +146,18 @@ def test_a_stamped_record_vouches_only_for_its_own_bytes_even_if_they_are_attest
 def test_unknown_provenance_on_the_change_path_pays_and_counts_the_whole_document(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = _published(tmp_path)
+    short, settings = _published(tmp_path / "short"), _published(tmp_path / "enough")
+    _unstamp(short)
     _unstamp(settings)
     _attest(monkeypatch)
     changed = _law((_SECTION_ONE, _SECTION_TWO_NEW))
     inputs = _inputs(changed)
     full = sum(count_input_tokens(item.text) for item in inputs)
-    refused = settings.model_copy(update={"reembed_guard_max_tokens": full - 1})
+    short = short.model_copy(update={"reembed_guard_max_tokens": full - 1})
 
-    with pytest.raises(MassReembedError, match=f"token workload {full:,} > {full - 1:,}"):
-        _sync(refused, monkeypatch, changed, _TextEmbedder())
+    refused = _sync(short, monkeypatch, changed, _TextEmbedder())
+
+    assert f"token workload {full:,} > {full - 1:,}" in str(refused.waiting_vectors.reason)
 
     embedder = _TextEmbedder()
     _sync(settings, monkeypatch, changed, embedder)
