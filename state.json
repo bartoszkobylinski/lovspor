@@ -370,7 +370,7 @@
    "outages": 0,
    "pr": 1423,
    "refreshed_from": [],
-   "refreshes": 0,
+   "refreshes": 1,
    "status": "queued",
    "verified_heads": [],
    "waiting_head": null,
@@ -535,6 +535,7 @@
   "2026-12-27T21:45:16Z #1433 validating: test (3.12) not completed on 46f12691",
   "2026-12-27T21:46:29Z #1433 acting: merge",
   "2026-12-27T21:46:42Z #1433 merged: every required check and ready passed on 46f12691; merged 46f12691 as dcf82502d77de02616136c43ca66c9ace8fe5200",
-  "2026-12-28T06:10:25Z #1423 authorised under auth-a53215e215f9 at d6603336"
+  "2026-12-28T06:10:25Z #1423 authorised under auth-a53215e215f9 at d6603336",
+  "2026-12-28T06:10:58Z #1423 acting: refresh"
  ]
 }
