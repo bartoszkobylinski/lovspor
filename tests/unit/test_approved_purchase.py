@@ -10,6 +10,7 @@ import hashlib
 import os
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -24,14 +25,17 @@ from lovspor.embeddings.cache import CACHE_DIR_VARIABLE
 from lovspor.embeddings.meter import BUDGET_VARIABLE, PROGRESS_VARIABLE, with_meter
 from lovspor.embeddings.model import count_input_tokens
 from lovspor.embeddings.provider import LEGACY_SPACE_DESCRIPTOR, EmbeddingConfig
-from lovspor.errors import EmbeddingBudgetError
+from lovspor.errors import EmbeddingBudgetError, MassReembedError
 from lovspor.settings import Settings
+from lovspor.storage.manifest import Manifest
 from lovspor.sync.orchestrator import SyncReport, _UpstreamDoc, run_sync
 from lovspor.sync.purchase_estimate import PurchaseEstimate, describe, estimate_purchase
 from lovspor.sync.reembed_guard import (
     MOST_APPROVED_TOKENS,
     OWNER_APPROVES,
+    ReembedScope,
     approve_tokens,
+    enforce_reembed_guard,
     number_to_approve,
 )
 from lovspor.sync.vector_supply import WaitingVectors
@@ -584,3 +588,30 @@ def test_an_estimate_that_hangs_does_not_hold_up_the_seal() -> None:
 
     assert len(asked) == 1
     assert "$(timeout 5m uv run " in asked[0]
+
+
+@pytest.mark.parametrize(
+    ("tonight", "tokens", "refused"),
+    [(False, 5, False), (False, 6, True), (True, 10, False), (True, 11, True)],
+)
+def test_approval_and_ordinary_guard_limits_are_inclusive(
+    tmp_path: Path, tonight: bool, tokens: int, refused: bool
+) -> None:
+    settings = approve_tokens(
+        Settings(data_dir=tmp_path, lovverk_repo_path=tmp_path, reembed_guard_max_tokens=10), 5
+    )
+    prior = Manifest(generated_at=datetime.now(UTC), documents={})
+    scope = ReembedScope(
+        documents=1,
+        tokens=tokens,
+        noun="documents",
+        title="purchase",
+        remedy="wait",
+        tonight=tonight,
+    )
+
+    if refused:
+        with pytest.raises(MassReembedError, match="token workload"):
+            enforce_reembed_guard(scope, prior, settings, allow=False)
+    else:
+        enforce_reembed_guard(scope, prior, settings, allow=False)
