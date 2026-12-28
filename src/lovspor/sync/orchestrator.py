@@ -1924,7 +1924,7 @@ def _guard_change_reembed(
         enforce_reembed_guard(change_scope(len(sized), tokens), plan.prior, settings, allow)
     except MassReembedError as refusal:
         vectors.refuse(refusal)
-    grant_headroom(vectors.target, None if allow else settings.reembed_guard_max_tokens - tokens)
+    grant_headroom(vectors.target, None if allow else settings.purchase_limit - tokens)
     return upstream
 
 
@@ -1992,7 +1992,7 @@ def _run_sprint9_embeddings_migration(
     # sidecars and zero stamps.
     vectors.left.update(item.doc_id for item in selection)
     guard_mass_reembed(selection, prior, settings, allow=allow_mass_reembed)
-    headroom = None if allow_mass_reembed else settings.reembed_guard_max_tokens - tokens
+    headroom = None if allow_mass_reembed else settings.purchase_limit - tokens
     grant_headroom(reuse, headroom)
     done: dict[str, tuple[Path, ManifestRecord]] = {}
     for item in selection:

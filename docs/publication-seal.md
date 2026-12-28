@@ -207,7 +207,7 @@ every run of `verify-lovverk-key.yml`, first waits for the owner.
     again, because the gate job already succeeded. An approved purchase
     of vectors (#923) is therefore valid on the first attempt only.
   - While a dispatch waits for approval, the workflow-level concurrency group
-    holds the next scheduled run. Reject a dispatch that is not wanted
+    holds the next scheduled run (#1439). Reject a dispatch that is not wanted
     (Actions, the run, "Review deployments", Reject) instead of leaving it.
 
 Owner setup, in this order. Creating the gate environment before the merge

@@ -76,54 +76,67 @@ The shares are measured against the last published state, so missed nights add u
 a week or more without a sync ordinary changes can pass the 2 % as well: the nights of 27
 October to 6 November 2026 in one run would have, with 121 documents against a limit of 117.
 If such a state is to be published all the same, the override is `lovspor sync
---allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for.
+--allow-mass-reembed`. It lifts both checks and the 45 minutes a run may buy for. The
+workflow does not offer it, and a head made elsewhere has no seal: the next night refuses to
+start from it until the owner has sealed the corpus again
+([`publication-seal.md`](publication-seal.md#bootstrap)).
 
 **Approving a purchase** (#923). A purchase the guard refused waits for the owner. What it
 takes is measured on the published corpus, by the code that buys:
 
 ```bash
-uv run lovspor ops embedding-estimate --corpus-path <clone of lovverk>
+uv run lovspor ops embedding-estimate --corpus-path <full clone of lovverk>
 ```
 
 It gives the documents, the input tokens, their price and the command with the number to
-approve. It sends nothing, writes nothing and needs no key. The issue "Semantic search is
-waiting for vectors" carries the same answer from the night that wrote it. The command starts
-the sync workflow by hand, from `main`:
+approve, and says which commit and which vectors it measured. It sends nothing, writes nothing
+and needs no key. The clone needs its history: the text the older vectors were made from is
+there, and without it every section would count as new, so a shallow clone is refused. The
+issue "Semantic search is waiting for vectors" carries the same answer from the night that
+wrote it. The command starts the sync workflow by hand, from `main`:
 
 ```bash
 gh workflow run sync.yml --repo bartoszkobylinski/lovspor --ref main -f approve_reembed_tokens=<number>
 ```
 
 The run waits for the owner in the environment `lovverk-dispatch-approval` and carries the
-number in its name. Then it is audited, attested and sealed like any night, and it publishes
-the law whatever becomes of the purchase. What the number means:
+number in its name. **Start it when you can approve it at once.** While it waits it holds up
+the night as well (#1439), and no law is published until it is approved or rejected; so decide
+before 04:00 UTC. Then it is audited, attested and sealed like any night, and it publishes the law
+whatever becomes of the purchase. What the number means:
 
 - **It is the most this run sends**, for the waiting documents and for tonight's together.
   Every attempt counts: a request that gets no answer is sent again, and the service may bill
-  both. One the service never had or turned down does not count. At the list price of $0.13 a
-  million (read on 2026-12-28) the number is a limit in money as well.
-- **It is checked before anything is sent.** The run measures again, the waiting documents and
-  tonight's apart, and does not begin a purchase that has grown past the number.
+  both. One the service never had or turned down does not count. The tokens are counted here,
+  with the model's own tokenizer; the service's count is not asked. At the list price of $0.13
+  a million (read on 2026-12-28) the number is a limit in money as well.
+- **The documents that wait come first.** The run measures them again, and does not begin if
+  they have come to need more than the number. Tonight's get what is left of it. Only when
+  tonight's alone need more than the number and more than any night may buy is nothing bought
+  at all: something large has come in that nobody has looked at.
 - It opens the cost guard and nothing else. The check of the source format stays, and so do the
   45 minutes: what is not bought in them waits, and a rest above the ordinary limits needs
   another approval.
 - It holds for one run. The schedule approves nothing, and neither does a second attempt of the
-  same run. What was bought is not selected again, so a number given twice buys nothing the
-  second time.
+  same run, which says so in its log. What was bought and kept is not selected again, so a
+  number given twice does not pay for it twice.
 - It is the count and 5 %, because sections that are carried must sometimes be paid again
   (#936, below). In replays of waves of 125 and 285 documents, drawn from the changes of
   November and December 2026, this covered everything in at least 97 of 100; what it does not
-  cover waits for the next night. After a new renderer version it has not been measured.
+  cover waits for the next night. It has not been measured for a new renderer version, which
+  touches far more documents: the purchase ends at the tenth document whose sections do not fit
+  in what is left. Approve more then, up to the size the estimate gives for nothing carried,
+  which covers them all.
 - One approval holds at most 25,000,000 tokens, $3.25, so that a digit too many does not open
   the whole corpus.
 
 | When it goes wrong | Published | Paid | What to do |
 |---|---|---|---|
-| The purchase has grown past the number | the law | nothing for it | Estimate and approve again |
+| The documents that wait have come to need more than the number, or a new wave came in that night | the law | nothing for them | Estimate and approve again |
 | The service fails, is slow, or the number is used up | the law, and the vectors made until then | at most the number | Nothing, if the next night may buy the rest; otherwise estimate and approve again |
-| The run is killed, or fails between the purchase and the push | nothing | at most the number, and lost: the vectors were on the runner only (#802). The last `embedding-spend` line of the log says how much | Find out why first, because another approval pays again. The next night publishes the law and buys no more than on any night |
+| The run is killed, or fails between the purchase and the push | nothing | at most the number, and lost: the vectors were on the runner only (#802). The last `embedding-purchase` line of the log says the most it can be | Find out why first, because another approval pays again. The next night publishes the law and buys no more than on any night |
 | The push went through and the seal did not | the law and the vectors | what was bought, and kept | [`publication-seal.md`](publication-seal.md) |
-| The number is not one, or is above the most | nothing: the run stops before it reads anything | nothing | Start again with the number of the estimate |
+| What was given is not a number, or is above the most | nothing: the sync stops before it reads the source, and the workflow files "Nightly sync did not complete" | nothing | Start again with the number of the estimate |
 | The run is not wanted | nothing | nothing | Reject it: while it waits it holds up the next night |
 
 A purchase made outside the workflow does not help: the head it leaves has no seal, and the

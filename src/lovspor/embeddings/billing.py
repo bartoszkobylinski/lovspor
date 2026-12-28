@@ -2,8 +2,11 @@
 
 The owner approves a purchase as a number of input tokens. The meter counts the calls that
 came back (#790); a request that gets no answer is sent again, and the service may bill both.
-So the approved number is held here against every attempt, before it is sent.
+So the approved number is held here against every attempt, before it is sent. Tokens are
+counted with the model's own tokenizer, on this side; the service's count is not asked.
 """
+
+import sys
 
 import httpx
 
@@ -43,6 +46,10 @@ class BillableTokens:
                 "the rest is published without them, and a later run makes them up.",
             )
         self.sent += tokens
+        if self.limit is not None:
+            # Before the request, so that a run that is killed has said the most it may cost.
+            line = f"embedding-purchase: {self.sent:,} of {self.limit:,} approved tokens sent"
+            print(line, file=sys.stderr, flush=True)
 
     def give_back(self, tokens: int, failure: httpx.HTTPError) -> None:
         """Take back an attempt the service never had, or turned down unread."""

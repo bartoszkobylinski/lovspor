@@ -23,9 +23,10 @@ on:
       approve_reembed_tokens:
         description: >-
           Approve an embedding purchase the cost guard refused: the number that
-          "lovspor ops embedding-estimate" gives. This run sends no more input
-          tokens than that, and buys nothing if the purchase has grown past it.
-          Empty approves nothing, and so does a second attempt of the same run.
+          "lovspor ops embedding-estimate" gives, digits only. This run sends no
+          more input tokens than that. The documents that wait come first, and
+          get nothing if they need more than the number by now. Empty approves
+          nothing, and so does a second attempt of the same run.
         type: string
         default: ""
 
@@ -416,7 +417,11 @@ jobs:
           # on the schedule. It counts once: failed jobs can be run again
           # without asking the owner (docs/publication-seal.md).
           APPROVED_TOKENS: ${{ github.run_attempt == 1 && inputs.approve_reembed_tokens || '' }}
+          ASKED_TOKENS: ${{ inputs.approve_reembed_tokens }}
         run: |
+          if [ -n "$ASKED_TOKENS" ] && [ -z "$APPROVED_TOKENS" ]; then
+            echo "::notice::An approval counts for the first attempt only: this one buys no more than any night."
+          fi
           if [ -n "$APPROVED_TOKENS" ]; then
             uv run --no-dev lovspor sync --approve-reembed-tokens "$APPROVED_TOKENS"
           else
@@ -601,9 +606,10 @@ jobs:
           set -euo pipefail
           title="Semantic search is waiting for vectors"
           # Everything that waits, measured on what was just pushed: the reason
-          # above names tonight's share only. It buys nothing, and an estimate
-          # that fails must not keep the issue back.
-          if ! estimate=$(uv run --no-dev lovspor ops embedding-estimate --corpus-path "$LOVVERK_PATH"); then
+          # above names tonight's share only. It buys nothing. An estimate that
+          # fails must not keep the issue back, and one that hangs not the seal,
+          # which is made when this job has ended.
+          if ! estimate=$(timeout 5m uv run --no-dev lovspor ops embedding-estimate --corpus-path "$LOVVERK_PATH"); then
             estimate="It could not be measured in this run. By hand: lovspor ops embedding-estimate."
           fi
           printf '%s\n' \

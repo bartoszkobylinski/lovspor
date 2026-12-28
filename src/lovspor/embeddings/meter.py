@@ -116,14 +116,13 @@ def with_meter(
     """Wrap the sync's adapter with progress and the optional budget.
 
     A purchase the owner ``approved`` (#923) limits the run as well: its calls, where the
-    smaller number counts, and at the adapter every attempt. Each of its calls is logged, so
-    that a run that is killed has said what it paid for.
+    smaller number counts, and at the adapter every attempt, which it logs.
     """
     if embedder is None:
         return None
     if approved is not None and isinstance(embedder, OpenAIEmbedder):
         embedder.billable.limit = approved
-    every = _positive_int(PROGRESS_VARIABLE) or (DEFAULT_PROGRESS_EVERY if approved is None else 1)
+    every = _positive_int(PROGRESS_VARIABLE) or DEFAULT_PROGRESS_EVERY
     limits = [limit for limit in (approved, _positive_int(BUDGET_VARIABLE)) if limit is not None]
     return MeteredEmbedder(embedder, min(limits, default=None), every)
 

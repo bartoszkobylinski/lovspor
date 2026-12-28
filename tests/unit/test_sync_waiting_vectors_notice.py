@@ -117,7 +117,9 @@ def _run_step(
     """The step's own shell, against stubs that record how `gh` and `uv` were called."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool, script in {"gh": _GH_STUB, "uv": uv}.items():
+    # `timeout` is on the runner and not on every Mac; here it lets its command run.
+    timeout = '#!/bin/sh\nshift\nexec "$@"\n'
+    for tool, script in {"gh": _GH_STUB, "uv": uv, "timeout": timeout}.items():
         stub = bin_dir / tool
         stub.write_text(script)
         stub.chmod(0o755)

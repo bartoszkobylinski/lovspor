@@ -75,8 +75,8 @@ class Settings(BaseModel):
     because a handful of very large acts carries real spend — the largest
     single act measures ~0.3M tokens, so a few of them trip this while
     staying far under the count threshold. Full corpus is ~37.9M tokens.
-    An approved purchase takes its place for its run (``approve_tokens``,
-    #923); the variable is ``LOVSPOR_REEMBED_GUARD_MAX_TOKENS``.
+    The variable is ``LOVSPOR_REEMBED_GUARD_MAX_TOKENS``; an approved purchase
+    has a limit of its own (:attr:`purchase_limit`, #923).
     """
     embedding_token_budget: int | None = None
     """The most input tokens one run may send, set with the owner's approval of
@@ -114,6 +114,13 @@ class Settings(BaseModel):
     Defaults reproduce the historical OpenAI configuration exactly, so an
     install that sets only ``OPENAI_API_KEY`` behaves as it always has.
     """
+
+    @property
+    def purchase_limit(self) -> int:
+        """The most input tokens the run may buy at once: what the owner approved, else the
+        guard's limit."""
+        approved = self.embedding_token_budget
+        return self.reembed_guard_max_tokens if approved is None else approved
 
     @model_validator(mode="before")
     @classmethod

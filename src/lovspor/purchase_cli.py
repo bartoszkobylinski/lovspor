@@ -5,11 +5,14 @@ which says what there is to buy. Their own module because :mod:`lovspor.cli` sit
 ratchet. The decorated command only calls :func:`estimate_impl` (decisions.md §9i).
 """
 
+import os
+import re
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from lovspor.errors import CorpusStateError
 from lovspor.ops.commands import ops_app
 from lovspor.settings import Settings
 from lovspor.sync.purchase_estimate import describe, estimate_purchase
@@ -29,12 +32,24 @@ AllowMassReembedOption = Annotated[
     ),
 ]
 
+
+def _approved_number(value: str) -> int:
+    """The number as the owner read it: ``int`` would take ``1_0``, ``+10`` or digits of any
+    script, which can look like other ones in the name of the run."""
+    number = int(value) if re.fullmatch(r"[1-9][0-9]{0,7}", value) else 0
+    if not 1 <= number <= MOST_APPROVED_TOKENS:
+        raise typer.BadParameter(
+            f"{value!r} is no number from 1 to {MOST_APPROVED_TOKENS}, digits only"
+        )
+    return number
+
+
 ApprovedTokensOption = Annotated[
     int | None,
     typer.Option(
         "--approve-reembed-tokens",
-        min=1,
-        max=MOST_APPROVED_TOKENS,
+        parser=_approved_number,
+        metavar="NUMBER",
         help=(
             "Approve this run's purchase of vectors: it sends no more than so many input "
             "tokens, whatever share of the corpus they cover, and a larger workload is "
@@ -45,8 +60,13 @@ ApprovedTokensOption = Annotated[
 
 
 def estimate_impl(corpus_path: Path) -> str:
-    settings = Settings.from_env(lovverk_repo_path=corpus_path)
-    return "\n".join(describe(estimate_purchase(settings)))
+    # An estimate downloads nothing, so it does not ask where downloads go.
+    settings = Settings.from_env(lovverk_repo_path=corpus_path, data_dir=os.devnull)
+    try:
+        return "\n".join(describe(estimate_purchase(settings)))
+    except CorpusStateError as unfit:
+        typer.echo(f"error: {unfit}", err=True)
+        raise typer.Exit(code=1) from unfit
 
 
 @ops_app.command("embedding-estimate")
