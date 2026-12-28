@@ -185,6 +185,10 @@
     ],
     "workflow_dispatch": {
      "inputs": {
+      "approve_reembed_tokens": {
+       "default": "",
+       "type": "string"
+      },
       "repair_embeddings": {
        "default": false,
        "type": "boolean"

@@ -367,9 +367,9 @@ repair population is selected and sized first — document count/fraction AND
 token workload, both computed deterministically — and an unexpectedly large
 scope fails closed *before any provider call*. Ordinary small repairs proceed
 automatically; a corpus-wide selection (an unannotated corpus, a broad
-pipeline drift, mass field-stripping) waits for an explicit
-`lovspor sync --allow-mass-reembed`. The scheduled workflow never passes the
-override. The change path is sized and guarded the same way before its
+pipeline drift, mass field-stripping) waits until the owner approves its size
+(`operations.md`, *approving a purchase*). The schedule approves nothing.
+The change path is sized and guarded the same way before its
 first provider call (#790). A refusal withholds the vectors and not the text. What
 stops a run is a change of the source format, whatever the vectors cost (`operations.md`).
 Provider output has no influence on the input hash, so provider
@@ -418,7 +418,8 @@ budget.
 - Every `LOVSPOR_EMBEDDING_PROGRESS_EVERY` completed calls (default 25) the
   sync prints `embedding-spend: completed_calls=… inputs=…
   estimated_tokens_completed=… budget=…` to stderr. Counts only.
-- `LOVSPOR_EMBEDDING_TOKEN_BUDGET` (unset: none) caps the estimated tokens of
+- `LOVSPOR_EMBEDDING_TOKEN_BUDGET` (unset: none), or the number of an approved
+  purchase (`operations.md`) when that is smaller, caps the estimated tokens of
   the calls one sync run completes. The call that would cross it is refused
   **before it is sent**, with `EmbeddingBudgetError`. That document and the
   rest of the run are published without vectors, except those that cost
@@ -435,8 +436,11 @@ provider adapter may split into several requests. The counts move only when a
 call returns vectors, and the HTTP attempts inside it are invisible: a retried
 attempt (429, 5xx, transport error) or a call that finally fails may still
 have been billed, and is not counted. The tiktoken estimate is what was
-sent, not what was invoiced. Attempt-level accounting needs a change at the
-provider boundary and is tracked in #835.
+sent, not what was invoiced. Counting attempts for this budget is tracked in
+#835. The number of an approved purchase is held against every attempt already
+(`embeddings/billing.py`): the owner gave it as the most the run may be billed for.
+Such a run prints `embedding-purchase: … of … approved tokens sent` before each attempt,
+so the last line of a run that was killed says the most it can have cost.
 
 The ADR-0006 guards still decide, before any spend, whether a large workload
 may start at all. The budget bounds what an allowed run may spend.

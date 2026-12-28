@@ -9,7 +9,7 @@ import pytest
 from lovspor.errors import MassReembedError
 from lovspor.storage.manifest import Manifest
 from lovspor.sync.orchestrator import _ChangePlan, _docs_to_embed, _guard_change_reembed, _write_one
-from lovspor.sync.reembed_guard import guard_mass_reembed
+from lovspor.sync.reembed_guard import OWNER_APPROVES, guard_mass_reembed
 from lovspor.sync.vector_supply import VectorSupply
 from tests.unit.test_embedding_input_staleness import _prior, _selection, _settings
 from tests.unit.test_sync_change_reembed_guard import _OBSERVED, _doc
@@ -25,10 +25,9 @@ def test_repair_refusal_explains_scope_thresholds_and_remedy(tmp_path: Path) -> 
         "and token workload 60,000,000 > 1,000,000. No provider call was made and no "
         "sidecar was written. If this repair is intended (annotation-less corpus, deliberate "
         "pipeline change), "
-        "it is an owner decision: the scheduled workflow never overrides this guard, and "
-        "the only override is a local 'lovspor sync --allow-mass-reembed' (or raised "
-        "LOVSPOR_REEMBED_GUARD_MAX_FRACTION / LOVSPOR_REEMBED_GUARD_MAX_TOKENS), which runs "
-        "outside sync.yml's audit and attestation steps (#923)."
+        'the owner approves its size (docs/operations.md, "Approving a purchase"): '
+        "'lovspor ops embedding-estimate' gives the price and the number. The schedule never "
+        "approves one."
     )
 
 
@@ -45,11 +44,7 @@ def test_change_refusal_explains_upstream_drift_and_remedy(tmp_path: Path) -> No
     assert message.endswith(
         "Much law can change at once, as on 1 January and 1 July; otherwise the "
         "upstream format or the renderer changed (#679: an ELI row in every header). Check "
-        "which before paying; if the re-embed is intended, "
-        "it is an owner decision: the scheduled workflow never overrides this guard, and "
-        "the only override is a local 'lovspor sync --allow-mass-reembed' (or raised "
-        "LOVSPOR_REEMBED_GUARD_MAX_FRACTION / LOVSPOR_REEMBED_GUARD_MAX_TOKENS), which runs "
-        "outside sync.yml's audit and attestation steps (#923)."
+        "which before paying; if the re-embed is intended, " + OWNER_APPROVES
     )
 
 

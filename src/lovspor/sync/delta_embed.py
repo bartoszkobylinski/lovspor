@@ -85,7 +85,7 @@ from lovspor.errors import EmbeddingResponseError, MassReembedError
 from lovspor.storage.manifest import ManifestRecord
 from lovspor.sync.document_io import embeddings_path
 from lovspor.sync.earlier_text import earlier_text
-from lovspor.sync.reembed_guard import OVERRIDE_HINT, BackfillItem
+from lovspor.sync.reembed_guard import BackfillItem
 
 _INT8_MAX = 127.0
 
@@ -110,7 +110,7 @@ class RepayHeadroom:
                 f"keeping a delta-embedded document byte-identical to a full re-embed needs "
                 f"its carried inputs re-paid ({tokens:,} tokens), more than the {self.tokens:,} "
                 "tokens left under the re-embed guard's token ceiling. That call was not sent "
-                f"and no sidecar was written. {OVERRIDE_HINT}",
+                "and no sidecar was written. The next run tries it again.",
             )
         self.tokens -= tokens
 

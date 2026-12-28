@@ -170,7 +170,7 @@ def test_the_fraction_dimension_trips(tmp_path: Path) -> None:
     message = str(exc_info.value)
     assert "document fraction" in message
     assert "No provider call was made" in message
-    assert "--allow-mass-reembed" in message
+    assert "lovspor ops embedding-estimate" in message
 
 
 def test_the_token_dimension_trips_independently_of_count(tmp_path: Path) -> None:
