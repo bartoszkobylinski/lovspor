@@ -322,9 +322,9 @@ It limits this object, and not the answer around it:
 | Question | What answers it |
 |---|---|
 | Has the act as a whole started? | `commencement_status`, for the day in `evaluation_date`. In a hit it is the day of the answer |
-| Has one provision started? (`provision_commencement`) | The notes of the source, where it has one about the provision. What they say is not in force stands in the `temporal_notice` of `get_section` and at the end of `get_law`. For a law, `get_temporal_events` with `valid_at` gives each note a `commencement_status` of its own. `validate_citation` and `verify_quote` repeat none of it |
+| Has one provision started? (`provision_commencement`) | The notes of the source, where it has one about the provision. They stand in the text. What a **law** changes and is not in force stands also, with few exceptions, in the `temporal_notice` of `get_section` and at the end of `get_law`, and `get_temporal_events` with `valid_at` gives each event that it reads a `commencement_status` of its own. For what a **regulation** changes, `temporal_notice` is nearly always `null`; see `get_section` below. `validate_citation` and `verify_quote` repeat none of it |
 | Is the act, or a provision in it, valid law? (`legal_validity`) | No tool determines it |
-| Is a provision in the corpus? (`provision_in_corpus`) | `list_sections` has a row for each `§` of the act, and `get_section` serves its text |
+| Is a provision in the corpus? (`provision_in_corpus`) | `list_sections` names each `§` that the server finds in the act, and `get_section` serves its text |
 | Is a citation right? (`citation_validity`) | `valid` of `validate_citation`: it leads to one act and, if it names a `§`, to one `§` in it. What nothing looked up is in `not_checked` |
 | Does the act apply to a case? (`applicability`) | No tool determines it |
 
@@ -413,10 +413,10 @@ The source marks the following as announced amendments or provisions not in forc
 - § 42: never brought into force — «1 Andre ledd andre punktum er ikke satt i kraft (i kraft fra den tid Kongen bestemmer).»
 ```
 
-The block is absent when nothing in the act is marked not in force. Text listed in it is
-**not part of the law in force** — do not present it as such (ADR-0009 §3b).
-`get_section` carries the same information as a structured `temporal_notice` field; see
-below.
+The block is absent when the server reads no such mark. It reads the changes that laws make,
+and nearly none of those that regulations make. Text listed in it is **not part of the law in
+force** — do not present it as such (ADR-0009 §3b). `get_section` carries the same
+information as a structured `temporal_notice` field; see below.
 
 **Commencement notice.** When the act has not started, or has started only in part, a block
 quotation stands between the front matter and the text. The same holds when the source
@@ -424,7 +424,7 @@ states the start in words that are not evaluated, or when a period it states has
 quotes the source. From `get_law("forvaltningsloven")` on 2026-12-24:
 
 ```markdown
-> **Commencement notice (evaluated 2026-12-24): the start that the source states has not been reached.** The source says («I kraft fra»): «Kongen bestemmer». Status: `not_in_effect` (`left_open_by_source`). This is about the start of the act as a whole, and says nothing about single provisions, repeals, validity or whether the act applies to a case.
+> **Commencement notice (evaluated 2026-12-24): the start that the source states has not been reached.** The source says («I kraft fra»): «Kongen bestemmer». Status: `not_in_effect` (`left_open_by_source`). The status is about the start of the act as a whole. It does not say whether a single provision has started, whether the act or a provision has been repealed or is valid, or whether the act applies to a case.
 ```
 
 There is no block when every stated date has been reached, and none when the source states
@@ -513,11 +513,22 @@ section; see [The start of an act](#the-start-of-an-act-act_commencement). `temp
 is about what the source marks in this one section. A `null` there says nothing about the
 start of the act.
 
-The `temporal_notice` field (ADR-0009 T0) is **always present** and usually `null` — absence of a notice is itself a statement, so the key never
-disappears. It is non-null when the source marks something in *this* section as not in
-force at the evaluation date: an announced amendment, a commencement date that has not
-arrived, a delegated commencement with no date at all (`pending_indeterminate`), or a
-provision never brought into force.
+The `temporal_notice` field (ADR-0009 T0) is **always present** and usually `null`. It is
+non-null when the source marks something in *this* section as not in force at the evaluation
+date: an announced amendment, a commencement date that has not arrived, a delegated
+commencement with no date at all (`pending_indeterminate`), or a provision never brought
+into force.
+
+**What `null` does not say.** It says that the server read no such mark, and not that the
+section is in force. The notice reads the changes that laws make. One that a regulation makes
+is read only where the source names the regulation without a link, which is rare: on
+2026-12-28, 757 sections of regulations announce a change that has not started and have
+`null`, and 8 have a notice. § 2 a of `forskrift-om-bruk-av-bilbelte-mv` is a heading and one
+note: "Tilføyes ved forskrift 3 nov 2026 nr. 2260 (i kraft 1 jan 2027)". Its
+`temporal_notice` is `null`, its citation is valid, and its act, of 1979, is `in_effect`. A
+few notes in laws are not read either: § 24 of `advokatloven` says "Ikke i kraft (i kraft fra
+den tid Kongen bestemmer)" and has `null`. So read the notes in `body` before you say that a
+section is in force.
 
 **Sample non-null notice** — a real response, `get_section(slug="advokatloven", section_id="73")`
 against `lovverk 24ce112aa`, evaluated 2026-08-18:

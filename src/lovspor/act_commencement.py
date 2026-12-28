@@ -56,8 +56,8 @@ class ActCommencementReason(StrEnum):
 
 ActAsAWhole = Literal["act_as_a_whole"]
 ACT_AS_A_WHOLE: ActAsAWhole = "act_as_a_whole"
-"""What the words, the dates and the status are about. An object says it in ``about``. Where
-one of them stands alone, ``commencement_about`` stands beside it."""
+"""What the words, the dates and the status are about. An object says it in ``about``. A hit
+and the JSON twin of a page have no object, and say it in ``commencement_about``."""
 
 
 class NotDetermined(StrEnum):

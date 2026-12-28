@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from lovspor import mcp, mcp_local
+from lovspor.act_commencement import evaluate_act_commencement, with_commencement_notice
 from lovspor.mcp import build_server
 from tests.unit.commencement_support import ABOUT, tell
 from tests.unit.local_dataset_fixtures import build_central, wire
@@ -182,3 +183,12 @@ def test_the_documentation_has_the_words_that_the_answers_have() -> None:
 
     assert said == [ABOUT] * 3
     assert table == ABOUT["does_not_determine"]
+
+
+def test_the_documentation_quotes_the_notice_that_get_law_puts_before_the_text() -> None:
+    """The sample is an act whose start the King decides, on the day that the notice names."""
+    lines = DOCUMENTATION.read_text(encoding="utf-8").splitlines()
+    quoted = [line for line in lines if line.startswith("> **Commencement notice")]
+    told = evaluate_act_commencement("Kongen bestemmer", date(2026, 12, 24))
+
+    assert quoted == [with_commencement_notice("", told).strip()]
