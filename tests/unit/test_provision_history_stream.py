@@ -111,6 +111,16 @@ def test_a_line_ends_where_it_ended_before(repo: Path, between: str) -> None:
     assert removed == _held_whole(repo, _head(repo))
 
 
+def test_scan_stops_at_the_requested_commit(repo: Path) -> None:
+    _commit(repo, 1, {A: _act("1", "2", "3")})
+    _commit(repo, 2, {A: _act("1", "3")})
+    earlier = _head(repo)
+    _commit(repo, 3, {A: _act("3")})
+
+    assert removed_pids_by_path(repo, earlier) == {A: frozenset({"2"})}
+    assert removed_pids_by_path(repo, _head(repo)) == {A: frozenset({"1", "2"})}
+
+
 def test_a_history_that_removed_nothing_is_empty(repo: Path) -> None:
     _commit(repo, 1, {A: _act("1")})
     _commit(repo, 2, {})
