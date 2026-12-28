@@ -61,12 +61,13 @@ class Settings(BaseModel):
     reembed_guard_max_fraction: float = 0.02
     """ADR-0006 mass-re-embed guard, blast-radius dimension: a keyed sync
     whose input-hash repair selection, or whose change-path workload (#790),
-    exceeds this fraction of current documents fails closed before any
-    provider call. 0.02 = ~117 documents on
-    the 5,880-doc corpus — an order of magnitude above every observed normal
-    daily change (0-3 docs) and below every historical broad-drift incident
-    that should have stopped (797, 2,336, corpus-wide). Raise deliberately
-    via ``LOVSPOR_REEMBED_GUARD_MAX_FRACTION`` or the explicit sync override.
+    exceeds this fraction of current documents buys nothing: refused before
+    any provider call, and the text is published without the vectors. 0.02 =
+    ~122 documents on the 6,129-doc corpus. That is above an ordinary day and
+    below a wave of new law (220 changed on 2026-07-01), and below every
+    historical broad-drift incident (797, 2,336, corpus-wide). Raise
+    deliberately via ``LOVSPOR_REEMBED_GUARD_MAX_FRACTION`` or the explicit
+    sync override.
     """
     reembed_guard_max_tokens: int = 1_000_000
     """ADR-0006 guard, workload dimension: cap on the selected inputs' total

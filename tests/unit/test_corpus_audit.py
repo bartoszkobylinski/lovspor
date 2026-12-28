@@ -46,6 +46,11 @@ def _record(
     )
 
 
+def _embedded(slug: str, *, dataset: str = "gjeldende-lover") -> ManifestRecord:
+    """A current record that claims a sidecar built from its current text."""
+    return _record(slug, dataset=dataset).model_copy(update={"embedding_hash": "a" * 64})
+
+
 def _manifest(**records: ManifestRecord) -> Manifest:
     return Manifest(
         generated_at=datetime(2026, 7, 12, tzinfo=UTC),
@@ -210,7 +215,7 @@ def _embed(root: Path, *slugs: str, subdir: str = "lover") -> None:
 
 
 def test_detects_a_current_document_whose_embedding_sidecar_is_missing(tmp_path: Path) -> None:
-    """#344: a keyless sync writes the Markdown and silently skips the .bin.
+    """The record says the act has vectors and the disk has none: the corpus contradicts itself.
 
     The corpus is embedded — another current act owns its sidecar — so an act
     without one is a hole semantic_search cannot see, not a deliberate choice."""
@@ -219,7 +224,7 @@ def test_detects_a_current_document_whose_embedding_sidecar_is_missing(tmp_path:
 
     report = audit_corpus(
         tmp_path,
-        _manifest(nl1=_record("skatteloven"), nl2=_record("ny-lov")),
+        _manifest(nl1=_embedded("skatteloven"), nl2=_embedded("ny-lov")),
     )
 
     assert _kinds(report.findings) == [("missing_embedding", "lover/embeddings/ny-lov.bin")]
@@ -228,6 +233,26 @@ def test_detects_a_current_document_whose_embedding_sidecar_is_missing(tmp_path:
         "current act has no embedding sidecar; semantic_search cannot reach it"
     )
     assert report.integrity_findings == report.findings
+
+
+def test_an_act_published_without_vectors_is_named_and_does_not_block(tmp_path: Path) -> None:
+    """The record says itself that the vectors are missing: the law goes out (ADR-0006 §5).
+
+    This is also what a sync without a key leaves behind (#344). It is named on
+    every run until the vectors are made, and the sync files an issue for it."""
+    _seed(tmp_path, "skatteloven", "ny-lov")
+    _embed(tmp_path, "skatteloven")
+
+    report = audit_corpus(
+        tmp_path,
+        _manifest(nl1=_embedded("skatteloven"), nl2=_record("ny-lov")),
+    )
+
+    assert _kinds(report.advisory_findings) == [
+        ("waiting_embedding", "lover/embeddings/ny-lov.bin")
+    ]
+    assert report.advisory_findings[0].doc_id == "nl2"
+    assert report.integrity_findings == ()
 
 
 def test_reports_every_missing_embedding_in_deterministic_path_order(tmp_path: Path) -> None:
@@ -243,9 +268,9 @@ def test_reports_every_missing_embedding_in_deterministic_path_order(tmp_path: P
     report = audit_corpus(
         tmp_path,
         _manifest(
-            present=_record("embedded"),
-            last=_record("zulu"),
-            first=_record("alpha"),
+            present=_embedded("embedded"),
+            last=_embedded("zulu"),
+            first=_embedded("alpha"),
         ),
     )
 
@@ -330,7 +355,7 @@ def test_a_missing_embedding_is_found_in_every_dataset(tmp_path: Path) -> None:
     _embed(tmp_path, "skatteloven")
     (tmp_path / "forskrifter").mkdir()
     (tmp_path / "forskrifter" / "ny-forskrift.md").write_text("# f\n", encoding="utf-8")
-    forskrift = _record("ny-forskrift", dataset="gjeldende-sentrale-forskrifter")
+    forskrift = _embedded("ny-forskrift", dataset="gjeldende-sentrale-forskrifter")
     forskrift = forskrift.model_copy(update={"markdown_path": "forskrifter/ny-forskrift.md"})
 
     report = audit_corpus(tmp_path, _manifest(nl1=_record("skatteloven"), sf1=forskrift))
@@ -791,6 +816,7 @@ def test_the_severity_registers_are_disjoint_and_cover_every_emitted_kind() -> N
         "tombstoned_but_present",
         "unparsed_section_heading",
         "unsupported_section_range",
+        "waiting_embedding",
     }
 
     assert not INTEGRITY_KINDS & ADVISORY_KINDS

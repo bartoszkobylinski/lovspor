@@ -89,7 +89,8 @@ def _require_sidecar_basis(repo: Path, record: ManifestRecord) -> None:
     Existence alone would bless a corrupt file: a metadata-only annotation
     claims the stored vectors match the digested inputs, so an artifact the
     current reader rejects has no vectors to claim for. Abort and point at
-    regeneration, exactly as for a missing sidecar.
+    regeneration, exactly as for a missing sidecar. The older sidecar of a
+    document that waits for vectors is no basis either: it embeds an earlier text.
     """
     dataset_dir = "lover" if record.source_dataset.startswith("gjeldende-lov") else "forskrifter"
     sidecar = repo / dataset_dir / "embeddings" / f"{record.slug}.bin"
@@ -97,6 +98,11 @@ def _require_sidecar_basis(repo: Path, record: ManifestRecord) -> None:
         raise CorpusStateError(
             f"annotation aborted: {record.slug!r} has no embedding sidecar — "
             f"the metadata-only proof does not cover it; regenerate instead",
+        )
+    if record.embedding_hash != record.xml_hash:
+        raise CorpusStateError(
+            f"annotation aborted: {record.slug!r} waits for vectors of its current "
+            f"text — its sidecar embeds an earlier one; let a keyed sync make them first",
         )
     try:
         read_embeddings(sidecar)

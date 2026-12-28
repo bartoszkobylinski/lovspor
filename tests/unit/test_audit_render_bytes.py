@@ -22,6 +22,7 @@ import pytest
 from lxml import etree
 
 from lovspor.errors import ParseError
+from lovspor.rendering.markdown_renderer import render_markdown
 
 _SCRIPT = Path(__file__).parent.parent.parent / "scripts" / "audit_render_bytes.py"
 
@@ -374,6 +375,140 @@ def test_body_root_refuses_a_document_without_a_main_element() -> None:
 
 
 # --------------------------------------------------------------------------
+# the place of a table cell
+# --------------------------------------------------------------------------
+
+
+def _reasons(tmp_path: Path, source: str, markdown: str) -> list[str]:
+    """What the audit finds wrong with ``markdown`` as the text of ``source``."""
+    xml = (
+        "<!DOCTYPE html><html><head><title>Forskrift</title></head><body>"
+        '<header class="documentHeader"><h1 class="documentTitle">Forskrift om risiko</h1></header>'
+        f'<main class="documentBody">{source}</main></body></html>'
+    ).encode()
+    record = {
+        "slug": "forskrift-om-risiko",
+        "source_dataset": "gjeldende-sentrale-forskrifter",
+        "xml_hash": audit.hash_normalized_xml(xml),
+        "last_seen": "2026-12-23T00:00:00Z",
+        "markdown_path": "forskrift-om-risiko.md",
+    }
+    (tmp_path / "forskrift-om-risiko.md").write_text(markdown, encoding="utf-8")
+    result = audit.audit_one("sf-20260101-0001", record, xml, tmp_path, 0.995, 0.999)
+    assert result.vintage_match
+    return result.reasons
+
+
+def _grid(rows: str) -> list[list[str]]:
+    main = audit._body_root(
+        f"<html><body><main><table>{rows}</table></main></body></html>".encode()
+    )
+    [grid] = audit._source_tables(main)
+    return grid
+
+
+def test_a_cell_that_spans_rows_holds_its_column_in_each_of_them() -> None:
+    """Two spans of unequal length, the second in the middle of its row."""
+    grid = _grid(
+        '<tbody><tr><td rowspan="3">a</td><td rowspan="2">b</td><td>c</td></tr>'
+        "<tr><td>d</td></tr><tr><td>e</td><td>f</td></tr></tbody>"
+    )
+
+    assert grid == [[], ["a", "b", "c"], ["〃a", "〃b", "d"], ["〃a", "e", "f"]]
+
+
+def test_a_span_ends_with_its_group_and_the_header_comes_first() -> None:
+    grid = _grid(
+        "<tbody><tr><td>1</td><td>2</td></tr></tbody>"
+        '<thead><tr><th>x</th><th rowspan="9">y</th></tr><tr><th>z</th></tr></thead>'
+    )
+
+    assert grid == [["x", "y"], ["1", "2"], ["z", "〃y"]]
+
+
+@pytest.mark.parametrize(("rowspan", "marked"), [("0", True), ("2", True), ("x", False)])
+def test_a_wide_cell_holds_all_its_columns_in_the_rows_below(rowspan: str, marked: bool) -> None:
+    grid = _grid(
+        f'<tbody><tr><td rowspan="{rowspan}" colspan="2">a</td><td>b</td></tr>'
+        "<tr><td>c</td></tr></tbody>"
+    )
+
+    assert grid == [[], ["a", "", "b"], ["〃a", "", "c"] if marked else ["c"]]
+
+
+def test_a_cell_without_a_letter_or_figure_is_repeated_like_any_other() -> None:
+    grid = _grid('<tbody><tr><td rowspan="2">-</td><td>a</td></tr><tr><td>b</td></tr></tbody>')
+
+    assert grid == [[], ["", "a"], ["〃", "b"]]
+    assert audit._shown_tables("|  |  |\n| --- | --- |\n| - | a |\n| 〃 - | b |\n") == [
+        [["", ""], ["", "a"], ["〃", "b"]]
+    ]
+
+
+def test_the_shown_table_is_read_from_a_quote_and_from_a_list() -> None:
+    shown = audit._shown_tables(
+        "---\nid: x\n---\n\n1. Se:\n\n   | Nr | [§ 1](lov/x) |\n   | --- | --- |\n"
+        "   | 1. januar | a \\| b<br>c |\n\n> | 〃 A[^1] |  |\n> | --- | --- |\n"
+    )
+
+    assert shown == [[["nr", "1"], ["1januar", "abc"]], [["〃a1", ""]]]
+
+
+def test_the_shown_table_can_start_on_the_line_of_its_list_mark() -> None:
+    """særavgiftsforskriften lists the dyes in a table of its own item."""
+    shown = audit._shown_tables("2. derivater:\n\n   1. |  |\n      | --- |\n      | N- |\n")
+
+    assert shown == [[[""], ["n"]]]
+
+
+_SPANNING = (
+    '<table><tbody><tr><td rowspan="2">Ikke skattepliktig</td><td>uten</td></tr>'
+    "<tr><td>med</td></tr></tbody></table>"
+)
+_FIRST_ROW = "|  |  |\n| --- | --- |\n| Ikke skattepliktig | uten |\n"
+
+
+@pytest.mark.parametrize(
+    ("second_row", "reason"),
+    [
+        ("| 〃 Ikke skattepliktig | med |", None),
+        ("| med |  |", "cells_out_of_place=2"),
+        ("|  | med |", "cells_out_of_place=1"),
+        ("| Ikke skattepliktig | med |", "cells_out_of_place=1"),
+        ("", "cells_out_of_place=2"),
+        ("\n| 〃 Ikke skattepliktig | med |", "tables 2!=1"),
+    ],
+    ids=["right", "moved to the left", "left blank", "not marked", "missing", "torn apart"],
+)
+def test_a_cell_in_another_place_is_flagged(
+    tmp_path: Path, second_row: str, reason: str | None
+) -> None:
+    """Moved to the left is what renderer 10 published, with every word there."""
+    reasons = _reasons(tmp_path, _SPANNING, _FIRST_ROW + second_row + "\n")
+
+    assert [r for r in reasons if r.startswith(("cells", "tables"))] == ([reason] if reason else [])
+
+
+def test_repeated_formatted_cell_keeps_escaped_pipe_and_does_not_hide_its_neighbor(
+    tmp_path: Path,
+) -> None:
+    source = (
+        '<table><tbody><tr><td rowspan="2"><strong>Fisk | kjøtt</strong></td>'
+        "<td>først</td></tr><tr><td>deretter</td></tr></tbody></table>"
+    )
+    xml = f'<html><body><main class="documentBody">{source}</main></body></html>'
+    markdown = render_markdown(xml.encode())
+
+    assert "| 〃 **Fisk \\| kjøtt** | deretter |" in markdown
+    assert not [
+        r for r in _reasons(tmp_path, source, markdown) if r.startswith(("cells", "tables"))
+    ]
+    body = audit._md_body(markdown)
+    assert "deretter" in body
+    assert body.count("Fisk") == 1
+
+
+# --------------------------------------------------------------------------
 # invocation surface
 # --------------------------------------------------------------------------
 
@@ -461,3 +596,104 @@ def test_a_footnote_reference_is_a_word_boundary_but_a_plain_sup_is_not() -> Non
     assert "Amtskasserere 1" in text
     assert "Amtskasserere1" not in text
     assert "km2" in text
+
+
+def _invented_words(source: str, markdown: str) -> set[str]:
+    root = etree.fromstring(f"<main><p>{source}</p></main>")
+    return set(audit._words(audit._md_body(markdown))) - set(audit._words(audit._all_text(root)))
+
+
+@pytest.mark.parametrize(
+    ("source", "joined", "apart"),
+    [
+        ("over 1 x 10<sup>9</sup> Bq", "over 1 x 109 Bq", "over 1 x 10^9 Bq"),
+        ("form 5 x 10<sup>n</sup> og", "form 5 x 10n og", "form 5 x 10^n og"),
+        ("SO<sub>4</sub><sup>2-</sup> i vann", "SO42- i vann", "SO4^{2-} i vann"),
+        ("grensen er 20<sup>2</sup>", "grensen er 202", "grensen er 20[^2]"),
+        ("som NaNO3<sub>3</sub> i", "som NaNO33 i", "som NaNO3_3 i"),
+    ],
+)
+def test_a_number_joined_to_its_exponent_is_an_invented_word(
+    source: str,
+    joined: str,
+    apart: str,
+) -> None:
+    # The audit compared letters and digits, so "109" for "10 to the 9" looked
+    # complete to it.
+    assert _invented_words(source, joined)
+    assert not _invented_words(source, apart)
+
+
+@pytest.mark.parametrize(
+    ("source", "markdown"),
+    [
+        ("500 km<sup>2</sup> og", "500 km2 og"),
+        ("S = v<sup>2</sup> /45", "S = v^2 /45"),
+        ("R<sup>1</sup>R<sup>2</sup> N", "R^{1}R^2 N"),
+        ("13<sup>th</sup> Edition", "13th Edition"),
+        ("alle 12 <sup>13</sup>C-merkede", "alle 12 13C-merkede"),
+        ("H<sub>2</sub>O", "H2O"),
+        ("$$S = L^{2} + v^2$$", "$$S = L^{2} + v^2$$"),
+    ],
+)
+def test_a_raise_that_changes_no_number_is_not_a_finding(source: str, markdown: str) -> None:
+    assert not _invented_words(source, markdown)
+
+
+def _raises(source: str, markdown: str) -> tuple[int, int]:
+    """How many raises after a digit the source asks for, and how many the Markdown shows."""
+    root = etree.fromstring(f"<main><p>{source}</p></main>")
+    shown = audit.SHOWN_RAISE_RE.findall(audit._md_body(markdown))
+    return audit._expected_raises(root, audit._all_text(root)), len(shown)
+
+
+@pytest.mark.parametrize(
+    ("source", "joined", "apart"),
+    [
+        ("risiko 10<sup>-2</sup> i året", "risiko 10-2 i året", "risiko 10^-2 i året"),
+        ("10<sup>-6</sup>K<sup>-1</sup>", "10-6K-1", "10^{-6}K^-1"),
+        ("(LOD/2)<sup>2</sup>", "(LOD/2)2", "(LOD/2)^2"),
+        ("<i>10</i><sup>-6</sup> m", "*10*-6 m", "*10*^-6 m"),
+        ("10<small><sup>-9</sup></small> s", "10-9 s", "10^-9 s"),
+        ("grensen er 20<sup>2</sup>", "grensen er 202", "grensen er 20[^2]"),
+        ("som NaNO3<sub>3</sub> i", "som NaNO33 i", "som NaNO3_3 i"),
+        ("$$10^{2}$$ og 10<sup>-2</sup>", "$$10^{2}$$ og 10-2", "$$10^{2}$$ og 10^-2"),
+        (
+            '<a href="eu/x">428/2009</a><a href="y"><sup class="footnotereference">1</sup></a>',
+            "[428/2009](eu/x)[1](y)",
+            "[428/2009](eu/x)[[^1]](y)",
+        ),
+        ("10<sup class='footnotereference'>***</sup> KDE", "10*** KDE", "10[^***] KDE"),
+    ],
+)
+def test_a_raise_lost_after_a_digit_is_counted(source: str, joined: str, apart: str) -> None:
+    # "10-2" holds the same words as 10 to the -2: no comparison of words sees it.
+    expected, shown = _raises(source, joined)
+    assert shown < expected
+    expected, shown = _raises(source, apart)
+    assert shown == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "markdown"),
+    [
+        ("500 km<sup>2</sup> og", "500 km2 og"),
+        ("13<sup>th</sup> Edition", "13th Edition"),
+        ("alle 12 <sup>13</sup>C-merkede", "alle 12 13C-merkede"),
+        ("NH4<sup>+</sup> og", "NH4+ og"),
+        ("(C6H9O5)<sub>2</sub>PO2H", "(C6H9O5)2PO2H"),
+        ("av 2009<br/><sup>1</sup> Se", "av 2009\n1 Se"),
+    ],
+)
+def test_a_raise_that_joins_no_number_is_not_counted(source: str, markdown: str) -> None:
+    assert _raises(source, markdown) == (0, 0)
+
+
+def test_a_document_that_lost_a_negative_exponent_is_flagged(tmp_path: Path) -> None:
+    source = "<p>En årlig sannsynlighet på 10<sup>-2</sup> i § 5.</p>"
+
+    lost = _reasons(tmp_path, source, "En årlig sannsynlighet på 10-2 i § 5.\n")
+    kept = _reasons(tmp_path, source, "En årlig sannsynlighet på 10^-2 i § 5.\n")
+
+    assert "raises_after_digit 0!=1" in lost
+    assert not any(reason.startswith("raises_after_digit") for reason in kept)

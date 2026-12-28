@@ -1,4 +1,4 @@
-"""Deterministic YAML front matter serializer.
+"""Deterministic YAML front matter serializer, and its reader.
 
 Custom minimal implementation rather than ``PyYAML`` for three reasons:
 
@@ -25,10 +25,15 @@ Key order is the Pydantic model's field-declaration order (deterministic
 via Python's dict insertion order guarantee).
 """
 
+import json
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
+
+_OPENING = "---\n"
+_CLOSING = "\n---\n"
+_ITEM = "  - "
 
 
 def serialize_frontmatter(model: BaseModel) -> str:
@@ -43,6 +48,37 @@ def serialize_frontmatter(model: BaseModel) -> str:
     lines.append("---")
     lines.append("")
     return "\n".join(lines)
+
+
+def read_frontmatter(text: str) -> dict[str, JsonValue]:
+    """The fields of the front matter block that opens ``text``, empty when it has none.
+
+    The inverse of :func:`serialize_frontmatter`, which writes every value the way JSON
+    writes it. A value in another form, as in a file made by hand, is returned as it
+    stands.
+    """
+    block, closed, _body = text.removeprefix(_OPENING).partition(_CLOSING)
+    if not (text.startswith(_OPENING) and closed):
+        return {}
+    fields: dict[str, JsonValue] = {}
+    items: list[JsonValue] = []
+    for line in block.split("\n"):
+        if line.startswith(_ITEM):
+            items.append(_read_scalar(line.removeprefix(_ITEM)))
+            continue
+        key, _, value = line.partition(":")
+        items = []
+        fields[key] = _read_scalar(value.strip()) if value.strip() else items
+    return fields
+
+
+def _read_scalar(text: str) -> JsonValue:
+    try:
+        # strict=False: the writer leaves rare control characters unescaped.
+        value: JsonValue = json.loads(text, strict=False)
+    except json.JSONDecodeError:
+        return text
+    return value
 
 
 def _emit_field(key: str, value: Any) -> list[str]:

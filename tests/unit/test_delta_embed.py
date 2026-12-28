@@ -37,7 +37,13 @@ from lovspor.sync.delta_embed import (
     paid_inputs,
     paid_tokens,
 )
-from lovspor.sync.orchestrator import _embeddings_path, _UpstreamDoc, _write_one, run_sync
+from lovspor.sync.orchestrator import (
+    SyncReport,
+    _embeddings_path,
+    _UpstreamDoc,
+    _write_one,
+    run_sync,
+)
 from tests.unit.test_embedding_space_identity import _FakeEmbedder
 from tests.unit.test_sync_change_reembed_guard import _OBSERVED, _state
 from tests.unit.test_sync_orchestrator import _disable_migrations, _git, _settings
@@ -65,6 +71,13 @@ class _BrokenEmbedder(_TextEmbedder):
 
     def encode(self, texts: list[str]) -> np.ndarray:
         return super().encode(texts)[1:]
+
+
+class _CrashingEmbedder(_TextEmbedder):
+    """A failure of this machine, which is not the service refusing."""
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        raise OSError("no space left on device")
 
 
 def _vector(text: str, dim: int) -> np.ndarray:
@@ -135,11 +148,11 @@ def _target() -> EmbeddingTarget:
 
 def _sync(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, doc: _UpstreamDoc, embedder: _TextEmbedder
-) -> None:
+) -> SyncReport:
     _disable_migrations(monkeypatch)
     monkeypatch.setattr(orchestrator_module, "_load_embedder", lambda _settings: embedder)
     monkeypatch.setattr(orchestrator_module, "_collect_upstream", lambda *_a: ({"lov-a": doc}, ()))
-    run_sync(settings)
+    return run_sync(settings)
 
 
 def _sidecar_rows(settings: Settings, slug: str = "lov-a") -> dict[str, np.ndarray]:
@@ -231,6 +244,20 @@ def test_a_record_that_does_not_vouch_for_its_sidecar_is_never_reused(
     record = _record(settings).model_copy(update=update)
 
     assert load_prior_vectors(settings.lovverk_repo_path, record, _target()) is None
+
+
+def test_a_record_that_waits_for_vectors_vouches_for_the_sidecar_it_kept(tmp_path: Path) -> None:
+    """Published without new vectors: the input hash still names what the sidecar embeds."""
+    settings = _published(tmp_path)
+    waiting = _record(settings).model_copy(update={"embedding_hash": None})
+    repo = settings.lovverk_repo_path
+
+    prior = load_prior_vectors(repo, waiting, _target())
+
+    assert prior is not None
+    assert set(prior.rows) == {item.text for item in _inputs(_law((_SECTION_ONE, _SECTION_TWO)))}
+    other_text = waiting.model_copy(update={"embedding_input_hash": "e" * 64})
+    assert load_prior_vectors(repo, other_text, _target()) is None
 
 
 def test_no_target_or_no_record_means_no_reuse(tmp_path: Path) -> None:
@@ -419,8 +446,9 @@ def test_an_unprovable_sidecar_is_paid_and_counted_in_full(
     settings = settings.model_copy(update={"reembed_guard_max_tokens": full - 1})
     embedder = _TextEmbedder()
 
-    with pytest.raises(MassReembedError, match=f"token workload {full:,} > {full - 1:,}"):
-        _sync(settings, monkeypatch, changed, embedder)
+    report = _sync(settings, monkeypatch, changed, embedder)
+
+    assert f"token workload {full:,} > {full - 1:,}" in str(report.waiting_vectors.reason)
     assert embedder.paid == []
 
 
@@ -432,16 +460,18 @@ def test_the_guard_measures_the_paid_delta_and_still_fails_closed_above_it(
     changed = _law((_SECTION_ONE, _SECTION_TWO_NEW))
     delta = count_input_tokens(_inputs(changed)[1].text)
     settings = settings.model_copy(update={"reembed_guard_max_tokens": delta + budget_offset})
-    before = _state(settings.lovverk_repo_path)
+    path = _embeddings_path(settings.lovverk_repo_path, "gjeldende-lover", "lov-a")
+    before = path.read_bytes()
     embedder = _TextEmbedder()
 
+    report = _sync(settings, monkeypatch, changed, embedder)
+
     if budget_offset == -1:
-        with pytest.raises(MassReembedError, match=f"token workload {delta:,} > {delta - 1:,}"):
-            _sync(settings, monkeypatch, changed, embedder)
+        assert f"token workload {delta:,} > {delta - 1:,}" in str(report.waiting_vectors.reason)
         assert embedder.paid == []
-        assert _state(settings.lovverk_repo_path) == before
+        assert path.read_bytes() == before
     else:
-        _sync(settings, monkeypatch, changed, embedder)
+        assert report.waiting_vectors.reason is None
         assert sum(count_input_tokens(text) for text in embedder.paid) == delta
 
 
@@ -453,8 +483,8 @@ def test_a_crashed_run_publishes_nothing_and_its_retry_is_deterministic(
     head = _state(repo)[0].strip()
     changed = _law((_SECTION_ONE, _SECTION_TWO_NEW))
 
-    with pytest.raises(EmbeddingResponseError):
-        _sync(settings, monkeypatch, changed, _BrokenEmbedder())
+    with pytest.raises(OSError, match="no space left"):
+        _sync(settings, monkeypatch, changed, _CrashingEmbedder())
     assert _state(repo)[0].strip() == head
     sidecar = _embeddings_path(repo, "gjeldende-lover", "lov-a")
     results = []
@@ -465,6 +495,21 @@ def test_a_crashed_run_publishes_nothing_and_its_retry_is_deterministic(
         _sync(settings, monkeypatch, changed, embedder)
         results.append((sidecar.read_bytes(), embedder.paid))
     assert results[0] == results[1]
+
+
+def test_a_broken_answer_publishes_the_text_and_keeps_the_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _published(tmp_path)
+    path = _embeddings_path(settings.lovverk_repo_path, "gjeldende-lover", "lov-a")
+    before = path.read_bytes()
+
+    report = _sync(settings, monkeypatch, _law((_SECTION_ONE, _SECTION_TWO_NEW)), _BrokenEmbedder())
+
+    assert report.changed_count == 1
+    assert "EmbeddingResponseError" in str(report.waiting_vectors.reason)
+    assert _state(settings.lovverk_repo_path)[1] == ""
+    assert path.read_bytes() == before
 
 
 def test_the_change_path_never_stores_a_cache_entry(

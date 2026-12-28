@@ -7,7 +7,9 @@ the pipeline easy to test in isolation.
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -102,6 +104,33 @@ def document_path(
 def embeddings_path(corpus_root: Path, source_dataset: str, slug: str) -> Path:
     """Resolve the on-disk ``.bin`` sidecar path for a document's embeddings."""
     return dataset_dir(corpus_root, source_dataset) / "embeddings" / f"{slug}.bin"
+
+
+class SourceDocument(Protocol):
+    """One document of a night's source, under the slug the run gives it."""
+
+    @property
+    def doc_id(self) -> str: ...
+    @property
+    def slug(self) -> str: ...
+    @property
+    def source_dataset(self) -> str: ...
+    @property
+    def xml_bytes(self) -> bytes: ...
+    @property
+    def xml_hash(self) -> str: ...
+
+
+def frontmatter_context(document: SourceDocument, retrieved_at: datetime) -> FrontmatterContext:
+    """What the published header says of ``document`` that its XML cannot supply."""
+    return FrontmatterContext(
+        doc_id=document.doc_id,
+        slug=document.slug,
+        doc_type=doc_type_for_dataset(document.source_dataset),
+        xml_hash=document.xml_hash,
+        source_dataset=document.source_dataset,
+        retrieved_at=retrieved_at,
+    )
 
 
 def render_full_document(

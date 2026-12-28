@@ -200,3 +200,27 @@ def has_uncommitted_changes(repo: Path) -> bool:
     """
     result = _run(["status", "--porcelain"], cwd=repo)
     return bool(result.stdout.strip())
+
+
+def last_writes(repo: Path, folder: str) -> dict[str, str]:
+    """The newest commit that touched each file in ``folder``, by repository path.
+
+    One walk over the history for all of them: asked file by file, the published
+    corpus takes about a second each. ``core.quotepath=off`` because git escapes
+    æ, ø and å in file names otherwise.
+    """
+    shown = _run(
+        ["-c", "core.quotepath=off", "log", "--format=%x00%H", "--name-only", "--", folder],
+        cwd=repo,
+    )
+    writes: dict[str, str] = {}
+    for entry in shown.stdout.split("\0")[1:]:
+        commit, *paths = entry.splitlines()
+        for path in filter(None, paths):
+            writes.setdefault(path, commit)
+    return writes
+
+
+def read_at(repo: Path, commit: str, path: str) -> str:
+    """The text of ``path`` as ``commit`` holds it."""
+    return _run(["show", f"{commit}:{path}"], cwd=repo).stdout

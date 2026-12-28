@@ -148,15 +148,15 @@ def test_the_token_dimension_refuses_a_small_corpus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = _corpus(tmp_path, 2).model_copy(update={"reembed_guard_max_tokens": 1})
-    before = _state(settings.lovverk_repo_path)
     embedder = _CountingEmbedder()
     _upstream(monkeypatch, [_doc(0, "Body. ELI row."), _doc(1)], embedder)
 
-    with pytest.raises(MassReembedError, match="token workload"):
-        run_sync(settings)
+    report = run_sync(settings)
 
+    # The purchase is refused, not the text (ADR-0006 §5).
+    assert "token workload" in str(report.waiting_vectors.reason)
     assert embedder.texts == 0
-    assert _state(settings.lovverk_repo_path) == before
+    assert report.changed_count == 1
 
 
 def test_an_ordinary_change_passes_and_embeds_only_that_document(
@@ -190,16 +190,17 @@ def test_a_forced_rerender_that_reproduces_every_file_is_not_counted(
 def test_a_keyless_sync_is_not_guarded_because_it_spends_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    changed = _CORPUS // 3  # far above the purchase limit, and still a night of new law
     settings = _corpus(tmp_path, _CORPUS)
     _disable_migrations(monkeypatch)
-    docs = [_doc(i, "Body. ELI row.") for i in range(_CORPUS)]
+    docs = [_doc(i, "Body. ELI row." if i < changed else "Body.") for i in range(_CORPUS)]
     monkeypatch.setattr(
         orchestrator_module, "_collect_upstream", lambda *_args: ({d.doc_id: d for d in docs}, ())
     )
 
     report = run_sync(settings)
 
-    assert report.changed_count == _CORPUS
+    assert report.changed_count == changed
 
 
 def _tokens_on_disk(settings: Settings, count: int) -> int:
@@ -239,18 +240,20 @@ def test_every_document_renamed_is_refused(tmp_path: Path, monkeypatch: pytest.M
     assert _state(settings.lovverk_repo_path) == before
 
 
-def test_a_corpus_worth_of_new_documents_is_refused(
+def test_vectors_for_a_corpus_worth_of_new_documents_are_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The documents go out: on 2026-06-30 1,693 were added, and none of them changed a law."""
     settings = _corpus(tmp_path, _CORPUS)
     embedder = _CountingEmbedder()
     docs = [_doc(i) for i in range(2 * _CORPUS)]
     _upstream(monkeypatch, docs, embedder)
 
-    with pytest.raises(MassReembedError, match=f"{_CORPUS} changed document"):
-        run_sync(settings)
+    report = run_sync(settings)
 
-    assert embedder.texts == 0
+    assert (report.new_count, embedder.texts) == (_CORPUS, 0)
+    assert report.waiting_vectors.documents == _CORPUS
+    assert f"{_CORPUS} changed document" in str(report.waiting_vectors.reason)
 
 
 def test_an_unrenderable_document_is_skipped_and_the_rest_still_counted(
@@ -262,9 +265,9 @@ def test_an_unrenderable_document_is_skipped_and_the_rest_still_counted(
     broken = replace(_doc(9), xml_bytes=b"<html", xml_hash="f" * 64)
     _upstream(monkeypatch, [_doc(0), broken, _doc(1, "Body. ELI row.")], embedder)
 
-    with pytest.raises(MassReembedError, match="1 changed document"):
-        run_sync(settings)
+    report = run_sync(settings)
 
+    assert "1 changed document" in str(report.waiting_vectors.reason)
     assert embedder.texts == 0
 
 
@@ -285,8 +288,6 @@ def test_new_changed_and_renamed_documents_share_one_fraction_budget(
         update={"reembed_guard_max_fraction": max_fraction}
     )
     repo = settings.lovverk_repo_path
-    before = _state(repo)
-    manifest_before = (repo / "manifest.json").read_bytes()
     embedder = _CountingEmbedder()
     docs = [
         _doc(0, "Body. Amended."),
@@ -295,20 +296,19 @@ def test_new_changed_and_renamed_documents_share_one_fraction_budget(
     ]
     _upstream(monkeypatch, docs, embedder)
 
+    report = run_sync(settings)
+
     if max_fraction == 0.02:
-        with pytest.raises(MassReembedError, match="3 changed document"):
-            run_sync(settings)
+        assert "3 changed document" in str(report.waiting_vectors.reason)
         assert embedder.texts == 0
-        assert _state(repo) == before
-        assert (repo / "manifest.json").read_bytes() == manifest_before
     else:
-        run_sync(settings)
         # The renamed law still counts against the fraction, but its rows are carried (#919).
+        assert report.waiting_vectors.reason is None
         assert embedder.texts == 2
-        manifest = read_manifest(repo / "manifest.json")
-        assert manifest.documents["lov-0"].xml_hash == docs[0].xml_hash
-        assert manifest.documents["lov-1"].slug == "lov-1-renamed"
-        assert "lov-100" in manifest.documents
+    manifest = read_manifest(repo / "manifest.json")
+    assert manifest.documents["lov-0"].xml_hash == docs[0].xml_hash
+    assert manifest.documents["lov-1"].slug == "lov-1-renamed"
+    assert "lov-100" in manifest.documents
 
 
 @pytest.mark.parametrize("budget_offset", [0, -1])
@@ -323,16 +323,15 @@ def test_change_token_budget_accepts_equality_and_refuses_one_token_over(
     tokens = sum(count_input_tokens(item.text) for item in build_embedding_inputs(rendered))
     assert tokens > 1
     settings = settings.model_copy(update={"reembed_guard_max_tokens": tokens + budget_offset})
-    before = _state(settings.lovverk_repo_path)
     embedder = _CountingEmbedder()
     _upstream(monkeypatch, [doc], embedder)
 
+    report = run_sync(settings)
+
+    assert report.changed_count == 1
     if budget_offset == -1:
-        with pytest.raises(MassReembedError, match="token workload"):
-            run_sync(settings)
+        assert "token workload" in str(report.waiting_vectors.reason)
         assert embedder.texts == 0
-        assert _state(settings.lovverk_repo_path) == before
     else:
-        report = run_sync(settings)
-        assert report.changed_count == 1
+        assert report.waiting_vectors.reason is None
         assert embedder.texts == 1

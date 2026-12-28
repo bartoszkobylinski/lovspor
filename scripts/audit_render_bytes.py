@@ -76,8 +76,17 @@ Check B — CONTENT COVERAGE (the load-bearing check)
     invented text. See :func:`_all_text`.
 
     Structural counters, also renderer-independent: count of "§" in the
-    XML body text vs in the Markdown, and count of XML ``<tr>`` elements
-    vs Markdown table data rows.
+    XML body text vs in the Markdown, count of XML ``<tr>`` elements vs
+    Markdown table data rows, table cells that do not stand in the row and
+    column the source gives them, and count of raised characters after a digit
+    vs those the Markdown still shows raised. The last two flag. The words of a
+    row moved one column to the left are all there, so no coverage sees it; the
+    place of each cell comes from this file's own reading of the HTML table model
+    (:func:`_source_rows`). And joined,
+    ``10<sup>-2</sup>`` is ``10-2``, which neither coverage can see. It
+    counts an exponent and a note mark alike, so it does not see one
+    written as the other (``10[^9]``), and it leaves out a raise that a
+    space sets off from the digit (``10 ^-9``).
 
 Vintage skew
 ------------
@@ -122,6 +131,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 from io import BytesIO
+from itertools import zip_longest
 from pathlib import Path
 
 from lxml import etree
@@ -213,16 +223,31 @@ BLOCK_TAGS = frozenset(
 # "E<i>ff</i>EXT" can only come out as "E*ff*EXT", which reads as three tokens
 # whatever the renderer does, so counting the source as one would report a
 # fabrication that no rendering could avoid. <sub>, <sup> and <span> carry no
-# such delimiter and stay glue.
+# such delimiter and stay glue, with the exception below.
 MARKED_INLINE_TAGS = frozenset({"a", "em", "i", "strong"})
 # <sup class="footnotereference"> joined them at renderer 5, which emits "[^1]"
-# instead of a bare "1". Class-scoped: a plain <sup> is still glue.
+# instead of a bare "1".
 FOOTNOTE_REFERENCE_CLASS = "footnotereference"
+# A plain <sup> after a digit is a word of its own: joined, "10<sup>9</sup>" is
+# "109", another number, and as glue this audit could not see it. After a letter
+# ("km<sup>2</sup>") it stays glue, so whether the Markdown writes "v2" or "v^2"
+# is not a finding here.
+# The ending of an ordinal ("13<sup>th</sup>") is part of the number's own word.
+ORDINAL_ENDINGS = frozenset({"st", "nd", "rd", "th"})
+# Words alone do not show every lost raise: "10<sup>-2</sup>" joined is "10-2",
+# the same two words. So the raises after a digit are counted as well, here in the
+# forms the Markdown gives them: "10^-2", "20[^2]", "NO3_3". What closes the base of
+# a superscript (a bracket, the end of an emphasis or of a link) may stand between,
+# and the opening bracket of a link that holds the mark ("[2009](…)[[^1]](…)").
+CLOSES_A_BASE = "])*"
+SHOWN_RAISE_RE = re.compile(r"(?<=\d)(?:[\])*]*\[{0,2}\^|_(?=\d))")
 
 DATASETS = ("gjeldende-lover", "gjeldende-sentrale-forskrifter")
 ARCHIVE_NAME = "{dataset}.tar.bz2"
 
-WORD_RE = re.compile(r"\w+", re.UNICODE)
+# "_" is not part of a word: the renderer writes it between a number and a
+# lowered digit that would extend it.
+WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # Character n-gram width for the char-coverage metric. Long enough that
 # incidental collisions between unrelated legal boilerplate are negligible,
 # short enough that a single lost cell boundary perturbs only ~k n-grams.
@@ -241,7 +266,14 @@ MD_LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:(?:\d{1,9}[.)]|[-+])[ \t]+)+", re.M
 # Synthesized ATX heading / blockquote marks at line start.
 MD_BLOCK_MARK_RE = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?)", re.MULTILINE)
 FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
+# A caret after a letter, with or without braces: glue, see ORDINAL_ENDINGS. Read
+# so on both sides: the formulas of the source hold carets of their own ("L^{2}").
+RAISED_AFTER_LETTER_RE = re.compile(r"(?<=[^\W\d_])\^(?:\{([^{}]*)\})?")
 RETRIEVED_AT_RE = re.compile(r'^retrieved_at:\s*"([^"]+)"', re.MULTILINE)
+# Written before the text of a table cell that the source has once, in a row above.
+REPEATED_CELL_MARK = "〃"
+MD_REPEATED_CELL_RE = re.compile(r"〃 (?:[^|\\\n]|\\.)*")
+MD_CELL_END_RE = re.compile(r"(?<!\\)\|")
 # A Markdown table data row: starts with |, and is not the |---|---| rule.
 MD_TABLE_ROW_RE = re.compile(r"^\s*\|(?!\s*:?-+:?\s*\|).*\|\s*$", re.MULTILINE)
 
@@ -367,18 +399,24 @@ def _all_text(elem: etree._Element) -> str:
     """
     parts: list[str] = []
     crossed: list[etree._Element] = []
+    raised = set(_raised_after_digit(elem))
+
+    def append(text: str) -> None:
+        if parts and any(node in raised or _separates_words(node) for node in crossed):
+            parts.append(" ")
+        parts.append(text)
 
     def walk(node: etree._Element) -> None:
         nonlocal crossed
         crossed.append(node)
         if node.text:
-            _append(parts, crossed, node.text)
+            append(node.text)
             crossed = []
         for child in node:
             walk(child)
             crossed.append(child)
             if child.tail:
-                _append(parts, crossed, child.tail)
+                append(child.tail)
                 crossed = []
 
     walk(elem)
@@ -391,19 +429,46 @@ def _separates_words(elem: etree._Element) -> bool:
         return True
     # A footnote reference renders as "[^1]" since renderer 5, so the marker no
     # longer runs into the word it annotates and the two are separate tokens on
-    # the Markdown side. A plain <sup> — "km<sup>2</sup>" — carries no delimiter
-    # and stays glue, which is why this is decided per class, not per tag.
+    # the Markdown side.
     return elem.tag == "sup" and FOOTNOTE_REFERENCE_CLASS in _classes(elem)
 
 
-def _append(parts: list[str], crossed: list[etree._Element], text: str) -> None:
-    if parts and any(_separates_words(elem) for elem in crossed):
-        parts.append(" ")
-    parts.append(text)
+def _raised_after_digit(root: etree._Element) -> list[etree._Element]:
+    """Every ``<sup>`` and ``<sub>`` that would change the number before it if joined.
+
+    Read from the source alone, not through the renderer's own rules.
+    """
+    raised, before = [], ""
+    for event, elem in etree.iterwalk(root, events=("start", "end")):
+        if elem.tag in BLOCK_TAGS:
+            before = ""
+        if event == "start" and _changes_a_number(before, elem):
+            raised.append(elem)
+        text = elem.text if event == "start" else elem.tail
+        before = f"{before}{text or ''}"[-10:]
+    return raised
+
+
+def _changes_a_number(before: str, elem: etree._Element) -> bool:
+    """Whether ``elem``, joined to ``before``, would read as part of the number there."""
+    text = "".join(elem.itertext()).strip()
+    if elem.tag == "sub":
+        return before[-1:].isdigit() and text[:1].isdigit()
+    if elem.tag != "sup" or text in ORDINAL_ENDINGS:
+        return False
+    marks_a_note = FOOTNOTE_REFERENCE_CLASS in _classes(elem)
+    after_digit = before.rstrip(CLOSES_A_BASE)[-1:].isdigit()
+    return after_digit and (marks_a_note or bool(WORD_RE.search(text)))
+
+
+def _expected_raises(root: etree._Element, text: str) -> int:
+    """How many raises after a digit the Markdown must show: the source's, and
+    those its own text already writes out (a formula's ``10^{2}``)."""
+    return len(_raised_after_digit(root)) + len(SHOWN_RAISE_RE.findall(text))
 
 
 def _words(text: str) -> Counter[str]:
-    return Counter(WORD_RE.findall(text.lower()))
+    return Counter(WORD_RE.findall(RAISED_AFTER_LETTER_RE.sub(r"\1", text).lower()))
 
 
 def _alnum_stream(text: str) -> str:
@@ -475,16 +540,95 @@ def _md_body(md_text: str) -> str:
         for the same reason, which is what a nested list sharing its parent's
         line ("9. 1. ") needs.
       * ATX heading marks and blockquote marks, for the same reason.
+      * a table cell written again in a row it covers: the source has it once.
 
     Escapes are undone last, so an escaped ``1\\.`` is not mistaken for a
     synthesized list marker while the markers are being removed.
     """
     body = FRONTMATTER_RE.sub("", md_text, count=1)
+    body = MD_REPEATED_CELL_RE.sub("", body)
     body = MD_LINK_DEST_RE.sub("]", body)
     body = body.replace("<br>", " ")
     body = MD_LIST_MARKER_RE.sub(r"\1", body)
     body = MD_BLOCK_MARK_RE.sub("", body)
     return MD_ESCAPE_ANY_RE.sub(r"\1", body)
+
+
+# --------------------------------------------------------------------------
+# tables: does each cell stand where the source puts it?
+# --------------------------------------------------------------------------
+
+
+def _source_tables(main: etree._Element) -> list[list[list[str]]]:
+    """The rows of every table that has a cell, the header row first."""
+    tables = [_source_rows(table) for table in main.iter("table")]
+    return [rows for rows in tables if any(rows)]
+
+
+def _source_rows(table: etree._Element) -> list[list[str]]:
+    """The text of each row, column by column, as the HTML table model places it.
+
+    Empty where a wide cell covers a column after its first; marked where a cell
+    covers a row after its first. A table without a header row gets an empty one,
+    as Markdown must have it.
+    """
+    head = table.find(".//thead//tr")
+    first: list[list[str]] = [[]] if head is None else []
+    rest: list[list[str]] = []
+    for group in dict.fromkeys(row.getparent() for row in table.iter("tr")):
+        rows = group.findall("tr")
+        for row, cells in zip(rows, _placed(rows), strict=True):
+            (first if row is head else rest).append(cells)
+    return first + rest
+
+
+def _placed(rows: list[etree._Element]) -> list[list[str]]:
+    grid: list[dict[int, str]] = [{} for _ in rows]
+    for index, row in enumerate(rows):
+        for cell in row.iterchildren("td", "th"):
+            column = next(at for at in range(len(grid[index]) + 1) if at not in grid[index])
+            text = _all_text(cell).strip()
+            for below in range(min(_span(cell, "rowspan") or len(rows), len(rows) - index)):
+                for right in range(_span(cell, "colspan") or 1):
+                    mark = REPEATED_CELL_MARK if below and text else ""
+                    grid[index + below][column + right] = (
+                        "" if right else mark + _alnum_stream(text)
+                    )
+    return [[cells.get(at, "") for at in range(max(cells, default=-1) + 1)] for cells in grid]
+
+
+def _span(cell: etree._Element, name: str) -> int:
+    raw = cell.get(name, "1")
+    return int(raw) if raw.isdecimal() else 1
+
+
+def _shown_tables(md_text: str) -> list[list[list[str]]]:
+    """The rows of every table the Markdown shows, without the rule under the header."""
+    tables: list[list[list[str]]] = [[]]
+    for line in FRONTMATTER_RE.sub("", md_text, count=1).splitlines():
+        # The table of a list item can start on the line of the item's mark.
+        shown = MD_LIST_MARKER_RE.sub("", MD_BLOCK_MARK_RE.sub("", line)).strip()
+        if shown.startswith("|"):
+            tables[-1].append([_shown_cell(cell) for cell in MD_CELL_END_RE.split(shown)[1:-1]])
+        elif tables[-1]:
+            tables.append([])
+    return [rows[:1] + rows[2:] for rows in tables if rows]
+
+
+def _shown_cell(cell: str) -> str:
+    text = _alnum_stream(MD_LINK_DEST_RE.sub("]", cell).replace("<br>", " "))
+    return REPEATED_CELL_MARK + text if REPEATED_CELL_MARK in cell else text
+
+
+def _cells_out_of_place(source: list[list[list[str]]], shown: list[list[list[str]]]) -> int:
+    """How many cells the Markdown shows with another text than the source has there."""
+    pairs = (
+        pair
+        for source_rows, shown_rows in zip(source, shown, strict=False)
+        for row in zip_longest(source_rows, shown_rows, fillvalue=[])
+        for pair in zip_longest(*row, fillvalue="")
+    )
+    return sum(expected != found for expected, found in pairs)
 
 
 # --------------------------------------------------------------------------
@@ -513,6 +657,11 @@ class DocResult:
     md_section_marks: int | None = None
     xml_table_rows: int | None = None
     md_table_rows: int | None = None
+    xml_tables: int | None = None
+    md_tables: int | None = None
+    cells_out_of_place: int | None = None
+    xml_raises: int | None = None
+    md_raises: int | None = None
     missing_sample: list[str] = field(default_factory=list)
     novel_tokens: int | None = None
     novel_sample: list[str] = field(default_factory=list)
@@ -596,6 +745,7 @@ def audit_one(  # noqa: PLR0912, PLR0915
         _elide_dropped_heading_marks(main_adj)
         xml_text_adj = _all_text(main_adj)
         xml_tr = len(main_adj.findall(".//tr"))
+        xml_tables = _source_tables(main_adj)
     except (ParseError, etree.XMLSyntaxError) as exc:
         res.status = "UNKNOWN"
         res.error = f"xml parse failed: {type(exc).__name__}: {exc}"
@@ -618,6 +768,11 @@ def audit_one(  # noqa: PLR0912, PLR0915
     res.md_section_marks = md_body.count("§")
     res.xml_table_rows = xml_tr
     res.md_table_rows = len(MD_TABLE_ROW_RE.findall(md_body))
+    md_tables = _shown_tables(md_text)
+    res.xml_tables, res.md_tables = len(xml_tables), len(md_tables)
+    res.cells_out_of_place = _cells_out_of_place(xml_tables, md_tables)
+    res.xml_raises = _expected_raises(main_adj, xml_text_adj)
+    res.md_raises = len(SHOWN_RAISE_RE.findall(md_body))
     res.missing_sample = _missing_words(adj_counts, md_counts)
 
     # Words that exist in the Markdown but in NO text node of the source XML.
@@ -637,6 +792,12 @@ def audit_one(  # noqa: PLR0912, PLR0915
         res.reasons.append(f"char_coverage<{char_threshold}")
     if res.coverage_adjusted < coverage_threshold:
         res.reasons.append(f"token_coverage<{coverage_threshold}")
+    if res.md_tables != res.xml_tables:
+        res.reasons.append(f"tables {res.md_tables}!={res.xml_tables}")
+    elif res.cells_out_of_place:
+        res.reasons.append(f"cells_out_of_place={res.cells_out_of_place}")
+    if res.md_raises != res.xml_raises:
+        res.reasons.append(f"raises_after_digit {res.md_raises}!={res.xml_raises}")
 
     # --- classify --------------------------------------------------------
     if not res.vintage_match:

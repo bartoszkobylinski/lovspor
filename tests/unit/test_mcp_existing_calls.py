@@ -5,8 +5,10 @@ every existing call answers exactly as before, and an engine that predates
 the local dataset serves a corpus that carries one without noticing it. The
 committed snapshot is the wire output of these calls as the engine served
 them before the local dataset existed (generated on ``origin/main``
-``bbefbba``); a change to it is a change to the served surface, decided
-explicitly, never a fixture to refresh.
+``bbefbba``). One answer in it was changed by hand since: ``get_section`` of
+``proveloven`` § 2 leaves its ``§ 3`` without a link open instead of denying it
+(#1034). A change to it is a change to the served surface, decided explicitly,
+never a fixture to refresh.
 
 The calls avoid the clock and git: no ``recorded_at``, no version tools, and
 ``corpus_status`` (which reports ages) is compared only between the two
