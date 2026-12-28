@@ -8,9 +8,12 @@ target the resolver maps to an emitted canonical URL — and even then the
 resulting href must be a site-relative path, so a lying resolver cannot
 smuggle in a scheme.
 
-The grammar handled is the closed renderer-v8 body grammar: headings,
-paragraphs, ordered/unordered lists, pipe tables, blockquotes, ``**``/``*``
-emphasis and ``[text](target)`` links. Anything else is a paragraph.
+The grammar handled is the closed body grammar of the corpus renderer:
+headings, paragraphs, lists with whatever is indented under their items, pipe
+tables, blockquotes, ``**``/``*`` emphasis and ``[text](target)`` links.
+Anything else is a paragraph. A standard Markdown reader is not used because
+it leaves the stars of ``lakto-*N-*tetraose`` standing; ``publish-check``
+compares every page with its Markdown instead (:mod:`lovspor.publish.shown`).
 """
 
 import html
@@ -25,16 +28,18 @@ LinkResolver = Callable[[str], str | None]
 site path, or ``None`` when nothing emitted answers to it."""
 
 _HEADING = re.compile(r"^(#{1,6}) (.+?)\s*$")
-_ORDERED_ITEM = re.compile(r"^\d+\.\s+(.*)$")
-_UNORDERED_ITEM = re.compile(r"^[-*]\s+(.*)$")
-_LINK = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
-_STRONG_EM = re.compile(r"\*\*\*(.+?)\*\*\*")
-_STRONG = re.compile(r"\*\*(.+?)\*\*")
-_EMPHASIS = re.compile(r"\*(.+?)\*")
-_TABLE_RULE = re.compile(r"^\|?[\s:|-]+\|?$")
+_ITEM = re.compile(r"^(?:-|(\d+)\.)(?: +|$)")
+_QUOTE_MARK = re.compile(r"^> ?")
+_LONE_PARAGRAPH = re.compile(r"^<p>(.*?)</p>", re.DOTALL)
+_LINK = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^)]+)\)")
+_STRONG_EM = re.compile(r"\*\*\*(.+?)\*\*\*", re.DOTALL)
+_STRONG = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+_EMPHASIS = re.compile(r"\*(.+?)\*", re.DOTALL)
+_TABLE_RULE = re.compile(r"^\|(?: *:?-+:? *\|)+ *$")
 _CELL_BOUNDARY = re.compile(r"(?<!\\)\|")
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _PLACEHOLDER = re.compile("\x00(\\d+)\x00")
+_LINK_PLACEHOLDER = re.compile("\x01(\\d+)\x01")
 
 
 def render_body_html(
@@ -90,10 +95,8 @@ def _render_block(
         return _render_heading(line, resolve, suppressed_anchor_pids), index + 1
     if line.startswith("|"):
         return _render_table(lines, index, resolve)
-    if _ORDERED_ITEM.match(line):
-        return _render_list(lines, index, resolve, ordered=True)
-    if _UNORDERED_ITEM.match(line):
-        return _render_list(lines, index, resolve, ordered=False)
+    if _ITEM.match(line):
+        return _render_list(lines, index, resolve, suppressed_anchor_pids)
     if line.startswith(">"):
         return _render_blockquote(lines, index, resolve, suppressed_anchor_pids)
     return _render_paragraph(lines, index, resolve)
@@ -133,10 +136,7 @@ def _render_paragraph(
 
 def _is_structural(line: str) -> bool:
     return bool(
-        _HEADING.match(line)
-        or line.startswith(("|", ">"))
-        or _ORDERED_ITEM.match(line)
-        or _UNORDERED_ITEM.match(line),
+        _HEADING.match(line) or line.startswith(("|", ">")) or _ITEM.match(line),
     )
 
 
@@ -144,19 +144,52 @@ def _render_list(
     lines: list[str],
     index: int,
     resolve: LinkResolver,
-    *,
-    ordered: bool,
+    suppressed_anchor_pids: frozenset[str],
 ) -> tuple[str, int]:
-    pattern = _ORDERED_ITEM if ordered else _UNORDERED_ITEM
+    """The items from ``index`` on that make one list. A number out of turn begins a new
+    one: HTML counts the items itself, and the number is what the law is cited by."""
+    first = _item_number(lines[index])
     items: list[str] = []
-    for line in lines[index:]:
-        match = pattern.match(line)
-        if match is None:
+    end = index
+    for start in range(index, len(lines)):
+        if start < end or not lines[start].strip():
+            continue
+        expected = None if first is None else first + len(items)
+        if not _ITEM.match(lines[start]) or _item_number(lines[start]) != expected:
             break
-        items.append(f"<li>{_inline(match.group(1), resolve)}</li>")
-    tag = "ol" if ordered else "ul"
+        content, end = _item_content(lines, start)
+        inner = render_body_html(content, resolve, suppressed_anchor_pids)
+        items.append(f"<li>{_LONE_PARAGRAPH.sub(r'\1', inner)}</li>")
+    return _list_html(first, items), end
+
+
+def _item_number(line: str) -> int | None:
+    match = _ITEM.match(line)
+    return int(match[1]) if match and match[1] else None
+
+
+def _item_content(lines: list[str], index: int) -> tuple[list[str], int]:
+    """The lines of one item without its mark and indentation, and where the item ends."""
+    mark = _ITEM.match(lines[index])
+    assert mark is not None  # noqa: S101 — guarded by caller
+    width = mark.end() if lines[index][mark.end() :] else len(mark[0].rstrip()) + 1
+    indent = " " * width
+    end = index + 1
+    for at in range(index + 1, len(lines)):
+        if lines[at].startswith(indent):
+            end = at + 1
+        elif lines[at].strip():
+            break
+    rest = [line.removeprefix(indent) for line in lines[index + 1 : end]]
+    return [lines[index][mark.end() :], *rest], end
+
+
+def _list_html(first: int | None, items: list[str]) -> str:
     body = "\n".join(items)
-    return f"<{tag}>\n{body}\n</{tag}>", index + len(items)
+    if first is None:
+        return f"<ul>\n{body}\n</ul>"
+    start = "" if first == 1 else f' start="{first}"'
+    return f"<ol{start}>\n{body}\n</ol>"
 
 
 def _render_blockquote(
@@ -169,7 +202,7 @@ def _render_blockquote(
     for line in lines[index:]:
         if not _continues_quote(line, quoted):
             break
-        quoted.append(line.removeprefix(">").strip() if line.startswith(">") else line)
+        quoted.append(_QUOTE_MARK.sub("", line).rstrip())
     # The suppression set must survive the recursion: a section heading
     # quoted inside a blockquote is still an anchor claim on the page.
     inner = render_body_html(quoted, resolve, suppressed_anchor_pids)
@@ -194,33 +227,36 @@ def _render_table(
     index: int,
     resolve: LinkResolver,
 ) -> tuple[str, int]:
-    rows: list[list[str]] = []
-    consumed = 0
+    """The rule stands under the heading; any other row of dashes is a row of the law."""
+    end = index
     for line in lines[index:]:
         if not line.startswith("|"):
             break
-        if not _TABLE_RULE.match(line):
-            rows.append(_table_cells(line, resolve))
-        consumed += 1
-    return _table_html(rows), index + consumed
+        end += 1
+    rule = next((n for n in (index + 1, index) if n < end and _TABLE_RULE.match(lines[n])), None)
+    rows = [_table_cells(lines[n], resolve) for n in range(index, end) if n != rule]
+    return _table_html(rows), end
 
 
 def _table_cells(line: str, resolve: LinkResolver) -> list[str]:
     """Split on unescaped pipes only: ``\\|`` is cell content, not a
-    boundary — the escape itself is then unwrapped by ``_inline``."""
+    boundary — the escape itself is then unwrapped by ``_inline``. A cell is one
+    line of Markdown, so the renderer writes a line break in it as ``<br>``."""
     trimmed = line.strip()
     trimmed = trimmed.removeprefix("|").removesuffix("|")
     cells = _CELL_BOUNDARY.split(trimmed)
-    return [_inline(cell.strip(), resolve) for cell in cells]
+    return [_inline(cell.strip(), resolve).replace("&lt;br&gt;", "<br>") for cell in cells]
 
 
 def _table_html(rows: list[list[str]]) -> str:
+    """Markdown wants a heading in every table; where the law has none it is blank."""
     if not rows:
         return "<table></table>"
-    head = "".join(f"<th>{cell}</th>" for cell in rows[0])
+    cells = "".join(f"<th>{cell}</th>" for cell in rows[0])
+    head = f"<thead><tr>{cells}</tr></thead>\n" if any(rows[0]) else ""
     body_rows = ["<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows[1:]]
     body = "\n".join(body_rows)
-    return f"<table>\n<thead><tr>{head}</tr></thead>\n<tbody>\n{body}\n</tbody>\n</table>"
+    return f"<table>\n{head}<tbody>\n{body}\n</tbody>\n</table>"
 
 
 def _inline(text: str, resolve: LinkResolver) -> str:
@@ -232,19 +268,19 @@ def _inline(text: str, resolve: LinkResolver) -> str:
     occur in corpus text, which comes from XML. Links are then cut out of
     the stashed text so their pieces are escaped individually — target
     resolution sees the raw target, readers see only escaped text, and an
-    unresolvable link degrades to its visible text.
+    unresolvable link degrades to its visible text. A finished link waits
+    behind a placeholder of its own, so that emphasis may run across it.
     """
     stashed, literals = _stash_escapes(text)
-    parts: list[str] = []
-    cursor = 0
-    for match in _LINK.finditer(stashed):
-        parts.append(_plain(stashed[cursor : match.start()], literals))
-        parts.append(
-            _link_html(match.group(1), match.group(2), resolve, literals),
-        )
-        cursor = match.end()
-    parts.append(_plain(stashed[cursor:], literals))
-    return "".join(parts)
+    links: list[str] = []
+
+    def stash(match: re.Match[str]) -> str:
+        label = _LINK.sub(r"\1", match.group(1))  # HTML has no link in a link
+        links.append(_link_html(label, match.group(2), resolve, literals))
+        return f"\x01{len(links) - 1}\x01"
+
+    shown = _plain(_LINK.sub(stash, stashed), literals)
+    return _LINK_PLACEHOLDER.sub(lambda m: links[int(m.group(1))], shown)
 
 
 def _stash_escapes(text: str) -> tuple[str, list[str]]:

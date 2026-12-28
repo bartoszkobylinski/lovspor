@@ -239,21 +239,28 @@ def throwaway_checkout(root: Path) -> tuple[Path, str]:
     return root, commit_all(root)
 
 
+PUBLICATION_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/site/llhb-publication.json"
+"""The manifest the site showed until its counts were withdrawn; the builder still reads one."""
+
+
 def add_publication(checkout: Path) -> str:
-    """Copy the repository's benchmark manifest and every file it names into
-    ``checkout``, commit, and return the new HEAD.
+    """Put a benchmark manifest and every file it names into ``checkout``,
+    commit, and return the new HEAD.
 
     The builder reads LLHB values from ``benchmarks/llhb/PUBLICATION.json``
-    only (ADR-0014, ADR:706); a site test that wants the benchmark section
-    therefore carries the real, owner-approved manifest and its sources.
+    only (ADR-0014, ADR:706). The repository holds none at present, so a site
+    test that wants the benchmark section takes the withdrawn one.
     """
     repo = Path(__file__).resolve().parents[2]
-    manifest = "benchmarks/llhb/PUBLICATION.json"
-    named = {entry["source"] for entry in json.loads((repo / manifest).read_text())["entries"]}
-    for relative in sorted({manifest, *named}):
+    manifest = PUBLICATION_FIXTURE.read_bytes()
+    files = {"benchmarks/llhb/PUBLICATION.json": manifest}
+    files |= {
+        e["source"]: (repo / e["source"]).read_bytes() for e in json.loads(manifest)["entries"]
+    }
+    for relative, content in sorted(files.items()):
         target = checkout / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((repo / relative).read_bytes())
+        target.write_bytes(content)
     return commit_all(checkout, "publication")
 
 

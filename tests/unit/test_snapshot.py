@@ -380,6 +380,63 @@ def test_missing_path_in_valid_commit_still_reads_none(
     assert CorpusSnapshot(repo, sha1).read_text("lover/aldri-fantes.md") is None
 
 
+# ---------- many files at once ----------
+
+
+def test_read_texts_reads_every_file_with_one_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "lover").mkdir()
+    texts = {"lover/a.md": "A\n", "lover/blåbærloven.md": "Blåbær\n\nmissing\n", "lover/c.md": ""}
+    for path, text in texts.items():
+        (repo / path).write_text(text, encoding="utf-8")
+    sha = _commit_all(repo, "three docs", "2026-05-01T12:00:00Z")
+    started = _count_processes(monkeypatch)
+
+    read = CorpusSnapshot(repo, sha).read_texts([*reversed(texts)])
+
+    assert read == [*reversed(texts.values())]
+    assert len(started) == 1
+
+
+def test_read_texts_has_none_for_a_file_that_the_state_lacks(
+    corpus_repo: tuple[Path, str, str],
+) -> None:
+    repo, sha1, _ = corpus_repo
+    paths = ["lover/absent.md", "lover/testloven.md", "lover/absent missing.md"]
+
+    absent, there, too = CorpusSnapshot(repo, sha1).read_texts(paths)
+
+    assert (absent, too) == (None, None)
+    assert there == CorpusSnapshot(repo, sha1).read_text("lover/testloven.md")
+
+
+def test_read_texts_with_nothing_wanted_runs_no_git(tmp_path: Path) -> None:
+    assert CorpusSnapshot(tmp_path / "not-a-repo", "0" * 40).read_texts([]) == []
+
+
+def test_read_texts_invalid_commit_fails_loudly(corpus_repo: tuple[Path, str, str]) -> None:
+    """A state that git cannot resolve is damage, never "the files were absent"."""
+    repo, _, _ = corpus_repo
+
+    with pytest.raises(subprocess.CalledProcessError):
+        CorpusSnapshot(repo, "0" * 40).read_texts(["lover/testloven.md"])
+
+
+def _count_processes(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The commands of every process started from now on."""
+    commands: list[object] = []
+    start = subprocess.Popen.__init__
+
+    def counted(self: object, command: object, *args: object, **kwargs: object) -> None:
+        commands.append(command)
+        start(self, command, *args, **kwargs)  # type: ignore[arg-type, call-overload]
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
+    return commands
+
+
 # ---------- ordering: author date vs ancestry order ----------
 
 

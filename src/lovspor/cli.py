@@ -490,11 +490,11 @@ def publish_check(
     assertions, the capability document, the site's route closure and the
     release_content_id recomputed over both trees equal to every id the
     envelope records. For a bare corpus tree (ADR-0013 Decision 8): manifest
-    present and of this engine's schema, every page's JSON twin hashing to
-    its HTML, every sitemap URL and redirect target served by a file in the
-    tree. With --previous, every page, JSON twin and redirect source the
-    previous release served must stay live, 301 or answer 410 (#747).
-    Exit 1 names the first offending path.
+    present and of this engine's schema, every JSON twin hashing to its HTML
+    and holding the text the page shows, every sitemap URL and redirect target
+    served by a file in the tree. With --previous, every page, JSON twin and
+    redirect source the previous release served must stay live, 301 or answer
+    410 (#747). Exit 1 names the first offending path.
     """
     try:
         summary = publish_check_summary(release, previous)
