@@ -77,6 +77,8 @@ _VERB = re.compile(
 )
 _ANNOUNCED_FORMS = {"endres", "tilføyes", "oppheves"}
 _BARE_ACT = re.compile(r"\b\d{1,2}\s+[a-zæøå]+\.?\s+(?:19|20)\d{2}\s+nr\.\s*\d+", re.I)
+_ITEM_MARK = re.compile(r"- \(\w{1,3}\) ")
+"""The mark of an item in a list that a note quotes: ``- (1) ``. No date hides in it."""
 _PROVISION = re.compile(r"^#{2,4}\s+(§{1,2}\s*[^.]+?)\s*(?:\.|$)")
 _CHAPTER = re.compile(r"^##\s+(Kapittel|Kap\.|Del)\s+([^\s.]+)")
 
@@ -765,9 +767,8 @@ def _acts_and_markers(note: str) -> list[tuple[int, str, str | None, str | None]
     triples: list[tuple[int, str, str | None, str | None]] = []
     for idx, (pos, text, ref) in enumerate(acts):
         nxt = acts[idx + 1][0] if idx + 1 < len(acts) else len(note)
-        # Span starts cannot equal an act start or the next act start: links
-        # were masked before parenthesis scanning. Mutmut's <= forms are
-        # therefore equivalent.
+        # Span starts cannot equal an act start or the next act start: links were masked
+        # before parenthesis scanning. Mutmut's <= forms are therefore equivalent.
         mine = [(s, e) for s, e in spans if pos < s < nxt]  # pragma: no mutate
         if not mine:
             triples.append((pos, text, ref, None))
@@ -786,8 +787,7 @@ def _find_acts(note: str) -> tuple[list[tuple[int, str, str | None]], list[tuple
         for pos, text, ref in links
         if ref.startswith("lov/") and not _inside(pos, spans)
     ]
-    # A bare citation carries no link; dropping it would silently lose the
-    # event.
+    # A bare citation carries no link; dropping it would silently lose the event.
     acts += [
         (m.start(), m.group(0), None)
         for m in _BARE_ACT.finditer(masked)
@@ -902,7 +902,7 @@ def _mask_links(text: str) -> tuple[str, list[tuple[int, str, str]]]:
 
 
 def _top_level_spans(masked: str) -> list[tuple[int, int]]:
-    """(start, end) of every depth-1 parenthesised group."""
+    """(start, end) of every depth-1 parenthesised group but the mark of a list item."""
     spans: list[tuple[int, int]] = []
     depth = 0
     start = 0  # pragma: no mutate - overwritten on every depth-0 opening paren
@@ -915,7 +915,7 @@ def _top_level_spans(masked: str) -> list[tuple[int, int]]:
             depth -= 1
             if depth == 0:
                 spans.append((start, i + 1))
-    return spans
+    return [span for span in spans if not _ITEM_MARK.match(masked, span[0] - 2)]
 
 
 def _inside(pos: int, spans: list[tuple[int, int]]) -> bool:

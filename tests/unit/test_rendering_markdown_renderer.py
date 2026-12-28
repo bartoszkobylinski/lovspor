@@ -480,7 +480,7 @@ def test_render_list_item_wrapping_an_article_keeps_the_text_separate() -> None:
             b"har hatt kostnader.</article></article></li></ol>",
         ),
     )
-    assert md == "1. Skattyter som har hatt kostnader.\n"
+    assert md == "- (1) Skattyter som har hatt kostnader.\n"
 
 
 def test_render_list_item_with_leading_text_and_an_article_does_not_fuse() -> None:
