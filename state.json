@@ -169,6 +169,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1428": "634a3f0d3258e8dde881e1052b6a36242d6ee810"
+   },
+   "at": "2026-12-28T07:35:41Z",
+   "id": "auth-e89576928c76",
+   "prs": [
+    1428
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -411,11 +425,28 @@
    "verified_heads": [],
    "waiting_head": "b342a2322a524109ce3864d46fce972c5651f9aa",
    "waiting_since": "2026-12-28T07:03:19Z"
+  },
+  {
+   "after": null,
+   "approved_head": "634a3f0d3258e8dde881e1052b6a36242d6ee810",
+   "authorisation": "auth-e89576928c76",
+   "authorised_at": "2026-12-28T07:35:41Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1428,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
  "log": [
-  "2026-12-22T17:24:28Z #1407 validating: behind main at ce9a00ac: refresh; refreshed from ce9a00ac",
   "2026-12-22T17:25:45Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:26:58Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:28:12Z #1407 validating: test (3.12) not completed on 02df42da",
@@ -614,6 +645,7 @@
   "2026-12-28T07:19:09Z #1431 validating: test (3.12) not completed on b342a232",
   "2026-12-28T07:20:23Z #1431 validating: test (3.12) not completed on b342a232",
   "2026-12-28T07:21:36Z #1431 acting: merge",
-  "2026-12-28T07:21:48Z #1431 merged: every required check and ready passed on b342a232; merged b342a232 as b8a5b9e365df75718b02c652ef9b784414c455fc"
+  "2026-12-28T07:21:48Z #1431 merged: every required check and ready passed on b342a232; merged b342a232 as b8a5b9e365df75718b02c652ef9b784414c455fc",
+  "2026-12-28T07:35:43Z #1428 authorised under auth-e89576928c76 at 634a3f0d"
  ]
 }
