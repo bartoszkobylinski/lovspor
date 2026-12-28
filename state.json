@@ -366,7 +366,7 @@
    "errors": 0,
    "fallback_label": false,
    "merged_as": null,
-   "note": "behind main at d6603336: refresh; refreshed from d6603336",
+   "note": "test (3.12) not completed on 1ef6e6fa",
    "outages": 0,
    "pr": 1423,
    "refreshed_from": [
@@ -374,9 +374,11 @@
    ],
    "refreshes": 1,
    "status": "validating",
-   "verified_heads": [],
-   "waiting_head": "d660333668b36ab099fb5d96452e582ff5016398",
-   "waiting_since": "2026-12-28T06:11:05Z"
+   "verified_heads": [
+    "1ef6e6fa9a308b656a089ae8b03b1aaf6f8a59c2"
+   ],
+   "waiting_head": "1ef6e6fa9a308b656a089ae8b03b1aaf6f8a59c2",
+   "waiting_since": "2026-12-28T06:12:19Z"
   }
  ],
  "lease": {
@@ -539,6 +541,7 @@
   "2026-12-27T21:46:42Z #1433 merged: every required check and ready passed on 46f12691; merged 46f12691 as dcf82502d77de02616136c43ca66c9ace8fe5200",
   "2026-12-28T06:10:25Z #1423 authorised under auth-a53215e215f9 at d6603336",
   "2026-12-28T06:10:58Z #1423 acting: refresh",
-  "2026-12-28T06:11:05Z #1423 validating: behind main at d6603336: refresh; refreshed from d6603336"
+  "2026-12-28T06:11:05Z #1423 validating: behind main at d6603336: refresh; refreshed from d6603336",
+  "2026-12-28T06:12:19Z #1423 validating: test (3.12) not completed on 1ef6e6fa"
  ]
 }
