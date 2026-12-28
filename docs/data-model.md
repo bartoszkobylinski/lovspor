@@ -164,8 +164,8 @@ carry `None`. Under a keyed sync an **absent or mismatching** value is stale and
 document is re-embedded — absence is deliberately not a legacy-immune state here,
 because it is unverifiable and old writers strip unknown fields on rewrite; the
 mass-re-embed guard (both a document-fraction and a token-workload threshold,
-fail-closed before any provider call, overridable only via
-`lovspor sync --allow-mass-reembed`) is what prevents surprise corpus-wide spend.
+fail-closed before any provider call, opened in the scheduled workflow only by the
+owner's approval of a size, #923) is what prevents surprise corpus-wide spend.
 The identity definition and staleness rules live in `docs/embeddings.md`.
 
 `removed_reason` explains a `removed` status: `None` means the document simply left the

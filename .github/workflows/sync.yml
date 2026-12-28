@@ -1,4 +1,8 @@
 name: Sync legal corpus
+# The owner sees what a dispatch may buy before approving it.
+run-name: >-
+  Sync legal corpus${{ inputs.approve_reembed_tokens
+  && format(', buying vectors for up to {0} tokens', inputs.approve_reembed_tokens) || '' }}
 
 # Lovdata publishes nightly tarball drops at ~01:30 UTC (see decisions.md
 # §3). We run at 04:00 UTC = ~05:00–06:00 CET to catch the latest data
@@ -16,6 +20,15 @@ on:
           OpenAI budget on documents the change detector considers current.
         type: boolean
         default: false
+      approve_reembed_tokens:
+        description: >-
+          Approve an embedding purchase the cost guard refused: the number that
+          "lovspor ops embedding-estimate" gives, digits only. This run sends no
+          more input tokens than that. The documents that wait come first, and
+          get nothing if they need more than the number by now. Empty approves
+          nothing, and so does a second attempt of the same run.
+        type: string
+        default: ""
 
 # Engine repo only needs read access to itself; corpus push uses the deploy
 # key LOVVERK_DEPLOY_KEY, a secret of the `lovverk-sync` and `lovverk-seal`
@@ -400,7 +413,20 @@ jobs:
         # timeout-minutes raised accordingly).
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: uv run --no-dev lovspor sync
+          # The owner's approval of a purchase the guard refused (#923), empty
+          # on the schedule. It counts once: failed jobs can be run again
+          # without asking the owner (docs/publication-seal.md).
+          APPROVED_TOKENS: ${{ github.run_attempt == 1 && inputs.approve_reembed_tokens || '' }}
+          ASKED_TOKENS: ${{ inputs.approve_reembed_tokens }}
+        run: |
+          if [ -n "$ASKED_TOKENS" ] && [ -z "$APPROVED_TOKENS" ]; then
+            echo "::notice::An approval counts for the first attempt only: this one buys no more than any night."
+          fi
+          if [ -n "$APPROVED_TOKENS" ]; then
+            uv run --no-dev lovspor sync --approve-reembed-tokens "$APPROVED_TOKENS"
+          else
+            uv run --no-dev lovspor sync
+          fi
 
       # Nothing in the run may change a file a pin set: if the sync did, the
       # step fails and nothing is pushed.
@@ -579,6 +605,13 @@ jobs:
         run: |
           set -euo pipefail
           title="Semantic search is waiting for vectors"
+          # Everything that waits, measured on what was just pushed: the reason
+          # above names tonight's share only. It buys nothing. An estimate that
+          # fails must not keep the issue back, and one that hangs not the seal,
+          # which is made when this job has ended.
+          if ! estimate=$(timeout 5m uv run --no-dev lovspor ops embedding-estimate --corpus-path "$LOVVERK_PATH"); then
+            estimate="It could not be measured in this run. By hand: lovspor ops embedding-estimate."
+          fi
           printf '%s\n' \
             "A sync published the law and could not make vectors for all of it. Run: ${RUN_URL}" \
             "" \
@@ -586,11 +619,17 @@ jobs:
             "" \
             "> ${REASON}" \
             "" \
+            "What it takes to make up everything that waits now:" \
+            "" \
+            '```' \
+            "${estimate}" \
+            '```' \
+            "" \
             "Until then \`semantic_search\` ranks these documents by their earlier text, or cannot reach" \
             "them when they are new or have moved. Every other tool reads the current text." \
             "" \
-            "A purchase the cost guard refused waits for the owner: docs/operations.md, \"A refused" \
-            "embedding purchase\". After a failure of the service a later sync makes them up, as long as" \
+            "A purchase the cost guard refused waits for the owner: docs/operations.md, \"Approving a" \
+            "purchase\". After a failure of the service a later sync makes them up, as long as" \
             "the guard allows what they then cost." \
             "Close this issue when a sync no longer adds to it." \
             > waiting-vectors.md

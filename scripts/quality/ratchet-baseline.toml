@@ -21,7 +21,7 @@
 [[entry]]
 rule = "file-lines"
 path = "src/lovspor/cli.py"
-value = 876
+value = 869
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -77,7 +77,7 @@ reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 rule = "function-lines"
 path = "src/lovspor/embeddings/model.py"
 name = "OpenAIEmbedder._encode_batch"
-value = 43
+value = 35
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]

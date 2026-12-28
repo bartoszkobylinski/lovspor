@@ -25,6 +25,7 @@ from lovspor.publication_seal_cli import publication_seal_app
 from lovspor.publish.emit import emit_site
 from lovspor.publish.inventory import PublishError
 from lovspor.publish.pages import SITE_ORIGIN
+from lovspor.purchase_cli import AllowMassReembedOption, ApprovedTokensOption
 from lovspor.release.admin_socket import DEFAULT_UNPRIVILEGED_USER, AdminSocket
 from lovspor.release.caddy import DEFAULT_ADMIN, SubprocessRunner
 from lovspor.release.check import publish_check_summary
@@ -55,6 +56,7 @@ from lovspor.sync.input_annotation import annotate_embedding_input_identity
 from lovspor.sync.lspe_cutover import migrate_lspe_v2
 from lovspor.sync.notices import give_notices
 from lovspor.sync.orchestrator import run_sync
+from lovspor.sync.reembed_guard import approve_tokens
 from lovspor.sync.undersized import mark_undersized_embeddings_stale
 from lovspor.temporal_epoch_cli import temporal_epoch_app
 from lovspor.tokens_cli import CredentialsOption as _CredentialsOption
@@ -542,17 +544,8 @@ def sync(
             "output is written, embedded, and committed."
         ),
     ),
-    allow_mass_reembed: bool = typer.Option(
-        False,
-        "--allow-mass-reembed",
-        help=(
-            "Authorize an embedding workload of any size, and a change of any share "
-            "of the sources. By default a workload above the ADR-0006 guard is not "
-            "bought: the text is published and the vectors wait. The scheduled "
-            "workflow never passes this flag; it is a deliberate operator action for "
-            "intended large repairs (unannotated corpus, deliberate pipeline change)."
-        ),
-    ),
+    allow_mass_reembed: AllowMassReembedOption = False,
+    approve_reembed_tokens: ApprovedTokensOption = None,
 ) -> None:
     """Incremental sync against the current Lovdata public-data tarballs.
 
@@ -560,7 +553,7 @@ def sync(
     manifest, downloads current tarballs, classifies each document, and
     commits only the changed ones.
     """
-    settings = Settings.from_env()
+    settings = approve_tokens(Settings.from_env(), approve_reembed_tokens)
     report = run_sync(
         settings,
         force_rerender=force_rerender,

@@ -268,8 +268,8 @@ def test_budget_error_explains_what_is_kept_and_what_waits() -> None:
         metered.encode(["ord ord"])
     assert str(caught.value) == (
         "embedding token budget reached: 0 estimated tokens in completed calls, "
-        "the next call needs 2, budget 1 (LOVSPOR_EMBEDDING_TOKEN_BUDGET). "
-        "It was not sent. The estimate excludes retried and failed attempts, "
+        "the next call needs 2, budget 1 (LOVSPOR_EMBEDDING_TOKEN_BUDGET or an approved "
+        "purchase). It was not sent. The estimate excludes retried and failed attempts, "
         "which may also be billed. Documents already paid for keep their vectors; "
         "the text of the others is published without them, and a later run makes them up."
     )

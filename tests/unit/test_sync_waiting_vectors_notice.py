@@ -111,13 +111,17 @@ def test_a_lost_key_is_reported_and_a_corpus_without_vectors_is_not(
 # --- the workflow -----------------------------------------------------------
 
 
-def _run_step(tmp_path: Path, name: str, env: dict[str, str]) -> list[list[str]]:
+def _run_step(
+    tmp_path: Path, name: str, env: dict[str, str], uv: str = _GH_STUB
+) -> list[list[str]]:
     """The step's own shell, against stubs that record how `gh` and `uv` were called."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool in ("gh", "uv"):
+    # `timeout` is on the runner and not on every Mac; here it lets its command run.
+    timeout = '#!/bin/sh\nshift\nexec "$@"\n'
+    for tool, script in {"gh": _GH_STUB, "uv": uv, "timeout": timeout}.items():
         stub = bin_dir / tool
-        stub.write_text(_GH_STUB)
+        stub.write_text(script)
         stub.chmod(0o755)
     result = subprocess.run(
         ["bash", "-e", "-c", _step(name)["run"]],

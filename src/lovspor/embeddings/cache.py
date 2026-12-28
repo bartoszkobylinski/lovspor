@@ -292,4 +292,4 @@ def _entry(key: EntryKey, vectors: np.ndarray, scale: float | None) -> CachedVec
 
 def sync_embedder(embedder: EmbeddingModel | None, settings: "Settings") -> EmbeddingModel | None:
     """The sync's adapter: metered (#790), then cached when configured (#802)."""
-    return with_embedding_cache(with_meter(embedder), settings)
+    return with_embedding_cache(with_meter(embedder, settings.embedding_token_budget), settings)
