@@ -24,7 +24,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path, PurePosixPath
@@ -32,7 +32,7 @@ from typing import IO
 
 from lovspor.errors import LovsporError, ParseError
 from lovspor.slug_index import SlugIndex, build_slug_index
-from lovspor.storage.manifest import Manifest
+from lovspor.storage.manifest import Manifest, ManifestRecord
 from lovspor.timetravel import ShallowHistoryError, _is_shallow_repository
 
 _STATE_LOG_SEP = "__COMMIT__"
@@ -63,6 +63,14 @@ class StateIntegrityError(LovsporError):
     This is a corpus/storage failure (ADR-0011 point 6 outcome 2), not a
     historical fact — serving it as "the text was absent at that date"
     would turn repository damage into a statement about legal history.
+    """
+
+
+class MissingManifestError(ParseError):
+    """A corpus state from before the manifest: a commit that holds no documents yet.
+
+    A type of its own because it is a fact about the corpus, where every other
+    manifest that cannot be read is damage.
     """
 
 
@@ -188,12 +196,7 @@ class CorpusSnapshot:
             check=False,
         )
         if probe.returncode != 0:
-            subprocess.run(  # noqa: S603
-                ["git", "cat-file", "-e", f"{self.sha}^{{commit}}"],  # noqa: S607
-                cwd=self.repo_path,
-                capture_output=True,
-                check=True,
-            )
+            self._prove_commit()
             return None
         result = subprocess.run(  # noqa: S603
             ["git", "-c", "core.quotePath=false", "show", spec],  # noqa: S607
@@ -204,18 +207,70 @@ class CorpusSnapshot:
         )
         return result.stdout
 
+    def read_texts(self, rel_paths: Sequence[str]) -> list[str | None]:
+        """What :meth:`read_text` returns for each of ``rel_paths``, from one git process.
+
+        ``git cat-file --batch`` reads only the files it is asked for, where
+        :meth:`iter_texts` streams every file of their kind: the way for some of them.
+        """
+        if not rel_paths:
+            return []
+        done = subprocess.run(
+            ["git", "cat-file", "--batch"],  # noqa: S607
+            cwd=self.repo_path,
+            input="".join(f"{self.sha}:{path}\n" for path in rel_paths).encode("utf-8"),
+            capture_output=True,
+            check=True,
+        )
+        texts = list(_batch_texts(done.stdout))
+        if None in texts:
+            self._prove_commit()
+        return texts
+
+    def _prove_commit(self) -> None:
+        """Raise unless git can resolve the commit, so that a missing path is a fact about it."""
+        subprocess.run(  # noqa: S603
+            ["git", "cat-file", "-e", f"{self.sha}^{{commit}}"],  # noqa: S607
+            cwd=self.repo_path,
+            capture_output=True,
+            check=True,
+        )
+
+    def text_of(self, record: ManifestRecord) -> str:
+        """The committed file of ``record``, one of this state's current records.
+
+        Raises :class:`StateIntegrityError` when the commit's tree lacks it.
+        """
+        text = self.read_text(record.markdown_path)
+        if text is None:
+            raise StateIntegrityError(
+                f"corpus state {self.sha} is inconsistent: its manifest lists "
+                f"{record.slug!r} as current but {record.markdown_path!r} is not in "
+                f"the commit's tree — repository damage, not historical absence",
+            )
+        return text
+
     @property
     def manifest(self) -> Manifest:
         """The manifest as committed in this state, parsed and validated."""
         if self._manifest is None:
             text = self.read_text("manifest.json")
             if text is None:
-                raise ParseError(
-                    f"corpus state {self.sha} carries no manifest.json; "
-                    f"this state predates the manifest and cannot be served",
-                )
+                raise self._no_manifest()
             self._manifest = Manifest.model_validate(json.loads(text))
         return self._manifest
+
+    def _no_manifest(self) -> LovsporError:
+        """Why there is no manifest to read: a state older than it, or an object git lost."""
+        if "manifest.json" in self._tree_paths():
+            return StateIntegrityError(
+                f"corpus state {self.sha} is damaged: its manifest.json is in the commit's "
+                f"tree but git cannot read it — not historical absence",
+            )
+        return MissingManifestError(
+            f"corpus state {self.sha} carries no manifest.json; "
+            f"this state predates the manifest and cannot be served",
+        )
 
     @property
     def slug_index(self) -> SlugIndex:
@@ -227,7 +282,10 @@ class CorpusSnapshot:
         slug is ambiguous, issue #243) for reasons other than the state.
         """
         if self._slug_index is None:
-            self._slug_index = build_slug_index(self.manifest.documents)
+            self._slug_index = build_slug_index(
+                _named(self.manifest.documents),
+                texts_of=lambda records: self.read_texts([one.markdown_path for one in records]),
+            )
         return self._slug_index
 
     def iter_texts(self, paths: Collection[str]) -> Iterator[tuple[str, str]]:
@@ -277,6 +335,31 @@ class CorpusSnapshot:
             check=True,
         )
         return frozenset(os.fsdecode(listing.stdout).split("\0"))
+
+
+def _batch_texts(output: bytes) -> Iterator[str | None]:
+    """The files in what ``git cat-file --batch`` wrote, ``None`` for one that is not there."""
+    at = 0
+    while at < len(output):
+        end = output.index(b"\n", at)
+        header, at = output[at:end], end + 1
+        if header.endswith(b" missing"):
+            yield None
+            continue
+        size = int(header.rpartition(b" ")[2])
+        yield output[at : at + size].decode("utf-8")
+        at += size + 1
+
+
+def _named(documents: Mapping[str, ManifestRecord]) -> dict[str, ManifestRecord]:
+    """The records, each with the name its act goes by: the slug, or else the id.
+
+    The first corpus state (2026-04-26) had no slugs; it named every file by its id.
+    """
+    return {
+        doc_id: record if record.slug else record.model_copy(update={"slug": doc_id})
+        for doc_id, record in documents.items()
+    }
 
 
 def _archive_pathspecs(present: frozenset[str]) -> list[str]:

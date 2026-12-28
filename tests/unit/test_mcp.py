@@ -40,6 +40,7 @@ from lovspor.access import (
     write_credential_file,
 )
 from lovspor.attestation import ProcessAttestation, RuntimeIdentity, compute_attestation
+from lovspor.cross_references import KnownActs, reference_marks
 from lovspor.embeddings import (
     LEGACY_SPACE_DESCRIPTOR,
     OpenAIEmbedder,
@@ -55,7 +56,6 @@ from lovspor.errors import (
     UnsupportedSidecarVersionError,
 )
 from lovspor.mcp import (
-    _CROSS_REF_SECTION,
     _MAX_MARKER_TOLERANT_QUERY,
     _MAX_RESULT_LIMIT,
     _MCP_EMBED_MAX_RETRIES,
@@ -115,15 +115,23 @@ def test_reader_initializes_mutable_caches_and_epoch(tmp_path: Path) -> None:
     assert reader._epoch == 0
 
 
-def test_snapshot_section_index_reports_complete_and_suspicious_headings() -> None:
+@pytest.mark.parametrize(
+    "heading", ["§ ??? Uleselig", "[§ 2](lov/2016-05-27-14/§2). Regel", "14c. Forbud mot eksport"]
+)
+def test_snapshot_section_index_reports_complete_and_suspicious_headings(heading: str) -> None:
     complete = mcp_module._section_index_from_body("### § 1. Regel\n\nTekst.\n")
-    incomplete = mcp_module._section_index_from_body(
-        "### § 1. Regel\n\nTekst.\n### § ??? Uleselig\n"
-    )
+    incomplete = mcp_module._section_index_from_body(f"### § 1. Regel\n\nTekst.\n### {heading}\n")
 
     assert complete == SectionIndex(ids={"1"}, complete=True)
     assert "1" in incomplete.ids
     assert incomplete.complete is False
+
+
+@pytest.mark.parametrize("heading", ["1. Innledning", "2-1. Formål", "14 c", "Vedlegg 2a. Skjema"])
+def test_a_heading_that_is_no_section_leaves_the_index_complete(heading: str) -> None:
+    index = mcp_module._section_index_from_body(f"### § 1. Regel\n\nTekst.\n### {heading}\n")
+
+    assert index.complete is True
 
 
 def test_slug_suggestions_pin_cutoff_and_three_result_cap() -> None:
@@ -163,26 +171,29 @@ def test_citation_verdict_preserves_range_diagnostic_and_longest_slug() -> None:
     assert verdict["slug"] == "mini-lov"
 
 
-def test_resolve_cited_section_preserves_both_failure_reasons() -> None:
-    first = CorpusNotFoundError("original lookup failed")
+def test_resolve_cited_section_looks_up_only_the_numbers_it_is_given() -> None:
+    looked_up: list[str] = []
 
     def missing(_slug: str, section_id: str) -> dict[str, object]:
-        if section_id.endswith(" i"):
-            raise first
-        raise CorpusNotFoundError("stripped lookup failed")
+        looked_up.append(section_id)
+        raise CorpusNotFoundError(f"no {section_id}")
 
-    resolved, section, reason = mcp_module._resolve_cited_section_with(missing, "testloven", "1 i")
-    assert (resolved, section, reason) == ("1", None, "original lookup failed")
+    resolve = mcp_module._resolve_cited_section_with
+    assert resolve(missing, "testloven", "1 i") == ("1 i", None, "no 1 i")
+    assert looked_up == ["1 i"]
+    assert resolve(missing, "testloven", "1", "1 i") == ("1", None, "no 1")
+    assert looked_up == ["1 i", "1", "1 i"]
 
-    def ambiguous(_slug: str, section_id: str) -> dict[str, object]:
-        if section_id.endswith(" i"):
-            raise first
-        raise CorpusAmbiguousSectionError("stripped lookup ambiguous")
 
-    resolved, section, reason = mcp_module._resolve_cited_section_with(
-        ambiguous, "testloven", "1 i"
-    )
-    assert (resolved, section, reason) == ("1", None, "stripped lookup ambiguous")
+def test_resolve_cited_section_stops_at_a_number_that_stands_twice() -> None:
+    def twice(_slug: str, section_id: str) -> dict[str, object]:
+        if section_id == "1":
+            raise CorpusAmbiguousSectionError("two of them")
+        return {"heading": f"§ {section_id}"}
+
+    resolve = mcp_module._resolve_cited_section_with
+    assert resolve(twice, "testloven", "1", "1 i") == ("1", None, "two of them")
+    assert resolve(twice, "testloven", "1 i", "1") == ("1 i", {"heading": "§ 1 i"}, None)
 
 
 def test_iter_search_docs_requires_current_owned_slug_and_body() -> None:
@@ -296,13 +307,13 @@ def _seed_corpus(
         root / "manifest.json",
     )
     if write_files:
-        for record in records.values():
+        for doc_id, record in records.items():
             doc_path = root / record.markdown_path
             doc_path.parent.mkdir(parents=True, exist_ok=True)
             custom_body = (body_for or {}).get(record.slug or "")
             body = custom_body if custom_body is not None else f"# {record.title}\n"
             doc_path.write_text(
-                f"---\nid: x\ntitle: {record.title}\n---\n\n{body}",
+                f"---\nid: {doc_id}\ntitle: {record.title}\n---\n\n{body}",
                 encoding="utf-8",
             )
     if write_history_for:
@@ -556,7 +567,7 @@ def test_build_embedder_uses_tight_interactive_timeout_budget(
 def test_at_head_state_installs_callable_live_namespace_providers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pinned HEAD has no lineage fallback and reads the live slug namespace."""
+    """Pinned HEAD maps no name of today and reads the live slug namespace."""
     reader = object.__new__(CorpusReader)
     ref = mcp_module.CorpusStateRef(
         sha="a" * 40,
@@ -570,8 +581,8 @@ def test_at_head_state_installs_callable_live_namespace_providers(
     state = reader.at_head_state()
 
     assert state._data is data
-    assert state._lineage_path("anything") is None
-    assert state._current_slugs() == ["a", "b"]
+    assert state._record_of_todays_act("anything") is None
+    assert state._today() == ["a", "b"]
 
 
 def _hammer_cold_cache(
@@ -2058,7 +2069,7 @@ def test_search_body_ignores_frontmatter_and_title_heading(tmp_path: Path) -> No
     # Confirm the seeded file actually has frontmatter that contains
     # 'frontmatter_term' so the test would catch a regression — patch
     # the seeded file to inject the term into the frontmatter block.
-    patched = raw.replace("id: x\n", "id: x\nministry: frontmatter_term\n")
+    patched = raw.replace("id: nl-1\n", "id: nl-1\nministry: frontmatter_term\n")
     (tmp_path / "lover" / "skatteloven.md").write_text(patched, encoding="utf-8")
 
     reader = CorpusReader(tmp_path)
@@ -2914,10 +2925,12 @@ def test_get_section_extracts_same_act_cross_references(tmp_path: Path) -> None:
         },
         {
             "text": "§ 1-99",
-            "target_slug": "egen-lov",
+            "target_slug": None,
             "target_section_id": "1-99",
-            "valid": False,
-            "reason": "§ 1-99 not found in 'egen-lov'",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, and § 1-99 is not in 'egen-lov'"
+            ),
         },
     ]
 
@@ -2955,10 +2968,12 @@ def test_get_section_extracts_cross_act_references_from_slug_window(
         },
         {
             "text": "§ 9-9",
-            "target_slug": "annen-lov",
+            "target_slug": None,
             "target_section_id": "9-9",
-            "valid": False,
-            "reason": "§ 9-9 not found in 'annen-lov'",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, and § 9-9 is not in 'annen-lov'"
+            ),
         },
     ]
 
@@ -3282,21 +3297,28 @@ def test_get_section_does_not_load_full_body_index(tmp_path: Path) -> None:
     assert set(reader._doc_bodies) == {"egen-lov", "annen-lov"}
 
 
-def test_extract_cross_references_reports_unknown_current_slug() -> None:
-    assert _extract_cross_references("Se § 1-1.", "missing-lov", set(), lambda _slug: set()) == [
+def test_extract_cross_references_leaves_a_section_of_an_unknown_act_open() -> None:
+    nothing = SectionIndex(ids=set(), complete=True)
+    refs = _extract_cross_references(
+        "Se § 1-1.", "missing-lov", KnownActs({}), lambda _slug: nothing
+    )
+    assert refs == [
         {
             "text": "§ 1-1",
-            "target_slug": "missing-lov",
+            "target_slug": None,
             "target_section_id": "1-1",
-            "valid": False,
-            "reason": "slug 'missing-lov' unknown",
+            "valid": None,
+            "reason": (
+                "the text has no link that says which act it means, "
+                "and § 1-1 is not in 'missing-lov'"
+            ),
         },
     ]
 
 
 def test_compute_match_owner_starts_detects_first_adjacent_slug_owner() -> None:
     body = "Se § 5-13. Etter annen-lov § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3305,7 +3327,7 @@ def test_compute_match_owner_starts_detects_first_adjacent_slug_owner() -> None:
 
 def test_compute_match_owner_starts_ignores_unknown_slug_shaped_filler() -> None:
     body = "Se § 5-13 samt § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3314,7 +3336,7 @@ def test_compute_match_owner_starts_ignores_unknown_slug_shaped_filler() -> None
 
 def test_compute_match_owner_starts_continues_after_pair_without_owner() -> None:
     body = "Se § 1-1 og § 2-1. Deretter annen-lov § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3323,7 +3345,7 @@ def test_compute_match_owner_starts_continues_after_pair_without_owner() -> None
 
 def test_compute_match_owner_starts_requires_owner_immediately_before_section() -> None:
     body = "Se § 5-13. Etter annen-lov gjelder § 9-3."
-    matches = list(_CROSS_REF_SECTION.finditer(body))
+    matches = reference_marks(body)
 
     owners = _compute_match_owner_starts(body.lower(), matches, {"annen-lov"})
 
@@ -3567,7 +3589,7 @@ def test_get_section_uses_cached_body_index_without_frontmatter(
     raw = (tmp_path / "lover" / "skatteloven.md").read_text(encoding="utf-8")
     # Inject a fake section heading INTO the frontmatter — must not be
     # picked up by the section parser.
-    patched = raw.replace("id: x\n", "id: x\n### § 99-99. Fake\n")
+    patched = raw.replace("id: nl-1\n", "id: nl-1\n### § 99-99. Fake\n")
     (tmp_path / "lover" / "skatteloven.md").write_text(patched, encoding="utf-8")
     with pytest.raises(CorpusNotFoundError):
         CorpusReader(tmp_path).get_section("skatteloven", "99-99")
@@ -3735,14 +3757,15 @@ def test_validate_citation_short_name_naming_several_acts_stays_refused(
     }
 
 
-def test_validate_citation_short_names_of_two_acts_in_one_citation_are_ambiguous(
+def test_validate_citation_of_two_acts_checks_the_one_beside_the_section(
     tmp_path: Path,
 ) -> None:
     result = _seed_for_citation(tmp_path).validate_citation(
         "skatteloven § 5-12, jf. opplaeringslova"
     )
-    # opplaeringslova is itself a slug: an exact slug match wins over any short name.
-    assert result["slug"] == "opplaeringslova"
+    # opplaeringslova is itself a slug, but the § stands beside the other act.
+    assert (result["valid"], result["slug"]) == (True, "skatteloven-sktl")
+    assert result["not_checked"] == "opplaeringslova"
     _seed_corpus(
         tmp_path / "two",
         {
@@ -3750,11 +3773,11 @@ def test_validate_citation_short_names_of_two_acts_in_one_citation_are_ambiguous
             "nl-2": _record(slug="husleieloven-husll", title="Husleieloven"),
         },
     )
-    result = CorpusReader(tmp_path / "two").validate_citation("skatteloven § 5-12 og husll.")
+    result = CorpusReader(tmp_path / "two").validate_citation("skatteloven § 5-12, husll.")
     assert result["valid"] is False
     assert result["reason"] == (
-        "ambiguous citation: 'skatteloven' names skatteloven-sktl; 'husll.' names "
-        "husleieloven-husll; cite the canonical slug"
+        "ambiguous citation: it names more than one act (husleieloven-husll, skatteloven-sktl); "
+        "check one act and one § at a time"
     )
 
 
@@ -4562,7 +4585,9 @@ def test_get_law_at_translates_missing_revision_to_corpus_not_found(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    _git_init_corpus(tmp_path)
     _seed_corpus(tmp_path, {"nl-1": _record(slug="skatteloven", title="Skatteloven")})
+    _commit_corpus_at(tmp_path, "add(lov): skatteloven", "2026-01-01T12:00:00+00:00")
 
     def fake_get_law_at_revision(*_args: object) -> str:
         raise RevisionNotFoundError("too early")
@@ -6908,7 +6933,9 @@ def test_diff_law_versions_translates_missing_revision_to_corpus_not_found(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    _git_init_corpus(tmp_path)
     _seed_corpus(tmp_path, {"nl-1": _record(slug="skatteloven", title="Skatteloven")})
+    _commit_corpus_at(tmp_path, "add(lov): skatteloven", "2026-01-01T12:00:00+00:00")
 
     def fake_resolve(*_args: object) -> RevisionResult:
         raise RevisionNotFoundError("too early")
@@ -6939,7 +6966,7 @@ def _law_body(title: str, sections: list[tuple[str, str, str]]) -> str:
 
 
 def _write_doc(path: Path, title: str, body: str) -> None:
-    path.write_text(f"---\nid: x\ntitle: {title}\n---\n\n{body}", encoding="utf-8")
+    path.write_text(f"---\nid: nl-1\ntitle: {title}\n---\n\n{body}", encoding="utf-8")
 
 
 def _commit_corpus_at(repo: Path, message: str, when: str) -> str:
@@ -8082,10 +8109,11 @@ def test_cross_reference_is_unverifiable_when_the_target_index_is_incomplete() -
     produce. Missing data is visible to whoever reads it; a wrong denial reads
     as verified and gets acted on. 1 585 same-act references were reported
     invalid that way, against sections present in the file being read."""
+    record = _record(slug="folketrygdloven", title="Folketrygdloven")
     refs = _extract_cross_references(
         "Se § 8-9.",
         "folketrygdloven",
-        {"folketrygdloven"},
+        KnownActs({"folketrygdloven": ("nl-19970228-019", record)}),
         lambda _slug: SectionIndex(ids={"8-7"}, complete=False),
     )
 
@@ -8102,11 +8130,13 @@ def test_cross_reference_is_unverifiable_when_the_target_index_is_incomplete() -
 
 def test_cross_reference_is_invalid_when_the_target_index_is_complete() -> None:
     """The degradation is narrow on purpose: a complete index still yields a
-    firm `false`, or the field would stop carrying information."""
+    firm `false`, or the field would stop carrying information. It takes a
+    link: only that says for certain which act is meant."""
+    record = _record(slug="folketrygdloven", title="Folketrygdloven")
     refs = _extract_cross_references(
-        "Se § 9-99.",
+        "Se [§ 9-99](lov/1997-02-28-19/§9-99).",
         "folketrygdloven",
-        {"folketrygdloven"},
+        KnownActs({"folketrygdloven": ("nl-19970228-019", record)}),
         lambda _slug: SectionIndex(ids={"8-7"}, complete=True),
     )
 
@@ -9062,6 +9092,7 @@ def test_two_names_naming_overlapping_acts_list_every_act_per_name(tmp_path: Pat
         {
             "nl-1": _record(slug="skatteloven-sktl", title="Skatteloven"),
             "nl-2": _record(slug="skatteloven-2", title="Skatteloven (gammel)"),
+            "nl-3": _record(slug="delegering-etter-sktl", title="Delegering etter skatteloven"),
         },
     )
     result = CorpusReader(tmp_path).validate_citation("skatteloven (sktl.) § 5-12")
@@ -9069,5 +9100,5 @@ def test_two_names_naming_overlapping_acts_list_every_act_per_name(tmp_path: Pat
     assert result["slug"] is None
     assert result["reason"] == (
         "ambiguous citation: 'skatteloven' names skatteloven-sktl, skatteloven-2; "
-        "'sktl.' names skatteloven-sktl; cite the canonical slug"
+        "'sktl.' names skatteloven-sktl, delegering-etter-sktl; cite the canonical slug"
     )

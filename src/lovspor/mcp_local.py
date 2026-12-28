@@ -27,7 +27,7 @@ parser, so ``build_server`` imports it at call time.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any, NamedTuple
 
@@ -36,6 +36,7 @@ from lovspor.act_commencement import (
     stated_start,
     with_commencement_notice,
 )
+from lovspor.cross_references import KnownActs
 from lovspor.errors import CorpusNotFoundError, LocalScopeError
 from lovspor.local_corpus import (
     LOCAL_DATASET,
@@ -48,7 +49,7 @@ from lovspor.mcp import (
     CorpusReader,
     SectionIndex,
     _bounded_limit,
-    _cross_references_for,
+    _extract_cross_references,
     _normalize_section_id,
     _parse_valid_at,
     _section_from_body,
@@ -61,7 +62,7 @@ from lovspor.mcp import (
 from lovspor.mcp_forarbeider import ForarbeiderDataset
 from lovspor.observation_history import observation_history
 from lovspor.shared_names import NamedAct, shared_name
-from lovspor.slug_index import SlugIndex, short_name_entry
+from lovspor.slug_index import SlugEntry, SlugIndex, short_name_entry
 from lovspor.temporal import append_notice, evaluation_date_today
 
 ToolDecorator = Callable[[], Callable[[Callable[..., Any]], Callable[..., Any]]]
@@ -73,7 +74,7 @@ _KLASS_CODE = re.compile(r"\d{2}|\d{4}")
 class _Central(NamedTuple):
     """The central namespace a local section's cross-references are validated against."""
 
-    slugs: Callable[[], Iterable[str]]
+    slugs: Callable[[], Mapping[str, SlugEntry]]
     index_for: Callable[[str], SectionIndex]
 
 
@@ -395,8 +396,8 @@ def _local_section(
     canonical = _normalize_section_id(section_id)
     section, _ = _section_from_body(served.address, body, canonical, occurrence)
     index_for = _index_for(served.address, _section_index_from_body(body), central.index_for)
-    known = {*central.slugs(), served.address}
-    references = _cross_references_for(section["body"], served.address, known, index_for)
+    known = KnownActs(central.slugs())
+    references = _extract_cross_references(section["body"], served.address, known, index_for)
     return {
         **_section_result(served.address, canonical, section, references),
         "doc_id": served.doc_id,

@@ -130,6 +130,50 @@ def test_a_freshly_emitted_release_passes(release: Path) -> None:
     assert "release ok" in report.summary()
 
 
+@pytest.mark.parametrize(
+    ("page", "in_the_text", "instead", "seen"),
+    [
+        ("lov/testloven", "Tekst to.", "Tekst tre.", "shows 'to.' where the text says 'tre.'"),
+        (
+            "lov/testloven/paragraf/2",
+            "Tekst to.",
+            "1. Tekst\n   - to.",
+            "shows '[p:0] Tekst to.' where the text says '[li:0:1.] Tekst [li:1:-] to.'",
+        ),
+        (
+            "lov/testloven/paragraf/1",
+            "/§2).",
+            "/§2) første ledd.",
+            "shows '2.' where the text says '2 første ledd.'",
+        ),
+    ],
+)
+def test_a_page_that_shows_other_words_than_its_text_is_refused(
+    release: Path, page: str, in_the_text: str, instead: str, seen: str
+) -> None:
+    """The twin and the page agree on the hash; only the words tell them apart."""
+    twin = release / page / "index.json"
+    data = json.loads(twin.read_text(encoding="utf-8"))
+    assert in_the_text in data["text"]
+    data["text"] = data["text"].replace(in_the_text, instead)
+    twin.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(PublishError) as refused:
+        check_release(release)
+
+    assert str(refused.value).startswith(f"{page}/index.html {seen}")
+
+
+@pytest.mark.parametrize("text", [None, 3, ""])
+def test_a_twin_without_the_text_is_refused(release: Path, text: object) -> None:
+    twin = release / "lov/testloven/index.json"
+    data = json.loads(twin.read_text(encoding="utf-8"))
+    twin.write_text(json.dumps({**data, "text": text}), encoding="utf-8")
+
+    with pytest.raises(PublishError, match=r"^lov/testloven/index\.json carries no text$"):
+        check_release(release)
+
+
 def test_a_directory_that_is_not_a_release_is_refused(tmp_path: Path) -> None:
     with pytest.raises(PublishError, match="site-manifest.json .* missing"):
         check_release(tmp_path)
