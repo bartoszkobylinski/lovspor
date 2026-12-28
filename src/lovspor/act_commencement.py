@@ -7,8 +7,9 @@ dates, ``Kongen bestemmer``, a budget year, a period. The manifest keeps the wor
 It answers one question: has the start that the source states been reached on a day the
 caller names? It never says that a provision is valid law. An act whose start has been
 reached can hold provisions that were repealed or that start later, and the words do not
-name them. So the statuses are those of an amendment event (``CommencementStatus``,
-ADR-0012 point 4) and one more, because an act can start in parts.
+name them. So every object says what it is about and which questions it leaves open
+(:class:`CommencementScope`), and the statuses are those of an amendment event
+(``CommencementStatus``, ADR-0012 point 4) and one more, because an act can start in parts.
 
 The grammar is strict: a comma-separated list of ISO dates, of periods between two of
 them, and of the phrases that leave the start open. Anything else is served as it stands
@@ -21,6 +22,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -51,6 +53,36 @@ class ActCommencementReason(StrEnum):
     NOT_RECORDED = "not_recorded"
 
 
+ActAsAWhole = Literal["act_as_a_whole"]
+ACT_AS_A_WHOLE: ActAsAWhole = "act_as_a_whole"
+"""What the words and the status are about. An object says it in ``about``. Where the
+status or the words stand alone, ``commencement_about`` stands beside them."""
+
+
+class NotDetermined(StrEnum):
+    """Questions that lie close to the start of an act and that it does not answer.
+
+    ``valid`` of ``validate_citation`` answers two of them, about the citation and about the
+    provision in the corpus. What the source marks about the start of one provision stands
+    in ``temporal_notice``. No tool determines legal validity or applicability.
+    """
+
+    PROVISION_COMMENCEMENT = "provision_commencement"
+    PROVISION_LEGAL_VALIDITY = "provision_legal_validity"
+    PROVISION_IN_CORPUS = "provision_in_corpus"
+    CITATION_VALIDITY = "citation_validity"
+    APPLICABILITY = "applicability"
+
+
+class CommencementScope(BaseModel):
+    """What the object is about, in words a program can compare. The same in every answer."""
+
+    model_config = ConfigDict(frozen=True)
+
+    subject: ActAsAWhole = ACT_AS_A_WHOLE
+    does_not_determine: tuple[NotDetermined, ...] = tuple(NotDetermined)
+
+
 class StatedStart(BaseModel):
     """The source's words and the start dates in them, without an evaluation.
 
@@ -60,6 +92,7 @@ class StatedStart(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    about: CommencementScope = CommencementScope()
     source_text: str
     dates: list[date]
 
@@ -73,6 +106,7 @@ class ActCommencement(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    about: CommencementScope = CommencementScope()
     source_text: str
     commencement_status: ActCommencementStatus
     status_reason: list[ActCommencementReason] | None
@@ -221,6 +255,6 @@ def _render_notice(commencement: ActCommencement, headline: str) -> str:
         f"> **Commencement notice (evaluated {commencement.evaluation_date.isoformat()}): "
         f"{headline}.** The source says («I kraft fra»): «{commencement.source_text}». "
         f"Status: `{commencement.commencement_status}` ({reasons}). "
-        "This is about the start of the act alone, and says nothing about single provisions, "
-        "repeals or validity."
+        "This is about the start of the act as a whole, and says nothing about single "
+        "provisions, repeals, validity or whether the act applies to a case."
     )

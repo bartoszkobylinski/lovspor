@@ -12,6 +12,7 @@ no wall-clock values.
 
 import json
 
+from lovspor.act_commencement import ACT_AS_A_WHOLE
 from lovspor.publish.inventory import DocumentPlan, ProvisionRef
 from lovspor.publish.pages import (
     SITE_ORIGIN,
@@ -122,7 +123,8 @@ def _temporal_block(plan: DocumentPlan) -> dict[str, object]:
     """``status`` is that of the document in the corpus, not of the act.
 
     ``commencement_source`` quotes the source and is absent when the manifest is older than
-    the field. Whether the start has been reached depends on the day of the reader.
+    the field. Whether the start has been reached depends on the day of the reader. The twin
+    of a provision has the words of its act too, so ``commencement_about`` says whose they are.
     """
     block: dict[str, object] = {
         "status": "current",
@@ -132,4 +134,5 @@ def _temporal_block(plan: DocumentPlan) -> dict[str, object]:
     }
     if plan.commencement_source is not None:
         block["commencement_source"] = plan.commencement_source
+        block["commencement_about"] = ACT_AS_A_WHOLE
     return block

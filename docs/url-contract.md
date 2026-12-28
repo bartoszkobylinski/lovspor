@@ -165,6 +165,9 @@ their own contract.
   they begin with anything else. `""` means that the source states no start. The key is absent
   when the manifest of the corpus commit does not hold the words, and the row then shows
   `date_in_force`.
+- The words are those of the act as a whole, on the page and in the twin of a single provision
+  too. The twin says so beside them, in `commencement_about`, which is always `act_as_a_whole`.
+  They do not say when the provision itself started, or whether it is valid law.
 - The site quotes the words and does not say whether the act has started. A page is built once
   and read for weeks, and the answer can change on any day. The MCP server evaluates the words
   on the day of the question (`act_commencement` in [`docs/mcp.md`](mcp.md)).

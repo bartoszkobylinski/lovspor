@@ -221,6 +221,20 @@ def test_corrupt_registry_is_a_typed_failure_not_unattested(
         _tool_fn(repo)(slug="testloven")
 
 
+def test_the_status_of_an_amendment_does_not_pass_for_that_of_an_act(
+    corpus: tuple[Path, str, str],
+) -> None:
+    """One key, two subjects: a status of an act has its subject beside it, and this has none."""
+    repo, _sha1, _sha2 = corpus
+
+    answer = _tool_fn(repo)(slug="testloven", valid_at="2026-05-09")
+    served = [*answer["events"], *answer["never_in_force"]]
+
+    assert served
+    assert all("commencement_status" in told for told in served)
+    assert not any({"about", "commencement_about"} & set(told) for told in served)
+
+
 def test_live_horizon_is_the_head_author_date(corpus: tuple[Path, str, str]) -> None:
     repo, _sha1, _sha2 = corpus
     fn = _tool_fn(repo)

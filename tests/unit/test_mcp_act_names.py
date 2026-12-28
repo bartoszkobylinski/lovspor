@@ -13,7 +13,7 @@ import pytest
 
 from lovspor import mcp, mcp_local
 from lovspor.mcp import CorpusReader
-from tests.unit.commencement_support import tell
+from tests.unit.commencement_support import ABOUT, tell
 from tests.unit.test_mcp import _FakeEmbedder, _record, _seed_corpus, _write_embedding_file
 from tests.unit.test_mcp_act_commencement import _answer, _commit, _init_repository
 
@@ -71,6 +71,7 @@ SECTIONS = {
 """The new act has another § 13, no § 13 b, and a § 90 that the old one has not."""
 TAKEN_NAMES = ("forvaltningsloven", "barnelova", "inkassoloven")
 START_IN_1970 = {
+    "about": ABOUT,
     "source_text": "1970-01-01",
     "commencement_status": "in_effect",
     "status_reason": None,
@@ -82,12 +83,14 @@ NEW_ACT = {
     "doc_id": "nl-20250620-081",
     "cite_as": "forvaltningsloven av 2025",
     "commencement_status": "not_in_effect",
+    "commencement_about": "act_as_a_whole",
 }
 OLD_ACT = {
     "slug": "forvaltningsloven-fvl",
     "doc_id": "nl-19670210-000",
     "cite_as": "forvaltningsloven-fvl",
     "commencement_status": "in_effect",
+    "commencement_about": "act_as_a_whole",
 }
 
 
@@ -311,5 +314,9 @@ def test_a_recorded_state_reads_the_name_as_it_did_then(corpus: Path) -> None:
     verdict = _validate(corpus, "forvaltningsloven § 13 b", recorded_at="2026-12-02")
 
     assert (verdict["valid"], verdict["slug"]) == (False, "forvaltningsloven")
-    assert verdict["act_commencement"] == {"source_text": "Kongen bestemmer", "dates": []}
+    assert verdict["act_commencement"] == {
+        "about": ABOUT,
+        "source_text": "Kongen bestemmer",
+        "dates": [],
+    }
     assert "act_with_same_name" not in verdict

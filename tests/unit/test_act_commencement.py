@@ -17,6 +17,7 @@ from lovspor.act_commencement import (
     with_commencement_notice,
 )
 from lovspor.temporal import CommencementStatus, EvaluationReason
+from tests.unit.commencement_support import ABOUT
 
 NEW_YEARS_EVE = date(2026, 12, 31)
 NEW_YEARS_DAY = date(2027, 1, 1)
@@ -77,6 +78,7 @@ def test_the_whole_object() -> None:
     answer = evaluate_act_commencement("2027-01-01, Kongen bestemmer", NEW_YEARS_EVE)
 
     assert answer.model_dump(mode="json") == {
+        "about": ABOUT,
         "source_text": "2027-01-01, Kongen bestemmer",
         "commencement_status": "not_in_effect",
         "status_reason": ["date_ahead", "left_open_by_source"],
@@ -87,9 +89,22 @@ def test_the_whole_object() -> None:
 
 def test_the_facts_alone_carry_no_evaluation() -> None:
     assert stated_start("2027-01-01, Kongen bestemmer").model_dump(mode="json") == {
+        "about": ABOUT,
         "source_text": "2027-01-01, Kongen bestemmer",
         "dates": ["2027-01-01"],
     }
+
+
+@pytest.mark.parametrize(
+    "words", ["2026-07-01", "2026-07-01, Kongen bestemmer", "2027-01-01", "Budsjettåret 2026", ""]
+)
+def test_the_object_begins_with_what_it_is_about_whatever_it_says(words: str) -> None:
+    """An act that has started says it too: that is where it could pass for more."""
+    evaluated = evaluate_act_commencement(words, NEW_YEARS_EVE).model_dump(mode="json")
+    stated = stated_start(words).model_dump(mode="json")
+
+    assert (next(iter(evaluated)), next(iter(stated))) == ("about", "about")
+    assert evaluated["about"] == stated["about"] == ABOUT
 
 
 # --- the words the server already uses ---
@@ -243,8 +258,8 @@ def test_other_words_are_quoted_and_never_guessed(words: str) -> None:
 
 LAW = '---\nid: "nl-1"\ntitle: "Prøveloven"\n---\n\n# Prøveloven\n\n## § 1. Formål\n\nTekst.\n'
 SCOPE = (
-    "This is about the start of the act alone, and says nothing about single provisions, "
-    "repeals or validity."
+    "This is about the start of the act as a whole, and says nothing about single provisions, "
+    "repeals, validity or whether the act applies to a case."
 )
 
 

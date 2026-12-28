@@ -32,6 +32,7 @@ from datetime import date
 from typing import Any, NamedTuple
 
 from lovspor.act_commencement import (
+    ACT_AS_A_WHOLE,
     evaluate_act_commencement,
     stated_start,
     with_commencement_notice,
@@ -382,10 +383,11 @@ def _as_hit(act: NamedAct) -> dict[str, Any]:
 
 
 def _hit_with_status(hit: dict[str, Any], words: str | None, day: date) -> dict[str, Any]:
+    """A hit can name a section, so the status never stands there without its subject."""
     if words is None:
         return hit
     status = evaluate_act_commencement(words, day).commencement_status
-    return {**hit, "commencement_status": status.value}
+    return {**hit, "commencement_status": status.value, "commencement_about": ACT_AS_A_WHOLE}
 
 
 def _local_section(

@@ -9,6 +9,18 @@ from pathlib import Path
 
 from lovspor.storage.manifest import read_manifest, write_manifest
 
+ABOUT = {
+    "subject": "act_as_a_whole",
+    "does_not_determine": [
+        "provision_commencement",
+        "provision_legal_validity",
+        "provision_in_corpus",
+        "citation_validity",
+        "applicability",
+    ],
+}
+"""``act_commencement.about``, written out: a published list, so no test takes it from the code."""
+
 
 def act_xml(title: str, starts: str | None, text: str = "Loven gjelder.") -> bytes:
     """One act with one section; ``starts=None`` gives a header without the field."""

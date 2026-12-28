@@ -18,7 +18,7 @@ import pytest
 
 from lovspor import mcp, mcp_local
 from lovspor.mcp import build_server
-from tests.unit.commencement_support import tell
+from tests.unit.commencement_support import ABOUT, tell
 from tests.unit.local_dataset_fixtures import (
     LOCAL_SLUG,
     add_local_dataset,
@@ -36,13 +36,14 @@ WORDS = {
     "proveforskriften": "Budsjettåret 2026",
 }
 PROVELOVEN = {
+    "about": ABOUT,
     "source_text": "Kongen bestemmer",
     "commencement_status": "not_in_effect",
     "status_reason": ["left_open_by_source"],
     "dates": [],
     "evaluation_date": "2026-12-31",
 }
-NEW_KEYS = {"act_commencement", "commencement_status"}
+NEW_KEYS = {"act_commencement", "commencement_status", "commencement_about"}
 
 SetDay = Callable[[date], None]
 
@@ -103,6 +104,7 @@ def test_an_act_that_has_started_says_so_as_well(corpus: Path, set_day: SetDay) 
     section = _answer(corpus, "get_section", slug="ordensloven", section_id="1")
 
     assert section["act_commencement"] == {
+        "about": ABOUT,
         "source_text": "2026-07-01, 2027-01-01",
         "commencement_status": "in_effect",
         "status_reason": None,
@@ -118,6 +120,7 @@ def test_a_source_that_says_nothing_is_told_apart_from_an_older_manifest(corpus:
     unknown = _answer(corpus, "get_section", slug="ordensloven", section_id="1")
 
     assert silent["act_commencement"] == {
+        "about": ABOUT,
         "source_text": "",
         "commencement_status": "indeterminate",
         "status_reason": ["not_recorded"],
@@ -191,8 +194,9 @@ def test_a_whole_act_opens_with_the_words_of_the_source(corpus: Path) -> None:
         f"{before}"
         "> **Commencement notice (evaluated 2026-12-31): the start that the source states has "
         "not been reached.** The source says («I kraft fra»): «Kongen bestemmer». Status: "
-        "`not_in_effect` (`left_open_by_source`). This is about the start of the act alone, "
-        "and says nothing about single provisions, repeals or validity.\n\n"
+        "`not_in_effect` (`left_open_by_source`). This is about the start of the act as a "
+        "whole, and says nothing about single provisions, repeals, validity or whether the act "
+        "applies to a case.\n\n"
         f"{title}{after}"
     )
 
@@ -367,8 +371,12 @@ def test_a_recorded_state_answers_with_its_own_words_and_no_evaluation(
         return _answer(recorded, name, **arguments, recorded_at=day).get("act_commencement")
 
     assert at("2026-11-02") is None
-    assert at("2026-12-02") == {"source_text": "Kongen bestemmer", "dates": []}
-    assert at("2026-12-20") == {"source_text": "2026-12-15", "dates": ["2026-12-15"]}
+    assert at("2026-12-02") == {"about": ABOUT, "source_text": "Kongen bestemmer", "dates": []}
+    assert at("2026-12-20") == {
+        "about": ABOUT,
+        "source_text": "2026-12-15",
+        "dates": ["2026-12-15"],
+    }
     live = _answer(recorded, name, **arguments)["act_commencement"]
     assert (live["commencement_status"], live["dates"]) == ("in_effect", ["2026-12-15"])
 

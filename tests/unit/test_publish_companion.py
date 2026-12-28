@@ -94,13 +94,14 @@ class TestDocumentCompanion:
                 "status": "current",
                 "date_in_force": "2025-06-01",
                 "commencement_source": words,
+                "commencement_about": "act_as_a_whole",
                 "last_change_in_force": None,
                 "note": "Current corpus state; not an applicability-at-date determination.",
             }
 
     def test_a_manifest_without_the_words_leaves_the_key_out(self) -> None:
         doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)
-        assert "commencement_source" not in doc["temporal"]
+        assert not {"commencement_source", "commencement_about"} & set(doc["temporal"])
 
     def test_no_fabricated_source_url(self) -> None:
         doc = document_companion(_plan(), "Tekst.", PROVENANCE, "d" * 64)
