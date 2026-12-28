@@ -450,7 +450,6 @@
   "holder": "runner-0f063ef09435"
  },
  "log": [
-  "2026-12-22T17:28:12Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:29:25Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:30:38Z #1407 validating: test (3.12) not completed on 02df42da",
   "2026-12-22T17:31:51Z #1407 validating: test (3.12) not completed on 02df42da",
@@ -649,6 +648,7 @@
   "2026-12-28T07:21:48Z #1431 merged: every required check and ready passed on b342a232; merged b342a232 as b8a5b9e365df75718b02c652ef9b784414c455fc",
   "2026-12-28T07:35:43Z #1428 authorised under auth-e89576928c76 at 634a3f0d",
   "2026-12-28T07:36:38Z #1428 validating: test (3.12) not completed on 634a3f0d",
-  "2026-12-28T07:37:51Z #1428 validating: test (3.12) not completed on 634a3f0d"
+  "2026-12-28T07:37:51Z #1428 validating: test (3.12) not completed on 634a3f0d",
+  "2026-12-28T07:39:04Z #1428 validating: test (3.12) not completed on 634a3f0d"
  ]
 }
