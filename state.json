@@ -561,16 +561,16 @@
    "authorised_at": "2026-12-29T06:17:30Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "",
+   "merged_as": "e8344fcb59a4e631914bf5a37e37e43309aaaa62",
+   "note": "every required check and ready passed on f0bdc216; merged f0bdc216 as e8344fcb59a4e631914bf5a37e37e43309aaaa62",
    "outages": 0,
    "pr": 1444,
    "refreshed_from": [],
    "refreshes": 0,
-   "status": "queued",
+   "status": "merged",
    "verified_heads": [],
-   "waiting_head": null,
-   "waiting_since": null
+   "waiting_head": "f0bdc216f144f8f7394377d2163a8a2405238b0f",
+   "waiting_since": "2026-12-29T06:18:03Z"
   }
  ],
  "lease": {
@@ -578,7 +578,6 @@
   "holder": "runner-a31cd592ec9c"
  },
  "log": [
-  "2026-12-22T17:50:32Z #1408 blocked: conflicts with main: needs the author",
   "2026-12-22T21:30:35Z #1408 authorised under auth-b2be38560ee9 at 258fb28c",
   "2026-12-22T21:37:53Z #1408 acting: merge",
   "2026-12-22T21:38:06Z #1408 merged: every required check and ready passed on 258fb28c; merged 258fb28c as 23637527820322782adaae9fe680ae348f1e5a96",
@@ -777,6 +776,7 @@
   "2026-12-28T21:05:53Z #1427 acting: merge",
   "2026-12-28T21:06:06Z #1427 merged: every required check and ready passed on 87b057b3; merged 87b057b3 as 3ab143c8310e32c01584e1ff7191388857ab8d4c",
   "2026-12-29T06:17:32Z #1444 authorised under auth-6cc4b8146031 at f0bdc216",
-  "2026-12-29T06:17:50Z #1444 acting: merge"
+  "2026-12-29T06:17:50Z #1444 acting: merge",
+  "2026-12-29T06:18:03Z #1444 merged: every required check and ready passed on f0bdc216; merged f0bdc216 as e8344fcb59a4e631914bf5a37e37e43309aaaa62"
  ]
 }
