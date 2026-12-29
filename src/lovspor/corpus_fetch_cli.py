@@ -40,7 +40,8 @@ def fetch_corpus_command(
     """Clone or update the local lovverk corpus that ``lovspor mcp`` reads.
 
     First run shallow-clones the public corpus to ``--dest`` (or the default
-    cache); later runs fast-forward it. With no ``--dest`` and no
+    cache); later runs ask whether anything new is published and fast-forward
+    only then. With no ``--dest`` and no
     ``LOVVERK_CORPUS_PATH``, ``lovspor mcp`` then finds it automatically — so
     the whole consumer flow is ``lovspor fetch-corpus`` then ``lovspor mcp``.
     Pass ``--full-history`` when the deployment exposes the time-machine

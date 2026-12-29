@@ -6,6 +6,12 @@ need to know the GitHub URL or manage git plumbing by hand. It mirrors the
 subprocess-git safety posture of ``sync/git_commit.py``: every git call uses
 list arguments (never a shell string), so shell injection is structurally
 impossible and ``shell=True`` never appears.
+
+An existing clone is refreshed in three steps: ask the remote what it publishes
+(one ``ls-remote``; nothing new ends the run there, with nothing downloaded and
+nothing written), fetch, and only then switch the files to the exact commit that
+arrived. A running server reads these files, so whatever goes wrong before the
+switch leaves the served revision whole.
 """
 
 import os
@@ -24,6 +30,8 @@ from lovspor.temporal_attestation import (
 )
 
 LOVVERK_REPO_URL = "https://github.com/bartoszkobylinski/lovverk.git"
+PUBLISHED_HEAD = "refs/heads/main"
+"""The branch the sync publishes to."""
 
 
 class CorpusFetchError(LovsporError):
@@ -51,11 +59,11 @@ def default_corpus_path() -> Path:
     return (base / "lovverk").expanduser()
 
 
-def _git(args: Sequence[str], cwd: Path) -> None:
+def _git(args: Sequence[str], cwd: Path) -> str:
     try:
         # S603/S607: git is a trusted system command invoked with list args
         # (never a shell string), matching sync/git_commit.py's posture.
-        subprocess.run(  # noqa: S603
+        done = subprocess.run(  # noqa: S603
             ["git", *args],  # noqa: S607
             cwd=cwd,
             capture_output=True,
@@ -69,6 +77,7 @@ def _git(args: Sequence[str], cwd: Path) -> None:
         ) from exc
     except FileNotFoundError as exc:  # pragma: no cover - requires PATH manipulation
         raise CorpusFetchError(f"git executable not found: {exc}") from exc
+    return done.stdout.strip()
 
 
 def is_corpus(path: Path) -> bool:
@@ -167,6 +176,48 @@ def _ensure_attestation_refspec(dest: Path) -> None:
         _git(["config", "--add", "remote.origin.fetch", ATTESTATION_FETCH_REFSPEC], cwd=dest)
 
 
+def _refs(args: Sequence[str], cwd: Path) -> dict[str, str]:
+    """``{ref: object id}`` from a git command that lists ``<object id> <ref>`` lines."""
+    pairs = (line.split() for line in _git(args, cwd).splitlines())
+    return {ref: object_id for object_id, ref in pairs}
+
+
+def _is_current(dest: Path) -> bool:
+    """Whether the remote publishes nothing this clone lacks.
+
+    One ``ls-remote``, compared with the refs the clone has. The attestation
+    refs count beside the head: a sync that publishes no commit can still
+    attest the head again (ADR-0012 point 2a).
+    """
+    published = _refs(["ls-remote", "origin", PUBLISHED_HEAD, f"{ATTESTATION_NOTES_REF}*"], dest)
+    head = published.pop(PUBLISHED_HEAD, None)
+    if head is None:
+        raise CorpusFetchError(f"the origin of {dest} publishes no {PUBLISHED_HEAD}")
+    held = _refs(["show-ref", "--head"], dest)
+    return held.get("HEAD") == head and all(
+        held.get(ref) == note for ref, note in published.items()
+    )
+
+
+def _refresh(dest: Path) -> Literal["updated", "unchanged"]:
+    """Fetch what is published, and only then switch the files to that commit."""
+    if _is_current(dest):
+        return "unchanged"
+    _git(["fetch", "origin"], cwd=dest)
+    served = _git(["rev-parse", "HEAD"], cwd=dest)
+    candidate = _git(["rev-parse", "@{upstream}"], cwd=dest)
+    _git(["merge", "--ff-only", candidate], cwd=dest)
+    return "unchanged" if _git(["rev-parse", "HEAD"], cwd=dest) == served else "updated"
+
+
+def _clone(dest: Path, repo_url: str, full_history: bool) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    depth = [] if full_history else ["--depth", "1"]
+    _git(["clone", *depth, repo_url, str(dest)], cwd=dest.parent)
+    _ensure_attestation_refspec(dest)
+    _git(["fetch", "origin"], cwd=dest)
+
+
 def fetch_corpus(
     dest: Path,
     *,
@@ -177,9 +228,10 @@ def fetch_corpus(
 
     Refuses to touch a path that exists but is not a lovverk clone (a file, or
     a non-empty directory), so a stray ``--dest`` can never clobber unrelated
-    files. ``pull --ff-only`` keeps updates honest (never a surprise merge).
-    The result reports ``cloned``, ``updated`` (a pull moved HEAD), or
-    ``unchanged`` (already current).
+    files. ``merge --ff-only`` keeps updates honest (never a surprise merge).
+    The result reports ``cloned``, ``updated`` (a refresh moved HEAD), or
+    ``unchanged`` (already current; nothing was fetched unless the attestation
+    registry had moved on its own).
 
     Both paths make the temporal attestation registry part of the supported
     acquisition contract (ADR-0012 point 2c): the notes refspec is
@@ -200,20 +252,10 @@ def fetch_corpus(
         if full_history and _is_shallow(dest):
             _git(["fetch", "--unshallow"], cwd=dest)
         _ensure_attestation_refspec(dest)
-        before = _git_capture(["rev-parse", "HEAD"], dest)
-        _git(["pull", "--ff-only"], cwd=dest)
-        after = _git_capture(["rev-parse", "HEAD"], dest)
-        action: Literal["updated", "unchanged"] = "updated" if after != before else "unchanged"
-        return FetchResult(path=dest.resolve(), action=action)
+        return FetchResult(path=dest.resolve(), action=_refresh(dest))
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise CorpusFetchError(
             f"{dest} exists and is not a lovverk clone; refusing to overwrite it.",
         )
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    clone_args = ["clone", repo_url, str(dest)]
-    if not full_history:
-        clone_args[1:1] = ["--depth", "1"]
-    _git(clone_args, cwd=dest.parent)
-    _ensure_attestation_refspec(dest)
-    _git(["fetch", "origin"], cwd=dest)
+    _clone(dest, repo_url, full_history)
     return FetchResult(path=dest.resolve(), action="cloned")

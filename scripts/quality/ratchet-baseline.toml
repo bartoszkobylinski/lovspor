@@ -60,13 +60,6 @@ value = 21
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
-rule = "function-lines"
-path = "src/lovspor/corpus_fetch.py"
-name = "fetch_corpus"
-value = 22
-reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
-
-[[entry]]
 rule = "function-params"
 path = "src/lovspor/embeddings/model.py"
 name = "OpenAIEmbedder.__init__"
