@@ -32,6 +32,7 @@ from lovspor.forarbeider import review_commands as _forarbeider_review  # noqa: 
 from lovspor.forarbeider import simple_publish_commands as _forarbeider_publish  # noqa: F401
 from lovspor.identity import apply_commands as _identity_apply  # noqa: F401
 from lovspor.identity import commands as _identity_commands  # noqa: F401
+from lovspor.identity import exceptions_commands as _identity_exceptions  # noqa: F401
 from lovspor.legaltime import commands as _legaltime_commands  # noqa: F401
 from lovspor.ops.commands import ops_app
 from lovspor.regjeringen_fetch import commands as _regjeringen_fetch  # noqa: F401
