@@ -74,5 +74,5 @@ def fetch_corpus_command(
     typer.echo(f"Corpus {result.action} at {result.path}.")
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - its tests start it as a process of its own
     typer.run(fetch_corpus_command)

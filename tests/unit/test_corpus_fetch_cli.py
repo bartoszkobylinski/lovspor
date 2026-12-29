@@ -13,7 +13,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from lovspor.cli import app
 from lovspor.corpus_fetch import LOVVERK_REPO_URL
 from tests.unit.corpus_publication_support import Publisher, new_publisher
 from tests.unit.publication_seal_support import git, requires_ssh_keygen
@@ -97,6 +99,15 @@ def test_a_refusal_is_one_line_and_the_revision_stays(origin: Publisher, tmp_pat
     assert (refused.returncode, refused.stdout) == (1, "")
     assert refused.stderr == f"error: no refs/tags/sync/* tag points at {head}\n"
     assert git(dest, "rev-parse", "HEAD") == served
+
+
+def test_the_same_command_inside_the_whole_program_refuses_in_one_line_too(tmp_path: Path) -> None:
+    (tmp_path / "somebody's.txt").touch()
+
+    refused = CliRunner().invoke(app, ["fetch-corpus", "--dest", str(tmp_path)])
+
+    reason = f"{tmp_path} exists and is not a lovverk clone; refusing to overwrite it."
+    assert (refused.exit_code, refused.output) == (1, f"error: {reason}\n")
 
 
 def test_a_missing_signers_file_fails_at_once_not_at_the_next_publication(
