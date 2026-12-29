@@ -54,6 +54,32 @@ def test_the_command_started_alone_clones_updates_and_reports(
     assert git(dest, "rev-parse", "HEAD") == head
 
 
+def test_a_refusal_is_one_line_and_the_revision_stays(origin: Publisher, tmp_path: Path) -> None:
+    dest = tmp_path / "lovverk"
+    signers = ("--allowed-signers", str(origin.signer.signers))
+    assert _run("--dest", str(dest), *signers).returncode == 0
+    served = git(dest, "rev-parse", "HEAD")
+    head = origin.publish("second", sealed=False)
+
+    refused = _run("--dest", str(dest), *signers)
+
+    assert (refused.returncode, refused.stdout) == (1, "")
+    assert refused.stderr == f"error: no refs/tags/sync/* tag points at {head}\n"
+    assert git(dest, "rev-parse", "HEAD") == served
+
+
+def test_a_missing_signers_file_fails_at_once_not_at_the_next_publication(
+    origin: Publisher, tmp_path: Path
+) -> None:
+    dest = tmp_path / "lovverk"
+    assert _run("--dest", str(dest)).returncode == 0
+
+    unchanged = _run("--dest", str(dest), "--allowed-signers", str(tmp_path / "gone"))
+
+    assert unchanged.returncode == 2
+    assert unchanged.stdout == ""
+
+
 def test_the_command_started_alone_never_loads_the_server() -> None:
     """The point of the separate module: the MCP server's and the site's imports
     cost ten times the refresh of an unchanged clone."""

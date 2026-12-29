@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from lovspor.mcp import CorpusReader
+from lovspor.publication_seal import SealVerificationError
 from tests.unit.corpus_publication_support import Consumer, new_publisher
 from tests.unit.local_dataset_fixtures import build_central
 from tests.unit.publication_seal_support import requires_ssh_keygen
@@ -36,13 +37,13 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Consumer:
     return consumer
 
 
-def _amend(served: Consumer) -> str:
+def _amend(served: Consumer, *, sealed: bool = True) -> str:
     """The next publication: ``ordensloven`` § 2 says twelve years, not ten."""
     act = served.publisher.origin / _FILE
     act.write_text(act.read_text("utf-8").replace("ti år", "tolv år"), "utf-8")
     manifest = served.publisher.origin / "manifest.json"
     manifest.write_text(manifest.read_text("utf-8").replace("2026-09-01", "2026-12-02"), "utf-8")
-    return served.publisher.push("second")
+    return served.publisher.push("second", sealed=sealed)
 
 
 def _hits(reader: CorpusReader, query: str) -> list[str]:
@@ -79,3 +80,15 @@ def test_a_check_that_finds_nothing_leaves_the_built_index_in_place(served: Cons
     assert _hits(reader, "saksmappe") == [_ACT]
     assert index is not None
     assert reader._body_index is index
+
+
+def test_a_refused_revision_is_invisible_to_the_server(served: Consumer) -> None:
+    reader = CorpusReader(served.path)
+    before = reader.corpus_status()
+    _amend(served, sealed=False)
+
+    with pytest.raises(SealVerificationError):
+        served.refresh()
+
+    assert reader.corpus_status() == before
+    assert "ti år" in reader.get_section(_ACT, "2")["body"]

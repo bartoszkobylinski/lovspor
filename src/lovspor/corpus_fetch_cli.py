@@ -13,6 +13,7 @@ from typing import Annotated
 import typer
 
 from lovspor.corpus_fetch import default_corpus_path, fetch_corpus
+from lovspor.errors import LovsporError
 
 
 def fetch_corpus_command(
@@ -36,6 +37,19 @@ def fetch_corpus_command(
             ),
         ),
     ] = False,
+    allowed_signers: Annotated[
+        Path | None,
+        typer.Option(
+            "--allowed-signers",
+            exists=True,
+            dir_okay=False,
+            help=(
+                "Take a new revision only when a publication seal signed by a key in "
+                "this OpenSSH allowed_signers file proves it (docs/publication-seal.md); "
+                "otherwise fail and keep the revision already there."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Clone or update the local lovverk corpus that ``lovspor mcp`` reads.
 
@@ -47,7 +61,15 @@ def fetch_corpus_command(
     Pass ``--full-history`` when the deployment exposes the time-machine
     tools; a shallow clone serves them only back to its own creation date.
     """
-    result = fetch_corpus(dest or default_corpus_path(), full_history=full_history)
+    try:
+        result = fetch_corpus(
+            dest or default_corpus_path(),
+            full_history=full_history,
+            allowed_signers=allowed_signers,
+        )
+    except LovsporError as exc:
+        typer.echo(f"error: {' '.join(str(exc).split())}", err=True)
+        raise typer.Exit(code=1) from exc
     typer.echo(f"Corpus {result.action} at {result.path}.")
 
 

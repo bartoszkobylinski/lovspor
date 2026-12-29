@@ -7,11 +7,11 @@ subprocess-git safety posture of ``sync/git_commit.py``: every git call uses
 list arguments (never a shell string), so shell injection is structurally
 impossible and ``shell=True`` never appears.
 
-An existing clone is refreshed in three steps: ask the remote what it publishes
+An existing clone is refreshed in four steps: ask the remote what it publishes
 (one ``ls-remote``; nothing new ends the run there, with nothing downloaded and
-nothing written), fetch, and only then switch the files to the exact commit that
-arrived. A running server reads these files, so whatever goes wrong before the
-switch leaves the served revision whole.
+nothing written), fetch, judge the exact commit that arrived, and only then
+switch the files to it. A running server reads these files, so whatever goes
+wrong before the switch leaves the served revision whole.
 """
 
 import os
@@ -23,6 +23,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from lovspor.errors import LovsporError
+from lovspor.publication_seal import verify_seal
 from lovspor.temporal_attestation import (
     ATTESTATION_FETCH_REFSPEC,
     ATTESTATION_NOTES_REF,
@@ -31,7 +32,7 @@ from lovspor.temporal_attestation import (
 
 LOVVERK_REPO_URL = "https://github.com/bartoszkobylinski/lovverk.git"
 PUBLISHED_HEAD = "refs/heads/main"
-"""The branch the sync publishes to."""
+"""The branch the sync publishes to; the seal is only ever made for its head."""
 
 
 class CorpusFetchError(LovsporError):
@@ -199,23 +200,47 @@ def _is_current(dest: Path) -> bool:
     )
 
 
-def _refresh(dest: Path) -> Literal["updated", "unchanged"]:
-    """Fetch what is published, and only then switch the files to that commit."""
+def _require_eligible(dest: Path, candidate: str, allowed_signers: Path) -> None:
+    """The consumer rules of docs/publication-seal.md for one fetched commit.
+
+    Descent is asked for by name: ``merge --ff-only`` calls a remote that was
+    rolled back to an older commit "already up to date" and succeeds.
+    """
+    if _git_capture(["merge-base", "--is-ancestor", "HEAD", candidate], dest) is None:
+        raise CorpusFetchError(
+            f"published commit {candidate} does not descend from the served one in {dest}",
+        )
+    verify_seal(dest, candidate, allowed_signers)
+
+
+def _refresh(dest: Path, allowed_signers: Path | None) -> Literal["updated", "unchanged"]:
+    """Fetch what is published, judge it, and only then switch the files to it.
+
+    The commit is read once after the fetch, so the one judged is the one
+    activated even when the remote moves in the meantime.
+    """
     if _is_current(dest):
         return "unchanged"
     _git(["fetch", "origin"], cwd=dest)
     served = _git(["rev-parse", "HEAD"], cwd=dest)
     candidate = _git(["rev-parse", "@{upstream}"], cwd=dest)
+    if candidate != served and allowed_signers is not None:
+        _require_eligible(dest, candidate, allowed_signers)
     _git(["merge", "--ff-only", candidate], cwd=dest)
     return "unchanged" if _git(["rev-parse", "HEAD"], cwd=dest) == served else "updated"
 
 
-def _clone(dest: Path, repo_url: str, full_history: bool) -> None:
+def _clone(dest: Path, repo_url: str, full_history: bool, allowed_signers: Path | None) -> None:
+    """A first clone; with ``allowed_signers`` no file appears before the seal is accepted."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     depth = [] if full_history else ["--depth", "1"]
-    _git(["clone", *depth, repo_url, str(dest)], cwd=dest.parent)
+    held_back = [] if allowed_signers is None else ["--no-checkout"]
+    _git(["clone", *depth, *held_back, repo_url, str(dest)], cwd=dest.parent)
     _ensure_attestation_refspec(dest)
     _git(["fetch", "origin"], cwd=dest)
+    if allowed_signers is not None:
+        verify_seal(dest, "HEAD", allowed_signers)
+        _git(["checkout"], cwd=dest)
 
 
 def fetch_corpus(
@@ -223,6 +248,7 @@ def fetch_corpus(
     *,
     repo_url: str = LOVVERK_REPO_URL,
     full_history: bool = False,
+    allowed_signers: Path | None = None,
 ) -> FetchResult:
     """Clone the lovverk corpus to ``dest``, or fast-forward it if already there.
 
@@ -232,6 +258,10 @@ def fetch_corpus(
     The result reports ``cloned``, ``updated`` (a refresh moved HEAD), or
     ``unchanged`` (already current; nothing was fetched unless the attestation
     registry had moved on its own).
+
+    With ``allowed_signers`` a commit is activated only when a publication seal
+    signed by one of those keys proves it and it descends from the served one;
+    otherwise the call raises and the clone keeps serving what it has.
 
     Both paths make the temporal attestation registry part of the supported
     acquisition contract (ADR-0012 point 2c): the notes refspec is
@@ -252,10 +282,10 @@ def fetch_corpus(
         if full_history and _is_shallow(dest):
             _git(["fetch", "--unshallow"], cwd=dest)
         _ensure_attestation_refspec(dest)
-        return FetchResult(path=dest.resolve(), action=_refresh(dest))
+        return FetchResult(path=dest.resolve(), action=_refresh(dest, allowed_signers))
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise CorpusFetchError(
             f"{dest} exists and is not a lovverk clone; refusing to overwrite it.",
         )
-    _clone(dest, repo_url, full_history)
+    _clone(dest, repo_url, full_history, allowed_signers)
     return FetchResult(path=dest.resolve(), action="cloned")

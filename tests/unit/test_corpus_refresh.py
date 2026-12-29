@@ -1,20 +1,22 @@
-"""Refreshing a corpus clone: ask first, then fetch, and only then switch.
+"""Refreshing a corpus clone: ask first, then fetch, judge, and only then switch.
 
 A running server reads the files a refresh writes, so these tests pin what a
 refresh leaves behind as much as what it returns: nothing at all when nothing
-was published, the new revision when one was, and the old one, whole, after
-every kind of failure.
+was published, the new revision when a sealed one was, and the old one, whole,
+after every kind of failure.
 """
 
 import contextlib
+import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from lovspor.corpus_fetch import CorpusFetchError
+from lovspor.corpus_fetch import CorpusFetchError, fetch_corpus, is_corpus
 from lovspor.errors import LovsporError
+from lovspor.publication_seal import SealVerificationError
 from lovspor.temporal_attestation import read_attestation
 from tests.unit.corpus_publication_support import (
     LAW,
@@ -22,7 +24,7 @@ from tests.unit.corpus_publication_support import (
     new_publication,
     watch_git,
 )
-from tests.unit.publication_seal_support import attest, git, requires_ssh_keygen
+from tests.unit.publication_seal_support import attest, git, new_signer, requires_ssh_keygen
 
 pytestmark = requires_ssh_keygen
 
@@ -71,7 +73,7 @@ def test_an_unchanged_check_reads_no_corpus_file(clone: Consumer) -> None:
 # --- a new publication ---
 
 
-def test_a_publication_is_activated(clone: Consumer) -> None:
+def test_a_sealed_publication_is_activated(clone: Consumer) -> None:
     head = clone.publisher.publish("second")
 
     result = clone.refresh()
@@ -112,7 +114,7 @@ def test_a_new_attestation_alone_is_fetched_without_touching_the_files(clone: Co
     assert (clone.path / "manifest.json").stat().st_mtime_ns == manifest
 
 
-def test_what_is_fetched_is_what_is_activated_when_the_remote_moves(
+def test_what_is_judged_is_what_is_activated_when_the_remote_moves(
     clone: Consumer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two publications land mid-run: one after the question, one after the fetch."""
@@ -132,6 +134,25 @@ def test_what_is_fetched_is_what_is_activated_when_the_remote_moves(
     assert (clone.head, clone.text) == (heads["fourth"], "fourth")
 
 
+def test_a_second_fetch_between_verdict_and_switch_changes_nothing(
+    clone: Consumer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit judged is the commit switched to, by id: not whatever the
+    clone's remote-tracking ref says by then."""
+    judged = clone.publisher.publish("second")
+
+    def move_the_tracking_ref(command: list[str]) -> None:
+        if command[-1:] == ["refs/tags/sync/"]:
+            clone.publisher.publish("third", sealed=False)
+            git(clone.path, "fetch", "origin")
+
+    watch_git(monkeypatch, clone, move_the_tracking_ref)
+
+    assert clone.refresh().action == "updated"
+    assert git(clone.path, "rev-parse", "@{upstream}") != judged
+    assert (clone.head, clone.text) == (judged, "second")
+
+
 # --- a publication that must not be activated ---
 
 
@@ -143,12 +164,58 @@ def _refused(clone: Consumer, error: type[LovsporError], reason: str) -> None:
     assert git(clone.path, "status", "--porcelain") == ""
 
 
+def test_a_head_whose_seal_has_not_landed_yet_is_held_and_taken_next_time(clone: Consumer) -> None:
+    """The seal is pushed up to a minute after main: a check in between holds."""
+    head = clone.publisher.publish("second", sealed=False)
+
+    _refused(clone, SealVerificationError, f"no refs/tags/sync/\\* tag points at {head}")
+    clone.publisher.seal(head)
+
+    assert clone.refresh().action == "updated"
+    assert clone.head == head
+
+
+def test_a_seal_by_an_unknown_key_is_refused(clone: Consumer, tmp_path: Path) -> None:
+    head = clone.publisher.publish("second", sealed=False)
+    clone.publisher.seal(head, new_signer(tmp_path / "thief"))
+
+    _refused(clone, SealVerificationError, "signature not accepted")
+
+
+def test_a_rewritten_history_is_refused_even_when_sealed(clone: Consumer) -> None:
+    clone.publisher.publish("second")
+    clone.refresh()
+    git(clone.publisher.origin, "reset", "-q", "--hard", "HEAD~1")
+    clone.publisher.publish("another second")
+
+    _refused(clone, CorpusFetchError, "does not descend from the served")
+
+
+def test_a_remote_rolled_back_to_an_older_sealed_head_is_refused(clone: Consumer) -> None:
+    """``merge --ff-only`` alone calls this "already up to date" and exits 0."""
+    clone.publisher.publish("second")
+    clone.refresh()
+    git(clone.publisher.origin, "reset", "-q", "--hard", "HEAD~1")
+
+    _refused(clone, CorpusFetchError, "does not descend from the served")
+
+
 def test_a_pinned_clone_is_never_moved(clone: Consumer) -> None:
     """A detached HEAD is how a clone is pinned to one revision."""
     git(clone.path, "checkout", "-q", "--detach")
     clone.publisher.publish("second")
 
     _refused(clone, CorpusFetchError, "HEAD does not point to a branch")
+
+
+def test_without_a_signers_file_any_fast_forward_is_taken(clone: Consumer) -> None:
+    head = clone.publisher.publish("second", sealed=False)
+
+    result = fetch_corpus(
+        clone.path, repo_url=f"file://{clone.publisher.origin}", full_history=True
+    )
+
+    assert (result.action, clone.head) == ("updated", head)
 
 
 # --- a remote that cannot be read ---
@@ -245,8 +312,8 @@ def test_a_lock_left_by_a_killed_git_stops_the_switch(clone: Consumer) -> None:
 def test_a_switch_that_wrote_every_file_but_not_the_head_is_finished_by_the_next_run(
     clone: Consumer,
 ) -> None:
-    """git moves HEAD last. The files are the new ones, whole, so the next run
-    needs no operator to complete it."""
+    """git moves HEAD last. The files are the verified ones, whole, so the next
+    run needs no operator to complete it."""
     head = clone.publisher.publish("second")
     lock = clone.path / ".git" / "refs" / "heads" / "main.lock"
     lock.touch()
@@ -280,6 +347,42 @@ def test_two_runs_at_once_leave_a_whole_revision_and_the_next_run_the_published_
     assert git(clone.path, "status", "--porcelain") == ""
     clone.refresh()
     assert (clone.head, clone.text) == (new, "second")
+
+
+# --- the first clone ---
+
+
+def _first_clone(clone: Consumer, dest: Path, full_history: bool = True) -> str:
+    return fetch_corpus(
+        dest,
+        repo_url=f"file://{clone.publisher.origin}",
+        full_history=full_history,
+        allowed_signers=clone.publisher.signer.signers,
+    ).action
+
+
+@pytest.mark.parametrize("full_history", [True, False])
+def test_a_first_clone_of_a_sealed_head_holds_the_corpus(
+    clone: Consumer, tmp_path: Path, full_history: bool
+) -> None:
+    dest = tmp_path / "fresh"
+
+    assert _first_clone(clone, dest, full_history) == "cloned"
+    assert json.loads((dest / "manifest.json").read_text(encoding="utf-8")) == {"text": "first"}
+    assert git(dest, "status", "--porcelain") == ""
+
+
+def test_a_first_clone_of_an_unsealed_head_leaves_no_corpus_to_serve(
+    clone: Consumer, tmp_path: Path
+) -> None:
+    clone.publisher.publish("second", sealed=False)
+    dest = tmp_path / "fresh"
+
+    with pytest.raises(SealVerificationError):
+        _first_clone(clone, dest)
+
+    assert not is_corpus(dest)
+    assert [path.name for path in dest.iterdir()] == [".git"]
 
 
 # --- a site build at the same time ---

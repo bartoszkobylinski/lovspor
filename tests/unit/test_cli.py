@@ -637,7 +637,7 @@ def test_fetch_corpus_passes_full_history_flag(
     target = tmp_path / "lovverk"
     seen: list[bool] = []
 
-    def fake_fetch(_dest: Path, *, full_history: bool = False) -> FetchResult:
+    def fake_fetch(_dest: Path, *, full_history: bool = False, **_kwargs: object) -> FetchResult:
         seen.append(full_history)
         return FetchResult(path=target, action="cloned")
 

@@ -83,6 +83,7 @@ class Consumer:
             self.path,
             repo_url=f"file://{self.publisher.origin}",
             full_history=True,
+            allowed_signers=self.publisher.signer.signers,
         )
 
     def files(self) -> dict[str, tuple[int, int]]:
