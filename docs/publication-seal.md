@@ -84,9 +84,9 @@ Consumers fetch the tags explicitly:
 `lovspor fetch-corpus --allowed-signers <file>` applies these rules to a clone.
 It fetches (a plain `git fetch origin` also brings every tag of a commit the
 clone holds, so the seal needs no refspec of its own), verifies the commit that
-arrived, and only then fast-forwards the files to that commit. Otherwise it fails
-and leaves the clone as it was. A first clone gets no files before its head is
-accepted.
+arrived, checks that the engine can read its manifest, and only then fast-forwards
+the files to that commit. Otherwise it fails and leaves the clone as it was. A
+first clone gets no files before its head is accepted.
 
 ## Producer
 

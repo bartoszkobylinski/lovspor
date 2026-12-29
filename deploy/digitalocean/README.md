@@ -347,7 +347,8 @@ this box.
 
 **Corpus refresh** is automatic: `lovspor-fetch-corpus.timer` checks every hour
 at minute :27, and the running server picks a new revision up on the next query
-(no restart). Force a check now: `sudo systemctl start lovspor-fetch-corpus`.
+(no restart). Force a check now: `sudo systemctl start lovspor-fetch-corpus` (while
+a failed run waits for its next attempt, the command waits with it, up to 8 minutes).
 
 A check asks GitHub which revision is published (`git ls-remote`) and compares
 the answer with the clone:
@@ -355,10 +356,11 @@ the answer with the clone:
 - **Nothing new:** it ends there. Nothing is downloaded, no file in the clone is
   written, and the server keeps its caches. The journal says `Corpus unchanged`.
 - **Something new:** it fetches the revision, requires that a publication seal
-  signed by a pinned key proves it and that it descends from the served one
-  (`--allowed-signers`, `docs/publication-seal.md`), and only then switches the
-  files to it. The journal says `Corpus updated`. The first query after a switch
-  rebuilds the server's indexes and is slower.
+  signed by a pinned key proves it, that it descends from the served one and that
+  the deployed engine can read its manifest (`--allowed-signers`,
+  `docs/publication-seal.md`), and only then switches the files to it. The journal
+  says `Corpus updated`. The first query after a switch rebuilds the server's
+  indexes and is slower.
 - **Anything wrong before the switch** (GitHub unreachable, no seal, a rewritten
   history): the run fails with one `error:` line, and the server keeps the
   revision it has.
@@ -378,18 +380,26 @@ What the `error:` line means:
 - `no refs/tags/sync/* tag points at …` or `signature not accepted`: the
   published head carries no seal from a key in the deployed
   `ops/publication-signers`. Look at the `seal` job of the last "Sync legal
-  corpus" run; after a key rotation, deploy.
+  corpus" run. A commit pushed to `lovverk` by hand has no seal either, and the
+  nightly sync refuses to start from it (`docs/publication-seal.md`): the server
+  stays on the last sealed revision until a sealed one is published. After a key
+  rotation, deploy.
 - `does not descend from the served one`: published history was rewritten or
   rolled back. Find out why before touching the clone.
-- `would be overwritten by merge` or `index.lock`: an earlier switch was cut short
-  (a reboot or a kill while git was writing files), so the served files may be a
-  mix of two revisions. The refresh never overwrites them by itself. Put the last
-  verified revision back, then check again:
+- `carries a manifest this engine cannot read`: the corpus needs a newer engine
+  than the deployed one (deploy it), or the manifest was published damaged.
+- `would be overwritten by merge`, `.lock': File exists`, or, on a box that already
+  served a corpus, `is not a lovverk clone`: an earlier switch was cut short (a
+  reboot or a kill while git was writing files), so the served files may be a mix
+  of two revisions. The refresh never overwrites them by itself. Put the last
+  verified revision back, then check again. The clone holds nothing but published
+  files, so there is nothing of the box's own to lose:
 
 ```bash
-sudo -u lovspor git -C /opt/lovspor/.cache/lovverk status --short | head   # what differs from the served commit
-pgrep -u lovspor -a git; ls -l /opt/lovspor/.cache/lovverk/.git/index.lock   # a lock and no git running: remove the lock
-sudo -u lovspor git -C /opt/lovspor/.cache/lovverk reset --hard HEAD
+sudo systemctl stop lovspor-fetch-corpus                                    # no attempt meanwhile
+sudo find /opt/lovspor/.cache/lovverk/.git -name '*.lock' -print -delete    # what the killed git held
+sudo -u lovspor git -C /opt/lovspor/.cache/lovverk reset --hard HEAD        # files it changed or removed
+sudo -u lovspor git -C /opt/lovspor/.cache/lovverk clean -f -d              # files it added
 sudo systemctl reset-failed lovspor-fetch-corpus
 sudo systemctl start lovspor-fetch-corpus; journalctl -u lovspor-fetch-corpus -n 10 --no-pager
 ```

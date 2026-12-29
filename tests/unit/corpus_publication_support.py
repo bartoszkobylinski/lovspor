@@ -42,7 +42,8 @@ class Publisher:
         """A revision whose one law and manifest both say ``text``."""
         (self.origin / LAW).parent.mkdir(exist_ok=True)
         (self.origin / LAW).write_text(text, encoding="utf-8")
-        (self.origin / "manifest.json").write_text(json.dumps({"text": text}), encoding="utf-8")
+        manifest = {"generated_at": "2026-12-01T00:00:00Z", "documents": {}, "text": text}
+        (self.origin / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return self.push(text, sealed=sealed)
 
     def push(self, message: str, *, sealed: bool = True) -> str:

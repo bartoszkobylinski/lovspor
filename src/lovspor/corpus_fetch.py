@@ -7,11 +7,12 @@ subprocess-git safety posture of ``sync/git_commit.py``: every git call uses
 list arguments (never a shell string), so shell injection is structurally
 impossible and ``shell=True`` never appears.
 
-An existing clone is refreshed in four steps: ask the remote what it publishes
-(one ``ls-remote``; nothing new ends the run there, with nothing downloaded and
-nothing written), fetch, judge the exact commit that arrived, and only then
-switch the files to it. A running server reads these files, so whatever goes
-wrong before the switch leaves the served revision whole.
+An existing clone is refreshed by asking the remote first what it publishes: one
+``ls-remote``, and nothing new ends the run there, with nothing downloaded and
+nothing written. What is new is pulled. The hosted server, whose clone is read
+while it is refreshed, gives a signers file, and the pull becomes three steps:
+fetch, judge the exact commit that arrived, and only then switch the files to it.
+Whatever goes wrong before the switch leaves the served revision whole.
 """
 
 import os
@@ -20,10 +21,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lovspor.errors import LovsporError
 from lovspor.publication_seal import verify_seal
+from lovspor.storage.manifest import Manifest
 from lovspor.temporal_attestation import (
     ATTESTATION_FETCH_REFSPEC,
     ATTESTATION_NOTES_REF,
@@ -200,38 +202,56 @@ def _is_current(dest: Path) -> bool:
     )
 
 
-def _require_eligible(dest: Path, candidate: str, allowed_signers: Path) -> None:
-    """The consumer rules of docs/publication-seal.md for one fetched commit.
+def _require_usable(dest: Path, commit: str, allowed_signers: Path) -> None:
+    """A seal proves ``commit``, and this engine can read the manifest it carries.
 
-    Descent is asked for by name: ``merge --ff-only`` calls a remote that was
-    rolled back to an older commit "already up to date" and succeeds.
+    The server starts every answer from the manifest: one it cannot read (cut
+    short, or of a version published before the engine was deployed) would take
+    every tool down, so it is read here, before any file changes.
     """
-    if _git_capture(["merge-base", "--is-ancestor", "HEAD", candidate], dest) is None:
+    verify_seal(dest, commit, allowed_signers)
+    try:
+        Manifest.model_validate_json(_git(["show", f"{commit}:manifest.json"], cwd=dest))
+    except ValidationError as exc:
+        raise CorpusFetchError(
+            f"commit {commit} carries a manifest this engine cannot read: {exc.errors()[0]['msg']}",
+        ) from exc
+
+
+def _take_sealed(dest: Path, served: str, allowed_signers: Path) -> None:
+    """Fetch, judge the commit that arrived, and only then switch the files to it.
+
+    The commit is read once after the fetch, so the one judged is the one
+    activated even when the remote moves in the meantime. Descent is asked for by
+    name: ``merge --ff-only`` calls a remote that was rolled back to an older
+    commit "already up to date" and succeeds.
+    """
+    _git(["fetch", "origin"], cwd=dest)
+    candidate = _git(["rev-parse", "@{upstream}"], cwd=dest)
+    if candidate == served:
+        return
+    if _git_capture(["merge-base", "--is-ancestor", served, candidate], dest) is None:
         raise CorpusFetchError(
             f"published commit {candidate} does not descend from the served one in {dest}",
         )
-    verify_seal(dest, candidate, allowed_signers)
+    _require_usable(dest, candidate, allowed_signers)
+    _git(["merge", "--ff-only", candidate], cwd=dest)
 
 
 def _refresh(dest: Path, allowed_signers: Path | None) -> Literal["updated", "unchanged"]:
-    """Fetch what is published, judge it, and only then switch the files to it.
-
-    The commit is read once after the fetch, so the one judged is the one
-    activated even when the remote moves in the meantime.
-    """
+    """Take what is published, unless the clone has all of it already."""
     if _is_current(dest):
         return "unchanged"
-    _git(["fetch", "origin"], cwd=dest)
     served = _git(["rev-parse", "HEAD"], cwd=dest)
-    candidate = _git(["rev-parse", "@{upstream}"], cwd=dest)
-    if candidate != served and allowed_signers is not None:
-        _require_eligible(dest, candidate, allowed_signers)
-    _git(["merge", "--ff-only", candidate], cwd=dest)
+    if allowed_signers is None:
+        _git(["pull", "--ff-only"], cwd=dest)
+    else:
+        _take_sealed(dest, served, allowed_signers)
     return "unchanged" if _git(["rev-parse", "HEAD"], cwd=dest) == served else "updated"
 
 
 def _clone(dest: Path, repo_url: str, full_history: bool, allowed_signers: Path | None) -> None:
-    """A first clone; with ``allowed_signers`` no file appears before the seal is accepted."""
+    """A first clone; with ``allowed_signers`` no file appears before its head is accepted."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     depth = [] if full_history else ["--depth", "1"]
     held_back = [] if allowed_signers is None else ["--no-checkout"]
@@ -239,7 +259,7 @@ def _clone(dest: Path, repo_url: str, full_history: bool, allowed_signers: Path 
     _ensure_attestation_refspec(dest)
     _git(["fetch", "origin"], cwd=dest)
     if allowed_signers is not None:
-        verify_seal(dest, "HEAD", allowed_signers)
+        _require_usable(dest, "HEAD", allowed_signers)
         _git(["checkout"], cwd=dest)
 
 
@@ -254,14 +274,15 @@ def fetch_corpus(
 
     Refuses to touch a path that exists but is not a lovverk clone (a file, or
     a non-empty directory), so a stray ``--dest`` can never clobber unrelated
-    files. ``merge --ff-only`` keeps updates honest (never a surprise merge).
+    files. ``--ff-only`` keeps updates honest (never a surprise merge).
     The result reports ``cloned``, ``updated`` (a refresh moved HEAD), or
     ``unchanged`` (already current; nothing was fetched unless the attestation
     registry had moved on its own).
 
     With ``allowed_signers`` a commit is activated only when a publication seal
-    signed by one of those keys proves it and it descends from the served one;
-    otherwise the call raises and the clone keeps serving what it has.
+    signed by one of those keys proves it, it descends from the served one, and
+    this engine can read its manifest; otherwise the call raises and the clone
+    keeps serving what it has.
 
     Both paths make the temporal attestation registry part of the supported
     acquisition contract (ADR-0012 point 2c): the notes refspec is
