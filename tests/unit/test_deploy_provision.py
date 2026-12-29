@@ -324,6 +324,15 @@ class TestTheUnits:
         sync = text.index('bash "$APP_DIR/deploy/digitalocean/sync-units.sh"')
         assert text.index('[ "$LOCAL_HEAD" = "$UPSTREAM_HEAD" ]') < sync
 
+    def test_the_first_corpus_needs_the_same_seal_as_every_later_one(self) -> None:
+        """The hourly check compares revisions, so a first clone nobody judged
+        would be served as long as it is the published one."""
+        (line,) = [line for line in _script().splitlines() if " fetch-corpus " in line]
+
+        assert line.endswith(
+            " fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'\""
+        )
+
     def test_enables_and_starts_the_drift_timer_like_the_fetch_timer(self) -> None:
         """ADR-0014: installed and enabled the way `lovspor-fetch-corpus.timer`
         is. Until the first release it fails hourly with

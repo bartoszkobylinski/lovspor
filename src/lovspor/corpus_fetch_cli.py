@@ -4,7 +4,8 @@ A module of its own so that the command can also be started alone, as
 ``python -m lovspor.corpus_fetch_cli`` with the same options. The whole program
 imports the MCP server and the site tooling first: on the hosted server that
 start alone took 5 s of processor time and 141 MB, this one 0.5 s and 37 MB
-(2026-12-29).
+(2026-12-29). The server's hourly refresh starts it this way
+(``deploy/digitalocean/lovspor-fetch-corpus.service``).
 """
 
 from pathlib import Path

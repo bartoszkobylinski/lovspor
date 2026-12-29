@@ -1,4 +1,4 @@
-"""The ``fetch-corpus`` command started alone, without the rest of the program.
+"""The ``fetch-corpus`` command started alone, the way the hosted server runs it.
 
 Real git against a local origin: git's own ``url.<base>.insteadOf`` stands the
 origin in for the published address, so the command runs with nothing replaced
@@ -6,6 +6,8 @@ inside it and no network.
 """
 
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +21,7 @@ from tests.unit.publication_seal_support import git, requires_ssh_keygen
 pytestmark = requires_ssh_keygen
 
 _ALONE = (sys.executable, "-m", "lovspor.corpus_fetch_cli")
+_UNIT = Path(__file__).resolve().parents[2] / "deploy/digitalocean/lovspor-fetch-corpus.service"
 
 
 @pytest.fixture
@@ -32,9 +35,9 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Publisher:
     return publisher
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
+def _run(*args: str, command: tuple[str, ...] = _ALONE) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [*_ALONE, *args], env=dict(os.environ), capture_output=True, text=True, check=False
+        [*command, *args], env=dict(os.environ), capture_output=True, text=True, check=False
     )
 
 
@@ -51,6 +54,34 @@ def test_the_command_started_alone_clones_updates_and_reports(
     assert [run.stdout for run in (cloned, unchanged, updated)] == [
         f"Corpus {action} at {dest.resolve()}.\n" for action in ("cloned", "unchanged", "updated")
     ]
+    assert git(dest, "rev-parse", "HEAD") == head
+
+
+def test_the_refresh_unit_s_own_command_takes_a_sealed_revision_and_holds_an_unsealed_one(
+    origin: Publisher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit's ``ExecStart=`` and environment, with only its two paths swapped
+    for the test's: a typo in the unit fails here, not on the server."""
+    text = _UNIT.read_text(encoding="utf-8")
+    (line,) = re.findall(r"^ExecStart=(.*)$", text, re.M)
+    python, *arguments = shlex.split(line)
+    assert python == "/opt/lovspor/app/.venv/bin/python"
+    assert arguments.count("/opt/lovspor/app/ops/publication-signers") == 1
+    assert "Environment=LOVVERK_CORPUS_PATH=/opt/lovspor/.cache/lovverk\n" in text
+    dest = tmp_path / "lovverk"
+    monkeypatch.setenv("LOVVERK_CORPUS_PATH", str(dest))
+    signers = str(origin.signer.signers)
+    unit = (sys.executable, *(signers if "/" in part else part for part in arguments))
+
+    first = _run(command=unit)
+    head = origin.publish("second")
+    sealed = _run(command=unit)
+    origin.publish("third", sealed=False)
+    unsealed = _run(command=unit)
+
+    assert first.stdout == f"Corpus cloned at {dest.resolve()}.\n"
+    assert sealed.stdout == f"Corpus updated at {dest.resolve()}.\n"
+    assert unsealed.returncode == 1
     assert git(dest, "rev-parse", "HEAD") == head
 
 
@@ -81,8 +112,8 @@ def test_a_missing_signers_file_fails_at_once_not_at_the_next_publication(
 
 
 def test_the_command_started_alone_never_loads_the_server() -> None:
-    """The point of the separate module: the MCP server's and the site's imports
-    cost ten times the refresh of an unchanged clone."""
+    """The point of the separate module: the server runs this every hour, and
+    the MCP server's and the site's imports cost ten times the check itself."""
     loaded = subprocess.run(
         [
             sys.executable,

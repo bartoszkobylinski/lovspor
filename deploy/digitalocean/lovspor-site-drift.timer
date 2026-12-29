@@ -3,8 +3,8 @@ Description=Hourly drift check of the hosted MCP state against the served site (
 Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/docs/mcp.md
 
 [Timer]
-# Hourly, off the hour so it never coincides with the daily fetch/publish pair;
-# Persistent catches a missed run (droplet was off/rebooted) on next boot.
+# Hourly, ten minutes before the hourly corpus check (:27) and clear of its
+# retries; Persistent catches a missed run (droplet was off/rebooted) on next boot.
 OnCalendar=*-*-* *:17:00 UTC
 Persistent=true
 
