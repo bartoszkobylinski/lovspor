@@ -157,10 +157,14 @@ sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && '$UV' sync --frozen --no-dev"
 # --full-history: temporal tools (get_law_at/diff_law_versions) walk git log;
 # a shallow clone would limit them to post-provisioning dates (ADR-0003).
 # --allowed-signers, as in the refresh unit: no file is written before the head's
-# publication seal is accepted. A head published within the last minute may not be
-# sealed yet; the clone is then left without files: remove it and run this again.
+# publication seal is accepted. A head published a moment ago may not be sealed
+# yet; the clone is then left without files: remove it and run this again. On a box
+# that already serves a corpus a refused refresh changes nothing, so the rest runs.
 log "Fetching lovverk corpus (full history)"
-sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && LOVVERK_CORPUS_PATH='$CORPUS_DIR' '$APP_DIR/.venv/bin/lovspor' fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'"
+if ! sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && LOVVERK_CORPUS_PATH='$CORPUS_DIR' '$APP_DIR/.venv/bin/lovspor' fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'"; then
+	[ -f "$CORPUS_DIR/manifest.json" ] || exit 1
+	warn "Corpus not refreshed (reason above); the box keeps the revision it has."
+fi
 
 # --- 10. Secrets env file (placeholder; NEVER commit real keys) ---
 mkdir -p /etc/lovspor
