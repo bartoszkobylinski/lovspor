@@ -578,7 +578,6 @@
   "holder": "runner-a31cd592ec9c"
  },
  "log": [
-  "2026-12-22T17:49:21Z #1408 validating: GitHub is computing mergeability",
   "2026-12-22T17:50:32Z #1408 blocked: conflicts with main: needs the author",
   "2026-12-22T21:30:35Z #1408 authorised under auth-b2be38560ee9 at 258fb28c",
   "2026-12-22T21:37:53Z #1408 acting: merge",
@@ -777,6 +776,7 @@
   "2026-12-28T21:05:35Z #1427 authorised under auth-5c821f951e34 at 87b057b3",
   "2026-12-28T21:05:53Z #1427 acting: merge",
   "2026-12-28T21:06:06Z #1427 merged: every required check and ready passed on 87b057b3; merged 87b057b3 as 3ab143c8310e32c01584e1ff7191388857ab8d4c",
-  "2026-12-29T06:17:32Z #1444 authorised under auth-6cc4b8146031 at f0bdc216"
+  "2026-12-29T06:17:32Z #1444 authorised under auth-6cc4b8146031 at f0bdc216",
+  "2026-12-29T06:17:50Z #1444 acting: merge"
  ]
 }
