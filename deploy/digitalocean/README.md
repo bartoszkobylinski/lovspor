@@ -388,19 +388,25 @@ What the `error:` line means:
   rolled back. Find out why before touching the clone.
 - `carries a manifest this engine cannot read`: the corpus needs a newer engine
   than the deployed one (deploy it), or the manifest was published damaged.
-- `would be overwritten by merge` or `.lock': File exists`: an earlier switch was
-  cut short (a reboot or a kill while git was writing files), so the served files
-  may be a mix of two revisions. The refresh never overwrites them by itself. Put
-  the last verified revision back with the commands below.
-- `exists and is not a lovverk clone`: the folder has no `manifest.json`. If
-  `sudo ls /opt/lovspor/.cache/lovverk/.git/index` finds nothing either, it is a
-  first clone that was refused or cut short: remove the folder, and start the
-  refresh again once the published head is sealed. Never `git reset` such a clone,
-  because that writes out the refused revision. If the index is there, a switch was
-  cut short: use the commands below.
+- `would be overwritten by merge`, `.lock': File exists` or `exists and is not a
+  lovverk clone`: an earlier run was cut short (a reboot or a kill while git was
+  writing files), or a first clone was refused. The refresh never writes over such
+  a folder by itself. Whichever message came, the index tells the two apart:
+  `sudo ls /opt/lovspor/.cache/lovverk/.git/index`.
+  - **No such file:** a first clone that was refused or cut short. Never write its
+    files out by hand (`git reset`, `git checkout`), because they may be the refused
+    revision. Remove the folder and, once the published head is sealed, clone again.
+    By hand, because a full clone (~2.2 GB) may take longer than the 10 minutes the
+    unit allows:
 
-The clone holds nothing but published files, so there is nothing of the box's own to
-lose. The third command leaves a clone without an index alone, for the reason above:
+    ```bash
+    sudo -u lovspor sh -c 'cd /opt/lovspor/app && LOVVERK_CORPUS_PATH=/opt/lovspor/.cache/lovverk .venv/bin/lovspor fetch-corpus --full-history --allowed-signers ops/publication-signers'
+    ```
+
+  - **The index is there:** a switch was cut short, and the served files may be a
+    mix of two revisions. Put the last verified revision back with the commands
+    below. The clone holds nothing but published files, so there is nothing of the
+    box's own to lose. (The third command does nothing in a clone without an index.)
 
 ```bash
 sudo systemctl stop lovspor-fetch-corpus                                    # ends a run or a waiting retry

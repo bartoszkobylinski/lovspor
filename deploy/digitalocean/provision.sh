@@ -163,7 +163,7 @@ sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && '$UV' sync --frozen --no-dev"
 log "Fetching lovverk corpus (full history)"
 if ! sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && LOVVERK_CORPUS_PATH='$CORPUS_DIR' '$APP_DIR/.venv/bin/lovspor' fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'"; then
 	if [ ! -f "$CORPUS_DIR/manifest.json" ]; then
-		warn "No corpus to serve (reason above). Remove $CORPUS_DIR if it is there, then re-run this script."
+		warn "No corpus to serve (reason above). README.md, 'What the error: line means', says what to do."
 		exit 1
 	fi
 	warn "Corpus not refreshed (reason above); the box keeps the revision it has."

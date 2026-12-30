@@ -358,7 +358,7 @@ class TestTheUnits:
 
         assert done.returncode == code
         assert ("went on" in done.stdout) is served
-        assert (f"Remove {tmp_path}" in done.stdout) is not served
+        assert ("README.md, 'What the error: line means'" in done.stdout) is not served
 
     def test_enables_and_starts_the_drift_timer_like_the_fetch_timer(self) -> None:
         """ADR-0014: installed and enabled the way `lovspor-fetch-corpus.timer`
