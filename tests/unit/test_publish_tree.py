@@ -49,7 +49,7 @@ def test_a_name_that_is_already_there_is_never_opened(tmp_path: Path, live: Path
     tree.write(NAME, b"same")
 
     for data in (b"else", b"same"):
-        with pytest.raises(PublishError, match="beside the live release"):
+        with pytest.raises(PublishError, match="cannot make"):
             tree.write(NAME, data)
     assert (live / NAME).read_bytes() == b"same"
 
@@ -86,6 +86,16 @@ def test_a_link_that_cannot_be_made_refuses_the_build(
     monkeypatch.setattr(os, "link", no_link)
     with pytest.raises(PublishError, match="Too many links"):
         Tree(tmp_path / "new", live).write(NAME, b"same")
+
+
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_folder_that_cannot_be_made_refuses_the_build(
+    tmp_path: Path, live: Path, beside: bool
+) -> None:
+    tree = Tree(tmp_path / "new", live if beside else None)
+    tree.write("lov/a", b"a file where a folder must be")
+    with pytest.raises(PublishError, match="cannot make"):
+        tree.write(NAME, b"same")
 
 
 def test_with_nothing_live_a_file_from_an_earlier_build_is_replaced(tmp_path: Path) -> None:

@@ -31,22 +31,22 @@ class Tree:
     def write(self, name: str, data: bytes) -> None:
         """``data`` at ``name``: the live file itself when that has these bytes."""
         target = self.root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if self.live is None:
-            target.write_bytes(data)
-        else:
-            _beside(self.live / name, target, data)
+        with _refused(target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if self.live is None:
+                target.write_bytes(data)
+            else:
+                _beside(self.live / name, target, data)
         self.digests[name] = Known(hashlib.sha256(data).hexdigest(), None)
 
 
 def _beside(twin: Path, target: Path, data: bytes) -> None:
     """Create ``target``, never open one that is there: it could be a link to a live file."""
-    with _refused(target):
-        if _holds(twin, data):
-            os.link(twin, target)
-        else:
-            with target.open("xb") as handle:
-                handle.write(data)
+    if _holds(twin, data):
+        os.link(twin, target)
+    else:
+        with target.open("xb") as handle:
+            handle.write(data)
 
 
 def _holds(twin: Path, data: bytes) -> bool:
@@ -65,4 +65,4 @@ def _refused(target: Path) -> Iterator[None]:
     try:
         yield
     except OSError as error:
-        raise PublishError(f"cannot make {target} beside the live release: {error}") from error
+        raise PublishError(f"cannot make {target}: {error}") from error

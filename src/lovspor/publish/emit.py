@@ -12,7 +12,8 @@ the pinned commit's committer time.
 import hashlib
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -29,6 +30,7 @@ from lovspor.publish.coverage import coverage_block
 from lovspor.publish.html import LinkResolver
 from lovspor.publish.inventory import (
     DocumentPlan,
+    PublishError,
     PublishInventory,
     body_lines,
     build_inventory,
@@ -50,6 +52,16 @@ from lovspor.site.fingerprint import Known
 from lovspor.snapshot import BatchReader, CorpusSnapshot, StateIntegrityError
 
 
+@contextmanager
+def _unreadable_corpus_refused() -> Iterator[None]:
+    """A corpus git cannot read is a refusal like any other: named, and the build removed."""
+    try:
+        yield
+    except (StateIntegrityError, subprocess.CalledProcessError) as error:
+        raise PublishError(f"the corpus cannot be read whole: {error}") from error
+
+
+@_unreadable_corpus_refused()
 def emit_site(corpus: Path, sha: str, out: Path, live: Path | None = None) -> dict[str, Known]:
     """Build the whole site for the corpus state at ``sha`` into ``out``.
 

@@ -10,6 +10,9 @@ regular file of the build whose bytes equal the same path in the live
 release is replaced — by link-then-rename, never in place — with a hard
 link to that file.
 
+The build runs it over ``site/``. The files of ``corpus/`` are made as links
+in the first place (``publish/tree.py``).
+
 From this pass on, a build file may share its inode with the live
 release. Every later write in the build directory is therefore a
 replace (``atomic_io``), which is why the id-carrying files of step 4
