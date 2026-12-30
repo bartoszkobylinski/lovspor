@@ -50,7 +50,7 @@ from lovspor.release.errors import EnvelopeError, IncompleteEnvelopeError
 from lovspor.site.build import CAPABILITIES_NAME, FACTS_NAME, SITEMAP_NAME
 from lovspor.site.capabilities import CapabilityDocument, load_capabilities, state_sha256
 from lovspor.site.errors import SiteBuildError
-from lovspor.site.fingerprint import ReleaseKey, release_content_id
+from lovspor.site.fingerprint import Known, ReleaseKey, release_content_id
 from lovspor.site.llms import LLMS_NAME
 from lovspor.site.not_found import NOT_FOUND_NAME, NOT_FOUND_PATH
 from lovspor.site.routes import emitted_pages
@@ -286,12 +286,24 @@ def _check_ids(root: Path, record: ReleaseRecord, recomputed: str, recorded_id: 
     return recomputed
 
 
+def _recomputed_id(root: Path, read: dict[str, Known]) -> str:
+    """Over the bytes just read from the disk and judged, and every other file, read now.
+
+    A file that changed after it was judged is read again, so the id is of the tree as
+    it is at the end of the check. Nothing here comes from the build.
+    """
+    try:
+        return release_content_id(root / CORPUS_DIR, root / SITE_DIR, read)
+    except OSError as error:
+        raise EnvelopeError(f"the trees cannot be read whole: {error}") from error
+
+
 def check_envelope(root: Path) -> EnvelopeReport:
     """Step 5, the final check; every defect is one :class:`EnvelopeError`."""
     structure = check_structure(root)
     if not is_complete(root):
         raise IncompleteEnvelopeError(f"{root.name}: missing {', '.join(missing_parts(root))}")
-    read: dict[str, str] = {}
+    read: dict[str, Known] = {}
     try:
         corpus = check_release(root / CORPUS_DIR, read)
     except PublishError as error:
@@ -299,9 +311,7 @@ def check_envelope(root: Path) -> EnvelopeReport:
     site_pages = _check_site_tree(root / SITE_DIR)
     record = read_record(root)
     _check_record(record, structure)
-    # Over the bytes that were just read from the disk and judged, and every file that
-    # check_release did not hash, read now: nothing here comes from the build.
-    recomputed = release_content_id(root / CORPUS_DIR, root / SITE_DIR, read)
+    recomputed = _recomputed_id(root, read)
     content_id = _check_ids(root, record, recomputed, structure.facts.get("release_content_id"))
     return EnvelopeReport(release_content_id=content_id, corpus=corpus, site_pages=site_pages)
 
