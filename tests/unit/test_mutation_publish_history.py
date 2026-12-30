@@ -7,14 +7,24 @@ from pathlib import Path
 import pytest
 
 from lovspor.publish.check import check_continuity
-from lovspor.publish.inventory import PublishError
+from lovspor.publish.inventory import PublishError, body_lines
 from lovspor.publish.provision_history import (
-    _blob,
-    _git_text,
+    _git_lines,
     once_publishable_pids,
     parse_removed_pids,
 )
+from lovspor.snapshot import CorpusSnapshot
 from tests.unit.test_publish_redirects import _doc, _git, _head, _repo
+
+
+def _git_text(repo: Path, args: list[str]) -> str:
+    return "".join(f"{line}\n" for line in _git_lines(repo, args))
+
+
+def _blob(repo: Path, spec: str) -> list[str]:
+    with CorpusSnapshot(repo, "HEAD").batch() as files:
+        text = files.read_blob(spec)
+    return [] if text is None else body_lines(text)
 
 
 def _tree(root: Path, redirects: dict[str, str], gone: list[str]) -> Path:

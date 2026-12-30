@@ -36,7 +36,8 @@ from lovspor.publish.inventory import (
     normalise_pid,
 )
 from lovspor.publish.pages import COMPANION_NAME, document_url, provision_url
-from lovspor.publish.provision_history import once_publishable_pids, removed_pids_by_path
+from lovspor.publish.provision_history import removed_pids_by_path, servable_pids_by_path
+from lovspor.snapshot import BatchReader, CorpusSnapshot
 from lovspor.storage.manifest import Manifest
 
 _FOLDER_ROUTES: dict[str, Route] = {"lover": "lov", "forskrifter": "forskrift"}
@@ -86,10 +87,11 @@ def build_redirect_map(
     gone = {f"/{route}/{slug}/" for route, slug in retired}
     by_path = {plan.markdown_path: plan for plan in inventory.documents}
     by_old = _edges_by_old(edges)
-    for key, edge in sorted(retired.items()):
-        plan = _terminal_plan(edge, by_old, by_path)
-        if plan is not None:
-            redirects.extend(_document_redirects(corpus, edge, plan, f"/{key[0]}/{key[1]}/"))
+    with CorpusSnapshot(corpus, sha).batch() as files:
+        for key, edge in sorted(retired.items()):
+            plan = _terminal_plan(edge, by_old, by_path)
+            if plan is not None:
+                redirects.extend(_document_redirects(files, edge, plan, f"/{key[0]}/{key[1]}/"))
     gone.update(_removed_record_prefixes(manifest, live))
     gone.update(_retired_provision_urls(corpus, sha, inventory))
     redirect_map = RedirectMap(redirects=tuple(sorted(redirects)), gone=tuple(sorted(gone)))
@@ -260,7 +262,7 @@ def _terminal_plan(
 
 
 def _document_redirects(
-    corpus: Path,
+    files: BatchReader,
     edge: _Edge,
     plan: DocumentPlan,
     prefix: str,
@@ -271,7 +273,7 @@ def _document_redirects(
     pages = [(prefix, document_url(plan))]
     if not plan.duplicate_pids:
         emitted_pids = {provision.pid for provision in plan.provisions}
-        for pid in sorted(_retired_pids(corpus, edge) & emitted_pids):
+        for pid in sorted(_retired_pids(files, edge) & emitted_pids):
             pages.append((f"{prefix}paragraf/{pid}/", provision_url(plan, pid)))
     twins = [(source + COMPANION_NAME, target + COMPANION_NAME) for source, target in pages]
     return pages + twins
@@ -288,31 +290,29 @@ def _retired_provision_urls(corpus: Path, sha: str, inventory: PublishInventory)
     URL is invented beneath a duplicate-pid document (ADR-0013 Decision 1).
     """
     removed = removed_pids_by_path(corpus, sha)
-    urls: set[str] = set()
+    asked: list[tuple[DocumentPlan, set[str]]] = []
     for plan in inventory.documents:
         emitted = set() if plan.duplicate_pids else {p.pid for p in plan.provisions}
         if plan.duplicate_pids or removed.get(plan.markdown_path, frozenset()) - emitted:
-            servable = once_publishable_pids(corpus, sha, plan.markdown_path)
-            urls.update(provision_url(plan, pid) for pid in servable - emitted)
-    return urls
+            asked.append((plan, emitted))
+    servable = servable_pids_by_path(corpus, sha, [plan.markdown_path for plan, _ in asked])
+    return {
+        provision_url(plan, pid)
+        for plan, emitted in asked
+        for pid in servable[plan.markdown_path] - emitted
+    }
 
 
-def _retired_pids(corpus: Path, edge: _Edge) -> set[str]:
+def _retired_pids(files: BatchReader, edge: _Edge) -> set[str]:
     """Pids of the old document as last published: the blob just before
     the retiring commit (first parent; the corpus history is linear).
-    An unreadable blob proves nothing, so it yields no 301s."""
-    result = subprocess.run(  # noqa: S603
-        ["git", "-c", "core.quotePath=false", "show", f"{edge.sha}^:{edge.old}"],  # noqa: S607
-        cwd=corpus,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
+    A blob that is not there proves nothing, so it yields no 301s."""
+    text = files.read_blob(f"{edge.sha}^:{edge.old}")
+    if text is None:
         return set()
     return {
         normalise_pid(parsed[0])
-        for line in body_lines(result.stdout)
+        for line in body_lines(text)
         if (parsed := parse_section_heading(line)) is not None
     }
 
