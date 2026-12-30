@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from lovspor.cli import app
 from lovspor.corpus_fetch import LOVVERK_REPO_URL
+from tests.unit.cli_output import said
 from tests.unit.corpus_publication_support import Publisher, new_publisher
 from tests.unit.publication_seal_support import git, requires_ssh_keygen
 
@@ -120,6 +121,20 @@ def test_a_missing_signers_file_fails_at_once_not_at_the_next_publication(
 
     assert unchanged.returncode == 2
     assert unchanged.stdout == ""
+
+
+def test_a_signers_directory_is_rejected_before_creating_a_clone(tmp_path: Path) -> None:
+    dest = tmp_path / "lovverk"
+    signers = tmp_path / "signers"
+    signers.mkdir()
+
+    result = CliRunner().invoke(
+        app, ["fetch-corpus", "--dest", str(dest), "--allowed-signers", str(signers)]
+    )
+
+    assert result.exit_code == 2
+    assert said("is a directory", result.output)
+    assert not dest.exists()
 
 
 def test_the_command_started_alone_never_loads_the_server() -> None:
