@@ -388,18 +388,26 @@ What the `error:` line means:
   rolled back. Find out why before touching the clone.
 - `carries a manifest this engine cannot read`: the corpus needs a newer engine
   than the deployed one (deploy it), or the manifest was published damaged.
-- `would be overwritten by merge`, `.lock': File exists`, or, on a box that already
-  served a corpus, `is not a lovverk clone`: an earlier switch was cut short (a
-  reboot or a kill while git was writing files), so the served files may be a mix
-  of two revisions. The refresh never overwrites them by itself. Put the last
-  verified revision back, then check again. The clone holds nothing but published
-  files, so there is nothing of the box's own to lose:
+- `would be overwritten by merge` or `.lock': File exists`: an earlier switch was
+  cut short (a reboot or a kill while git was writing files), so the served files
+  may be a mix of two revisions. The refresh never overwrites them by itself. Put
+  the last verified revision back with the commands below.
+- `exists and is not a lovverk clone`: the folder has no `manifest.json`. If
+  `sudo ls /opt/lovspor/.cache/lovverk/.git/index` finds nothing either, it is a
+  first clone that was refused or cut short: remove the folder, and start the
+  refresh again once the published head is sealed. Never `git reset` such a clone,
+  because that writes out the refused revision. If the index is there, a switch was
+  cut short: use the commands below.
+
+The clone holds nothing but published files, so there is nothing of the box's own to
+lose. The third command leaves a clone without an index alone, for the reason above:
 
 ```bash
-sudo systemctl stop lovspor-fetch-corpus                                    # no attempt meanwhile
+sudo systemctl stop lovspor-fetch-corpus                                    # ends a run or a waiting retry
 sudo find /opt/lovspor/.cache/lovverk/.git -name '*.lock' -print -delete    # what the killed git held
-sudo -u lovspor git -C /opt/lovspor/.cache/lovverk reset --hard HEAD        # files it changed or removed
-sudo -u lovspor git -C /opt/lovspor/.cache/lovverk clean -f -d              # files it added
+sudo test -f /opt/lovspor/.cache/lovverk/.git/index && \
+  sudo -u lovspor git -C /opt/lovspor/.cache/lovverk reset --hard HEAD && \
+  sudo -u lovspor git -C /opt/lovspor/.cache/lovverk clean -f -d            # files it changed, then files it added
 sudo systemctl reset-failed lovspor-fetch-corpus
 sudo systemctl start lovspor-fetch-corpus; journalctl -u lovspor-fetch-corpus -n 10 --no-pager
 ```

@@ -78,6 +78,11 @@ def _git(args: Sequence[str], cwd: Path) -> str:
         raise CorpusFetchError(
             f"git {' '.join(args)} (cwd={cwd}) exited {exc.returncode}: {stderr}",
         ) from exc
+    except UnicodeDecodeError as exc:
+        # git quotes a garbled answer of the remote as it came.
+        raise CorpusFetchError(
+            f"git {' '.join(args)} (cwd={cwd}) printed bytes that are not UTF-8: {exc}",
+        ) from exc
     except FileNotFoundError as exc:  # pragma: no cover - requires PATH manipulation
         raise CorpusFetchError(f"git executable not found: {exc}") from exc
     return done.stdout.strip()

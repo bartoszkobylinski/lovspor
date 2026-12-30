@@ -9,7 +9,9 @@ after every failure before the switch.
 import contextlib
 import json
 import os
+import re
 import shlex
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -221,28 +223,33 @@ def test_a_remote_rolled_back_to_an_older_sealed_head_is_refused(clone: Consumer
     _refused(clone, CorpusFetchError, "does not descend from the served")
 
 
+_NEWER = json.dumps({"version": MANIFEST_VERSION + 1, "generated_at": "2026-12-02T00:00:00Z"})
+
+
 @pytest.mark.parametrize(
     ("manifest", "reason"),
     [
         (None, r"git show \w+:manifest\.json"),
-        ('{"generated_at": "2026-12-02T00:00:00Z", "docu', "Invalid JSON"),
-        (
-            f'{{"version": {MANIFEST_VERSION + 1}, "generated_at": "2026-12-02T00:00:00Z"}}',
-            f"unsupported manifest version {MANIFEST_VERSION + 1}",
-        ),
+        (_NEWER[:-9].encode(), "cannot read: Invalid JSON"),
+        (_NEWER.encode("utf-16"), r"git show \w+:manifest\.json .* bytes that are not UTF-8"),
+        (_NEWER.encode(), f"unsupported manifest version {MANIFEST_VERSION + 1}"),
     ],
-    ids=["absent", "cut short", "a newer version"],
+    ids=["absent", "cut short", "not UTF-8", "a newer version"],
 )
 def test_a_sealed_revision_the_server_could_not_read_is_refused(
-    clone: Consumer, manifest: str | None, reason: str
+    clone: Consumer, manifest: bytes | None, reason: str
 ) -> None:
     """Every answer starts from the manifest, so switching would take every tool down."""
     (clone.publisher.origin / "manifest.json").unlink()
     if manifest is not None:
-        (clone.publisher.origin / "manifest.json").write_text(manifest, encoding="utf-8")
+        (clone.publisher.origin / "manifest.json").write_bytes(manifest)
     clone.publisher.push("second")
 
     _refused(clone, CorpusFetchError, reason)
+    fresh = Consumer(clone.path.with_name("fresh"), clone.publisher)
+    with pytest.raises(CorpusFetchError, match=reason):
+        fresh.refresh()
+    assert not is_corpus(fresh.path)
 
     clone.publisher.publish("third")
     assert clone.refresh().action == "updated"
@@ -267,6 +274,20 @@ def test_without_a_signers_file_any_fast_forward_is_taken(clone: Consumer) -> No
     assert (result.action, clone.head) == ("updated", head)
 
 
+def test_an_ordinary_clone_is_pulled_from_a_detached_head_too(
+    clone: Consumer, tmp_path: Path
+) -> None:
+    """Without a signers file a refresh is still ``git pull``: it knows the one
+    branch a shallow clone fetches even when no branch is checked out."""
+    mine, url = tmp_path / "mine", f"file://{clone.publisher.origin}"
+    fetch_corpus(mine, repo_url=url)
+    git(mine, "checkout", "-q", "--detach")
+    head = clone.publisher.publish("second", sealed=False)
+
+    assert fetch_corpus(mine, repo_url=url).action == "updated"
+    assert git(mine, "rev-parse", "HEAD") == head
+
+
 # --- a remote that cannot be read ---
 
 
@@ -285,24 +306,39 @@ def test_an_unreachable_remote_changes_nothing_and_the_next_run_recovers(clone: 
     assert clone.head == head
 
 
-_SEND_A_PART = """
+_BAD_LINE = """
 import os, subprocess, sys
-left = 100_000
-with subprocess.Popen(["git", "upload-pack", *sys.argv[1:]], stdout=subprocess.PIPE) as sender:
-    while left > 0 and (part := os.read(sender.stdout.fileno(), left)):
-        left -= os.write(1, part)
-    sender.kill()
+fault, *command = sys.argv[1:]
+sent = 0
+with subprocess.Popen(["git", "upload-pack", *command], stdout=subprocess.PIPE) as sender:
+    while part := bytearray(os.read(sender.stdout.fileno(), 65_536)):
+        if fault == "garbled":
+            part[0] = 0xFF
+        elif fault == "altered" and sent > 100_000:
+            part[len(part) // 2] ^= 1
+        elif fault == "lost" and sent > 100_000:
+            sender.kill()
+            break
+        sys.stdout.buffer.write(part)
+        sys.stdout.buffer.flush()
+        sent += len(part)
 """
 
 
-def test_a_connection_lost_during_the_download_leaves_the_served_files(clone: Consumer) -> None:
-    """The question is answered; then the sender dies 100 kB into the pack."""
+@pytest.mark.parametrize(
+    ("fault", "failed"), [("lost", "fetch"), ("altered", "fetch"), ("garbled", "ls-remote")]
+)
+def test_a_line_that_fails_leaves_the_served_files(
+    clone: Consumer, fault: str, failed: str
+) -> None:
+    """100 kB into the pack the line is lost, or alters what it carries; or the first
+    answer is garbled already, which git quotes byte for byte in its own error."""
     (clone.publisher.origin / "large.bin").write_bytes(os.urandom(400_000))
     head = clone.publisher.publish("second")
-    sender = shlex.join([sys.executable, "-c", _SEND_A_PART])
+    sender = shlex.join([sys.executable, "-c", _BAD_LINE, fault])
     git(clone.path, "config", "remote.origin.uploadpack", sender)
 
-    _refused(clone, CorpusFetchError, "git fetch origin")
+    _refused(clone, CorpusFetchError, f"git {failed} origin")
 
     git(clone.path, "config", "--unset", "remote.origin.uploadpack")
     assert clone.refresh().action == "updated"
@@ -313,7 +349,7 @@ def test_a_connection_lost_during_the_download_leaves_the_served_files(clone: Co
 def test_a_publication_with_a_broken_object_is_never_switched_to(
     clone: Consumer, kept: int | None
 ) -> None:
-    """git proves every object it receives; the repaired publication is then taken."""
+    """The origin cannot send what it does not hold whole. Repaired, it is taken."""
     head = clone.publisher.publish("second")
     origin = clone.publisher.origin
     law = git(origin, "rev-parse", f"{head}:{LAW.as_posix()}")
@@ -370,6 +406,15 @@ def _switch_cut_short(clone: Consumer) -> Path:
     return lock
 
 
+def _repair_as_documented(clone: Path) -> None:
+    """The operator's guide, word for word, with this clone in the server's place."""
+    blocks = re.findall(r"```bash\n(.*?)```", _GUIDE.read_text(encoding="utf-8"), re.DOTALL)
+    (block,) = [block for block in blocks if "reset --hard HEAD" in block]
+    stubs = 'sudo() { [ "$1" != -u ] || shift 2; "$@"; }; systemctl() { :; }; journalctl() { :; }'
+    commands = block.replace("/opt/lovspor/.cache/lovverk", str(clone))
+    subprocess.run(["bash", "-c", f"{stubs}\n{commands}"], check=True, capture_output=True)
+
+
 def test_a_switch_cut_short_is_reported_and_never_overwritten(clone: Consumer) -> None:
     """Restoring the files is the operator's step, so every later run refuses."""
     head = clone.head
@@ -388,14 +433,11 @@ def test_a_switch_cut_short_is_reported_and_never_overwritten(clone: Consumer) -
 def test_the_documented_repair_lets_the_next_run_finish(clone: Consumer) -> None:
     """``reset --hard`` keeps the files the new revision added, and they alone
     would stop every later run."""
-    guide = _GUIDE.read_text(encoding="utf-8")
-    _switch_cut_short(clone).unlink()
+    _switch_cut_short(clone)
 
-    for command in ("reset --hard HEAD", "clean -f -d"):
-        assert f"git -C /opt/lovspor/.cache/lovverk {command}" in guide
-        git(clone.path, *command.split())
+    _repair_as_documented(clone.path)
 
-    assert git(clone.path, "status", "--porcelain") == ""
+    assert (clone.text, git(clone.path, "status", "--porcelain")) == ("first", "")
     assert clone.refresh().action == "updated"
     assert (clone.text, (clone.path / _ADDED).read_text("utf-8")) == ("second", "a new act")
 
@@ -471,6 +513,7 @@ def test_a_first_clone_of_an_unsealed_head_leaves_no_corpus_to_serve(
 
     with pytest.raises(SealVerificationError):
         _first_clone(clone, dest)
+    _repair_as_documented(dest)  # the wrong place for it: it must not write the refused head out
 
     assert not is_corpus(dest)
     assert [path.name for path in dest.iterdir()] == [".git"]
