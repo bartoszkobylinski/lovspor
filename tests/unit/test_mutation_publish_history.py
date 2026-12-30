@@ -210,3 +210,23 @@ def test_a_version_git_lost_is_an_error(tmp_path: Path) -> None:
     (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
     with pytest.raises(StateIntegrityError, match="cannot read it"):
         once_publishable_pids(repo, sha, path)
+
+
+def test_shared_history_walk_keeps_each_paths_servable_versions_separate(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    a, b = repo / "lover/a.md", repo / "lover/b.md"
+    a.write_text(_doc("A", "lov/2020-01-01-1", ("1",)), encoding="utf-8")
+    b.write_text(_doc("B", "lov/2020-01-01-2", ("2",)), encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "first", day=1)
+    a.write_text(_doc("A", "lov/2020-01-01-1", ("3", "3")), encoding="utf-8")
+    b.write_text(_doc("B", "lov/2020-01-01-2", ("4",)), encoding="utf-8")
+    _git(repo, "commit", "-qam", "second", day=2)
+
+    assert servable_pids_by_path(
+        repo, _head(repo), ["lover/a.md", "lover/b.md", "lover/missing.md"]
+    ) == {
+        "lover/a.md": frozenset({"1"}),
+        "lover/b.md": frozenset({"2", "4"}),
+        "lover/missing.md": frozenset(),
+    }
