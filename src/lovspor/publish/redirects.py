@@ -85,8 +85,9 @@ def build_redirect_map(
     redirects: list[tuple[str, str]] = []
     gone = {f"/{route}/{slug}/" for route, slug in retired}
     by_path = {plan.markdown_path: plan for plan in inventory.documents}
+    by_old = _edges_by_old(edges)
     for key, edge in sorted(retired.items()):
-        plan = _terminal_plan(edge, _edges_by_old(edges), by_path)
+        plan = _terminal_plan(edge, by_old, by_path)
         if plan is not None:
             redirects.extend(_document_redirects(corpus, edge, plan, f"/{key[0]}/{key[1]}/"))
     gone.update(_removed_record_prefixes(manifest, live))
