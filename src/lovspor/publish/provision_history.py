@@ -18,12 +18,13 @@ machine's git configuration.
 
 import subprocess
 import tempfile
-from collections.abc import Generator, Iterable
+from collections.abc import Collection, Generator, Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
 
 from lovspor.headings import parse_section_heading
 from lovspor.publish.inventory import body_lines, normalise_pid
+from lovspor.snapshot import CorpusSnapshot
 
 _OLD_PATH = "--- a/"
 
@@ -93,36 +94,56 @@ def _removed_pids(lines: Iterable[str]) -> dict[str, frozenset[str]]:
 
 
 def once_publishable_pids(corpus: Path, sha: str, path: str) -> frozenset[str]:
-    """Pids of every version of ``path`` that had no duplicate pid.
+    """:func:`servable_pids_by_path` for one path."""
+    return servable_pids_by_path(corpus, sha, [path])[path]
+
+
+def servable_pids_by_path(
+    corpus: Path, sha: str, paths: Collection[str]
+) -> dict[str, frozenset[str]]:
+    """Pids of every version of each of ``paths`` that had no duplicate pid.
 
     A document whose pids collide publishes no provision pages (ADR-0013
     Decision 1), so its provision URLs were servable only in a version
-    without a collision. Called only for duplicate-pid documents and for
+    without a collision. Asked only for duplicate-pid documents and for
     paths the removed-heading scan names: it reads one blob per commit
-    that touched the path.
+    that touched a path, all of them after one walk of the history.
     """
-    commits = _git_text(
-        corpus,
-        ["log", "--first-parent", "--no-renames", "--format=%H", sha, "--", path],
-    )
-    pids: set[str] = set()
-    for commit in commits.split():
-        blob = _blob(corpus, f"{commit}:{path}")
-        found = [normalise_pid(p[0]) for line in blob if (p := parse_section_heading(line))]
+    pids: dict[str, set[str]] = {path: set() for path in paths}
+    for path, text in _versions(CorpusSnapshot(corpus, sha), _touching(corpus, sha, paths)):
+        found = [
+            normalise_pid(p[0]) for line in body_lines(text) if (p := parse_section_heading(line))
+        ]
         if len(found) == len(set(found)):
-            pids.update(found)
-    return frozenset(pids)
+            pids[path].update(found)
+    return {path: frozenset(found) for path, found in pids.items()}
 
 
-def _git_text(corpus: Path, args: list[str]) -> str:
-    result = subprocess.run(  # noqa: S603
-        ["git", "-c", "core.quotePath=false", *args],  # noqa: S607
-        cwd=corpus,
-        capture_output=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return result.stdout
+def _touching(corpus: Path, sha: str, paths: Collection[str]) -> list[tuple[str, str]]:
+    """``(commit, path)`` for every commit on the mainline that touched one of ``paths``."""
+    if not paths:
+        return []
+    wanted = [f":(literal){path}" for path in sorted(paths)]
+    walk = ["log", "--first-parent", "--no-renames", "--format=%x00%H", "--name-only", sha]
+    found: list[tuple[str, str]] = []
+    commit = ""
+    for line in _git_lines(corpus, [*walk, "--", *wanted]):
+        if line.startswith("\0"):
+            commit = line[1:]
+        elif line:
+            found.append((commit, line))
+    return found
+
+
+def _versions(
+    snapshot: CorpusSnapshot, touching: list[tuple[str, str]]
+) -> Iterator[tuple[str, str]]:
+    """``(path, text)`` as each commit left it; the commit that deleted it holds none."""
+    with snapshot.batch() as files:
+        for commit, path in touching:
+            text = files.read_blob(f"{commit}:{path}")
+            if text is not None:
+                yield path, text
 
 
 def _git_lines(corpus: Path, args: list[str]) -> Generator[str, None, None]:
@@ -150,19 +171,3 @@ def _git_lines(corpus: Path, args: list[str]) -> Generator[str, None, None]:
         if proc.returncode != 0:
             stderr.seek(0)
             raise subprocess.CalledProcessError(proc.returncode, command, stderr=stderr.read())
-
-
-def _blob(corpus: Path, spec: str) -> list[str]:
-    """Body lines of ``spec``, empty when the path is absent at that commit
-    (the deleting commit names the path but holds no blob).
-
-    No ``core.quotePath`` override: it changes how git prints path names,
-    and ``git show <commit>:<path>`` prints only the blob's content."""
-    result = subprocess.run(  # noqa: S603
-        ["git", "show", spec],  # noqa: S607
-        cwd=corpus,
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-    )
-    return body_lines(result.stdout) if result.returncode == 0 else []

@@ -25,6 +25,7 @@ import subprocess
 import tarfile
 import tempfile
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path, PurePosixPath
@@ -227,6 +228,24 @@ class CorpusSnapshot:
             self._prove_commit()
         return texts
 
+    @contextmanager
+    def batch(self) -> Iterator["BatchReader"]:
+        """:meth:`read_text` for many files, one at a time, through one git process."""
+        with subprocess.Popen(
+            ["git", "cat-file", "--batch"],  # noqa: S607
+            cwd=self.repo_path,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as proc:
+            try:
+                yield BatchReader(self, proc)
+            finally:
+                proc.kill()
+                # A git that died keeps the last question unsent; closing would raise
+                # over the error that says so.
+                with suppress(OSError):
+                    proc.stdin.close()  # type: ignore[union-attr]
+
     def _prove_commit(self) -> None:
         """Raise unless git can resolve the commit, so that a missing path is a fact about it."""
         subprocess.run(  # noqa: S603
@@ -335,6 +354,57 @@ class CorpusSnapshot:
             check=True,
         )
         return frozenset(os.fsdecode(listing.stdout).split("\0"))
+
+
+class BatchReader:
+    """Files of one snapshot, each asked for and answered before the next.
+
+    Nothing is kept: a caller that reads the whole corpus holds one body at a time.
+    Git answers in the order it is asked, so an answer can only be of the file named. An
+    answer that is not a whole file, or a git that stopped, is an error, never an absence.
+    """
+
+    def __init__(self, snapshot: CorpusSnapshot, proc: "subprocess.Popen[bytes]") -> None:
+        self._snapshot = snapshot
+        self._proc = proc
+
+    def read_text(self, rel_path: str) -> str | None:
+        """What :meth:`CorpusSnapshot.read_text` returns for ``rel_path``."""
+        text = self.read_blob(f"{self._snapshot.sha}:{rel_path}")
+        if text is None:
+            self._snapshot._prove_commit()
+        return text
+
+    def read_blob(self, spec: str) -> str | None:
+        """The text of the file git names ``spec``, or ``None`` when it has none."""
+        size = self._ask(spec)
+        if size is None:
+            return None
+        assert self._proc.stdout is not None  # noqa: S101 — stdout=PIPE in batch()
+        body = self._proc.stdout.read(size + 1)
+        if len(body) != size + 1:
+            raise StateIntegrityError(f"git stopped inside {spec!r}")
+        # read_text decodes in text mode, which reads every line ending as "\n".
+        return body[:-1].decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+    def _ask(self, spec: str) -> int | None:
+        """The size of the file git is about to write, ``None`` for a missing one."""
+        assert self._proc.stdin is not None  # noqa: S101 — stdin=PIPE in batch()
+        assert self._proc.stdout is not None  # noqa: S101 — stdout=PIPE in batch()
+        if "\n" in spec:
+            raise StateIntegrityError(f"cannot ask git for {spec!r}")
+        try:
+            self._proc.stdin.write(f"{spec}\n".encode())
+            self._proc.stdin.flush()
+        except OSError as error:
+            raise StateIntegrityError(f"git stopped before {spec!r}: {error}") from error
+        header = self._proc.stdout.readline()
+        if header.endswith(b" missing\n"):
+            return None
+        fields = header.split()
+        if len(fields) != 3 or fields[1] != b"blob":  # noqa: PLR2004 — oid, type, size
+            raise StateIntegrityError(f"git answered {header!r} for {spec!r}")
+        return int(fields[2])
 
 
 def _batch_texts(output: bytes) -> Iterator[str | None]:
