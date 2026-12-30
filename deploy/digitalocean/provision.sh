@@ -298,6 +298,7 @@ systemctl daemon-reload
 systemctl enable lovspor-mcp.service >/dev/null
 systemctl enable --now lovspor-fetch-corpus.timer >/dev/null
 systemctl enable --now lovspor-site-drift.timer >/dev/null
+systemctl enable --now lovspor-corpus-maintenance.timer >/dev/null
 
 log "Base provisioning complete. Finish going live (see README.md § Go live):"
 cat <<EOF

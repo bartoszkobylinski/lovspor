@@ -1,0 +1,52 @@
+[Unit]
+Description=Merge the small packs of the lovverk corpus clone
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+# Every publication adds a pack to the clone, and git's own housekeeping cannot
+# merge them: a refresh starts it in the background, and systemd kills it with the
+# refresh unit's control group a moment later (#1445). So it is done here, in the
+# foreground of a unit of its own.
+ConditionPathExists=/opt/lovspor/.cache/lovverk/.git
+# One heavy job at a time on one vCPU. Before= holds the start of a refresh or a
+# release until a running maintenance ends, and ExecCondition= below skips a
+# maintenance that finds one of them running. No Conflicts=: it would stop them (#545).
+Before=lovspor-fetch-corpus.service lovspor-publish.service
+OnFailure=lovspor-alert@%n.service
+
+[Service]
+Type=oneshot
+User=lovspor
+Group=lovspor
+Environment=HOME=/opt/lovspor
+WorkingDirectory=/opt/lovspor/.cache/lovverk
+# Exit 1 skips the unit without a failure. A running oneshot, and one waiting for
+# its retry, print `activating`.
+ExecCondition=/bin/sh -c '! systemctl is-active lovspor-fetch-corpus.service lovspor-publish.service | grep -qxE "activating|active|reloading|refreshing|deactivating"'
+# What a killed git left half-written; git's own prune uses the same names. A day
+# old, so never the file of a git that is still running.
+ExecStart=/usr/bin/find .git/objects/pack -maxdepth 1 -type f -name "tmp_*" -mmin +1440 -print -delete
+# No git command in this clone starts the background housekeeping again, one typed
+# by hand included: it would repack all 2.2 GB beside the server.
+ExecStart=/usr/bin/git config maintenance.auto false
+# Without that housekeeping nothing packs loose objects, so a small fetch keeps its pack too.
+ExecStart=/usr/bin/git config fetch.unpackLimit 1
+# Git's incremental order: a pack merged by this run is deleted by the next one, so
+# no reader loses a file it was about to open. No object is ever dropped.
+ExecStart=/usr/bin/git multi-pack-index write --no-progress
+ExecStart=/usr/bin/git multi-pack-index expire --no-progress
+# Only packs below 256 MB are merged, and a run stops once it has that much, so its
+# cost does not grow with the corpus. `repack --geometric` has no such limit: it
+# counts objects, not bytes, and rewrote the largest pack when it was tried.
+ExecStart=/usr/bin/git -c pack.threads=1 -c pack.windowMemory=32m multi-pack-index repack --no-progress --batch-size=256m
+# systemd counts this for each command, not for the unit. Three commands do real work,
+# so a run started at 02:47 ends before the drift check (:17) and the refresh (:27).
+TimeoutStartSec=8min
+# The server comes first: only idle processor time, and a memory limit that ends
+# this unit, never the server.
+CPUWeight=idle
+IOSchedulingClass=idle
+MemoryMax=512M
+MemorySwapMax=0
+# The served files are read-only here; only git's own directory can change.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/lovspor/.cache/lovverk/.git

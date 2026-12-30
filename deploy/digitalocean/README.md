@@ -354,8 +354,8 @@ A failed run is retried every 10 minutes, at most 4 starts within 2 hours
 details with `systemctl status lovspor-fetch-corpus` or
 `journalctl -u lovspor-fetch-corpus`.
 
-**Failure alerts** (#478). `lovspor-fetch-corpus`, `lovspor-publish` and
-`lovspor-site-drift` carry `OnFailure=lovspor-alert@%n.service`: when one of them
+**Failure alerts** (#478). `lovspor-fetch-corpus`, `lovspor-publish`,
+`lovspor-corpus-maintenance` and `lovspor-site-drift` carry `OnFailure=lovspor-alert@%n.service`: when one of them
 enters `failed`, systemd starts the template `lovspor-alert@.service`, which runs
 `lovspor ops alert --unit <that unit>` as root. It POSTs one short message —
 unit, host, UTC time, systemd `Result`, exit status and the last 20 journal lines,
@@ -446,6 +446,46 @@ alerts. The last line prints `alert webhook not configured` until you set
 `LOVSPOR_ALERT_WEBHOOK` in `/etc/lovspor/alert.env`; set it, run the line again,
 and the `[TEST]` message arrives. The MCP restart is the ordinary deploy's (the
 checkout moved), not something the alerts need.
+
+**Corpus maintenance** (#1445). Every publication adds a pack to the corpus clone.
+Git would merge them by itself, but a refresh starts that work in the background
+and systemd kills it when the refresh unit ends. `lovspor-corpus-maintenance.timer`
+does it instead, on Sundays at 02:47 UTC, in the foreground of its own unit:
+
+- It merges packs smaller than 256 MB and never rewrites a larger one, so a run
+  reads and writes at most about 500 MB however large the corpus is. No object is
+  dropped: history, attestation notes and unreachable commits stay.
+- A merged pack is deleted by the *next* run, so a query or a build that has it
+  open is not disturbed. Until then it takes its space twice.
+- It turns git's own background housekeeping off in this clone (`maintenance.auto`),
+  also for a `git fetch` typed by hand. It keeps every fetch as a pack
+  (`fetch.unpackLimit`), because nothing packs loose objects any more.
+- A refresh or a release started during a run waits for it, about 25 minutes at worst
+  (three commands of at most 8). A run that finds one of them busy, or a refresh
+  waiting for its retry, is skipped until the next Sunday, without an alert.
+- It gets idle processor time and at most 512 MB of memory. The MCP server needs no
+  restart. A run that fails alerts, and the clone stays as usable as it was.
+
+`sync-units.sh` installs the pair but enables nothing. Once, on a box provisioned
+before it existed, at a quiet hour:
+
+```bash
+sudo systemctl enable --now lovspor-corpus-maintenance.timer
+sudo -u lovspor git -C /opt/lovspor/.cache/lovverk count-objects -v     # packs, size-pack (KB); note them
+df -h /opt/lovspor                                                      # a run needs about 0.5 GB free
+sudo systemctl start lovspor-corpus-maintenance                         # merges; one pack more than before
+sudo journalctl -u lovspor-corpus-maintenance -n 20 --no-pager          # "Consumed ... CPU time", memory peak
+sudo systemctl start lovspor-corpus-maintenance                         # deletes what the first run merged
+sudo -u lovspor git -C /opt/lovspor/.cache/lovverk count-objects -v
+```
+
+A clone with more than 256 MB of small packs needs one more run for each further
+256 MB; the timer gets there by itself. If a run fails with
+`multi-pack-index.lock': File exists`, git was killed while it wrote (a power cut,
+the memory limit). With no maintenance running, delete
+`/opt/lovspor/.cache/lovverk/.git/objects/pack/multi-pack-index.lock` and start it
+again. To undo all of it: disable the timer, then `git config --unset` the two
+settings above. The packs and the index stay valid for any git.
 
 **Full git history is required** on this box: the hosted MCP exposes the
 time-machine tools, so the fetch units run `fetch-corpus --full-history`
