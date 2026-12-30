@@ -307,7 +307,7 @@ def _retired_pids(files: BatchReader, edge: _Edge) -> set[str]:
     """Pids of the old document as last published: the blob just before
     the retiring commit (first parent; the corpus history is linear).
     A blob that is not there proves nothing, so it yields no 301s."""
-    text = files.read_blob(f"{edge.sha}^:{edge.old}")
+    text = files.read_at(f"{edge.sha}^", edge.old)
     if text is None:
         return set()
     return {

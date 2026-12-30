@@ -80,6 +80,40 @@ def test_a_name_of_two_lines_is_refused_before_git_is_asked(snapshot: CorpusSnap
         assert files.read_text("lover/tom.md") == ""
 
 
+def test_a_name_with_a_carriage_return_is_refused(snapshot: CorpusSnapshot) -> None:
+    """Git drops it from the end of the question and would answer for another file."""
+    with snapshot.batch() as files, pytest.raises(StateIntegrityError, match="cannot ask"):
+        files.read_text("lover/tom.md\r")
+
+
+@pytest.mark.parametrize("damage", ["junk", "gone"])
+def test_a_file_git_lost_is_an_error_and_never_an_absent_file(
+    snapshot: CorpusSnapshot, damage: str
+) -> None:
+    """``cat-file --batch`` answers "missing" for a damaged object as for no file at all."""
+    oid = _git(snapshot.repo_path, "rev-parse", "HEAD:lover/vanlig.md")
+    stored = snapshot.repo_path / ".git" / "objects" / oid[:2] / oid[2:]
+    stored.unlink()
+    if damage == "junk":
+        stored.write_bytes(b"junk")
+    with snapshot.batch() as files, pytest.raises(StateIntegrityError, match="cannot read it"):
+        files.read_text("lover/vanlig.md")
+
+
+def test_a_name_is_looked_up_as_it_is_written(snapshot: CorpusSnapshot) -> None:
+    """``lover/*.md`` names no file here, and is not a pattern that finds others."""
+    with snapshot.batch() as files:
+        assert files.read_text("lover/*.md") is None
+
+
+def test_after_an_answer_that_is_no_file_nothing_more_is_read(snapshot: CorpusSnapshot) -> None:
+    with snapshot.batch() as files:
+        with pytest.raises(StateIntegrityError, match="tree"):
+            files.read_text("lover")
+        with pytest.raises(StateIntegrityError, match="git"):
+            files.read_text("lover/vanlig.md")
+
+
 def test_text_that_is_not_utf8_is_an_error(snapshot: CorpusSnapshot) -> None:
     repo = snapshot.repo_path
     (repo / "lover/tom.md").write_bytes(b"\xff\xfe")

@@ -370,15 +370,14 @@ class BatchReader:
 
     def read_text(self, rel_path: str) -> str | None:
         """What :meth:`CorpusSnapshot.read_text` returns for ``rel_path``."""
-        text = self.read_blob(f"{self._snapshot.sha}:{rel_path}")
-        if text is None:
-            self._snapshot._prove_commit()
-        return text
+        return self.read_at(self._snapshot.sha, rel_path)
 
-    def read_blob(self, spec: str) -> str | None:
-        """The text of the file git names ``spec``, or ``None`` when it has none."""
+    def read_at(self, revision: str, rel_path: str) -> str | None:
+        """The text of ``rel_path`` in ``revision``, or ``None`` when its tree has no such file."""
+        spec = f"{revision}:{rel_path}"
         size = self._ask(spec)
         if size is None:
+            self._prove_absent(revision, rel_path)
             return None
         assert self._proc.stdout is not None  # noqa: S101 — stdout=PIPE in batch()
         body = self._proc.stdout.read(size + 1)
@@ -387,11 +386,27 @@ class BatchReader:
         # read_text decodes in text mode, which reads every line ending as "\n".
         return body[:-1].decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
+    def _prove_absent(self, revision: str, rel_path: str) -> None:
+        """Raise unless the tree of ``revision`` can be read and does not list the path.
+
+        Git says "missing" of a file that was never there and of one whose object it
+        lost or cannot unpack; only the first is an absence.
+        """
+        literal = ("git", "--literal-pathspecs", "ls-tree", "-z", "--full-tree")
+        listed = subprocess.run(  # noqa: S603
+            [*literal, revision, "--", rel_path],
+            cwd=self._snapshot.repo_path,
+            capture_output=True,
+            check=True,
+        )
+        if listed.stdout:
+            raise StateIntegrityError(f"git lists {rel_path!r} in {revision} but cannot read it")
+
     def _ask(self, spec: str) -> int | None:
         """The size of the file git is about to write, ``None`` for a missing one."""
         assert self._proc.stdin is not None  # noqa: S101 — stdin=PIPE in batch()
         assert self._proc.stdout is not None  # noqa: S101 — stdout=PIPE in batch()
-        if "\n" in spec:
+        if "\n" in spec or "\r" in spec:  # git ends a question at either
             raise StateIntegrityError(f"cannot ask git for {spec!r}")
         try:
             self._proc.stdin.write(f"{spec}\n".encode())
@@ -403,6 +418,7 @@ class BatchReader:
             return None
         fields = header.split()
         if len(fields) != 3 or fields[1] != b"blob":  # noqa: PLR2004 — oid, type, size
+            self._proc.kill()  # what follows is not the answer to the next question
             raise StateIntegrityError(f"git answered {header!r} for {spec!r}")
         return int(fields[2])
 
