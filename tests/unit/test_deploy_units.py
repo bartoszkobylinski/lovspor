@@ -318,6 +318,11 @@ _MEASURED_PUBLISH_SECONDS = (25 * 60 + 45, 44 * 60 + 2, 43 * 60 + 19)
 2026-12-10 runs. Both of those ran past the old 1800 s limit."""
 
 
+_MEASURED_PUBLISH_OWN_MEMORY_MB = 595
+"""The most memory of its own, file cache apart, that the release of 2026-12-29 held
+on the droplet (#1261). Below this the build itself would go to swap."""
+
+
 class TestPublishTimeout:
     """The release keeps a bound, with room over the builds measured on the droplet (#1256)."""
 
@@ -341,6 +346,27 @@ class TestPublishTimeout:
         text = _PUBLISH.read_text(encoding="utf-8")
 
         assert any("lovspor-alert@" in value for value in _directive(text, "OnFailure"))
+
+
+class TestPublishMemory:
+    """A release gives its file cache back before it takes the running MCP's memory (#1261)."""
+
+    def test_the_limit_is_in_the_service_section(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+        service = text.split("[Service]", 1)[1].split("\n[", 1)[0]
+
+        assert _directive(service, "MemoryHigh") == ["800M"] == _directive(text, "MemoryHigh")
+
+    def test_the_limit_slows_a_release_and_never_kills_it(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+
+        assert _directive(text, "MemoryMax") == []
+        assert _directive(text, "MemorySwapMax") == []
+
+    def test_the_limit_leaves_room_over_what_the_build_itself_needs(self) -> None:
+        (limit,) = _directive(_PUBLISH.read_text(encoding="utf-8"), "MemoryHigh")
+
+        assert int(limit.removesuffix("M")) >= 1.25 * _MEASURED_PUBLISH_OWN_MEMORY_MB
 
 
 def _root_venv_units() -> list[Path]:
