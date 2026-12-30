@@ -448,8 +448,9 @@ and the `[TEST]` message arrives. The MCP restart is the ordinary deploy's (the
 checkout moved), not something the alerts need.
 
 **Corpus maintenance** (#1445). Every publication adds a pack to the corpus clone.
-Git would merge them by itself, but a refresh starts that work in the background
-and systemd kills it when the refresh unit ends. `lovspor-corpus-maintenance.timer`
+Git would merge them by itself (2.43 above 50 packs, newer versions much sooner), but
+a refresh starts that work in the background and systemd kills it when the refresh
+unit ends. `lovspor-corpus-maintenance.timer`
 does it instead, on Sundays at 02:47 UTC, in the foreground of its own unit:
 
 - It merges packs smaller than 256 MB and never rewrites a larger one, so a run
@@ -460,9 +461,12 @@ does it instead, on Sundays at 02:47 UTC, in the foreground of its own unit:
 - It turns git's own background housekeeping off in this clone (`maintenance.auto`),
   also for a `git fetch` typed by hand. It keeps every fetch as a pack
   (`fetch.unpackLimit`), because nothing packs loose objects any more.
-- A refresh or a release started during a run waits for it, about 25 minutes at worst
-  (three commands of at most 8). A run that finds one of them busy, or a refresh
-  waiting for its retry, is skipped until the next Sunday, without an alert.
+- A refresh or a release started during a run waits for it, 24 minutes at worst:
+  the unit's own time limits add up to less. A run that finds one of them busy, or a
+  refresh waiting for its retry, is skipped until the next Sunday, without an alert.
+- A run that cannot learn their state from systemd does not start, and alerts. A
+  `publish-release.sh` or `fetch-corpus` typed by hand is not a unit and is not seen:
+  the clone stays correct then, but the two share the processor.
 - It gets idle processor time and at most 512 MB of memory. The MCP server needs no
   restart. A run that fails alerts, and the clone stays as usable as it was.
 

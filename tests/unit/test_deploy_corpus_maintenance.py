@@ -1,9 +1,9 @@
 """The droplet merges the small packs of its corpus clone in a unit of its own (#1445).
 
 Git's own housekeeping, started by a refresh, dies with the refresh unit's
-control group. These tests run the ``ExecStart=`` lines of the maintenance unit,
-as they stand in the repository, on real clones; the largest pack of a test clone
-stands for the 2.2 GB one, so only ``--batch-size=`` is scaled down.
+control group. These tests run the script of the maintenance unit, as it stands in
+the repository, on real clones; the largest pack of a test clone stands for the
+2.2 GB one, so only ``--batch-size=`` is scaled down.
 """
 
 import os
@@ -20,6 +20,7 @@ from lovspor.corpus_fetch import fetch_corpus
 _DEPLOY = Path(__file__).resolve().parents[2] / "deploy" / "digitalocean"
 _SERVICE = _DEPLOY / "lovspor-corpus-maintenance.service"
 _TIMER = _DEPLOY / "lovspor-corpus-maintenance.timer"
+_SCRIPT = _DEPLOY / "maintain-corpus.sh"
 _REFRESH = "lovspor-fetch-corpus.service"
 _RELEASE = "lovspor-publish.service"
 _NOTES = "temporal-attestations"
@@ -61,16 +62,23 @@ def origin(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def clone(origin: Path, tmp_path: Path) -> Path:
-    """One large pack and a small one from every later refresh; auto maintenance as git ships it."""
+    """One large pack and a small one from every later refresh; auto maintenance as git ships it.
+
+    It is switched on last. When it runs is the version's own choice: git 2.43 waits
+    for 50 packs, git 2.56 merged these few while the clone was still being prepared.
+    What it does from then on stays in the foreground, so no test races it.
+    """
     path = tmp_path / "clone"
     _refresh(origin, path)
-    for name in ("gc.auto", "maintenance.auto"):
-        _git(path, "config", "--unset-all", name)
     _git(path, "config", "fetch.unpackLimit", "1")
     for number in range(_PUBLICATIONS):
         _publish(origin, f"law-{number}.md", 2_000)
         _refresh(origin, path)
-    _git(path, "config", "--unset-all", "fetch.unpackLimit")
+    for name in ("fetch.unpackLimit", "gc.auto", "maintenance.auto"):
+        _git(path, "config", "--unset-all", name)
+    for name in ("gc.autoDetach", "maintenance.autoDetach"):
+        _git(path, "config", name, "false")
+    assert len(_packs(path)) == _PUBLICATIONS + 1
     return path
 
 
@@ -79,10 +87,11 @@ def _refresh(origin: Path, clone: Path) -> None:
 
 
 def _maintain(clone: Path) -> None:
-    """One run of the unit: its commands, in its order, in its working directory."""
-    for line in _directive(_SERVICE, "ExecStart"):
-        command = shlex.split(line.replace("--batch-size=256m", "--batch-size=100k"))
-        subprocess.run(command, cwd=clone, check=True, capture_output=True)
+    """One run of the unit's script in the unit's working directory."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    assert text.count("--batch-size=256m") == 1
+    script = text.replace("--batch-size=256m", "--batch-size=100k")
+    subprocess.run(["bash", "-c", script], cwd=clone, check=True, capture_output=True)
 
 
 def _packs(clone: Path) -> dict[str, int]:
@@ -200,54 +209,100 @@ class TestTheRefreshAfterwards:
         assert (clone / "next.md").is_file()
 
 
-def _condition(tmp_path: Path, refresh: str, release: str) -> int:
-    """The unit's ExecCondition= with a stub systemctl that prints the two states."""
+def _conditions(tmp_path: Path, answer: str, code: int = 3) -> int:
+    """The unit's ExecCondition= lines as systemd runs them: the first refusal decides."""
     stub = tmp_path / "systemctl"
     stub.write_text(
         f'#!/bin/sh\n[ "$*" = "is-active {_REFRESH} {_RELEASE}" ] || exit 64\n'
-        f"echo {refresh}\necho {release}\nexit 3\n",
+        f"printf '{answer}'\nexit {code}\n",
         encoding="utf-8",
     )
     stub.chmod(0o755)
-    (condition,) = _directive(_SERVICE, "ExecCondition")
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
-    return subprocess.run(shlex.split(condition), env=env, check=False).returncode
+    for condition in _directive(_SERVICE, "ExecCondition"):
+        done = subprocess.run(shlex.split(condition), env=env, check=False, capture_output=True)
+        if done.returncode:
+            return done.returncode
+    return 0
+
+
+_BUSY = ("activating", "active", "reloading", "refreshing", "deactivating", "maintenance")
 
 
 class TestOneHeavyJobAtATime:
-    @pytest.mark.parametrize("busy", ["activating", "active", "reloading", "deactivating"])
+    @pytest.mark.parametrize("busy", _BUSY)
     def test_a_running_refresh_or_release_skips_the_run(self, tmp_path: Path, busy: str) -> None:
         """1-254 skips the unit without a failure, so nobody is alerted (systemd.service(5))."""
-        assert 1 <= _condition(tmp_path, busy, "inactive") <= 254
-        assert 1 <= _condition(tmp_path, "failed", busy) <= 254
+        assert 1 <= _conditions(tmp_path, f"{busy}\\ninactive\\n") <= 254
+        assert 1 <= _conditions(tmp_path, f"failed\\n{busy}\\n") <= 254
+        assert 1 <= _conditions(tmp_path, f"{busy}\\n{busy}\\n", code=0) <= 254
 
     @pytest.mark.parametrize("idle", ["inactive", "failed"])
     def test_an_idle_box_lets_it_run(self, tmp_path: Path, idle: str) -> None:
-        assert _condition(tmp_path, idle, "inactive") == 0
+        assert _conditions(tmp_path, f"{idle}\\ninactive\\n") == 0
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "",
+            "inactive\\n",
+            "unknown\\nunknown\\n",
+            "inactive\\nunknown\\n",
+            "Failed to connect\\n",
+        ],
+        ids=["silent", "one-of-two", "unknown", "one-unknown", "message"],
+    )
+    @pytest.mark.parametrize("code", [0, 1, 4])
+    def test_a_status_that_cannot_be_read_fails_the_unit(
+        self, tmp_path: Path, answer: str, code: int
+    ) -> None:
+        """255 is a failure: the run does not start, and the operator is told."""
+        assert _conditions(tmp_path, answer, code) == 255
+
+    def test_a_status_lost_between_the_two_questions_still_stops_the_run(
+        self, tmp_path: Path
+    ) -> None:
+        """The second condition must refuse an empty answer on its own."""
+        (tmp_path / "systemctl").symlink_to("/bin/false")
+        _known, idle = _directive(_SERVICE, "ExecCondition")
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+
+        assert subprocess.run(shlex.split(idle), env=env, check=False).returncode == 1
 
     def test_a_refresh_and_a_release_wait_for_a_running_one(self) -> None:
         assert _directive(_SERVICE, "Before") == [f"{_REFRESH} {_RELEASE}"]
         assert not _directive(_SERVICE, "Conflicts")
 
-    def test_it_ends_before_the_drift_check(self) -> None:
-        """Started at 02:47 (a minute late at worst), it is over by 03:17. systemd grants
-        the timeout to each command; those beside the pack work are instant."""
-        (calendar,) = _directive(_TIMER, "OnCalendar")
-        (timeout,) = _directive(_SERVICE, "TimeoutStartSec")
-        working = [line for line in _directive(_SERVICE, "ExecStart") if "multi-pack-index" in line]
+    def test_the_whole_unit_ends_before_the_drift_check(self) -> None:
+        """Started at 02:47 (a minute late at worst), it is over by 03:17.
 
-        assert calendar == "Sun *-*-* 02:47:00 UTC"
-        assert len(working) == 3
-        assert 47 + 1 + len(working) * int(timeout.removesuffix("min")) < 60 + 17
+        systemd grants TimeoutStartSec= to each command, so there is one ExecStart=;
+        the conditions bound themselves. Ending a run that timed out can take
+        TimeoutStopSec= four times: SIGTERM and SIGKILL, each for the stop and the
+        final phase (service.c)."""
+        conditions = _directive(_SERVICE, "ExecCondition")
+        (start,) = _directive(_SERVICE, "TimeoutStartSec")
+        (stop,) = _directive(_SERVICE, "TimeoutStopSec")
+        assert len(_directive(_SERVICE, "ExecStart")) == 1
+        assert all(" 'timeout -k 5 30 systemctl " in condition for condition in conditions)
+        assert not _directive(_SERVICE, "Exec(?:StartPre|StartPost|Stop|StopPost)")
+
+        seconds = len(conditions) * 35 + int(start.removesuffix("min")) * 60
+        seconds += 4 * int(stop.removesuffix("s"))
+
+        assert _directive(_TIMER, "OnCalendar") == ["Sun *-*-* 02:47:00 UTC"]
+        assert seconds < 24 * 60
+        assert 48 * 60 + seconds < (60 + 17) * 60
 
 
 class TestSystemdRunsIt:
-    def test_several_commands_need_a_oneshot_in_the_service_section(self) -> None:
-        """systemd refuses a unit of any other type with more than one ExecStart=."""
+    def test_it_is_a_oneshot_that_runs_the_script_of_the_checkout(self) -> None:
+        """Before= holds the others back for the length of the run only for a oneshot."""
         unit, service = _SERVICE.read_text(encoding="utf-8").split("\n[Service]\n")
 
         assert "\nType=oneshot\n" in f"\n{service}"
-        assert "\nExecStart=" in service
+        assert f"\nExecStart=/opt/lovspor/app/deploy/digitalocean/{_SCRIPT.name}\n" in service
+        assert os.access(_SCRIPT, os.X_OK)
         assert "ExecStart=" not in unit
 
     def test_it_is_skipped_only_where_there_is_no_clone(self) -> None:
