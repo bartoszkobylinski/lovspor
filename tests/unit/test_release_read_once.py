@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import uuid
 from collections import Counter
@@ -11,10 +12,11 @@ from pathlib import Path
 import pytest
 
 from lovspor.publish.check import check_release
+from lovspor.release import check as release_check
 from lovspor.release.check import check_envelope
 from lovspor.release.envelope import BUILD_PREFIX
 from lovspor.release.errors import EnvelopeError
-from lovspor.site.fingerprint import release_content_id
+from lovspor.site.fingerprint import Known, release_content_id
 from tests.unit.release_fixtures import build, make_world
 
 
@@ -48,13 +50,13 @@ def _a_page(envelope: Path) -> Path:
 
 def test_the_digests_handed_on_are_those_of_the_bytes_on_the_disk(envelope: Path) -> None:
     corpus = envelope / "corpus"
-    read: dict[str, str] = {}
+    read: dict[str, Known] = {}
     check_release(corpus, read)
 
     served = _served(corpus)
     judged = {n for n in served if n.count("/") > 1 and n.endswith(("index.html", "index.json"))}
     assert judged
-    assert read == {name: served[name] for name in judged}
+    assert {name: known.sha256 for name, known in read.items()} == {n: served[n] for n in judged}
     assert release_content_id(corpus, envelope / "site", read) == release_content_id(
         corpus, envelope / "site"
     )
@@ -110,7 +112,37 @@ def test_a_file_outside_the_pages_that_changed_is_refused_by_the_id(envelope: Pa
 
 def test_a_digest_of_a_file_that_is_not_there_adds_nothing(envelope: Path) -> None:
     trees = (envelope / "corpus", envelope / "site")
+    gone = {"lov/gone/index.html": Known("0" * 64, None)}
 
-    assert release_content_id(*trees, {"lov/gone/index.html": "0" * 64}) == release_content_id(
-        *trees
-    )
+    assert release_content_id(*trees, gone) == release_content_id(*trees)
+
+
+@pytest.mark.parametrize("name", ["index.html", "index.json"])
+def test_a_file_changed_after_it_was_judged_is_refused(
+    envelope: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Between the judgement and the id, keeping the size and setting the time back."""
+    target = _a_page(envelope).with_name(name)
+    judge_site = release_check._check_site_tree
+
+    def change_then_judge(site: Path) -> int:
+        before = target.stat()
+        target.write_bytes(target.read_bytes().replace(b"e", b"x", 1))
+        os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return judge_site(site)
+
+    monkeypatch.setattr(release_check, "_check_site_tree", change_then_judge)
+    with pytest.raises(EnvelopeError, match="the trees hash to"):
+        check_envelope(envelope)
+
+
+def test_a_folder_that_cannot_be_read_is_a_named_refusal(envelope: Path) -> None:
+    locked = envelope / "corpus" / "locked"
+    locked.mkdir()
+    (locked / "stray").write_bytes(b"not built")
+    locked.chmod(0)
+    try:
+        with pytest.raises(EnvelopeError, match="cannot be read whole"):
+            check_envelope(envelope)
+    finally:
+        locked.chmod(0o755)

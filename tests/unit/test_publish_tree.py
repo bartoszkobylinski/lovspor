@@ -11,6 +11,7 @@ from lovspor.publish.tree import Tree
 from lovspor.release.build import build_release
 from lovspor.release.check import check_envelope
 from lovspor.release.errors import EnvelopeError
+from lovspor.site.fingerprint import Known
 from tests.unit.release_fixtures import World, build, make_world, observer, request_for
 
 NAME = "lov/a/index.html"
@@ -29,7 +30,7 @@ def test_unchanged_bytes_are_the_live_file_itself(tmp_path: Path, live: Path) ->
     tree.write(NAME, b"same")
 
     assert (tree.root / NAME).samefile(live / NAME)
-    assert tree.digests == {NAME: hashlib.sha256(b"same").hexdigest()}
+    assert tree.digests == {NAME: Known(hashlib.sha256(b"same").hexdigest(), None)}
 
 
 @pytest.mark.parametrize("data", [b"else", b"longer than it was", b""])
@@ -40,7 +41,7 @@ def test_changed_bytes_are_a_file_of_their_own(tmp_path: Path, live: Path, data:
     assert (tree.root / NAME).read_bytes() == data
     assert (live / NAME).read_bytes() == b"same"
     assert (live / NAME).stat().st_nlink == 1
-    assert tree.digests == {NAME: hashlib.sha256(data).hexdigest()}
+    assert tree.digests == {NAME: Known(hashlib.sha256(data).hexdigest(), None)}
 
 
 def test_a_name_that_is_already_there_is_never_opened(tmp_path: Path, live: Path) -> None:

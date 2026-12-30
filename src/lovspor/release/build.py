@@ -63,6 +63,7 @@ from lovspor.site.build import CAPABILITIES_NAME, FACTS_NAME, SiteInputs, build_
 from lovspor.site.capabilities import CapabilityDocument, Checkout
 from lovspor.site.errors import SiteBuildError
 from lovspor.site.fingerprint import (
+    Known,
     ReleaseKey,
     release_content_id,
     release_key,
@@ -153,7 +154,7 @@ def _new_build_dir(releases: Path) -> Path:
 
 def _build_trees(
     request: BuildRequest, found: Candidate, build: Path, live: Path | None
-) -> dict[str, str]:
+) -> dict[str, Known]:
     """Step 1: the corpus, then the site from the manifest beside it and the document.
 
     Returns the digest of every corpus file as it was made.
@@ -195,7 +196,7 @@ def _record(found: Candidate, structure: Structure, content_id: str) -> ReleaseR
     )
 
 
-def _finalize(build: Path, found: Candidate, made: dict[str, str], checkpoint: Checkpoint) -> str:
+def _finalize(build: Path, found: Candidate, made: dict[str, Known], checkpoint: Checkpoint) -> str:
     """Steps 2-5 under the temporary name; ``made`` is emptied once the id is known."""
     structure = check_structure(build)
     checkpoint("checked")

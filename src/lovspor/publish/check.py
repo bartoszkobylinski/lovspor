@@ -46,6 +46,7 @@ from lovspor.publish.inventory import PublishError
 from lovspor.publish.pages import COMPANION_NAME, SITE_ORIGIN
 from lovspor.publish.shown import difference
 from lovspor.publish.sitemaps import COMPANION_INDEX
+from lovspor.site.fingerprint import Known, stamp_of
 
 # The corpus namespaces the generator owns (emit._clear_previous_build). Anything
 # else under the root — the landing page, /observatory — is not this release's.
@@ -86,7 +87,7 @@ class ReleaseReport:
         )
 
 
-def check_release(root: Path, read: dict[str, str] | None = None) -> ReleaseReport:
+def check_release(root: Path, read: dict[str, Known] | None = None) -> ReleaseReport:
     """Validate the release tree at ``root``; raise :class:`PublishError` on the
     first inconsistency, return a :class:`ReleaseReport` otherwise.
 
@@ -216,18 +217,20 @@ def _pages(root: Path) -> list[Path]:
     return found
 
 
-def _check_page(root: Path, page: Path, read: dict[str, str]) -> None:
+def _check_page(root: Path, page: Path, read: dict[str, Known]) -> None:
     """A page and its twin, each read once: the hash between them, then the text."""
     twin = page.with_name(COMPANION_NAME)
     if not twin.is_file():
         raise PublishError(f"{page.relative_to(root)} has no index.json twin")
+    stamps = stamp_of(page), stamp_of(twin)
     page_bytes, twin_bytes = _read_bytes(root, page), _read_bytes(root, twin)
     data = _object(root, twin, twin_bytes)
     actual = hashlib.sha256(page_bytes).hexdigest()
     _check_twin(root, page, data, actual)
     _check_text(root, page, data.get("text"), page_bytes)
-    read[page.relative_to(root).as_posix()] = actual
-    read[twin.relative_to(root).as_posix()] = hashlib.sha256(twin_bytes).hexdigest()
+    read[page.relative_to(root).as_posix()] = Known(actual, stamps[0])
+    twin_digest = hashlib.sha256(twin_bytes).hexdigest()
+    read[twin.relative_to(root).as_posix()] = Known(twin_digest, stamps[1])
 
 
 def _check_twin(root: Path, page: Path, data: dict[str, object], actual: str) -> None:

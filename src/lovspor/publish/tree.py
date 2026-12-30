@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lovspor.publish.inventory import PublishError
+from lovspor.site.fingerprint import Known
 
 
 @dataclass
@@ -24,7 +25,7 @@ class Tree:
 
     root: Path
     live: Path | None = None
-    digests: dict[str, str] = field(default_factory=dict)
+    digests: dict[str, Known] = field(default_factory=dict)
     """The SHA-256 of each file's bytes as the build made them, by name below ``root``."""
 
     def write(self, name: str, data: bytes) -> None:
@@ -35,7 +36,7 @@ class Tree:
             target.write_bytes(data)
         else:
             _beside(self.live / name, target, data)
-        self.digests[name] = hashlib.sha256(data).hexdigest()
+        self.digests[name] = Known(hashlib.sha256(data).hexdigest(), None)
 
 
 def _beside(twin: Path, target: Path, data: bytes) -> None:

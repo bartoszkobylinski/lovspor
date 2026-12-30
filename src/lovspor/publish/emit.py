@@ -46,10 +46,11 @@ from lovspor.publish.pages import (
 from lovspor.publish.redirects import build_redirect_map, caddy_snippet, redirect_map_json
 from lovspor.publish.sitemaps import SourceRevision, robots_txt, sitemap_files
 from lovspor.publish.tree import Tree
+from lovspor.site.fingerprint import Known
 from lovspor.snapshot import BatchReader, CorpusSnapshot, StateIntegrityError
 
 
-def emit_site(corpus: Path, sha: str, out: Path, live: Path | None = None) -> dict[str, str]:
+def emit_site(corpus: Path, sha: str, out: Path, live: Path | None = None) -> dict[str, Known]:
     """Build the whole site for the corpus state at ``sha`` into ``out``.
 
     Files that ``live``, the served tree of the live release, holds with the same bytes
