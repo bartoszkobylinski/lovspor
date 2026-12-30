@@ -146,3 +146,49 @@ def test_a_folder_that_cannot_be_read_is_a_named_refusal(envelope: Path) -> None
             check_envelope(envelope)
     finally:
         locked.chmod(0o755)
+
+
+def test_cached_corpus_digest_does_not_apply_to_same_site_path(tmp_path: Path) -> None:
+    corpus, site = tmp_path / "corpus", tmp_path / "site"
+    corpus.mkdir()
+    site.mkdir()
+    (corpus / "shared.txt").write_bytes(b"corpus")
+    (site / "shared.txt").write_bytes(b"site")
+    cached = {"shared.txt": Known(hashlib.sha256(b"corpus").hexdigest(), None)}
+
+    assert release_content_id(corpus, site, cached) == release_content_id(corpus, site)
+    (site / "shared.txt").write_bytes(b"changed site")
+    assert release_content_id(corpus, site, cached) == release_content_id(corpus, site)
+
+
+def test_replaced_file_invalidates_cached_digest(tmp_path: Path) -> None:
+    from lovspor.site.fingerprint import stamp_of  # noqa: PLC0415
+
+    corpus, site = tmp_path / "corpus", tmp_path / "site"
+    corpus.mkdir()
+    site.mkdir()
+    target = corpus / "page.html"
+    target.write_bytes(b"original")
+    cached = {"page.html": Known(hashlib.sha256(b"original").hexdigest(), stamp_of(target))}
+    original_id = release_content_id(corpus, site, cached)
+    replacement = corpus / "replacement"
+    replacement.write_bytes(b"replaced")
+    replacement.replace(target)
+
+    assert release_content_id(corpus, site, cached) == release_content_id(corpus, site)
+    assert release_content_id(corpus, site, cached) != original_id
+
+
+def test_fingerprint_ignores_file_and_directory_symlinks(tmp_path: Path) -> None:
+    corpus, site = tmp_path / "corpus", tmp_path / "site"
+    corpus.mkdir()
+    site.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file.txt").write_bytes(b"outside")
+    baseline = release_content_id(corpus, site)
+    (corpus / "file-link").symlink_to(outside / "file.txt")
+    (corpus / "dir-link").symlink_to(outside, target_is_directory=True)
+    (site / "broken-link").symlink_to(outside / "missing")
+
+    assert release_content_id(corpus, site) == baseline
