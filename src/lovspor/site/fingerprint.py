@@ -26,7 +26,8 @@ Nothing here calls a clock.
 import hashlib
 import importlib.metadata
 import json
-from collections.abc import Iterator
+import os
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -106,20 +107,39 @@ def _facts_sha256(raw: bytes) -> str:
     return _sha256(canonical.encode("utf-8"))
 
 
-def _listing(root: Path, prefix: str) -> Iterator[str]:
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        name = f"{prefix}/{path.relative_to(root).as_posix()}"
-        digest = (
-            _facts_sha256(path.read_bytes()) if name == _FACTS_NAME else _sha256(path.read_bytes())
-        )
-        yield f"{name}\0{digest}\n"
+def _digest(path: Path, name: str) -> str:
+    raw = path.read_bytes()
+    return _facts_sha256(raw) if name == _FACTS_NAME else _sha256(raw)
 
 
-def release_content_id(corpus_dir: Path, site_dir: Path) -> str:
-    """The provenance identity: the bytes of the two served trees, nothing else."""
-    lines = sorted([*_listing(corpus_dir, "corpus"), *_listing(site_dir, "site")])
+def _files(root: Path) -> Iterator[Path]:
+    """Every regular file below ``root``; a symlink is not one."""
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield from _files(Path(entry.path))
+            elif entry.is_file(follow_symlinks=False):
+                yield Path(entry.path)
+
+
+def _listing(root: Path, prefix: str, known: Mapping[str, str]) -> Iterator[str]:
+    for path in _files(root):
+        below = path.relative_to(root).as_posix()
+        name = f"{prefix}/{below}"
+        yield f"{name}\0{known.get(below) or _digest(path, name)}\n"
+
+
+def release_content_id(
+    corpus_dir: Path, site_dir: Path, corpus_read: Mapping[str, str] | None = None
+) -> str:
+    """The provenance identity: the bytes of the two served trees, nothing else.
+
+    Which files there are is always read from the disk. ``corpus_read`` holds the SHA-256
+    of corpus files, by path below ``corpus_dir``, whose bytes the caller has itself just
+    read from there; any other file is read and hashed here.
+    """
+    corpus = _listing(corpus_dir, "corpus", corpus_read or {})
+    lines = sorted([*corpus, *_listing(site_dir, "site", {})])
     return _sha256("".join(lines).encode("utf-8"))
 
 
