@@ -282,6 +282,14 @@ class TestOneHeavyJobAtATime:
     ) -> None:
         assert _condition(tmp_path, busy_line) == 255
 
+    @pytest.mark.parametrize(
+        "answer", ["inactive\\ninactive\\ninactive\\n", "active\\nfailed\\ninactive\\n"]
+    )
+    def test_extra_known_statuses_fail_the_unit(self, tmp_path: Path, answer: str) -> None:
+        """Exactly two states are required, even when every reported state is known."""
+        _stub(tmp_path, "timeout", 'shift 3\nexec "$@"')
+        assert _condition(tmp_path, answer) == 255
+
     @pytest.mark.parametrize("code", [1, 2, 127, 137])
     def test_a_broken_classifier_fails_the_unit(self, tmp_path: Path, code: int) -> None:
         """systemd reads 1-254 as a skip, so a tool's own error code must not get out."""
