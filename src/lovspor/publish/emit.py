@@ -45,7 +45,7 @@ from lovspor.publish.pages import (
 )
 from lovspor.publish.redirects import build_redirect_map, caddy_snippet, redirect_map_json
 from lovspor.publish.sitemaps import SourceRevision, robots_txt, sitemap_files
-from lovspor.snapshot import BatchReader, CorpusSnapshot
+from lovspor.snapshot import BatchReader, CorpusSnapshot, StateIntegrityError
 
 
 def emit_site(corpus: Path, sha: str, out: Path) -> None:
@@ -79,7 +79,9 @@ def _emit_document(
     resolve: LinkResolver,
 ) -> None:
     files, revisions = context
-    body = files.read_text(plan.markdown_path) or ""
+    body = files.read_text(plan.markdown_path)
+    if body is None:
+        raise StateIntegrityError(f"{plan.markdown_path} is in the inventory, not in the commit")
     lines = body_lines(body)
     provenance = _provenance_of(plan, revisions)
     html = document_page_html(plan, lines, provenance, resolve)

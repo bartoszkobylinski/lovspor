@@ -16,7 +16,7 @@ def _git_text(repo: Path, args: list[str]) -> str:
 
 def _blob(repo: Path, spec: str) -> list[str]:
     with CorpusSnapshot(repo, "HEAD").batch() as files:
-        text = files.read_blob(spec)
+        text = files.read_at(*spec.split(":", 1))
     return [] if text is None else body_lines(text)
 
 

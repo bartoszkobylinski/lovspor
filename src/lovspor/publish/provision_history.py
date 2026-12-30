@@ -16,6 +16,7 @@ pids were served. It also keeps the output independent of
 machine's git configuration.
 """
 
+import os
 import subprocess
 import tempfile
 from collections.abc import Collection, Generator, Iterable, Iterator
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from lovspor.headings import parse_section_heading
 from lovspor.publish.inventory import body_lines, normalise_pid
-from lovspor.snapshot import CorpusSnapshot
+from lovspor.snapshot import CorpusSnapshot, StateIntegrityError
 
 _OLD_PATH = "--- a/"
 
@@ -52,6 +53,22 @@ _REMOVED_HEADINGS_LOG = (
     "--no-color",
     "--no-ext-diff",
     "--format=",
+)
+
+
+_TOUCHING_LOG = (
+    "-c",
+    "log.showRoot=true",
+    "-c",
+    "log.follow=false",
+    "log",
+    "--first-parent",
+    "--no-renames",
+    "--diff-filter=d",
+    "-O/dev/null",
+    "-z",
+    "--name-only",
+    "--format=%x01%H",
 )
 
 
@@ -120,34 +137,45 @@ def servable_pids_by_path(
 
 
 def _touching(corpus: Path, sha: str, paths: Collection[str]) -> list[tuple[str, str]]:
-    """``(commit, path)`` for every commit on the mainline that touched one of ``paths``."""
+    """``(commit, path)`` for every commit on the mainline that left one of ``paths`` changed.
+
+    A commit that deleted the path left no version, so it is not one of them. Names are
+    read unquoted (``-z``), and the settings of the machine that change the walk are off.
+    """
     if not paths:
         return []
     wanted = [f":(literal){path}" for path in sorted(paths)]
-    walk = ["log", "--first-parent", "--no-renames", "--format=%x00%H", "--name-only", sha]
+    done = subprocess.run(  # noqa: S603
+        ["git", *_TOUCHING_LOG, sha, "--", *wanted],  # noqa: S607
+        cwd=corpus,
+        capture_output=True,
+        check=True,
+    )
     found: list[tuple[str, str]] = []
     commit = ""
-    for line in _git_lines(corpus, [*walk, "--", *wanted]):
-        if line.startswith("\0"):
-            commit = line[1:]
-        elif line:
-            found.append((commit, line))
+    for entry in os.fsdecode(done.stdout).split("\0"):
+        name = entry.removeprefix("\n")
+        if entry.startswith("\1"):
+            commit = entry[1:]
+        elif name in paths:
+            found.append((commit, name))
     return found
 
 
 def _versions(
     snapshot: CorpusSnapshot, touching: list[tuple[str, str]]
 ) -> Iterator[tuple[str, str]]:
-    """``(path, text)`` as each commit left it; the commit that deleted it holds none."""
+    """``(path, text)`` as each commit left it."""
     with snapshot.batch() as files:
         for commit, path in touching:
-            text = files.read_blob(f"{commit}:{path}")
-            if text is not None:
-                yield path, text
+            text = files.read_at(commit, path)
+            if text is None:
+                raise StateIntegrityError(f"git says {commit} changed {path!r}, which it lacks")
+            yield path, text
 
 
 def _git_lines(corpus: Path, args: list[str]) -> Generator[str, None, None]:
-    """The lines of :func:`_git_text` while git writes them, without their ends.
+    """The lines of git's output while it writes them, without their ends.
 
     The log of every change is larger than the text of the corpus: 265 MB on 2026-12-27, and
     more than 1 GB of memory while it was held as one text and as its lines (#1261). Whether
