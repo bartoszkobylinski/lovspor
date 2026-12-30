@@ -18,15 +18,14 @@ User=lovspor
 Group=lovspor
 Environment=HOME=/opt/lovspor
 WorkingDirectory=/opt/lovspor/.cache/lovverk
-# Two conditions, because an unanswered question must never read as "idle". The first
-# ends with 255, a failure that alerts, unless systemd names a known state for both
-# units: a check that cannot be made is not skipped in silence. The second ends with
-# 1, a skip without a failure, unless both are idle. A running oneshot, and one
-# waiting for its retry, print `activating`.
-ExecCondition=/bin/sh -c 'timeout -k 5 30 systemctl is-active lovspor-fetch-corpus.service lovspor-publish.service | grep -cxE "inactive|failed|activating|active|reloading|refreshing|deactivating|maintenance" | grep -qx 2 || exit 255'
-ExecCondition=/bin/sh -c 'timeout -k 5 30 systemctl is-active lovspor-fetch-corpus.service lovspor-publish.service | grep -cxE "inactive|failed" | grep -qx 2'
+# One question to systemd, and three answers to it. Both units idle: the run starts
+# (0). One of them busy, and both states known: a skip without a failure (1). Anything
+# else, no answer, one line, an unknown word or a broken awk: a failure that alerts
+# (255), never a silent skip. A running oneshot, and one waiting for its retry, print
+# `activating`. systemd turns each $$ into $.
+ExecCondition=/bin/sh -c 'timeout -k 5 30 systemctl is-active lovspor-fetch-corpus.service lovspor-publish.service | awk "/^(inactive|failed)$$/ {idle++; next} /^(activating|active|reloading|refreshing|deactivating|maintenance)$$/ {busy++; next} {unknown++} END {if (unknown || idle + busy != 2) exit 70; if (busy) exit 75}"; case $$? in 0) exit 0;; 75) exit 1;; *) exit 255;; esac'
 ExecStart=/opt/lovspor/app/deploy/digitalocean/maintain-corpus.sh
-# The whole of a run is bounded: 2 x 35 s for the conditions, 20 min for the one
+# The whole of a run is bounded: 35 s for the condition, 20 min for the one
 # command, and up to four waits of 30 s while systemd ends what is left. That is
 # below 24 min, so a run started at 02:47 is over before the drift check (:17) and
 # the refresh (:27).

@@ -209,21 +209,31 @@ class TestTheRefreshAfterwards:
         assert (clone / "next.md").is_file()
 
 
-def _conditions(tmp_path: Path, answer: str, code: int = 3) -> int:
-    """The unit's ExecCondition= lines as systemd runs them: the first refusal decides."""
-    stub = tmp_path / "systemctl"
-    stub.write_text(
-        f'#!/bin/sh\n[ "$*" = "is-active {_REFRESH} {_RELEASE}" ] || exit 64\n'
-        f"printf '{answer}'\nexit {code}\n",
-        encoding="utf-8",
+def _stub(folder: Path, name: str, body: str) -> None:
+    path = folder / name
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _condition(tmp_path: Path, *answers: str, code: int = 3) -> int:
+    """The unit's one ExecCondition=, as systemd hands it to sh ($$ is $).
+
+    The stub gives the first question the first answer, the second question the
+    second one, and is silent after the last. Every question is a line in ``asked``.
+    """
+    replies = "\n".join(f"{n}) printf '{answer}';;" for n, answer in enumerate(answers, 1))
+    _stub(
+        tmp_path,
+        "systemctl",
+        f'[ "$*" = "is-active {_REFRESH} {_RELEASE}" ] || exit 64\n'
+        f'echo asked >> "{tmp_path}/asked"\n'
+        f'case $(grep -c "" "{tmp_path}/asked") in\n{replies}\nesac\nexit {code}',
     )
-    stub.chmod(0o755)
+    (tmp_path / "asked").unlink(missing_ok=True)
+    (condition,) = _directive(_SERVICE, "ExecCondition")
+    command = shlex.split(condition.replace("$$", "$"))
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
-    for condition in _directive(_SERVICE, "ExecCondition"):
-        done = subprocess.run(shlex.split(condition), env=env, check=False, capture_output=True)
-        if done.returncode:
-            return done.returncode
-    return 0
+    return subprocess.run(command, env=env, check=False, capture_output=True).returncode
 
 
 _BUSY = ("activating", "active", "reloading", "refreshing", "deactivating", "maintenance")
@@ -233,13 +243,13 @@ class TestOneHeavyJobAtATime:
     @pytest.mark.parametrize("busy", _BUSY)
     def test_a_running_refresh_or_release_skips_the_run(self, tmp_path: Path, busy: str) -> None:
         """1-254 skips the unit without a failure, so nobody is alerted (systemd.service(5))."""
-        assert 1 <= _conditions(tmp_path, f"{busy}\\ninactive\\n") <= 254
-        assert 1 <= _conditions(tmp_path, f"failed\\n{busy}\\n") <= 254
-        assert 1 <= _conditions(tmp_path, f"{busy}\\n{busy}\\n", code=0) <= 254
+        assert _condition(tmp_path, f"{busy}\\ninactive\\n") == 1
+        assert _condition(tmp_path, f"failed\\n{busy}\\n") == 1
+        assert _condition(tmp_path, f"{busy}\\n{busy}\\n", code=0) == 1
 
     @pytest.mark.parametrize("idle", ["inactive", "failed"])
     def test_an_idle_box_lets_it_run(self, tmp_path: Path, idle: str) -> None:
-        assert _conditions(tmp_path, f"{idle}\\ninactive\\n") == 0
+        assert _condition(tmp_path, f"{idle}\\ninactive\\n") == 0
 
     @pytest.mark.parametrize(
         "answer",
@@ -257,17 +267,27 @@ class TestOneHeavyJobAtATime:
         self, tmp_path: Path, answer: str, code: int
     ) -> None:
         """255 is a failure: the run does not start, and the operator is told."""
-        assert _conditions(tmp_path, answer, code) == 255
+        assert _condition(tmp_path, answer, code=code) == 255
 
-    def test_a_status_lost_between_the_two_questions_still_stops_the_run(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("later", ["", "inactive\\n"], ids=["silent", "one-of-two"])
+    def test_systemd_is_asked_once(self, tmp_path: Path, later: str) -> None:
+        """Of two questions the second could go unanswered, and that read as a skip:
+        the run was left out for a week and nobody was told."""
+        assert _condition(tmp_path, "inactive\\ninactive\\n", later) == 0
+        assert (tmp_path / "asked").read_text(encoding="utf-8") == "asked\n"
+
+    @pytest.mark.parametrize("busy_line", ["activating\\n", "activating\\nunknown\\n"])
+    def test_a_busy_unit_beside_an_unreadable_one_is_not_a_skip(
+        self, tmp_path: Path, busy_line: str
     ) -> None:
-        """The second condition must refuse an empty answer on its own."""
-        (tmp_path / "systemctl").symlink_to("/bin/false")
-        _known, idle = _directive(_SERVICE, "ExecCondition")
-        env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+        assert _condition(tmp_path, busy_line) == 255
 
-        assert subprocess.run(shlex.split(idle), env=env, check=False).returncode == 1
+    @pytest.mark.parametrize("code", [1, 2, 127, 137])
+    def test_a_broken_classifier_fails_the_unit(self, tmp_path: Path, code: int) -> None:
+        """systemd reads 1-254 as a skip, so a tool's own error code must not get out."""
+        _stub(tmp_path, "awk", f"exit {code}")
+
+        assert _condition(tmp_path, "inactive\\ninactive\\n") == 255
 
     def test_a_refresh_and_a_release_wait_for_a_running_one(self) -> None:
         assert _directive(_SERVICE, "Before") == [f"{_REFRESH} {_RELEASE}"]
@@ -277,17 +297,17 @@ class TestOneHeavyJobAtATime:
         """Started at 02:47 (a minute late at worst), it is over by 03:17.
 
         systemd grants TimeoutStartSec= to each command, so there is one ExecStart=;
-        the conditions bound themselves. Ending a run that timed out can take
+        the condition bounds itself. Ending a run that timed out can take
         TimeoutStopSec= four times: SIGTERM and SIGKILL, each for the stop and the
         final phase (service.c)."""
-        conditions = _directive(_SERVICE, "ExecCondition")
+        (condition,) = _directive(_SERVICE, "ExecCondition")
         (start,) = _directive(_SERVICE, "TimeoutStartSec")
         (stop,) = _directive(_SERVICE, "TimeoutStopSec")
         assert len(_directive(_SERVICE, "ExecStart")) == 1
-        assert all(" 'timeout -k 5 30 systemctl " in condition for condition in conditions)
+        assert condition.startswith("/bin/sh -c 'timeout -k 5 30 systemctl ")
         assert not _directive(_SERVICE, "Exec(?:StartPre|StartPost|Stop|StopPost)")
 
-        seconds = len(conditions) * 35 + int(start.removesuffix("min")) * 60
+        seconds = 35 + int(start.removesuffix("min")) * 60
         seconds += 4 * int(stop.removesuffix("s"))
 
         assert _directive(_TIMER, "OnCalendar") == ["Sun *-*-* 02:47:00 UTC"]
@@ -311,10 +331,11 @@ class TestSystemdRunsIt:
         assert corpus == "/opt/lovspor/.cache/lovverk"
         assert _directive(_SERVICE, "ConditionPathExists") == [f"{corpus}/.git"]
 
-    def test_no_command_holds_what_systemd_would_expand(self) -> None:
-        """$ and % are rewritten before the command sees them; these tests would not notice."""
+    def test_every_dollar_is_escaped_and_no_specifier_is_used(self) -> None:
+        """systemd rewrites a single $ and any % before the command sees them."""
         for name in ("ExecCondition", "ExecStart"):
-            assert not re.search(r"[$%]", "".join(_directive(_SERVICE, name)))
+            (line,) = _directive(_SERVICE, name)
+            assert not re.search(r"[$%]", line.replace("$$", ""))
 
 
 class TestItsLimits:
