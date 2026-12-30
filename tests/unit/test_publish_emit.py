@@ -26,7 +26,7 @@ from lovspor.publish.inventory import PublishError, PublishInventory, build_inve
 from lovspor.publish.pages import SITE_ORIGIN
 from lovspor.publish.sitemaps import SourceRevision
 from lovspor.site.routes import emitted_pages
-from lovspor.snapshot import BatchReader, CorpusSnapshot, StateIntegrityError
+from lovspor.snapshot import BatchReader, CorpusSnapshot
 
 DOC = """---
 title: "Testloven"
@@ -251,7 +251,7 @@ class TestEmitSite:
             return read(self, path) if asked.count(path) == 1 else None
 
         monkeypatch.setattr(BatchReader, "read_text", once)
-        with pytest.raises(StateIntegrityError, match="not in the commit"):
+        with pytest.raises(PublishError, match="not in the commit"):
             emit_site(repo, sha, tmp_path / "site")
 
     def test_emits_document_and_provision_pages_with_twins(
