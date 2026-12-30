@@ -11,9 +11,11 @@ final check can assert the id it is named by:
 1. build everything under ``<releases>/.build-<random>/`` — the corpus
    via ``emit_site`` into ``corpus/``, the site via ``build_site`` into
    ``site/`` with ``corpus/site-manifest.json`` and the probe's document
-   as its explicit inputs — then the link pass against the live release;
+   as its explicit inputs. An unchanged file is a hard link to the live
+   release's: in ``corpus/`` made as one, in ``site/`` by the link pass;
 2. the structural checks that do not depend on the id;
-3. ``release_content_id`` over ``corpus/`` + ``site/``;
+3. ``release_content_id`` over ``corpus/`` + ``site/``, from the digests of
+   the corpus files as they were made; step 5 makes it again from the disk;
 4. the id-carrying files, each written by replace: ``site-facts.json``'s
    placeholder, ``release.json`` and ``release.caddy``;
 5. the final ``publish-check`` on the temporary directory;
@@ -149,9 +151,15 @@ def _new_build_dir(releases: Path) -> Path:
     return build
 
 
-def _build_trees(request: BuildRequest, found: Candidate, build: Path) -> None:
-    """Step 1: the corpus, then the site from the manifest beside it and the document."""
-    emit_site(request.corpus, found.corpus_commit, build / CORPUS_DIR)
+def _build_trees(
+    request: BuildRequest, found: Candidate, build: Path, live: Path | None
+) -> dict[str, str]:
+    """Step 1: the corpus, then the site from the manifest beside it and the document.
+
+    Returns the digest of every corpus file as it was made.
+    """
+    served = None if live is None else live / CORPUS_DIR
+    made = emit_site(request.corpus, found.corpus_commit, build / CORPUS_DIR, served)
     capabilities = build / CAPABILITIES_NAME
     capabilities.write_bytes(document_bytes(found.document))
     build_site(
@@ -164,6 +172,7 @@ def _build_trees(request: BuildRequest, found: Candidate, build: Path) -> None:
         )
     )
     capabilities.unlink()
+    return made
 
 
 def _record(found: Candidate, structure: Structure, content_id: str) -> ReleaseRecord:
@@ -186,11 +195,12 @@ def _record(found: Candidate, structure: Structure, content_id: str) -> ReleaseR
     )
 
 
-def _finalize(build: Path, found: Candidate, checkpoint: Checkpoint) -> str:
-    """Steps 2-5 under the temporary name."""
+def _finalize(build: Path, found: Candidate, made: dict[str, str], checkpoint: Checkpoint) -> str:
+    """Steps 2-5 under the temporary name; ``made`` is emptied once the id is known."""
     structure = check_structure(build)
     checkpoint("checked")
-    content_id = release_content_id(build / CORPUS_DIR, build / SITE_DIR)
+    content_id = release_content_id(build / CORPUS_DIR, build / SITE_DIR, made)
+    made.clear()  # 190,000 names the final check has no use for: it reads the disk
     checkpoint("identified")
     write_release_content_id(build / SITE_DIR / FACTS_NAME, content_id)
     write_record(build, _record(found, structure, content_id))
@@ -239,12 +249,13 @@ def build_release(
         return BuildOutcome(release_content_id=live, already_live=True, reused=False)
     build = _new_build_dir(request.releases)
     try:
-        _build_trees(request, found, build)
+        served = None if live is None else release_dir(request.releases, live)
+        made = _build_trees(request, found, build, served)
         checkpoint("built")
-        if live is not None:
-            hardlink_unchanged(build, release_dir(request.releases, live))
+        if served is not None:
+            hardlink_unchanged(build / SITE_DIR, served / SITE_DIR)
         checkpoint("linked")
-        content_id = _finalize(build, found, checkpoint)
+        content_id = _finalize(build, found, made, checkpoint)
         reused = _place(build, request.releases, content_id, checkpoint)
     except ReleaseConflictError:
         raise

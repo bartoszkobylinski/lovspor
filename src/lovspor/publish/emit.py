@@ -45,11 +45,17 @@ from lovspor.publish.pages import (
 )
 from lovspor.publish.redirects import build_redirect_map, caddy_snippet, redirect_map_json
 from lovspor.publish.sitemaps import SourceRevision, robots_txt, sitemap_files
+from lovspor.publish.tree import Tree
 from lovspor.snapshot import BatchReader, CorpusSnapshot
 
 
-def emit_site(corpus: Path, sha: str, out: Path) -> None:
-    """Build the whole site for the corpus state at ``sha`` into ``out``."""
+def emit_site(corpus: Path, sha: str, out: Path, live: Path | None = None) -> dict[str, str]:
+    """Build the whole site for the corpus state at ``sha`` into ``out``.
+
+    Files that ``live``, the served tree of the live release, holds with the same bytes
+    are linked to it. Returns the SHA-256 of every file as it was made, by its name.
+    """
+    tree = Tree(out, live)
     snapshot = CorpusSnapshot(corpus, sha)
     with snapshot.batch() as files:
         inventory = build_inventory(snapshot.manifest, files.read_text)
@@ -58,24 +64,31 @@ def emit_site(corpus: Path, sha: str, out: Path) -> None:
         resolve = _resolver(inventory)
         _clear_previous_build(out)
         for plan in inventory.documents:
-            _emit_document(plan, (files, revisions), out, resolve)
-    for route in BROWSE_ROUTES:
-        _write(out / route / "index.html", browse_index_html(route, inventory).encode("utf-8"))
-    for name, data in sitemap_files(inventory, revisions).items():
-        _write(out / name, data)
-    _write(out / "robots.txt", robots_txt())
-    _write(out / "redirect-map.json", redirect_map_json(redirect_map))
-    _write(out / "redirects.caddy", caddy_snippet(redirect_map))
-    _write(
-        out / "site-manifest.json",
+            _emit_document(plan, (files, revisions), tree, resolve)
+    _emit_listings(tree, inventory, revisions)
+    tree.write("robots.txt", robots_txt())
+    tree.write("redirect-map.json", redirect_map_json(redirect_map))
+    tree.write("redirects.caddy", caddy_snippet(redirect_map))
+    tree.write(
+        "site-manifest.json",
         _site_manifest_bytes(corpus, sha, inventory, coverage_block(corpus, sha, snapshot)),
     )
+    return tree.digests
+
+
+def _emit_listings(
+    tree: Tree, inventory: PublishInventory, revisions: dict[str, SourceRevision]
+) -> None:
+    for route in BROWSE_ROUTES:
+        tree.write(f"{route}/index.html", browse_index_html(route, inventory).encode("utf-8"))
+    for name, data in sitemap_files(inventory, revisions).items():
+        tree.write(name, data)
 
 
 def _emit_document(
     plan: DocumentPlan,
     context: tuple[BatchReader, dict[str, SourceRevision]],
-    out: Path,
+    tree: Tree,
     resolve: LinkResolver,
 ) -> None:
     files, revisions = context
@@ -84,18 +97,19 @@ def _emit_document(
     provenance = _provenance_of(plan, revisions)
     html = document_page_html(plan, lines, provenance, resolve)
     _write_page(
-        out / plan.route / plan.slug,
+        tree,
+        f"{plan.route}/{plan.slug}",
         html,
         partial(document_companion, plan, "\n".join(lines), provenance),
     )
     if not plan.duplicate_pids:
-        _emit_provisions(plan, (lines, provenance), out, resolve)
+        _emit_provisions(plan, (lines, provenance), tree, resolve)
 
 
 def _emit_provisions(
     plan: DocumentPlan,
     context: tuple[list[str], PageProvenance],
-    out: Path,
+    tree: Tree,
     resolve: LinkResolver,
 ) -> None:
     lines, provenance = context
@@ -104,7 +118,8 @@ def _emit_provisions(
         section = slices[provision.pid]
         html = provision_page_html(plan, provision, provenance, section, resolve)
         _write_page(
-            out / plan.route / plan.slug / "paragraf" / provision.pid,
+            tree,
+            f"{plan.route}/{plan.slug}/paragraf/{provision.pid}",
             html,
             partial(
                 provision_companion,
@@ -116,20 +131,16 @@ def _emit_provisions(
 
 
 def _write_page(
-    directory: Path,
+    tree: Tree,
+    directory: str,
     html: str,
     companion: Callable[[str], dict[str, object]],
 ) -> None:
     """Write ``index.html`` and its twin; the twin gets the HTML's digest."""
     html_bytes = html.encode("utf-8")
     digest = hashlib.sha256(html_bytes).hexdigest()
-    _write(directory / "index.html", html_bytes)
-    _write(directory / COMPANION_NAME, companion_json_bytes(companion(digest)))
-
-
-def _write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    tree.write(f"{directory}/index.html", html_bytes)
+    tree.write(f"{directory}/{COMPANION_NAME}", companion_json_bytes(companion(digest)))
 
 
 def _provenance_of(

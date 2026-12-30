@@ -135,8 +135,9 @@ def release_content_id(
     """The provenance identity: the bytes of the two served trees, nothing else.
 
     Which files there are is always read from the disk. ``corpus_read`` holds the SHA-256
-    of corpus files, by path below ``corpus_dir``, whose bytes the caller has itself just
-    read from there; any other file is read and hashed here.
+    of corpus files, by path below ``corpus_dir``, that the caller has: of the bytes it has
+    just read from there (the final check) or just made (the build, which that check then
+    proves). Any other file is read and hashed here.
     """
     corpus = _listing(corpus_dir, "corpus", corpus_read or {})
     lines = sorted([*corpus, *_listing(site_dir, "site", {})])

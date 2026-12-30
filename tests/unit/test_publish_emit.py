@@ -25,6 +25,7 @@ from lovspor.publish.emit import _committer_time, _deep_url, _resolver, _source_
 from lovspor.publish.inventory import PublishError, PublishInventory, build_inventory
 from lovspor.publish.pages import SITE_ORIGIN
 from lovspor.publish.sitemaps import SourceRevision
+from lovspor.publish.tree import Tree
 from lovspor.site.routes import emitted_pages
 from lovspor.snapshot import CorpusSnapshot
 
@@ -219,7 +220,7 @@ class TestEmitSite:
         monkeypatch.setattr(
             publish_emit,
             "_write_page",
-            lambda _directory, html, _companion: emitted_html.append(html),
+            lambda _tree, _directory, html, _companion: emitted_html.append(html),
         )
         monkeypatch.setattr(publish_emit, "_emit_provisions", lambda *_args: None)
 
@@ -233,7 +234,7 @@ class TestEmitSite:
                     )
                 },
             ),  # type: ignore[arg-type]
-            tmp_path,
+            Tree(tmp_path),
             lambda _target: None,
         )
 
