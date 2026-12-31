@@ -662,7 +662,7 @@
    "errors": 0,
    "fallback_label": false,
    "merged_as": null,
-   "note": "behind main at cc55d951: refresh; refreshed from cc55d951",
+   "note": "test (3.12) not completed on 60da29ad",
    "outages": 0,
    "pr": 1452,
    "refreshed_from": [
@@ -670,9 +670,11 @@
    ],
    "refreshes": 1,
    "status": "validating",
-   "verified_heads": [],
-   "waiting_head": "cc55d951db8d8741d5de2bf5a1a8776218efb4c5",
-   "waiting_since": "2026-12-31T07:59:59Z"
+   "verified_heads": [
+    "60da29ad96b5998fe4e4847d8545d27e39e642e0"
+   ],
+   "waiting_head": "60da29ad96b5998fe4e4847d8545d27e39e642e0",
+   "waiting_since": "2026-12-31T08:18:04Z"
   }
  ],
  "lease": {
@@ -680,7 +682,6 @@
   "holder": "runner-200c0b28e4a3"
  },
  "log": [
-  "2026-12-22T22:08:26Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:09:38Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:10:51Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:12:04Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -879,6 +880,7 @@
   "2026-12-31T07:59:08Z #1447 merged: every required check and ready passed on faa75a73; merged faa75a73 as ea4aa2a3477d70320ac94a598fd0399194dc683c",
   "2026-12-31T07:59:35Z #1452 authorised under auth-39069b706eb8 at cc55d951",
   "2026-12-31T07:59:52Z #1452 acting: refresh",
-  "2026-12-31T07:59:59Z #1452 validating: behind main at cc55d951: refresh; refreshed from cc55d951"
+  "2026-12-31T07:59:59Z #1452 validating: behind main at cc55d951: refresh; refreshed from cc55d951",
+  "2026-12-31T08:18:04Z #1452 validating: test (3.12) not completed on 60da29ad"
  ]
 }
