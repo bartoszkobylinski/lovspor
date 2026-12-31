@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,6 +46,7 @@ from lovspor.publish.inventory import PublishError
 from lovspor.publish.pages import COMPANION_NAME, SITE_ORIGIN
 from lovspor.publish.shown import difference
 from lovspor.publish.sitemaps import COMPANION_INDEX
+from lovspor.site.fingerprint import Known, stamp_of
 
 # The corpus namespaces the generator owns (emit._clear_previous_build). Anything
 # else under the root — the landing page, /observatory — is not this release's.
@@ -84,17 +87,22 @@ class ReleaseReport:
         )
 
 
-def check_release(root: Path) -> ReleaseReport:
+def check_release(root: Path, read: dict[str, Known] | None = None) -> ReleaseReport:
     """Validate the release tree at ``root``; raise :class:`PublishError` on the
-    first inconsistency, return a :class:`ReleaseReport` otherwise."""
+    first inconsistency, return a :class:`ReleaseReport` otherwise.
+
+    ``read`` receives the SHA-256 of every page and twin, of the bytes that were read
+    from the disk and judged here, by path below ``root``: whoever hashes the tree next
+    then hashes what was judged and does not read it again.
+    """
+    read = {} if read is None else read
     corpus_commit, promised = _manifest(root)
     _require(root, "robots.txt")
     _require(root, "sitemap.xml")
     pages = _pages(root)
     documents = _document_pages(root, pages, promised)
     for page in pages:
-        _check_twin(root, page)
-        _check_text(root, page)
+        _check_page(root, page, read)
     sitemap_urls = _check_sitemaps(root, pages)
     _check_companions(root, pages)
     redirects = _check_redirects(root)
@@ -124,28 +132,43 @@ def _document_pages(root: Path, pages: list[Path], promised: int) -> list[Path]:
     return documents
 
 
-def _read_text(root: Path, path: Path) -> str:
-    """UTF-8 text of ``path``, or a :class:`PublishError` naming it.
+def _read_bytes(root: Path, path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise PublishError(f"{path.relative_to(root)} is unreadable: {exc}") from exc
+
+
+def _decoded(root: Path, path: Path, data: bytes) -> str:
+    """``data`` as UTF-8 text, or a :class:`PublishError` naming ``path``.
 
     Every artifact the generator writes is UTF-8; a byte that is not is a
     corrupted copy, and the check's contract is one named refusal, never a
     traceback from inside the codec.
     """
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
         raise PublishError(f"{path.relative_to(root)} is unreadable: {exc}") from exc
+
+
+def _read_text(root: Path, path: Path) -> str:
+    return _decoded(root, path, _read_bytes(root, path))
+
+
+def _object(root: Path, path: Path, data: bytes) -> dict[str, object]:
+    """``data`` parsed as a JSON object, or a :class:`PublishError` naming ``path``."""
+    try:
+        parsed = json.loads(_decoded(root, path, data))
+    except ValueError as exc:
+        raise PublishError(f"{path.relative_to(root)} is unreadable: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise PublishError(f"{path.relative_to(root)} is not a JSON object")
+    return parsed
 
 
 def _read_object(root: Path, path: Path) -> dict[str, object]:
-    """``path`` parsed as a JSON object, or a :class:`PublishError` naming it."""
-    try:
-        data = json.loads(_read_text(root, path))
-    except ValueError as exc:
-        raise PublishError(f"{path.relative_to(root)} is unreadable: {exc}") from exc
-    if not isinstance(data, dict):
-        raise PublishError(f"{path.relative_to(root)} is not a JSON object")
-    return data
+    return _object(root, path, _read_bytes(root, path))
 
 
 def _manifest(root: Path) -> tuple[str, int]:
@@ -194,20 +217,31 @@ def _pages(root: Path) -> list[Path]:
     return found
 
 
-def _check_twin(root: Path, page: Path) -> None:
-    """The JSON twin must exist and its hash must be of *these* HTML bytes.
+def _check_page(root: Path, page: Path, read: dict[str, Known]) -> None:
+    """A page and its twin, each read once: the hash between them, then the text."""
+    twin = page.with_name(COMPANION_NAME)
+    if not twin.is_file():
+        raise PublishError(f"{page.relative_to(root)} has no index.json twin")
+    stamps = stamp_of(page), stamp_of(twin)
+    page_bytes, twin_bytes = _read_bytes(root, page), _read_bytes(root, twin)
+    data = _object(root, twin, twin_bytes)
+    actual = hashlib.sha256(page_bytes).hexdigest()
+    _check_twin(root, page, data, actual)
+    _check_text(root, page, data.get("text"), page_bytes)
+    read[page.relative_to(root).as_posix()] = Known(actual, stamps[0])
+    twin_digest = hashlib.sha256(twin_bytes).hexdigest()
+    read[twin.relative_to(root).as_posix()] = Known(twin_digest, stamps[1])
+
+
+def _check_twin(root: Path, page: Path, data: dict[str, object], actual: str) -> None:
+    """The JSON twin must record the hash of *these* HTML bytes.
 
     This is the one check shared with the CI suite, kept because it is the
     check that a copy error trips: a twin from one release beside HTML from
     another is exactly the mixed snapshot the atomic switch exists to prevent.
     """
-    twin = page.with_name("index.json")
-    if not twin.is_file():
-        raise PublishError(f"{page.relative_to(root)} has no index.json twin")
-    data = _read_object(root, twin)
     provenance = data.get("provenance")
     recorded = provenance.get("representation_hash") if isinstance(provenance, dict) else None
-    actual = hashlib.sha256(page.read_bytes()).hexdigest()
     if recorded != actual:
         raise PublishError(
             f"{page.relative_to(root)}: twin records representation_hash {recorded!r}, "
@@ -215,7 +249,7 @@ def _check_twin(root: Path, page: Path) -> None:
         )
 
 
-def _check_text(root: Path, page: Path) -> None:
+def _check_text(root: Path, page: Path, text: object, page_bytes: bytes) -> None:
     """The page must show the words, lists and tables of the text in its twin.
 
     The generator renders that text itself, and an error of its reader stands
@@ -223,10 +257,9 @@ def _check_text(root: Path, page: Path) -> None:
     were shown otherwise than their text. The hash cannot see that, because it
     is made from the page.
     """
-    text = _read_object(root, page.with_name(COMPANION_NAME)).get("text")
     if not isinstance(text, str) or not text:
         raise PublishError(f"{page.with_name(COMPANION_NAME).relative_to(root)} carries no text")
-    found = difference(text, _read_text(root, page))
+    found = difference(text, _decoded(root, page, page_bytes))
     if found is not None:
         raise PublishError(f"{page.relative_to(root)} {found}")
 
@@ -257,13 +290,27 @@ def _served_file(root: Path, relative: str | None) -> Path | None:
     that merely happens to sit beside the tree. Found by the CI test author on
     PR #257.
     """
+    base = root.resolve()
+    name = _served_name(base, relative)
+    return None if name is None else base / name
+
+
+def _served_name(base: Path, relative: str | None) -> str | None:
+    """:func:`_served_file` as a name below ``base``, the resolved root.
+
+    A release has 190,000 of these; as text they take a fraction of what paths do.
+    """
     if relative is None:
         return None
-    candidate = (root / relative).resolve()
-    base = root.resolve()
-    if candidate != base and base not in candidate.parents:
+    return _name_below(str(base), os.path.join(base, relative))  # noqa: PTH118 — hot path
+
+
+def _name_below(base: str, path: str) -> str | None:
+    """Where ``path`` really is, when that is a file inside ``base``."""
+    found = os.path.realpath(path)
+    if not found.startswith(base + "/") or not os.path.isfile(found):  # noqa: PTH113 — hot path
         return None
-    return candidate if candidate.is_file() else None
+    return found[len(base) + 1 :]
 
 
 def _locs(root: Path, path: Path) -> list[str]:
@@ -298,39 +345,45 @@ def _check_sitemaps(root: Path, pages: list[Path]) -> int:
     listed = _locs(root, root / "sitemap.xml")
     if not listed:
         raise PublishError("sitemap.xml lists no sitemaps")
-    advertised: set[Path] = set()
+    base = root.resolve()
+    advertised: set[str] = set()
     for sitemap_url in listed:
         sitemap = _served_file(root, _path_for(sitemap_url))
         if sitemap is None:
             raise PublishError(f"sitemap.xml lists {sitemap_url}, which is not in the tree")
-        name = sitemap.relative_to(root.resolve())
+        name = sitemap.relative_to(base)
         for url in _locs(root, sitemap):
-            served = _served_file(root, _path_for(url))
+            served = _served_name(base, _path_for(url))
             if served is None:
                 raise PublishError(f"{name} lists {url}, which is not in the tree")
             advertised.add(served)
-    base = root.resolve()
-    emitted = {page.resolve() for page in pages}
-    emitted.update(base / route / "index.html" for route in _ROUTES if (base / route).is_dir())
+    emitted = _real_names(base, pages)
+    emitted.update(f"{route}/index.html" for route in _ROUTES if (base / route).is_dir())
     unlisted = sorted(emitted - advertised)
     if unlisted:
         raise PublishError(
-            f"{len(unlisted)} emitted page(s) appear in no sitemap, first: "
-            f"{unlisted[0].relative_to(base)}"
+            f"{len(unlisted)} emitted page(s) appear in no sitemap, first: {unlisted[0]}"
         )
     return len(advertised)
 
 
-def _companion_locs(root: Path, index: Path) -> set[Path]:
+def _real_names(base: Path, files: Iterable[Path]) -> set[str]:
+    """Where each of ``files`` really is, below ``base``; elsewhere, its whole path."""
+    prefix = f"{base}/"
+    return {os.path.realpath(file).removeprefix(prefix) for file in files}
+
+
+def _companion_locs(root: Path, index: Path) -> set[str]:
     """Every twin the companion index advertises, as files inside the tree."""
-    found: set[Path] = set()
+    base = root.resolve()
+    found: set[str] = set()
     for sitemap_url in _locs(root, index):
         sitemap = _served_file(root, _path_for(sitemap_url))
         if sitemap is None:
             raise PublishError(f"{COMPANION_INDEX} lists {sitemap_url}, which is not in the tree")
-        name = sitemap.relative_to(root.resolve())
+        name = sitemap.relative_to(base)
         for url in _locs(root, sitemap):
-            served = _served_file(root, _path_for(url))
+            served = _served_name(base, _path_for(url))
             if served is None:
                 raise PublishError(f"{name} lists {url}, which is not in the tree")
             found.add(served)
@@ -350,12 +403,11 @@ def _check_companions(root: Path, pages: list[Path]) -> None:
     if not index.is_file():
         raise PublishError(f"{index} is missing: no sitemap advertises the JSON twins")
     listed = _companion_locs(root, index)
-    served = {page.with_name(COMPANION_NAME).resolve() for page in pages}
+    served = _real_names(root.resolve(), (page.with_name(COMPANION_NAME) for page in pages))
     unlisted = sorted(served - listed)
     if unlisted:
         raise PublishError(
-            f"{len(unlisted)} companion(s) appear in no sitemap, first: "
-            f"{unlisted[0].relative_to(root.resolve())}"
+            f"{len(unlisted)} companion(s) appear in no sitemap, first: {unlisted[0]}"
         )
     # The other direction, and the reason it is not covered by _companion_locs:
     # that function only proves a loc resolves to a file inside the tree. A JSON
@@ -363,10 +415,7 @@ def _check_companions(root: Path, pages: list[Path]) -> None:
     # written without a companion on purpose — would pass it and be advertised.
     foreign = sorted(listed - served)
     if foreign:
-        raise PublishError(
-            f"{COMPANION_INDEX} advertises {foreign[0].relative_to(root.resolve())}, "
-            "which is not a page's twin"
-        )
+        raise PublishError(f"{COMPANION_INDEX} advertises {foreign[0]}, which is not a page's twin")
 
 
 def _redirect_map(root: Path) -> tuple[set[tuple[str, str]], set[str]]:
@@ -498,7 +547,7 @@ class ContinuityReport:
 
 @dataclass(frozen=True)
 class _Answers:
-    """The current release as Caddy would answer it."""
+    """The current release as Caddy would answer it, in its resolved ``root``."""
 
     root: Path
     redirects: dict[str, str]
@@ -510,7 +559,7 @@ class _Answers:
             return "moved", self.redirects[url]
         if not self.gone.isdisjoint(_slash_prefixes(url)):
             return "gone", None
-        if _served_file(self.root, _relative_file(url)) is not None:
+        if _served_name(self.root, _relative_file(url)) is not None:
             return "live", None
         return None
 
@@ -524,7 +573,7 @@ def check_continuity(previous: Path, current: Path) -> ContinuityReport:
     A 410 says the URL is retired, never that its text is archived anywhere.
     """
     redirects, gone = _redirect_map(current)
-    answers = _Answers(current, dict(redirects), gone)
+    answers = _Answers(current.resolve(), dict(redirects), gone)
     counts = {"live": 0, "moved": 0, "gone": 0}
     for url in sorted({_site_path(previous, page) for page in _pages(previous)}):
         for kind in _page_fates(answers, url):
