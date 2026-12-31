@@ -661,15 +661,15 @@
    "authorised_at": "2026-12-31T07:59:33Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "test (3.12) not completed on 60da29ad",
+   "merged_as": "0b85690e5fe93486da218e30751e30d3630f3e67",
+   "note": "every required check and ready passed on 60da29ad; merged 60da29ad as 0b85690e5fe93486da218e30751e30d3630f3e67",
    "outages": 0,
    "pr": 1452,
    "refreshed_from": [
     "cc55d951db8d8741d5de2bf5a1a8776218efb4c5"
    ],
    "refreshes": 1,
-   "status": "validating",
+   "status": "merged",
    "verified_heads": [
     "60da29ad96b5998fe4e4847d8545d27e39e642e0"
    ],
@@ -682,7 +682,6 @@
   "holder": "runner-200c0b28e4a3"
  },
  "log": [
-  "2026-12-22T22:14:30Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:15:43Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:16:56Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:18:09Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -881,6 +880,7 @@
   "2026-12-31T08:19:17Z #1452 validating: test (3.12) not completed on 60da29ad",
   "2026-12-31T08:20:31Z #1452 validating: test (3.12) not completed on 60da29ad",
   "2026-12-31T08:21:44Z #1452 validating: test (3.12) not completed on 60da29ad",
-  "2026-12-31T08:22:57Z #1452 acting: merge"
+  "2026-12-31T08:22:57Z #1452 acting: merge",
+  "2026-12-31T08:23:10Z #1452 merged: every required check and ready passed on 60da29ad; merged 60da29ad as 0b85690e5fe93486da218e30751e30d3630f3e67"
  ]
 }
