@@ -253,6 +253,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1447": "e70066d6609bd479d7857a9a4c470c2eb0731ee8"
+   },
+   "at": "2026-12-31T07:38:30Z",
+   "id": "auth-58c0049ecbc6",
+   "prs": [
+    1447
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -603,11 +617,28 @@
    "verified_heads": [],
    "waiting_head": "629257b74b08dd617750b38229baff407d84b45b",
    "waiting_since": "2026-12-31T07:37:53Z"
+  },
+  {
+   "after": null,
+   "approved_head": "e70066d6609bd479d7857a9a4c470c2eb0731ee8",
+   "authorisation": "auth-58c0049ecbc6",
+   "authorised_at": "2026-12-31T07:38:30Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1447,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
  "log": [
-  "2026-12-22T22:00:43Z #1417 authorised under auth-29fd6a523f5d at 339e848e",
   "2026-12-22T22:00:59Z #1417 acting: refresh",
   "2026-12-22T22:01:06Z #1417 validating: behind main at 339e848e: refresh; refreshed from 339e848e",
   "2026-12-22T22:02:20Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -806,6 +837,7 @@
   "2026-12-29T06:18:03Z #1444 merged: every required check and ready passed on f0bdc216; merged f0bdc216 as e8344fcb59a4e631914bf5a37e37e43309aaaa62",
   "2026-12-31T07:37:10Z #1446 authorised under auth-10e21e2d3bfa at 629257b7",
   "2026-12-31T07:37:40Z #1446 acting: merge",
-  "2026-12-31T07:37:53Z #1446 merged: every required check and ready passed on 629257b7; merged 629257b7 as 32b115a7b7055f12edf8fdcd82d0670194a6023b"
+  "2026-12-31T07:37:53Z #1446 merged: every required check and ready passed on 629257b7; merged 629257b7 as 32b115a7b7055f12edf8fdcd82d0670194a6023b",
+  "2026-12-31T07:38:32Z #1447 authorised under auth-58c0049ecbc6 at e70066d6"
  ]
 }
