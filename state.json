@@ -239,6 +239,20 @@
    "scope": "merge",
    "source": "asserted by the enqueuing agent session, not authenticated",
    "status": "active"
+  },
+  {
+   "approved_heads": {
+    "1446": "629257b74b08dd617750b38229baff407d84b45b"
+   },
+   "at": "2026-12-31T07:37:08Z",
+   "id": "auth-10e21e2d3bfa",
+   "prs": [
+    1446
+   ],
+   "repository": "bartoszkobylinski/lovspor",
+   "scope": "merge",
+   "source": "asserted by the enqueuing agent session, not authenticated",
+   "status": "active"
   }
  ],
  "items": [
@@ -571,11 +585,28 @@
    "verified_heads": [],
    "waiting_head": "f0bdc216f144f8f7394377d2163a8a2405238b0f",
    "waiting_since": "2026-12-29T06:18:03Z"
+  },
+  {
+   "after": null,
+   "approved_head": "629257b74b08dd617750b38229baff407d84b45b",
+   "authorisation": "auth-10e21e2d3bfa",
+   "authorised_at": "2026-12-31T07:37:08Z",
+   "errors": 0,
+   "fallback_label": false,
+   "merged_as": null,
+   "note": "",
+   "outages": 0,
+   "pr": 1446,
+   "refreshed_from": [],
+   "refreshes": 0,
+   "status": "queued",
+   "verified_heads": [],
+   "waiting_head": null,
+   "waiting_since": null
   }
  ],
  "lease": null,
  "log": [
-  "2026-12-22T21:30:35Z #1408 authorised under auth-b2be38560ee9 at 258fb28c",
   "2026-12-22T21:37:53Z #1408 acting: merge",
   "2026-12-22T21:38:06Z #1408 merged: every required check and ready passed on 258fb28c; merged 258fb28c as 23637527820322782adaae9fe680ae348f1e5a96",
   "2026-12-22T22:00:43Z #1417 authorised under auth-29fd6a523f5d at 339e848e",
@@ -774,6 +805,7 @@
   "2026-12-28T21:06:06Z #1427 merged: every required check and ready passed on 87b057b3; merged 87b057b3 as 3ab143c8310e32c01584e1ff7191388857ab8d4c",
   "2026-12-29T06:17:32Z #1444 authorised under auth-6cc4b8146031 at f0bdc216",
   "2026-12-29T06:17:50Z #1444 acting: merge",
-  "2026-12-29T06:18:03Z #1444 merged: every required check and ready passed on f0bdc216; merged f0bdc216 as e8344fcb59a4e631914bf5a37e37e43309aaaa62"
+  "2026-12-29T06:18:03Z #1444 merged: every required check and ready passed on f0bdc216; merged f0bdc216 as e8344fcb59a4e631914bf5a37e37e43309aaaa62",
+  "2026-12-31T07:37:10Z #1446 authorised under auth-10e21e2d3bfa at 629257b7"
  ]
 }
