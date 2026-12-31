@@ -309,8 +309,8 @@ def _unusable(
 ) -> Requirement | None:
     """Why the report cannot be compared at all: stale, elsewhere, or not the planned reads."""
     limit = timedelta(seconds=OBSERVATION_FRESH_SECONDS)
-    if (
-        not approval.approved_at
+    if not (
+        approval.approved_at
         <= report.started_at
         <= report.ended_at
         <= now
