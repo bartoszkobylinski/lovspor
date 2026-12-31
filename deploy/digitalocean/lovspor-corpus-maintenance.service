@@ -1,0 +1,43 @@
+[Unit]
+Description=Merge the small packs of the lovverk corpus clone
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+# Every publication adds a pack to the clone, and git's own housekeeping cannot
+# merge them: a refresh starts it in the background, and systemd kills it with the
+# refresh unit's control group a moment later (#1445). So it is done here, in the
+# foreground of a unit of its own.
+ConditionPathExists=/opt/lovspor/.cache/lovverk/.git
+# One heavy job at a time on one vCPU. Before= holds the start of a refresh or a
+# release until a running maintenance ends, and ExecCondition= below skips a
+# maintenance that finds one of them running. No Conflicts=: it would stop them (#545).
+Before=lovspor-fetch-corpus.service lovspor-publish.service
+OnFailure=lovspor-alert@%n.service
+
+[Service]
+Type=oneshot
+User=lovspor
+Group=lovspor
+Environment=HOME=/opt/lovspor
+WorkingDirectory=/opt/lovspor/.cache/lovverk
+# One question to systemd, and three answers to it. Both units idle: the run starts
+# (0). One of them busy, and both states known: a skip without a failure (1). Anything
+# else, no answer, one line, an unknown word or a broken awk: a failure that alerts
+# (255), never a silent skip. A running oneshot, and one waiting for its retry, print
+# `activating`. systemd turns each $$ into $.
+ExecCondition=/bin/sh -c 'timeout -k 5 30 systemctl is-active lovspor-fetch-corpus.service lovspor-publish.service | awk "/^(inactive|failed)$$/ {idle++; next} /^(activating|active|reloading|refreshing|deactivating|maintenance)$$/ {busy++; next} {unknown++} END {if (unknown || idle + busy != 2) exit 70; if (busy) exit 75}"; case $$? in 0) exit 0;; 75) exit 1;; *) exit 255;; esac'
+ExecStart=/opt/lovspor/app/deploy/digitalocean/maintain-corpus.sh
+# The whole of a run is bounded: 35 s for the condition, 20 min for the one
+# command, and up to four waits of 30 s while systemd ends what is left. That is
+# below 24 min, so a run started at 02:47 is over before the drift check (:17) and
+# the refresh (:27).
+TimeoutStartSec=20min
+TimeoutStopSec=30s
+# The server comes first: only idle processor time, and a memory limit that ends
+# this unit, never the server.
+CPUWeight=idle
+IOSchedulingClass=idle
+MemoryMax=512M
+MemorySwapMax=0
+# The served files are read-only here; only git's own directory can change.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/lovspor/.cache/lovverk/.git

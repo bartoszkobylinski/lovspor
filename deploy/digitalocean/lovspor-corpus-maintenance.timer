@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly merge of the small packs of the lovverk corpus clone
+Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
+
+[Timer]
+# Sunday night in Norway, clear of the drift check (:17) and the corpus refresh.
+# Not Persistent=: a missed run can wait a week, and catching up at boot would run
+# beside the server's warm-up, its memory peak.
+OnCalendar=Sun *-*-* 02:47:00 UTC
+
+[Install]
+WantedBy=timers.target

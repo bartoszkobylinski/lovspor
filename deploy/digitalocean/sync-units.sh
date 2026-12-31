@@ -37,6 +37,8 @@ UNITS=(
 	lovspor-mcp.service
 	lovspor-fetch-corpus.service
 	lovspor-fetch-corpus.timer
+	lovspor-corpus-maintenance.service
+	lovspor-corpus-maintenance.timer
 	lovspor-publish.service
 	lovspor-site-drift.service
 	lovspor-site-drift.timer
