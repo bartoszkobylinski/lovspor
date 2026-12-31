@@ -256,6 +256,18 @@ untouched throughout. A full release measured 26–44 min end to end on the
 2 GB droplet (#1256: I/O- and swap-bound); `lovspor-publish.service` is bounded at 90 min
 (`TimeoutStartSec=5400`) and alerts on a timeout like any other failure.
 
+The unit also has `MemoryHigh=800M` (#1261). A release reads far more than it
+keeps, and without a limit the kernel makes room for that file cache with the
+idle MCP's memory. Above the limit the release is slowed and gives its own cache
+back; it is never killed for it. The limit covers the unit only: a
+`publish-release.sh` run by hand has none. To take the limit off without a
+deploy, until the next reboot:
+
+```bash
+sudo systemctl set-property --runtime lovspor-publish.service MemoryHigh=infinity
+systemctl show lovspor-publish.service -p MemoryHigh    # MemoryHigh=infinity
+```
+
 Rollback is the previous release's own fragment through the same transaction
 — the marker's `previous` is kept for exactly this; run it twice to roll
 forward. It is the one switch not judged by URL continuity: URLs that only

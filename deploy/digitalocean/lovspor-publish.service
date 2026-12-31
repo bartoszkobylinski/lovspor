@@ -40,3 +40,9 @@ ExecStart=/opt/lovspor/app/deploy/digitalocean/publish-release.sh
 # release mid-build (nothing public changes until the configuration swap, so an
 # abort here costs time, not correctness).
 TimeoutStartSec=5400
+# Above this the kernel takes memory back from the release first, mostly the file
+# cache of the trees it reads. Without it the kernel took the idle MCP's instead:
+# 951 MB resident down to 18 MB during the release of 2026-12-29 (#1261). The
+# build needs up to 595 MB of its own. No MemoryMax=: a release that needs more
+# must get slower, never be killed.
+MemoryHigh=800M
