@@ -666,7 +666,7 @@
    "outages": 0,
    "pr": 1452,
    "refreshed_from": [],
-   "refreshes": 0,
+   "refreshes": 1,
    "status": "queued",
    "verified_heads": [],
    "waiting_head": null,
@@ -678,7 +678,6 @@
   "holder": "runner-62f615ce4a4b"
  },
  "log": [
-  "2026-12-22T22:05:59Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:07:13Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:08:26Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:09:38Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -877,6 +876,7 @@
   "2026-12-31T07:38:58Z #1447 validating: behind main at e70066d6: refresh; refreshed from e70066d6",
   "2026-12-31T07:58:56Z #1447 acting: merge",
   "2026-12-31T07:59:08Z #1447 merged: every required check and ready passed on faa75a73; merged faa75a73 as ea4aa2a3477d70320ac94a598fd0399194dc683c",
-  "2026-12-31T07:59:35Z #1452 authorised under auth-39069b706eb8 at cc55d951"
+  "2026-12-31T07:59:35Z #1452 authorised under auth-39069b706eb8 at cc55d951",
+  "2026-12-31T07:59:52Z #1452 acting: refresh"
  ]
 }
