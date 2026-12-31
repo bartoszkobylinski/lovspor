@@ -201,7 +201,7 @@ Verified on the published corpus and on production:
 > `false`. The guard stopped lying without being loosened.
 
 **Operational note, learned the hard way.** The corpus reaches the hosted MCP
-through the daily `lovspor-fetch-corpus` timer, but the ENGINE does not. PR
+through the hourly `lovspor-fetch-corpus` timer, but the ENGINE does not. PR
 #162 changed `src/lovspor/mcp.py`, so until the droplet pulled and restarted,
 the corpus carried `[^1]` while the server had no idea to normalise it — half
 the fix, and the symptom looked identical to no fix at all. A change touching

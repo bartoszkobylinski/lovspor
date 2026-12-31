@@ -209,7 +209,8 @@ Both units receive it through systemd `LoadCredential=site-probe:/etc/lovspor/cr
    ```
 
    This shallow-clones the corpus into `~/.cache/lovverk` (honouring
-   `$XDG_CACHE_HOME`) and fast-forwards it on every re-run. `lovspor mcp`
+   `$XDG_CACHE_HOME`); a re-run asks whether anything new is published and
+   fast-forwards the clone if so. `lovspor mcp`
    looks there by default, so you can omit `--corpus-path` entirely — the
    whole flow is `lovspor fetch-corpus` then `lovspor mcp`. Re-run
    `lovspor fetch-corpus` any time to refresh (the engine re-syncs daily at
