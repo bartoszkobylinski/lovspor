@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from lovspor.publish.inventory import PublishError
 from lovspor.release.build import STEPS, BuildOutcome, BuildRequest, build_release, candidate
 from lovspor.release.check import check_envelope
 from lovspor.release.envelope import (
@@ -254,6 +255,19 @@ class TestTheOrder:
             run_git(world.checkout, "reset", "-q", "--hard", "HEAD~1")
 
         assert not releases.exists() or list(releases.iterdir()) == []
+
+
+class TestACorpusGitLost:
+    def test_is_a_refusal_that_leaves_nothing_behind(self, tmp_path: Path) -> None:
+        world, releases = make_world(tmp_path / "world"), tmp_path / "releases"
+        oid = run_git(world.corpus, "rev-parse", "HEAD:lover/testloven.md").strip()
+        stored = world.corpus / ".git" / "objects" / oid[:2] / oid[2:]
+        stored.unlink()
+        stored.write_bytes(b"junk")
+
+        with pytest.raises(PublishError, match="cannot be read whole"):
+            build(world, releases)
+        assert list(releases.iterdir()) == []
 
 
 class TestTheSameId:

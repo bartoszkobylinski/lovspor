@@ -26,8 +26,10 @@ Nothing here calls a clock.
 import hashlib
 import importlib.metadata
 import json
-from collections.abc import Iterator
+import os
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
@@ -106,20 +108,61 @@ def _facts_sha256(raw: bytes) -> str:
     return _sha256(canonical.encode("utf-8"))
 
 
-def _listing(root: Path, prefix: str) -> Iterator[str]:
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        name = f"{prefix}/{path.relative_to(root).as_posix()}"
-        digest = (
-            _facts_sha256(path.read_bytes()) if name == _FACTS_NAME else _sha256(path.read_bytes())
-        )
-        yield f"{name}\0{digest}\n"
+class Known(NamedTuple):
+    """The SHA-256 a caller has of a file, and what the file was when its bytes were read."""
+
+    sha256: str
+    stamp: tuple[int, int] | None
+    """:func:`stamp_of` before the read; ``None`` takes the digest without looking."""
 
 
-def release_content_id(corpus_dir: Path, site_dir: Path) -> str:
-    """The provenance identity: the bytes of the two served trees, nothing else."""
-    lines = sorted([*_listing(corpus_dir, "corpus"), *_listing(site_dir, "site")])
+def stamp_of(path: Path) -> tuple[int, int]:
+    """Which file it is and when it last changed: no write leaves both as they were.
+
+    The change time and not the modification time, which any program can set back.
+    """
+    found = path.lstat()
+    return found.st_ino, found.st_ctime_ns
+
+
+def _digest(path: Path, name: str) -> str:
+    raw = path.read_bytes()
+    return _facts_sha256(raw) if name == _FACTS_NAME else _sha256(raw)
+
+
+def _files(root: Path) -> Iterator[Path]:
+    """Every regular file below ``root``; a symlink is not one."""
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield from _files(Path(entry.path))
+            elif entry.is_file(follow_symlinks=False):
+                yield Path(entry.path)
+
+
+def _listing(root: Path, prefix: str, known: Mapping[str, Known]) -> Iterator[str]:
+    for path in _files(root):
+        below = path.relative_to(root).as_posix()
+        name = f"{prefix}/{below}"
+        have = known.get(below)
+        if have is None or have.stamp not in (None, stamp_of(path)):
+            yield f"{name}\0{_digest(path, name)}\n"
+        else:
+            yield f"{name}\0{have.sha256}\n"
+
+
+def release_content_id(
+    corpus_dir: Path, site_dir: Path, corpus_read: Mapping[str, Known] | None = None
+) -> str:
+    """The provenance identity: the bytes of the two served trees, nothing else.
+
+    Which files there are is always read from the disk. ``corpus_read`` holds the SHA-256
+    of corpus files, by path below ``corpus_dir``, that the caller has: of the bytes it has
+    just read from there (the final check) or just made (the build, which that check then
+    proves). Any other file, and one that changed since it was read, is read here.
+    """
+    corpus = _listing(corpus_dir, "corpus", corpus_read or {})
+    lines = sorted([*corpus, *_listing(site_dir, "site", {})])
     return _sha256("".join(lines).encode("utf-8"))
 
 

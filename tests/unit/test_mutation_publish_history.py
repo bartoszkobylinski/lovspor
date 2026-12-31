@@ -7,14 +7,25 @@ from pathlib import Path
 import pytest
 
 from lovspor.publish.check import check_continuity
-from lovspor.publish.inventory import PublishError
+from lovspor.publish.inventory import PublishError, body_lines
 from lovspor.publish.provision_history import (
-    _blob,
-    _git_text,
+    _git_lines,
     once_publishable_pids,
     parse_removed_pids,
+    servable_pids_by_path,
 )
+from lovspor.snapshot import CorpusSnapshot, StateIntegrityError
 from tests.unit.test_publish_redirects import _doc, _git, _head, _repo
+
+
+def _git_text(repo: Path, args: list[str]) -> str:
+    return "".join(f"{line}\n" for line in _git_lines(repo, args))
+
+
+def _blob(repo: Path, spec: str) -> list[str]:
+    with CorpusSnapshot(repo, "HEAD").batch() as files:
+        text = files.read_at(*spec.split(":", 1))
+    return [] if text is None else body_lines(text)
 
 
 def _tree(root: Path, redirects: dict[str, str], gone: list[str]) -> Path:
@@ -145,3 +156,57 @@ def test_empty_redirect_target_does_not_resolve_to_an_unrelated_file(tmp_path: P
     (current / "XXXX").write_text("unrelated")
     with pytest.raises(PublishError, match="which is not a live page"):
         check_continuity(previous, current)
+
+
+def _commit_versions(repo: Path, path: str, versions: tuple[str, ...]) -> str:
+    for day, pid in enumerate(versions, start=1):
+        (repo / path).parent.mkdir(exist_ok=True)
+        (repo / path).write_text(_doc("A", "lov/2020-01-01-1", (pid,)), encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", pid, day=day)
+    return _head(repo)
+
+
+@pytest.mark.parametrize("path", ['lover/q"q.md', "lover/t\tt.md", "lover/b\\s.md", "lover/ø *.md"])
+def test_versions_are_found_under_names_git_would_quote(tmp_path: Path, path: str) -> None:
+    repo = _repo(tmp_path)
+    sha = _commit_versions(repo, path, ("1", "2"))
+    assert once_publishable_pids(repo, sha, path) == frozenset({"1", "2"})
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("log.showRoot", "false"), ("log.follow", "true"), ("diff.orderFile", "/no/such/file")],
+)
+def test_the_settings_of_the_machine_change_no_version(
+    tmp_path: Path, setting: str, value: str
+) -> None:
+    repo = tmp_path / "rooted"
+    (repo / "lover").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _commit_versions(repo, "lover/a.md", ("1",))
+    _git(repo, "mv", "lover/a.md", "lover/b.md")
+    sha = _commit_versions(repo, "lover/b.md", ("2",))
+    _git(repo, "config", setting, value)
+    assert servable_pids_by_path(repo, sha, ["lover/a.md"]) == {"lover/a.md": frozenset({"1"})}
+    assert servable_pids_by_path(repo, sha, ["lover/b.md"]) == {"lover/b.md": frozenset({"2"})}
+
+
+def test_a_path_that_was_deleted_and_came_back_keeps_both_lives(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    path = "lover/a.md"
+    _commit_versions(repo, path, ("1",))
+    _git(repo, "rm", "-q", path)
+    _git(repo, "commit", "-qm", "gone", day=2)
+    sha = _commit_versions(repo, path, ("2",))
+    assert once_publishable_pids(repo, sha, path) == frozenset({"1", "2"})
+
+
+def test_a_version_git_lost_is_an_error(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    path = "lover/a.md"
+    sha = _commit_versions(repo, path, ("1", "2"))
+    oid = _git_text(repo, ["rev-parse", f"{sha}^:{path}"]).strip()
+    (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+    with pytest.raises(StateIntegrityError, match="cannot read it"):
+        once_publishable_pids(repo, sha, path)

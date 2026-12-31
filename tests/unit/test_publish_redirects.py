@@ -432,23 +432,23 @@ class TestRedirectInternals:
             == plan
         )
 
-    def test_retired_pid_lookup_treats_an_unreadable_blob_as_no_evidence(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_retired_pid_lookup_reads_the_file_as_it_was_before_the_edge(
+        self, tmp_path: Path
     ) -> None:
-        calls: list[tuple[list[str], dict[str, object]]] = []
+        repo = _repo(tmp_path)
+        gone = repo / "lover/gone.md"
+        gone.write_text(_doc("G", "lov/2020-01-01-1", ("1", "2 a")), encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "published", day=1)
+        gone.unlink()
+        _git(repo, "commit", "-qam", "retired", day=2)
+        edge = publish_redirects._Edge(index=0, sha=_head(repo), old="lover/gone.md", new=None)
+        never = publish_redirects._Edge(index=0, sha=_head(repo), old="lover/never.md", new=None)
 
-        def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-            calls.append((command, kwargs))
-            return subprocess.CompletedProcess(command, 128, stdout="")
-
-        monkeypatch.setattr(publish_redirects.subprocess, "run", fake_run)
-        edge = publish_redirects._Edge(index=0, sha="abc", old="lover/gone.md", new=None)
-        assert publish_redirects._retired_pids(tmp_path, edge) == set()
-        command, kwargs = calls[0]
-        assert command[0:2] == ["git", "-c"]
-        assert command[2].lower() == "core.quotepath=false"
-        assert command[3:] == ["show", "abc^:lover/gone.md"]
-        assert kwargs["check"] is False
+        with CorpusSnapshot(repo, _head(repo)).batch() as files:
+            assert publish_redirects._retired_pids(files, edge) == {"1", "2a"}
+            # A blob that is not there is no evidence, not an error.
+            assert publish_redirects._retired_pids(files, never) == set()
 
     def test_removed_manifest_scan_continues_past_current_unknown_and_live_records(self) -> None:
         manifest = Manifest.model_validate(
