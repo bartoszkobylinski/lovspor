@@ -1,11 +1,15 @@
 [Unit]
-Description=Daily lovverk corpus refresh
+Description=Hourly check for a new lovverk corpus revision
 Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
 
 [Timer]
-# Daily, a bit after the upstream sync cron; Persistent catches a missed run
-# (droplet was off/rebooted) on next boot.
-OnCalendar=*-*-* 05:30:00 UTC
+# Hourly: the nightly sync starts at 04:00 UTC but publishes whenever it is done,
+# most often between 10:00 and 21:00 UTC, so one run a day at 05:30 served a
+# corpus 15 hours behind on a typical publication (December 2026). A check that
+# finds nothing new is one question to GitHub. Minute 27 is ten minutes after the
+# drift check (:17), and the retries (:35, :43) stay clear of it too; Persistent
+# catches a missed run (droplet was off/rebooted) on next boot.
+OnCalendar=*-*-* *:27:00 UTC
 Persistent=true
 
 [Install]

@@ -21,7 +21,7 @@
 [[entry]]
 rule = "file-lines"
 path = "src/lovspor/cli.py"
-value = 869
+value = 837
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]
@@ -57,13 +57,6 @@ rule = "function-lines"
 path = "src/lovspor/corpus_audit.py"
 name = "_language_findings"
 value = 21
-reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
-
-[[entry]]
-rule = "function-lines"
-path = "src/lovspor/corpus_fetch.py"
-name = "fetch_corpus"
-value = 22
 reason = "legacy: over the limit when the ratchet landed (#323, 2026-09-15)"
 
 [[entry]]

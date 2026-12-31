@@ -256,6 +256,18 @@ untouched throughout. A full release measured 26–44 min end to end on the
 2 GB droplet (#1256: I/O- and swap-bound); `lovspor-publish.service` is bounded at 90 min
 (`TimeoutStartSec=5400`) and alerts on a timeout like any other failure.
 
+The unit also has `MemoryHigh=800M` (#1261). A release reads far more than it
+keeps, and without a limit the kernel makes room for that file cache with the
+idle MCP's memory. Above the limit the release is slowed and gives its own cache
+back; it is never killed for it. The limit covers the unit only: a
+`publish-release.sh` run by hand has none. To take the limit off without a
+deploy, until the next reboot:
+
+```bash
+sudo systemctl set-property --runtime lovspor-publish.service MemoryHigh=infinity
+systemctl show lovspor-publish.service -p MemoryHigh    # MemoryHigh=infinity
+```
+
 Rollback is the previous release's own fragment through the same transaction
 — the marker's `previous` is kept for exactly this; run it twice to roll
 forward. It is the one switch not judged by URL continuity: URLs that only
@@ -334,9 +346,10 @@ refuses there with "does the Caddyfile import the fragment?" and nothing
 public changes.
 
 The unit is ordered `After=lovspor-fetch-corpus.service`: a release started
-while a fetch runs waits for the fetch to finish (`systemctl start` blocks
-until then), so the build never resolves `HEAD` in a clone mid-pull. A fetch
-that starts during a release (the 05:30 timer, or a retry) runs alongside it
+while a fetch runs waits for the fetch, its retries included, to finish
+(`systemctl start` blocks until then), so the build never resolves `HEAD` in a
+clone mid-switch. A fetch that starts during a release (the hourly timer, or a
+retry) runs alongside it
 and cannot change what the release publishes: the build has already pinned
 `HEAD` to a commit and emits from that commit's objects. No unit lists a
 release or a fetch in `Conflicts=` (#545): it is symmetric, so starting either
@@ -344,15 +357,78 @@ side would stop the other mid-run. There is no timer yet — publishing is an
 operator command until the first releases have shown what a rebuild costs on
 this box.
 
-**Corpus refresh** is automatic — `lovspor-fetch-corpus.timer` runs daily at
-05:30 UTC and the running server picks up changes on the next query (no restart).
-Force one now: `sudo systemctl start lovspor-fetch-corpus`.
-A failed run is retried every 10 minutes, at most 4 starts within 2 hours
-(`Restart=on-failure`, `StartLimitBurst=4`, #234); after that the unit stays
-`failed` until the next daily run. That final failure — and only that one
-(`RestartMode=direct`) — sends a failure alert (see **Failure alerts** below);
-details with `systemctl status lovspor-fetch-corpus` or
-`journalctl -u lovspor-fetch-corpus`.
+**Corpus refresh** is automatic: `lovspor-fetch-corpus.timer` checks every hour
+at minute :27, and the running server picks a new revision up on the next query
+(no restart). Force a check now: `sudo systemctl start lovspor-fetch-corpus` (while
+a failed run waits for its next attempt, the command waits with it, up to 8 minutes).
+
+A check asks GitHub which revision is published (`git ls-remote`) and compares
+the answer with the clone:
+
+- **Nothing new:** it ends there. Nothing is downloaded, no file in the clone is
+  written, and the server keeps its caches. The journal says `Corpus unchanged`.
+- **Something new:** it fetches the revision, requires that a publication seal
+  signed by a pinned key proves it, that it descends from the served one and that
+  the deployed engine can read its manifest (`--allowed-signers`,
+  `docs/publication-seal.md`), and only then switches the files to it. The journal
+  says `Corpus updated`. The first query after a switch rebuilds the server's
+  indexes and is slower.
+- **Anything wrong before the switch** (GitHub unreachable, no seal, a rewritten
+  history): the run fails with one `error:` line, and the server keeps the
+  revision it has.
+
+A failed run is started again after 8 minutes, at most 3 starts an hour
+(`Restart=on-failure`, `StartLimitBurst=3`, #234). One transient GitHub failure,
+or a head published seconds ago whose seal has not landed yet, therefore passes
+without an alert. When all three fail, the unit stays `failed` until the next
+hour's run. That final failure, and only that one (`RestartMode=direct`), sends a
+failure alert (see **Failure alerts** below), so a lasting fault alerts once an
+hour. Starts by hand count against the same limit; `sudo systemctl reset-failed
+lovspor-fetch-corpus` clears it. Details: `systemctl status lovspor-fetch-corpus`
+or `journalctl -u lovspor-fetch-corpus`.
+
+What the `error:` line means:
+
+- `no refs/tags/sync/* tag points at …` or `signature not accepted`: the
+  published head carries no seal from a key in the deployed
+  `ops/publication-signers`. Look at the `seal` job of the last "Sync legal
+  corpus" run. A commit pushed to `lovverk` by hand has no seal either, and the
+  nightly sync refuses to start from it (`docs/publication-seal.md`): the server
+  stays on the last sealed revision until a sealed one is published. After a key
+  rotation, deploy.
+- `does not descend from the served one`: published history was rewritten or
+  rolled back. Find out why before touching the clone.
+- `carries a manifest this engine cannot read`: the corpus needs a newer engine
+  than the deployed one (deploy it), or the manifest was published damaged.
+- `would be overwritten by merge`, `.lock': File exists` or `exists and is not a
+  lovverk clone`: an earlier run was cut short (a reboot or a kill while git was
+  writing files), or a first clone was refused. The refresh never writes over such
+  a folder by itself. Whichever message came, the index tells the two apart:
+  `sudo ls /opt/lovspor/.cache/lovverk/.git/index`.
+  - **No such file:** a first clone that was refused or cut short. Never write its
+    files out by hand (`git reset`, `git checkout`), because they may be the refused
+    revision. Remove the folder and, once the published head is sealed, clone again.
+    By hand, because a full clone (~2.2 GB) may take longer than the 10 minutes the
+    unit allows:
+
+    ```bash
+    sudo -u lovspor sh -c 'cd /opt/lovspor/app && LOVVERK_CORPUS_PATH=/opt/lovspor/.cache/lovverk .venv/bin/lovspor fetch-corpus --full-history --allowed-signers ops/publication-signers'
+    ```
+
+  - **The index is there:** a switch was cut short, and the served files may be a
+    mix of two revisions. Put the last verified revision back with the commands
+    below. The clone holds nothing but published files, so there is nothing of the
+    box's own to lose. (The third command does nothing in a clone without an index.)
+
+```bash
+sudo systemctl stop lovspor-fetch-corpus                                    # ends a run or a waiting retry
+sudo find /opt/lovspor/.cache/lovverk/.git -name '*.lock' -print -delete    # what the killed git held
+sudo test -f /opt/lovspor/.cache/lovverk/.git/index && \
+  sudo -u lovspor git -C /opt/lovspor/.cache/lovverk reset --hard HEAD && \
+  sudo -u lovspor git -C /opt/lovspor/.cache/lovverk clean -f -d            # files it changed, then files it added
+sudo systemctl reset-failed lovspor-fetch-corpus
+sudo systemctl start lovspor-fetch-corpus; journalctl -u lovspor-fetch-corpus -n 10 --no-pager
+```
 
 **Failure alerts** (#478). `lovspor-fetch-corpus`, `lovspor-publish`,
 `lovspor-corpus-maintenance` and `lovspor-site-drift` carry `OnFailure=lovspor-alert@%n.service`: when one of them
@@ -606,7 +682,7 @@ ls -l /etc/caddy/lovspor-release.caddy* 2>&1            # both names must be fre
 ls -ld /var/www/lovspor-current /var/www/lovspor; ls /var/www/lovspor-releases/ 2>&1
 df -h /var/www
 systemctl status lovspor-publish --no-pager | head -5
-date -u    # stay clear of 05:30 UTC (corpus fetch) and minute :17 (drift timer)
+date -u    # stay clear of minutes :17 (drift timer) and :27 (corpus check)
 ```
 
 The migration overwrites that drop-in, and its rollback puts back what was at

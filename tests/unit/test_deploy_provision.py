@@ -23,6 +23,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from lovspor.release.caddy import FRAGMENT_ENV, config_pair
 from lovspor.release.envelope import fragment_text
 from lovspor.release.migrate import MigrationHost, drop_in_text
@@ -65,6 +67,13 @@ def _refusal_snippet(caddyfile: Path, marker: Path) -> str:
     match = re.search(guard, _script(), re.DOTALL)
     assert match is not None, "provision.sh no longer refuses a live pre-envelope box"
     return f"CADDYFILE={caddyfile}\nMARKER={marker}\n{match.group(0)}"
+
+
+def _corpus_snippet() -> str:
+    """Step 9, the first clone or refresh of the corpus."""
+    match = re.search(r"# --- 9\. .*?(?=\n# --- 10\. )", _script(), re.DOTALL)
+    assert match is not None, "provision.sh no longer has a corpus step"
+    return match.group(0)
 
 
 def _run(snippet: str) -> subprocess.CompletedProcess[str]:
@@ -323,6 +332,33 @@ class TestTheUnits:
 
         sync = text.index('bash "$APP_DIR/deploy/digitalocean/sync-units.sh"')
         assert text.index('[ "$LOCAL_HEAD" = "$UPSTREAM_HEAD" ]') < sync
+
+    def test_the_first_corpus_needs_the_same_seal_as_every_later_one(self) -> None:
+        """The hourly check compares revisions, so a first clone nobody judged
+        would be served as long as it is the published one."""
+        (line,) = [line for line in _script().splitlines() if " fetch-corpus " in line]
+
+        assert (
+            " fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'\""
+            in line
+        )
+
+    @pytest.mark.parametrize(("served", "code"), [(True, 0), (False, 1)])
+    def test_a_refused_refresh_stops_only_a_box_without_a_corpus(
+        self, tmp_path: Path, served: bool, code: int
+    ) -> None:
+        """A rerun repairs a live box; a head still waiting for its seal must not
+        end it before the units are installed."""
+        if served:
+            (tmp_path / "manifest.json").touch()
+        stubs = 'log() { :; }; warn() { echo "$*"; }; sudo() { return 1; }'
+        paths = f"APP_USER=lovspor APP_DIR=/app CORPUS_DIR={tmp_path}"
+
+        done = _run(f"set -euo pipefail\n{stubs}\n{paths}\n{_corpus_snippet()}\necho went on")
+
+        assert done.returncode == code
+        assert ("went on" in done.stdout) is served
+        assert ("README.md, 'What the error: line means'" in done.stdout) is not served
 
     def test_enables_and_starts_the_drift_timer_like_the_fetch_timer(self) -> None:
         """ADR-0014: installed and enabled the way `lovspor-fetch-corpus.timer`

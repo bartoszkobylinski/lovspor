@@ -156,8 +156,18 @@ sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && '$UV' sync --frozen --no-dev"
 # --- 9. Corpus (public repo, no auth; ~2.2 GB with full history, first run is slow) ---
 # --full-history: temporal tools (get_law_at/diff_law_versions) walk git log;
 # a shallow clone would limit them to post-provisioning dates (ADR-0003).
+# --allowed-signers, as in the refresh unit: no file is written before the head's
+# publication seal is accepted, and a head published a moment ago may not have one
+# yet. On a box that already serves a corpus a refused refresh changes nothing, so
+# the rest of the script runs.
 log "Fetching lovverk corpus (full history)"
-sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && LOVVERK_CORPUS_PATH='$CORPUS_DIR' '$APP_DIR/.venv/bin/lovspor' fetch-corpus --full-history"
+if ! sudo -u "$APP_USER" sh -c "cd '$APP_DIR' && LOVVERK_CORPUS_PATH='$CORPUS_DIR' '$APP_DIR/.venv/bin/lovspor' fetch-corpus --full-history --allowed-signers '$APP_DIR/ops/publication-signers'"; then
+	if [ ! -f "$CORPUS_DIR/manifest.json" ]; then
+		warn "No corpus to serve (reason above). README.md, 'What the error: line means', says what to do."
+		exit 1
+	fi
+	warn "Corpus not refreshed (reason above); the box keeps the revision it has."
+fi
 
 # --- 10. Secrets env file (placeholder; NEVER commit real keys) ---
 mkdir -p /etc/lovspor

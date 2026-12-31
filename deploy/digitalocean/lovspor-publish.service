@@ -8,8 +8,8 @@ Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digi
 # to a commit and emits from that commit's objects, and the fetch only
 # fast-forwards. At worst a pull rewriting manifest.json fails the build before
 # the switch, which leaves the live release untouched and alerts. No Conflicts=:
-# it is symmetric, so the 05:30 timer (or a fetch retry) would stop a release in
-# flight, and a release would stop a running fetch (#545).
+# it is symmetric, so the hourly fetch timer (or a fetch retry) would stop a
+# release in flight, and a release would stop a running fetch (#545).
 After=lovspor-fetch-corpus.service
 # A failed release tells the operator (#478); the live release is untouched.
 OnFailure=lovspor-alert@%n.service
@@ -40,3 +40,9 @@ ExecStart=/opt/lovspor/app/deploy/digitalocean/publish-release.sh
 # release mid-build (nothing public changes until the configuration swap, so an
 # abort here costs time, not correctness).
 TimeoutStartSec=5400
+# Above this the kernel takes memory back from the release first, mostly the file
+# cache of the trees it reads. Without it the kernel took the idle MCP's instead:
+# 951 MB resident down to 18 MB during the release of 2026-12-29 (#1261). The
+# build needs up to 595 MB of its own. No MemoryMax=: a release that needs more
+# must get slower, never be killed.
+MemoryHigh=800M

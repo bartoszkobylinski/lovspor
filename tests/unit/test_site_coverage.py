@@ -150,7 +150,7 @@ class TestScheduleFacts:
         facts = _by_id(schedule_facts(schedules))
 
         assert facts["code.schedule.sync_cron"].value == "0 4 * * *"
-        assert facts["code.schedule.fetch_on_calendar"].value == "*-*-* 05:30:00 UTC"
+        assert facts["code.schedule.fetch_on_calendar"].value == "*-*-* *:27:00 UTC"
         assert facts["code.schedule.sync_cron"].artifact == SYNC_WORKFLOW
 
     def test_an_absent_file_is_unknown(self) -> None:

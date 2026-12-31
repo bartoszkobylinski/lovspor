@@ -28,6 +28,21 @@ def _directive(text: str, name: str) -> list[str]:
     return re.findall(rf"^{re.escape(name)}=(.*)$", text, flags=re.MULTILINE)
 
 
+def _seconds(value: str) -> int:
+    units = {"s": 1, "min": 60, "h": 3600}
+    match = re.fullmatch(r"(\d+)(s|min|h)?", value)
+    assert match, value
+    return int(match[1]) * units[match[2] or "s"]
+
+
+def _minute(timer: Path) -> int:
+    """The minute past the hour of an hourly timer."""
+    (calendar,) = _directive(timer.read_text(encoding="utf-8"), "OnCalendar")
+    match = re.fullmatch(r"\*-\*-\* \*:(\d{2}):00 UTC", calendar)
+    assert match, calendar
+    return int(match[1])
+
+
 class TestDriftTimer:
     def test_runs_hourly_and_catches_missed_runs_like_the_fetch_timer(self) -> None:
         text = _TIMER.read_text(encoding="utf-8")
@@ -38,12 +53,16 @@ class TestDriftTimer:
         assert _directive(text, "Persistent") == ["true"] == _directive(fetch, "Persistent")
         assert _directive(text, "WantedBy") == ["timers.target"]
 
-    def test_does_not_share_the_daily_fetch_minute(self) -> None:
-        """Hourly on the fetch timer's minute would race the corpus refresh once a day."""
-        (calendar,) = _directive(_TIMER.read_text(encoding="utf-8"), "OnCalendar")
-        (fetch,) = _directive(_FETCH_TIMER.read_text(encoding="utf-8"), "OnCalendar")
+    def test_no_attempt_of_the_corpus_check_falls_on_the_drift_minute(self) -> None:
+        """Both are hourly on one processor: the check's first start and its
+        retries (each ``RestartSec=`` later) stay five minutes clear of the drift check."""
+        fetch = _FETCH_SERVICE.read_text(encoding="utf-8")
+        (delay,) = _directive(fetch, "RestartSec")
+        (burst,) = _directive(fetch, "StartLimitBurst")
+        starts = [_minute(_FETCH_TIMER) + n * _seconds(delay) // 60 for n in range(int(burst))]
 
-        assert calendar.split(":")[1] != fetch.split(":")[1]
+        assert starts == [27, 35, 43]
+        assert all(abs(start - _minute(_TIMER)) >= 5 for start in starts)
 
 
 class TestDriftService:
@@ -108,15 +127,19 @@ class TestDriftServiceAdminSocket:
         assert _directive(text, "User") == ["root"]
 
 
-def _seconds(value: str) -> int:
-    units = {"s": 1, "min": 60, "h": 3600}
-    match = re.fullmatch(r"(\d+)(s|min|h)?", value)
-    assert match, value
-    return int(match[1]) * units[match[2] or "s"]
+_TIMER_ACCURACY = 60
+"""systemd's default ``AccuracySec=``: a timer may fire this many seconds late."""
 
 
 class TestFetchCorpusRetry:
     """A transient fetch failure is retried, boundedly (issue #234)."""
+
+    def test_the_check_runs_once_an_hour_and_catches_a_missed_run(self) -> None:
+        text = _FETCH_TIMER.read_text(encoding="utf-8")
+
+        assert _minute(_FETCH_TIMER) == 27
+        assert _directive(text, "Persistent") == ["true"]
+        assert not _directive(text, "AccuracySec")
 
     def test_a_failed_run_is_retried(self) -> None:
         text = _FETCH_SERVICE.read_text(encoding="utf-8")
@@ -124,31 +147,58 @@ class TestFetchCorpusRetry:
         assert _directive(text, "Type") == ["oneshot"]
         assert _directive(text, "Restart") == ["on-failure"]
         (delay,) = _directive(text, "RestartSec")
-        assert _seconds(delay) == 10 * 60
+        assert _seconds(delay) == 8 * 60
 
     def test_retries_stop_before_they_can_loop(self) -> None:
         (burst,) = _directive(_FETCH_SERVICE.read_text(encoding="utf-8"), "StartLimitBurst")
 
-        assert int(burst) == 4
+        assert int(burst) == 3
 
-    def test_the_retry_window_never_blocks_the_next_daily_run(self) -> None:
+    def test_the_retry_window_never_blocks_the_next_hourly_run(self) -> None:
+        """systemd counts every start, the scheduled ones too, in a window that
+        opens with the first: it must hold three starts that each time out, and
+        be over before the next hour's start, which the timer may fire early
+        relative to a start it fired late."""
         text = _FETCH_SERVICE.read_text(encoding="utf-8")
         (window,) = _directive(text, "StartLimitIntervalSec")
         (burst,) = _directive(text, "StartLimitBurst")
         (delay,) = _directive(text, "RestartSec")
         (timeout,) = _directive(text, "TimeoutStartSec")
 
-        assert _seconds(window) == 2 * 3600
+        assert _seconds(window) == 55 * 60
         assert int(burst) * (_seconds(delay) + _seconds(timeout)) <= _seconds(window)
+        assert _seconds(window) < 3600 - _TIMER_ACCURACY
 
     def test_retry_directives_are_in_the_systemd_sections_that_honor_them(self) -> None:
         text = _FETCH_SERVICE.read_text(encoding="utf-8")
         unit, service = text.split("[Service]", maxsplit=1)
 
-        assert "StartLimitIntervalSec=2h" in unit
-        assert "StartLimitBurst=4" in unit
+        assert "StartLimitIntervalSec=55min" in unit
+        assert "StartLimitBurst=3" in unit
         assert "Restart=on-failure" in service
-        assert "RestartSec=10min" in service
+        assert "RestartSec=8min" in service
+
+
+class TestFetchCorpusCommand:
+    """The refresh unit starts nothing but the refresh, and trusts only sealed heads."""
+
+    def test_a_revision_needs_a_seal_by_the_pinned_key(self) -> None:
+        (exec_start,) = _directive(_FETCH_SERVICE.read_text(encoding="utf-8"), "ExecStart")
+
+        assert exec_start == (
+            "/opt/lovspor/app/.venv/bin/python -m lovspor.corpus_fetch_cli --full-history "
+            "--allowed-signers /opt/lovspor/app/ops/publication-signers"
+        )
+
+    def test_the_refresh_never_stops_restarts_or_publishes_anything(self) -> None:
+        """The server finds a new corpus by itself; the site is built by hand."""
+        text = _FETCH_SERVICE.read_text(encoding="utf-8")
+        directives = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+
+        assert len(_directive(text, "ExecStart")) == 1
+        assert not re.search(r"^Exec(?!Start=)\w+=|^OnSuccess=|^Conflicts=", directives, re.M)
+        assert "lovspor-mcp" not in directives
+        assert "lovspor-publish" not in directives
 
 
 _ALERT = _DEPLOY / "lovspor-alert@.service"
@@ -318,6 +368,11 @@ _MEASURED_PUBLISH_SECONDS = (25 * 60 + 45, 44 * 60 + 2, 43 * 60 + 19)
 2026-12-10 runs. Both of those ran past the old 1800 s limit."""
 
 
+_MEASURED_PUBLISH_OWN_MEMORY_MB = 595
+"""The most memory of its own, file cache apart, that the release of 2026-12-29 held
+on the droplet (#1261). Below this the build itself would go to swap."""
+
+
 class TestPublishTimeout:
     """The release keeps a bound, with room over the builds measured on the droplet (#1256)."""
 
@@ -341,6 +396,27 @@ class TestPublishTimeout:
         text = _PUBLISH.read_text(encoding="utf-8")
 
         assert any("lovspor-alert@" in value for value in _directive(text, "OnFailure"))
+
+
+class TestPublishMemory:
+    """A release gives its file cache back before it takes the running MCP's memory (#1261)."""
+
+    def test_the_limit_is_in_the_service_section(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+        service = text.split("[Service]", 1)[1].split("\n[", 1)[0]
+
+        assert _directive(service, "MemoryHigh") == ["800M"] == _directive(text, "MemoryHigh")
+
+    def test_the_limit_slows_a_release_and_never_kills_it(self) -> None:
+        text = _PUBLISH.read_text(encoding="utf-8")
+
+        assert _directive(text, "MemoryMax") == []
+        assert _directive(text, "MemorySwapMax") == []
+
+    def test_the_limit_leaves_room_over_what_the_build_itself_needs(self) -> None:
+        (limit,) = _directive(_PUBLISH.read_text(encoding="utf-8"), "MemoryHigh")
+
+        assert int(limit.removesuffix("M")) >= 1.25 * _MEASURED_PUBLISH_OWN_MEMORY_MB
 
 
 def _root_venv_units() -> list[Path]:

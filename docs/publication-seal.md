@@ -81,6 +81,13 @@ commit it serves now; the seal only proves that C was published.
 Consumers fetch the tags explicitly:
 `git fetch origin 'refs/tags/sync/*:refs/tags/sync/*'`.
 
+`lovspor fetch-corpus --allowed-signers <file>` applies these rules to a clone.
+It fetches (a plain `git fetch origin` also brings every tag of a commit the
+clone holds, so the seal needs no refspec of its own), verifies the commit that
+arrived, checks that the engine can read its manifest, and only then fast-forwards
+the files to that commit. Otherwise it fails and leaves the clone as it was. A
+first clone gets no files before its head is accepted.
+
 ## Producer
 
 Two jobs in `sync.yml`.
@@ -117,8 +124,9 @@ uv, Python or engine code. The script:
 5. runs `git verify-tag` against the pinned `ops/publication-signers`;
 6. pushes the tag.
 
-The seal therefore lands shortly after `main`. Consumers that require a seal
-hold until it appears, which is the fail-closed direction.
+The seal therefore lands shortly after `main` (14 to 50 seconds in ten runs of
+December 2026). Consumers that require a seal hold until it appears, which is the
+fail-closed direction.
 
 ## Threat model
 
@@ -350,7 +358,9 @@ nothing).
    ```
 
 Consumers copy the public key line into their own allowed-signers file; they
-do not read it from `lovspor` at verification time.
+do not read it from `lovspor` at verification time. The hosted MCP server's copy
+is the one in its deployed checkout
+(`/opt/lovspor/app/ops/publication-signers`), which changes only with a deploy.
 
 ## Live verification
 
@@ -409,7 +419,9 @@ lovverk-publication-seal namespaces="git",valid-after="20270215000000Z" ssh-ed25
 
 1. Generate the new key and print its line; add that line with `valid-after`
    and set `valid-before` on the old line, in `ops/publication-signers` (a
-   reviewed pull request) and in every consumer's file:
+   reviewed pull request) and in every consumer's file (the hosted MCP server's
+   changes with a deploy: without one, its hourly refresh holds and alerts from
+   the first seal made with the new key):
 
    ```bash
    ssh-keygen -t ed25519 -C lovverk-publication-seal -N '' -f ./lovverk-publication-seal-new
@@ -445,7 +457,7 @@ new key, and set the variable again (the Bootstrap step).
 | 0 | This change merged; secret absent, variable unset, no key in `ops/publication-signers` | The seal job warns; publication continues unsealed, as before. |
 | 1 | Environments restricted to `main`, write key moved into them, seal key installed in `lovverk-seal`, public key committed | Each run seals the head it publishes; an unsealed starting head is a warning. |
 | 2 | `LOVVERK_SEAL_REQUIRED` = `true`, after a sealed head exists | Runs start only from a sealed head; a missing key fails the seal job. |
-| 3 | Consumers enable verification | Consumers serve only sealed heads. |
+| 3 | Consumers enable verification. The hosted MCP server does so with `--allowed-signers` in `lovspor-fetch-corpus.service`. | Consumers serve only sealed heads. |
 
 ## Rollback
 
@@ -458,7 +470,8 @@ gh secret delete LOVVERK_SEAL_SIGNING_KEY --repo bartoszkobylinski/lovspor --env
 ```
 
 Publication continues unsealed; consumers that require seals hold on the last
-sealed head. Deleting the secret while the variable is still `true` makes the
+sealed head (the hosted MCP server until `--allowed-signers` is taken out of its
+unit). Deleting the secret while the variable is still `true` makes the
 seal job fail and, from the next run, stops publication (fail closed).
 
 ## Existing history
