@@ -625,18 +625,20 @@
    "authorised_at": "2026-12-31T07:38:30Z",
    "errors": 0,
    "fallback_label": false,
-   "merged_as": null,
-   "note": "behind main at e70066d6: refresh; refreshed from e70066d6",
+   "merged_as": "ea4aa2a3477d70320ac94a598fd0399194dc683c",
+   "note": "every required check and ready passed on faa75a73; merged faa75a73 as ea4aa2a3477d70320ac94a598fd0399194dc683c",
    "outages": 0,
    "pr": 1447,
    "refreshed_from": [
     "e70066d6609bd479d7857a9a4c470c2eb0731ee8"
    ],
    "refreshes": 1,
-   "status": "validating",
-   "verified_heads": [],
-   "waiting_head": "e70066d6609bd479d7857a9a4c470c2eb0731ee8",
-   "waiting_since": "2026-12-31T07:38:58Z"
+   "status": "merged",
+   "verified_heads": [
+    "faa75a73f465821a2696f9852ab60a86345262ba"
+   ],
+   "waiting_head": "faa75a73f465821a2696f9852ab60a86345262ba",
+   "waiting_since": "2026-12-31T07:59:08Z"
   }
  ],
  "lease": {
@@ -644,7 +646,6 @@
   "holder": "runner-c2df719c151b"
  },
  "log": [
-  "2026-12-22T22:03:33Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:04:46Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:05:59Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:07:13Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -843,6 +844,7 @@
   "2026-12-31T07:38:32Z #1447 authorised under auth-58c0049ecbc6 at e70066d6",
   "2026-12-31T07:38:50Z #1447 acting: refresh",
   "2026-12-31T07:38:58Z #1447 validating: behind main at e70066d6: refresh; refreshed from e70066d6",
-  "2026-12-31T07:58:56Z #1447 acting: merge"
+  "2026-12-31T07:58:56Z #1447 acting: merge",
+  "2026-12-31T07:59:08Z #1447 merged: every required check and ready passed on faa75a73; merged faa75a73 as ea4aa2a3477d70320ac94a598fd0399194dc683c"
  ]
 }
