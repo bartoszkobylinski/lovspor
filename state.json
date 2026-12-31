@@ -675,7 +675,10 @@
    "waiting_since": "2026-12-31T07:59:59Z"
   }
  ],
- "lease": null,
+ "lease": {
+  "expires": "2026-12-31T08:32:49Z",
+  "holder": "runner-200c0b28e4a3"
+ },
  "log": [
   "2026-12-22T22:08:26Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:09:38Z #1417 validating: test (3.12) not completed on 1b323afb",
