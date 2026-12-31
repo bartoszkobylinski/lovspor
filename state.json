@@ -605,7 +605,10 @@
    "waiting_since": null
   }
  ],
- "lease": null,
+ "lease": {
+  "expires": "2026-12-31T07:52:26Z",
+  "holder": "runner-ff5271aa8d75"
+ },
  "log": [
   "2026-12-22T21:37:53Z #1408 acting: merge",
   "2026-12-22T21:38:06Z #1408 merged: every required check and ready passed on 258fb28c; merged 258fb28c as 23637527820322782adaae9fe680ae348f1e5a96",
