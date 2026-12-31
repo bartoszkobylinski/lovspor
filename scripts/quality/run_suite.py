@@ -26,6 +26,9 @@ so a hung test is a run with no output: after ``LOVSPOR_SUITE_IDLE_SECONDS``
 its slot and fails with a message saying so. A plain wall-clock limit was tried
 first and stopped a whole-suite run that was still printing at 90 min.
 
+Slots go to waiters in arrival order (``slot_queue.py``, #1286): a run that
+has just started never takes a slot ahead of one that was already waiting.
+
 While it waits for a slot it names every holder every minute:
 pid, age, worktree, scope, and whether that process is still alive. It never
 stops a process it did not start; another session's run is that session's to end.
@@ -50,9 +53,12 @@ import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TextIO
+from types import FrameType
+from typing import IO, NoReturn, TextIO
 
+import slot_queue
 import unit_scope
 from unit_scope import Scope
 
@@ -113,20 +119,61 @@ def acquire_slot(
     poll: float = POLL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> TextIO:
-    """Wait for a slot; the lock is held until the handle closes or the process exits."""
-    handle = try_slot(directory, count)
-    if handle is None:
-        print(f"waiting for a test slot ({count} busy)", flush=True)
-        report_holders(directory, count)
-    waited = 0.0
-    while handle is None:
-        sleep(poll)
-        waited += poll
-        handle = try_slot(directory, count)
-        if handle is None and waited >= REPORT_EVERY_SECONDS:
+    """Wait for a slot in arrival order (#1286); the lock is held until the handle closes."""
+    waiter = _Waiter(directory, count, _join(directory))
+    try:
+        handle = waiter.attempt()
+        if handle is None:
+            print(f"waiting for a test slot ({count} busy)", flush=True)
             report_holders(directory, count)
-            waited = 0.0
-    return handle
+        waited = 0.0
+        while handle is None:
+            sleep(poll)
+            waited += poll
+            handle = waiter.attempt()
+            if handle is None and waited >= REPORT_EVERY_SECONDS:
+                report_holders(directory, count)
+                waited = 0.0
+        return handle
+    finally:
+        waiter.leave()
+
+
+def _join(directory: Path) -> slot_queue.Ticket | None:
+    try:
+        return slot_queue.join(directory)
+    except OSError as error:
+        _unordered(error)
+        return None
+
+
+def _unordered(error: OSError) -> None:
+    print(f"deep gate: slot queue unavailable ({error}); waiting without arrival order (#1286)")
+
+
+@dataclass
+class _Waiter:
+    """One waiter's turn: only the earliest live ticket tries the slot locks."""
+
+    directory: Path
+    count: int
+    ticket: slot_queue.Ticket | None
+
+    def attempt(self) -> TextIO | None:
+        if self.ticket is not None:
+            try:
+                slot_queue.refresh(self.ticket)
+                if slot_queue.ahead(self.ticket, time.time()):
+                    return None
+            except OSError as error:
+                self.leave()
+                _unordered(error)
+        return try_slot(self.directory, self.count)
+
+    def leave(self) -> None:
+        if self.ticket is not None:
+            slot_queue.leave(self.ticket)
+            self.ticket = None
 
 
 def holder_path(lock: Path) -> Path:
@@ -227,7 +274,13 @@ def run_pytest(
     process = subprocess.Popen(  # noqa: S603 -- list argv, no shell
         argv, cwd=ROOT, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
-    stalled = pump(process.stdout, timeout, idle) if process.stdout else None
+    try:
+        stalled = pump(process.stdout, timeout, idle) if process.stdout else None
+    except (KeyboardInterrupt, SystemExit):
+        # Its own session, so Ctrl-C never reaches it: left alone it would keep
+        # running after the slot it was counted against is released.
+        stop_group(process)
+        raise
     if stalled is None:
         return process.wait()
     stop_group(process)
@@ -298,7 +351,17 @@ def local_scope(env: Mapping[str, str]) -> Scope:
     return local
 
 
+def install_termination() -> None:
+    """SIGTERM unwinds like Ctrl-C, so the ticket, the holder record and the run are cleaned up."""
+
+    def terminated(signum: int, _frame: FrameType | None) -> NoReturn:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminated)
+
+
 def main(env: Mapping[str, str]) -> int:
+    install_termination()
     scope = local_scope(env)
     if scope.full is None and not scope.tests:
         return 0
