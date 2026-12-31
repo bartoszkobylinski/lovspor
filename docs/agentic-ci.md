@@ -6,20 +6,21 @@ PR-driven pipeline: Claude/human implements → small PR → GitHub Actions driv
 
 ## What READY TO MERGE actually requires
 
-The ruleset `main-branch-protection` (id 20274337, `active`, targeting the default
-branch) is what turns a green pipeline into a merge. It carries four rules:
+Two rulesets on the default branch, both `active`, turn a green pipeline into a merge
+(split on 2026-12-22, read the same day; the reason is in `docs/merge-train.md`, "Base
+freshness"):
 
-| rule | effect |
-| --- | --- |
-| `pull_request` | changes reach `main` only through a PR |
-| `required_status_checks` | `fast-ci`, `mutation`, `test (3.12)`, `test (3.13)`, `test (3.14)` |
-| `non_fast_forward` | no force-push |
-| `deletion` | the branch cannot be deleted |
+| ruleset | rule | effect |
+| --- | --- | --- |
+| `main-ci-enforcement` (id 30197234, no bypass actor) | `required_status_checks` | `fast-ci`, `test (3.12)`, `test (3.13)`, `test (3.14)`, `strict` |
+| | `pull_request` | changes reach `main` only through a PR, squash only |
+| | `non_fast_forward` | no force-push |
+| | `deletion` | the branch cannot be deleted |
+| `main-branch-protection` (id 20274337, owner bypass in `pull_request` mode) | `pull_request` | code-owner review, stale reviews dismissed, squash only |
 
-`mutation` is still in the required set, but since the tiered pipeline it is a trivial job
-that passes and prints `mutation moved to the nightly lane (docs/agentic-ci.md)`: mutation is
-not a merge gate any more (see "Nightly mutation" below). It stays by name so the ruleset did
-not have to change.
+The owner's bypass waives only the review; no actor merges past the checks. `mutation` is
+no longer required: mutation is not a merge gate (see "Nightly mutation" below), and the
+`mutation` job on PRs is a trivial pass.
 
 `codex-tests` is deliberately **not** in the required set: a docs-only PR skips it, and
 a skipped required check blocks a PR forever. It is still read before merging — it is

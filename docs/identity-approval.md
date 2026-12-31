@@ -11,8 +11,9 @@ for that approval and the repository protection around it.
 | Layer | Setting | Effect |
 |---|---|---|
 | `.github/CODEOWNERS` | `/src/lovspor/identity/`, `/docs/identity-approval.md` and `CODEOWNERS` itself are owned by the repository owner | A PR touching them needs a code-owner review |
-| Ruleset `main-branch-protection` | `require_code_owner_review: true`, `dismiss_stale_reviews_on_push: true`, required checks `fast-ci`, `mutation`, `test (3.12/3.13/3.14)`, no deletion, no force push | Owned paths cannot reach `main` without the owner's act; a push after a review voids it |
-| Ruleset bypass | the owner only, `bypass_mode: pull_request` | No one pushes to `main` directly; the owner can merge a PR past an unmet requirement, which GitHub records as a bypass on that PR |
+| Ruleset `main-branch-protection` | `require_code_owner_review: true`, `dismiss_stale_reviews_on_push: true` | Owned paths cannot reach `main` without the owner's act; a push after a review voids it |
+| Ruleset `main-ci-enforcement` | required checks `fast-ci`, `test (3.12/3.13/3.14)`, `strict`, no deletion, no force push, no bypass actor | No one, the owner included, merges past a red, missing or stale check |
+| Ruleset bypass | the owner only, `bypass_mode: pull_request`, on `main-branch-protection` only | No one pushes to `main` directly; the owner can merge a PR past the review requirement, which GitHub records as a bypass on that PR |
 | Engine | `identity-apply` and `lovspor audit` refuse an unapproved list, or one edited after approval (exit 2 / `identity_schema`) | A list nobody signed changes no owner, whatever was merged |
 
 ### The limit of the repository layer
