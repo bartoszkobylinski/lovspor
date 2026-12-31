@@ -682,7 +682,6 @@
   "holder": "runner-200c0b28e4a3"
  },
  "log": [
-  "2026-12-22T22:10:51Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:12:04Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:13:17Z #1417 validating: test (3.12) not completed on 1b323afb",
   "2026-12-22T22:14:30Z #1417 validating: test (3.12) not completed on 1b323afb",
@@ -881,6 +880,7 @@
   "2026-12-31T07:59:52Z #1452 acting: refresh",
   "2026-12-31T07:59:59Z #1452 validating: behind main at cc55d951: refresh; refreshed from cc55d951",
   "2026-12-31T08:18:04Z #1452 validating: test (3.12) not completed on 60da29ad",
-  "2026-12-31T08:19:17Z #1452 validating: test (3.12) not completed on 60da29ad"
+  "2026-12-31T08:19:17Z #1452 validating: test (3.12) not completed on 60da29ad",
+  "2026-12-31T08:20:31Z #1452 validating: test (3.12) not completed on 60da29ad"
  ]
 }
