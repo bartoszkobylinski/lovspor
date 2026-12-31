@@ -15,9 +15,11 @@ the lovspor commit it was built from. `corpus-coverage.json`'s `release` block n
 both, with the `site-manifest.json` checksum. `release_content_id` is not known at build
 time; `site-facts.json` carries it once the release is finalized.
 
-The hosted MCP server is **not** bound to the release. It refreshes its own corpus clone
-daily (`lovspor-fetch-corpus.timer`) and can serve a newer corpus commit than the
-published site; its `corpus_status` tool names the commit it serves.
+The hosted MCP server is **not** bound to the release. It checks every hour for a new
+corpus revision (`lovspor-fetch-corpus.timer`) and usually serves a newer corpus commit
+than the published site; its `corpus_status` tool names the commit it serves. The hourly
+drift check compares the engine, the tools and the transport, never the corpus commit, so
+this difference raises no alert.
 
 ## Schema `1`
 

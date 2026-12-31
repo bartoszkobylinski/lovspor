@@ -8,8 +8,8 @@ Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digi
 # to a commit and emits from that commit's objects, and the fetch only
 # fast-forwards. At worst a pull rewriting manifest.json fails the build before
 # the switch, which leaves the live release untouched and alerts. No Conflicts=:
-# it is symmetric, so the 05:30 timer (or a fetch retry) would stop a release in
-# flight, and a release would stop a running fetch (#545).
+# it is symmetric, so the hourly fetch timer (or a fetch retry) would stop a
+# release in flight, and a release would stop a running fetch (#545).
 After=lovspor-fetch-corpus.service
 # A failed release tells the operator (#478); the live release is untouched.
 OnFailure=lovspor-alert@%n.service

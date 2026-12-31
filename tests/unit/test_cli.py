@@ -620,7 +620,7 @@ def test_fetch_corpus_reports_action_and_path(
 ) -> None:
     target = tmp_path / "lovverk"
     canned = FetchResult(path=target, action="cloned")
-    monkeypatch.setattr("lovspor.cli.fetch_corpus", lambda _dest, **_kwargs: canned)
+    monkeypatch.setattr("lovspor.corpus_fetch_cli.fetch_corpus", lambda _dest, **_kwargs: canned)
     result = runner.invoke(app, ["fetch-corpus", "--dest", str(target)])
     assert result.exit_code == 0, result.output
     assert "cloned" in result.stdout
@@ -637,11 +637,11 @@ def test_fetch_corpus_passes_full_history_flag(
     target = tmp_path / "lovverk"
     seen: list[bool] = []
 
-    def fake_fetch(_dest: Path, *, full_history: bool = False) -> FetchResult:
+    def fake_fetch(_dest: Path, *, full_history: bool = False, **_kwargs: object) -> FetchResult:
         seen.append(full_history)
         return FetchResult(path=target, action="cloned")
 
-    monkeypatch.setattr("lovspor.cli.fetch_corpus", fake_fetch)
+    monkeypatch.setattr("lovspor.corpus_fetch_cli.fetch_corpus", fake_fetch)
 
     assert runner.invoke(app, ["fetch-corpus", "--dest", str(target)]).exit_code == 0
     assert (

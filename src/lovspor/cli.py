@@ -13,7 +13,8 @@ from pydantic import SecretStr, ValidationError
 from lovspor import __version__
 from lovspor.access import default_credentials_path
 from lovspor.corpus_audit import AuditFinding, AuditReport, audit_published_corpus
-from lovspor.corpus_fetch import default_corpus_path, fetch_corpus, is_corpus
+from lovspor.corpus_fetch import default_corpus_path, is_corpus
+from lovspor.corpus_fetch_cli import fetch_corpus_command
 from lovspor.errors import ConfigError
 from lovspor.mcp import HttpConfig
 from lovspor.mcp import serve as _mcp_serve
@@ -724,40 +725,7 @@ def audit(
         raise typer.Exit(code=1)
 
 
-@app.command(name="fetch-corpus")
-def fetch_corpus_command(
-    dest: Annotated[
-        Path | None,
-        typer.Option(
-            "--dest",
-            help="Where to clone/update the corpus (default: ~/.cache/lovverk).",
-            envvar="LOVVERK_CORPUS_PATH",
-        ),
-    ] = None,
-    full_history: Annotated[
-        bool,
-        typer.Option(
-            "--full-history",
-            help=(
-                "Clone the complete git history (deepens an existing shallow "
-                "clone in place). Required for full time-machine reach; the "
-                "default shallow clone limits get_law_at/diff_law_versions "
-                "to dates after the clone was made."
-            ),
-        ),
-    ] = False,
-) -> None:
-    """Clone or update the local lovverk corpus that ``lovspor mcp`` reads.
-
-    First run shallow-clones the public corpus to ``--dest`` (or the default
-    cache); later runs fast-forward it. With no ``--dest`` and no
-    ``LOVVERK_CORPUS_PATH``, ``lovspor mcp`` then finds it automatically — so
-    the whole consumer flow is ``lovspor fetch-corpus`` then ``lovspor mcp``.
-    Pass ``--full-history`` when the deployment exposes the time-machine
-    tools; a shallow clone serves them only back to its own creation date.
-    """
-    result = fetch_corpus(dest or default_corpus_path(), full_history=full_history)
-    typer.echo(f"Corpus {result.action} at {result.path}.")
+app.command(name="fetch-corpus")(fetch_corpus_command)
 
 
 @app.command()

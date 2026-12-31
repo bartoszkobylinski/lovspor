@@ -1,17 +1,19 @@
 [Unit]
-Description=Refresh the local lovverk corpus clone
+Description=Refresh the local lovverk corpus clone when a new sealed revision is published
 Documentation=https://github.com/bartoszkobylinski/lovspor/blob/main/deploy/digitalocean/README.md
 After=network-online.target
 Wants=network-online.target
-# A transient GitHub failure (issue #234) should cost minutes, not the day until
-# the next timer run: retry up to 4 starts within 2 h, then stay failed so a
-# permanent fault does not loop forever. The window is shorter than a day, so
-# the next 05:30 run is never blocked by the limit.
-StartLimitIntervalSec=2h
-StartLimitBurst=4
+# A transient GitHub failure (issue #234), or a head whose seal has not landed
+# yet, should pass without an alert: up to 3 starts, 8 min apart, then the unit
+# stays failed until the next hour. Every start counts against the limit, the
+# scheduled ones too, so the window must close before the next :27 run (the
+# timer may fire up to a minute late) and still hold three starts that each run
+# into their timeout: 3 x (8 + 10) min <= 55 min < 59 min.
+StartLimitIntervalSec=55min
+StartLimitBurst=3
 # The operator hears about the final failure only (#478): RestartMode=direct
-# (below) skips OnFailure= on each auto-restart, so the alert fires once, when
-# the start limit refuses a fifth start and the unit enters `failed`.
+# (below) skips OnFailure= on each auto-restart, so the alert fires once an hour
+# at most, when the start limit refuses a fourth start and the unit enters `failed`.
 OnFailure=lovspor-alert@%n.service
 
 [Service]
@@ -24,15 +26,21 @@ WorkingDirectory=/opt/lovspor/app
 # --full-history: the hosted MCP exposes the time-machine tools, which walk
 # git log; a shallow checkout would silently limit them to post-clone dates
 # and make get_law_at misreport pre-clone corpus states (ADR-0003).
-ExecStart=/opt/lovspor/app/.venv/bin/lovspor fetch-corpus --full-history
+# --allowed-signers: only a revision with a publication seal signed by a pinned
+# key is switched to (docs/publication-seal.md); without one the run fails and the
+# server keeps the revision it has. The file is the deployed checkout's copy, so a
+# new key needs a deploy before its first seal.
+# The module is `lovspor fetch-corpus` started without the rest of the program,
+# whose imports cost ten times the processor time of a check that finds nothing.
+ExecStart=/opt/lovspor/app/.venv/bin/python -m lovspor.corpus_fetch_cli --full-history --allowed-signers /opt/lovspor/app/ops/publication-signers
 # oneshot disables the start timeout by default; bound it so a stalled git fetch
 # cannot wedge the unit and block every subsequent timer run.
 TimeoutStartSec=600
 # Restart= on a oneshot needs systemd >= 244; the droplet runs Ubuntu 24.04.
 Restart=on-failure
-RestartSec=10min
+RestartSec=8min
 # systemd >= 254 (Ubuntu 24.04 ships 255). Without it every failed attempt
-# passes through `failed` and fires OnFailure=, i.e. up to four alerts per day.
+# passes through `failed` and fires OnFailure=, i.e. up to three alerts per hour.
 RestartMode=direct
 # No mcp restart needed: the running reader drops every cache when manifest.json
 # changes (_refresh_if_stale) and rebuilds indices on the next query.
