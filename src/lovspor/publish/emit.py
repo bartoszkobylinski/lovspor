@@ -12,7 +12,8 @@ the pinned commit's committer time.
 import hashlib
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -29,6 +30,7 @@ from lovspor.publish.coverage import coverage_block
 from lovspor.publish.html import LinkResolver
 from lovspor.publish.inventory import (
     DocumentPlan,
+    PublishError,
     PublishInventory,
     body_lines,
     build_inventory,
@@ -45,19 +47,30 @@ from lovspor.publish.pages import (
 )
 from lovspor.publish.redirects import build_redirect_map, caddy_snippet, redirect_map_json
 from lovspor.publish.sitemaps import SourceRevision, robots_txt, sitemap_files
-from lovspor.snapshot import CorpusSnapshot
+from lovspor.snapshot import BatchReader, CorpusSnapshot, StateIntegrityError
 
 
+@contextmanager
+def _unreadable_corpus_refused() -> Iterator[None]:
+    """A corpus git cannot read is a refusal like any other: named, and the build removed."""
+    try:
+        yield
+    except (StateIntegrityError, subprocess.CalledProcessError) as error:
+        raise PublishError(f"the corpus cannot be read whole: {error}") from error
+
+
+@_unreadable_corpus_refused()
 def emit_site(corpus: Path, sha: str, out: Path) -> None:
     """Build the whole site for the corpus state at ``sha`` into ``out``."""
     snapshot = CorpusSnapshot(corpus, sha)
-    inventory = build_inventory(snapshot.manifest, snapshot.read_text)
-    revisions = _source_revisions(corpus, sha)
-    redirect_map = build_redirect_map(corpus, sha, inventory, snapshot.manifest)
-    resolve = _resolver(inventory)
-    _clear_previous_build(out)
-    for plan in inventory.documents:
-        _emit_document(plan, (snapshot, revisions), out, resolve)
+    with snapshot.batch() as files:
+        inventory = build_inventory(snapshot.manifest, files.read_text)
+        revisions = _source_revisions(corpus, sha)
+        redirect_map = build_redirect_map(corpus, sha, inventory, snapshot.manifest)
+        resolve = _resolver(inventory)
+        _clear_previous_build(out)
+        for plan in inventory.documents:
+            _emit_document(plan, (files, revisions), out, resolve)
     for route in BROWSE_ROUTES:
         _write(out / route / "index.html", browse_index_html(route, inventory).encode("utf-8"))
     for name, data in sitemap_files(inventory, revisions).items():
@@ -73,12 +86,14 @@ def emit_site(corpus: Path, sha: str, out: Path) -> None:
 
 def _emit_document(
     plan: DocumentPlan,
-    context: tuple[CorpusSnapshot, dict[str, SourceRevision]],
+    context: tuple[BatchReader, dict[str, SourceRevision]],
     out: Path,
     resolve: LinkResolver,
 ) -> None:
-    snapshot, revisions = context
-    body = snapshot.read_text(plan.markdown_path) or ""
+    files, revisions = context
+    body = files.read_text(plan.markdown_path)
+    if body is None:
+        raise StateIntegrityError(f"{plan.markdown_path} is in the inventory, not in the commit")
     lines = body_lines(body)
     provenance = _provenance_of(plan, revisions)
     html = document_page_html(plan, lines, provenance, resolve)

@@ -26,7 +26,7 @@ from lovspor.publish.inventory import PublishError, PublishInventory, build_inve
 from lovspor.publish.pages import SITE_ORIGIN
 from lovspor.publish.sitemaps import SourceRevision
 from lovspor.site.routes import emitted_pages
-from lovspor.snapshot import CorpusSnapshot
+from lovspor.snapshot import BatchReader, CorpusSnapshot
 
 DOC = """---
 title: "Testloven"
@@ -238,6 +238,21 @@ class TestEmitSite:
         )
 
         assert emitted_html == [""]
+
+    def test_a_document_the_commit_no_longer_gives_is_no_empty_page(
+        self, corpus: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo, sha = corpus
+        read = BatchReader.read_text
+        asked: list[str] = []
+
+        def once(self: BatchReader, path: str) -> str | None:
+            asked.append(path)
+            return read(self, path) if asked.count(path) == 1 else None
+
+        monkeypatch.setattr(BatchReader, "read_text", once)
+        with pytest.raises(PublishError, match="not in the commit"):
+            emit_site(repo, sha, tmp_path / "site")
 
     def test_emits_document_and_provision_pages_with_twins(
         self,

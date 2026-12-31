@@ -4,8 +4,20 @@ from pathlib import Path
 
 import pytest
 
-from lovspor.publish.provision_history import _blob, _git_text, parse_removed_pids
+from lovspor.publish.inventory import body_lines
+from lovspor.publish.provision_history import _git_lines, parse_removed_pids
+from lovspor.snapshot import CorpusSnapshot
 from tests.unit.test_publish_redirects import _doc, _git, _head, _repo
+
+
+def _git_text(repo: Path, args: list[str]) -> str:
+    return "".join(f"{line}\n" for line in _git_lines(repo, args))
+
+
+def _blob(repo: Path, spec: str) -> list[str]:
+    with CorpusSnapshot(repo, "HEAD").batch() as files:
+        text = files.read_at(*spec.split(":", 1))
+    return [] if text is None else body_lines(text)
 
 
 @pytest.mark.parametrize("prefix", ["", "-### § 99. Ignore\n", "diff --git a/x b/x\n"])
