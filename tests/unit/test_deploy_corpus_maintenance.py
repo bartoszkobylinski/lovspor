@@ -230,6 +230,8 @@ def _condition(tmp_path: Path, *answers: str, code: int = 3) -> int:
         f'case $(grep -c "" "{tmp_path}/asked") in\n{replies}\nesac\nexit {code}',
     )
     (tmp_path / "asked").unlink(missing_ok=True)
+    if not Path("/usr/bin/timeout").exists():  # a Mac (#1453); Linux runs the real one
+        _stub(tmp_path, "timeout", 'shift 3\nexec "$@"')
     (condition,) = _directive(_SERVICE, "ExecCondition")
     command = shlex.split(condition.replace("$$", "$"))
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
